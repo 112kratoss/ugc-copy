@@ -10,7 +10,10 @@
  * other, and simply keeps stepping forward into the copy. Once it has stepped a
  * whole set's width it is taken back by exactly that width, unanimated: the
  * copy is the same cards in the same order, so the offset it lands on draws
- * pixel for pixel what it was already showing, and nothing is seen to move.
+ * the same cards at the same places, and nothing is seen to move. Not quite
+ * pixel for pixel: the row's leading padding sits before the first set and not
+ * before the copy, so a few points of a card's edge appear at the left margin
+ * as it folds.
  * That is the whole trick — the row never scrolls backwards, and there is no
  * end to arrive at. `normalisedShelfScrollX` is that fold, applied before each
  * step and again whenever the row comes to rest, so a fling into the copy is

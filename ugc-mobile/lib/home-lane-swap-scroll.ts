@@ -1,14 +1,17 @@
 /**
  * Where Home's feed stands after the filter row swaps lanes.
  *
- * A lane is its own list: the feed's `FlashList` is keyed by the chip, so
- * choosing a filter unmounts one list and mounts another. That remount is
- * deliberate — reusing the list left iOS on the old lane's content offset and
- * could place the first media card above the screen (c9ed4a46a) — but a list
- * mounted fresh starts at the top, so a reader who had scrolled past the shelf
- * got the whole header back: the screen appeared to fall downwards under them.
+ * The feed's `FlashList` used to be keyed by the chip, so choosing a filter
+ * unmounted one list and mounted another. That remount had a reason — reusing
+ * the list left iOS on the old lane's content offset and could place the first
+ * media card above the screen (c9ed4a46a) — but it took the list's header with
+ * it, rebuilding the shelf above the filters on every press, and a list mounted
+ * fresh starts at the top, so a reader who had scrolled past the shelf got the
+ * whole header back: the screen appeared to fall downwards under them.
  *
- * So the swap puts the new lane back where the reader was standing, never
+ * The list is no longer keyed. It stays mounted across a swap, and what the
+ * remount was for is done here instead, where it can be said out loud: the
+ * swap puts the new lane back where the reader was standing, never
  * deeper than the filter row itself. Scrolled a little, they keep exactly the
  * view they had; scrolled far, the filters come to rest at the top with the
  * new lane's first card directly beneath them. Either way the filter row does

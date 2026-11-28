@@ -9,8 +9,11 @@
  * other, and simply keeps stepping forward into the copy. Once it has stepped a
  * whole set's width it is taken back by exactly that width, without animation:
  * the copy is the same cards in the same order, so the position it lands on
- * draws pixel for pixel what it was already showing, and nothing is seen to
- * move. That is the whole trick — the row never scrolls backwards, and there is
+ * draws the same cards at the same places, and nothing is seen to move. Not
+ * quite pixel for pixel: the row's leading padding sits before the first set
+ * and not before the copy, so a few pixels of a card's edge appear at the left
+ * margin as it folds. That is the whole trick — the row never scrolls
+ * backwards, and there is
  * no end to arrive at. `normalisedShelfScrollLeft` is that fold, and it is
  * applied before each step and again whenever the row settles, so a viewer's
  * own scroll into the copy is folded back too.

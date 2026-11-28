@@ -63,4 +63,14 @@ describe('bottom-tab reselect scroll-to-top wiring', () => {
     // top, and the filter row slides away from the finger that pressed it.
     expect(source).toContain('minHeight: windowHeight');
   });
+
+  it('drops a pending lane placement the moment the reader takes the list', () => {
+    const source = readSource('components/home-dashboard.tsx');
+
+    // A swap into an uncached lane leaves the placement armed until the first
+    // page lands. Without this, a reader who flicks away in that gap is pulled
+    // back to the filter row when the content finally grows under them.
+    const drag = /onScrollBeginDrag=\{\(\) => \{[\s\S]*?laneRestoreRef\.current = null;/;
+    expect(source).toMatch(drag);
+  });
 });

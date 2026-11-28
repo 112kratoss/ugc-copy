@@ -152,14 +152,29 @@ export function homeShelfPlaybackId(creation: Pick<HomeShelfCreation, 'post'>): 
  * the row ends in the Start from scratch tile. `scrollX` is where the row last
  * came to rest, held to where the row can still be: one that has since lost
  * cards was pulled back by the scroll view without a word.
+ *
+ * `copyDrawn` says the cycle is drawing the cards a second time
+ * (`home-shelf-auto-advance.ts`), which is the track the row then scrolls into.
+ * Holding `scrollX` to one set while two are drawn freezes this election at the
+ * end of the real cards: the row steps on into the copy and the clip of a card
+ * now off the left edge goes on playing. The copies carry no clip of their own,
+ * so a view that has reached them elects nothing, which is what they show.
  */
 export function selectHomeShelfPlaybackCandidate(
   items: HomeShelfItem[],
-  row: { scrollX: number; viewportWidth: number; cardWidth: number; gap: number; leading: number },
+  row: {
+    scrollX: number;
+    viewportWidth: number;
+    cardWidth: number;
+    gap: number;
+    leading: number;
+    copyDrawn?: boolean;
+  },
   failedIds: readonly string[] = [],
 ): ShowcaseFeedItem | null {
   if (!(row.cardWidth > 0) || !(row.viewportWidth > 0)) return null;
-  const contentWidth = row.leading * 2 + (items.length + 1) * row.cardWidth + items.length * row.gap;
+  const set = (items.length + 1) * row.cardWidth + items.length * row.gap;
+  const contentWidth = row.leading * 2 + set + (row.copyDrawn ? row.gap + set : 0);
   const viewStart = Math.min(Math.max(row.scrollX, 0), Math.max(0, contentWidth - row.viewportWidth));
   const viewEnd = viewStart + row.viewportWidth;
   for (const [index, item] of items.entries()) {

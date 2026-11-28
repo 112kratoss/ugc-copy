@@ -259,3 +259,75 @@ describe('homeShelfActionCopy', () => {
     });
   });
 });
+
+/**
+ * The cycle, which every other test here leaves unrendered.
+ *
+ * jsdom ships no `ResizeObserver`, so the row's own measuring effect returns
+ * early and `setCoversRow` is false for the whole file — which means the copy
+ * set, the fold and the arrows are never drawn, and a fault in any of them
+ * passes. One was: the mobile election read the row as one set while two were
+ * drawn and went on playing a card the cycle had carried off screen.
+ */
+describe('HomeShelf, once the row is wide enough to cycle', () => {
+  const CARD = 150;
+  const GAP = 12;
+  const STEP = CARD + GAP;
+  /** The lineup plus the tools tile: what `cardCount` counts. */
+  const SET_WIDTH = STEP * (SHELF.length + 1);
+
+  /** Lays the track out as a browser would and tells the row its size. */
+  function layOutTrack() {
+    const track = document.querySelector<HTMLElement>('.home-shelf-track')!;
+    Object.defineProperty(track, 'clientWidth', { value: 400, configurable: true });
+    [...track.children].forEach((child, index) => {
+      Object.defineProperty(child, 'offsetLeft', { value: index * STEP, configurable: true });
+      Object.defineProperty(child, 'offsetWidth', { value: CARD, configurable: true });
+    });
+    track.scrollTo = vi.fn() as unknown as typeof track.scrollTo;
+    track.scrollBy = vi.fn() as unknown as typeof track.scrollBy;
+    act(() => { resize?.(); });
+    return track;
+  }
+
+  let resize: (() => void) | undefined;
+
+  beforeEach(() => {
+    resize = undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    });
+  });
+
+  it('draws the cards a second time, hidden, and carrying no clip of their own', () => {
+    render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+    const track = layOutTrack();
+
+    // One set per card plus the tools tile, drawn twice.
+    expect(track.children).toHaveLength((SHELF.length + 1) * 2);
+    const copies = [...track.children].filter((child) => child.getAttribute('aria-hidden') === 'true');
+    expect(copies).toHaveLength(SHELF.length + 1);
+    // The copies are what the fold lands on; a clip of their own would be a
+    // second player for one card, so they carry none.
+    for (const copy of copies) {
+      expect(copy.querySelector('[data-clip-id]')).toBeNull();
+    }
+  });
+
+  it('lets the back arrow out of the start of the row, which is where every fold lands', () => {
+    render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+    const track = layOutTrack();
+    expect(track.scrollLeft).toBe(0);
+
+    const back = screen.getByRole('button', { name: 'Scroll the shelf back' });
+    expect(back).toBeEnabled();
+    act(() => { back.click(); });
+
+    // Taken a whole set forward first — the same picture — so the scroll that
+    // follows comes out of the copy instead of stopping dead at 0.
+    expect(track.scrollLeft).toBe(SET_WIDTH);
+    expect(track.scrollBy).toHaveBeenCalledWith(expect.objectContaining({ left: -(400 * 0.9) }));
+  });
+});

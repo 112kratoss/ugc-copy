@@ -282,8 +282,18 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
   const scrollByPage = (direction: 1 | -1) => {
     const track = trackRef.current;
     if (!track) return;
+    const page = track.clientWidth * 0.9;
+    // Back from the start of the row would do nothing — and the start is not a
+    // rare place to be, it is where every fold lands. So go the other way
+    // through the cycle: one set forward is the same picture (that is what
+    // makes the fold invisible), and the scroll back then comes out of the
+    // copy instead of stopping dead at 0.
+    const measured = direction === -1 ? measureTrack() : null;
+    if (measured && measured.setWidth > 0 && track.scrollLeft < page) {
+      track.scrollLeft += measured.setWidth;
+    }
     track.scrollBy({
-      left: direction * track.clientWidth * 0.9,
+      left: direction * page,
       behavior: prefersReducedMotion ? 'auto' : 'smooth',
     });
   };

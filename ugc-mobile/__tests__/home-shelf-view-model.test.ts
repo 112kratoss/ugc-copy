@@ -228,6 +228,29 @@ describe("the shelf's clip in Home's election", () => {
     expect(selectHomeShelfPlaybackCandidate(stillThenDance, row(5000))?.id).toBe('home-shelf:post-3');
   });
 
+  it('elects nothing once the cycle has carried the row into the copy', () => {
+    // A lineup with its clips at the end, which is where holding the row to one
+    // set strands this election: still, Post, Invite, then the boat and the
+    // dance at 501..650 and 662..811 of a 954-wide set.
+    const creation = (id: string) => items.find((item) => item.kind === 'creation' && item.id === id)!;
+    const actions = items.filter((item) => item.kind === 'action');
+    const clipsLast = [creation('post-2'), actions[0], actions[1], creation('post-1'), creation('post-3')];
+
+    // One whole set on, which the cycle reaches every lap: the row is showing
+    // the copy, whose cards carry no clip of their own, so nothing plays.
+    expect(selectHomeShelfPlaybackCandidate(clipsLast, { ...row(966), copyDrawn: true })).toBeNull();
+
+    // Drawn once, that same rest is a row that has lost cards, pulled back to
+    // its end — which is the clamp this election has always had, and where the
+    // dance really is in view. Reading the cycle's two sets that way instead
+    // left the dance playing 300pt off the left edge.
+    expect(selectHomeShelfPlaybackCandidate(clipsLast, row(966))?.id).toBe('home-shelf:post-3');
+
+    // And with the copy drawn the row still elects normally inside the first set.
+    expect(selectHomeShelfPlaybackCandidate(clipsLast, { ...row(501), copyDrawn: true })?.id)
+      .toBe('home-shelf:post-1');
+  });
+
   it("counts the shelf in view while 55% of it is on screen, as the feed counts a card", () => {
     expect(isHomeShelfInView(100, 270, 844)).toBe(true);
     expect(isHomeShelfInView(-120, 270, 844)).toBe(true);

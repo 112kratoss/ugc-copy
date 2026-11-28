@@ -803,7 +803,11 @@ export function HomeDashboard() {
     // the swap shows no intermediate position.
     const target = homeLaneSwapScrollOffset({
       offset: feedRef.current?.getAbsoluteLastScrollOffset?.() ?? 0,
-      chipsTop: topInset + chipsTopRef.current,
+      // The row's own `y` inside the header, which is also the offset that
+      // brings it to rest just under the top scrim. Adding `topInset` would
+      // be the offset that takes it to the very top of the window, where the
+      // scrim is solid and would cover the row the reader is using.
+      chipsTop: chipsTopRef.current,
     });
     feedRef.current?.scrollToOffset({ offset: target, animated: false });
     // A lane with nothing cached draws its skeleton, and a list cannot hold an
@@ -1299,7 +1303,13 @@ export function HomeDashboard() {
         onEndReachedThreshold={HOME_LANE_NEXT_PAGE_RUNWAY_SCREENS}
         refreshControl={pull.refreshControl}
         showsVerticalScrollIndicator={false}
-        onScrollBeginDrag={() => playbackController.dispatch({ type: 'dragBegin' })}
+        onScrollBeginDrag={() => {
+          // The reader has taken the list: wherever a pending swap meant to
+          // put them is no longer where they want to be, and a lane's first
+          // page landing a moment later must not pull them back to it.
+          laneRestoreRef.current = null;
+          playbackController.dispatch({ type: 'dragBegin' });
+        }}
         onScrollEndDrag={(event) => {
           measureShelf();
           playbackController.dispatch({ type: 'dragEnd', velocityY: event.nativeEvent.velocity?.y });

@@ -259,12 +259,15 @@ export function HomeShelf({
       cardWidth: card.width,
       gap: SHELF_GAP,
       leading: horizontalPadding,
+      // The cycle's copy is drawn under exactly this condition, and the row
+      // scrolls into it, so the election has to know the track it is reading.
+      copyDrawn: setCoversRow,
     }, failedIds);
     const id = candidate?.id ?? null;
     if (id === reportedIdRef.current) return;
     reportedIdRef.current = id;
     onPlaybackCandidateChange?.(candidate);
-  }, [card.width, failedIds, horizontalPadding, isLoading, items, onPlaybackCandidateChange, rest]);
+  }, [card.width, failedIds, horizontalPadding, isLoading, items, onPlaybackCandidateChange, rest, setCoversRow]);
 
   return (
     <View style={{ gap: appTheme.spacing.compact }}>
