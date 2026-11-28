@@ -49,6 +49,7 @@ vi.mock('lucide-react-native', () => {
     ChevronLeft: icon('chevron-left'),
     Copy: icon('copy'),
     Crown: icon('crown'),
+    Eye: icon('eye'),
     FileText: icon('file'),
     Lock: icon('lock'),
     MessageCircle: icon('message'),
@@ -131,6 +132,7 @@ vi.mock('@/components/post-resource-bundle-content', () => ({
 
 import { PostDetailsPage } from '@/components/post-details-page';
 import { CREATOR_PROFILE_PRESS_DELAY_MS, setCreatorProfilePreparer } from '@/lib/creator-profile-opening';
+import { postViewCountLabels } from '@/lib/view-count/view-count';
 import { formatUnlockDate } from '@/lib/unlock-library-view-model';
 
 function showcaseItem(overrides: Partial<ImmersivePreviewItem> = {}): ImmersivePreviewItem {
@@ -313,6 +315,37 @@ describe('PostDetailsPage', () => {
       const tree = render(page({ item: madeWithPost() }));
       expect(setupLine(tree)).toBeUndefined();
       expect(tree.root.findAll((node) => String(node.type) === 'text' && node.props.children === ' ')).toHaveLength(0);
+    });
+  });
+
+  // This page is where the app keeps a post's views. The reel's rail gave them
+  // up to stop taking half the screen, as the web's phone rail already had, so
+  // nothing else in the app shows them over a full-screen post.
+  describe("the post's views", () => {
+    const counted = (count: number | null) => showcaseItem({
+      viewLabels: count === null ? null : postViewCountLabels({ viewCount: count, visibility: 'public' }),
+    });
+
+    function viewCount(tree: renderer.ReactTestRenderer) {
+      return tree.root.findAll((node) => String(node.type) === 'view' && node.props.testID === 'post-view-count')[0];
+    }
+
+    it('ends the Made with line, with the whole number spoken', () => {
+      const tree = render(page({ item: counted(1234) }));
+
+      const count = viewCount(tree);
+      expect(count.props).toMatchObject({ accessible: true, accessibilityRole: 'text', accessibilityLabel: '1,234 views' });
+      expect(count.findAll((node) => String(node.type) === 'eye-icon')).toHaveLength(1);
+      expect(count.findAll((node) => String(node.type) === 'text').map((node) => node.props.children)).toEqual(['1.2K']);
+      // Information, never a button: no press, and no button around it.
+      expect(count.props.onPress).toBeUndefined();
+      expect(tree.root.findAll((node) => String(node.type) === 'pressable')
+        .some((button) => button.findAll((node) => node === count).length > 0)).toBe(false);
+    });
+
+    it('draws nothing where there are no views to show', () => {
+      expect(viewCount(render(page({ item: counted(null) })))).toBeUndefined();
+      expect(viewCount(render(page({ item: counted(0) })))).toBeUndefined();
     });
   });
 

@@ -9,6 +9,7 @@ import { RemixCreditLine } from '@/components/remix-credit-line';
 import { ResourcePrompt } from '@/components/resource-prompt';
 import { GenerationOutputs, GenerationReferences } from '@/components/generation-references';
 import { PostResourceBundleContent, ResourceRevisionSwitch } from '@/components/post-resource-bundle-content';
+import { PostViewCount } from '@/components/post-view-count';
 import { ResourceAction } from '@/components/resource-action';
 import { ResourceKindRow } from '@/components/resource-kind-row';
 import { CreatorAvatar, IconButton, iconButtonMenuTrigger, Pill, PrimaryButton, SecondaryButton } from '@/components/ui';
@@ -439,10 +440,26 @@ export function PostDetailsPage({
             onOpenPost={(postId) => router.push(`/post/${encodeURIComponent(postId)}` as never)}
             onOpenCreator={(username) => router.push(`/creators/${encodeURIComponent(username)}` as never)}
           />
-          {meta.metaParts.length > 0 ? (
-            <Text style={{ color: theme.colors.muted, ...appTheme.type.bodySm }}>
-              {meta.metaParts.join(' · ')}
-            </Text>
+          {/* "Image · Made with Z-Image", and at the end of that line the post's
+              views. This page is where the app keeps them: the reel's rail gave
+              them up to stop taking half the screen, as the web's phone rail
+              already had (`ShowcaseReelViewer`, which puts them in the details
+              header there). Every other surface — a Home card's actions, a
+              profile tile, a creator's total — is unchanged. */}
+          {meta.metaParts.length > 0 || item.viewLabels ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: appTheme.spacing.compact }}>
+              {meta.metaParts.length > 0 ? (
+                <Text style={{ color: theme.colors.muted, ...appTheme.type.bodySm, flexShrink: 1 }}>
+                  {meta.metaParts.join(' · ')}
+                </Text>
+              ) : null}
+              {/* The count's own padding would hold it off the right edge, which
+                  its neighbours above and below sit flush against. */}
+              <PostViewCount
+                labels={item.viewLabels}
+                style={{ marginLeft: 'auto', marginRight: -appTheme.spacing.compact }}
+              />
+            </View>
           ) : null}
           {remixesLink ? (
             <Pressable
