@@ -289,7 +289,13 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
     // makes the fold invisible), and the scroll back then comes out of the
     // copy instead of stopping dead at 0.
     const measured = direction === -1 ? measureTrack() : null;
-    if (measured && measured.setWidth > 0 && track.scrollLeft < page) {
+    // Only where a whole set fits ahead of the row. Two sets are drawn, so a
+    // row near the start has the room unless the viewport is a large part of
+    // a set; short of it the browser would clamp the jump and the press would
+    // land a fraction of a set from where the cycle says, on a picture that
+    // is not the one it left. There the arrow stops at the start, as it did.
+    const room = measured ? track.scrollWidth - track.clientWidth - track.scrollLeft : 0;
+    if (measured && measured.setWidth > 0 && track.scrollLeft < page && room >= measured.setWidth) {
       track.scrollLeft += measured.setWidth;
     }
     track.scrollBy({
@@ -298,8 +304,29 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
     });
   };
 
+  // A pointer over the shelf, or the focus inside it, yields the loop for as
+  // long as the viewer is in it: a card must hold still to be read, aimed at
+  // and clicked, and a keyboard must be able to tab the row without it moving.
+  // On a touch screen the pointer events bracket the touch, so a finger holds
+  // the row for its drag and lets it go after. Leaving starts a fresh four
+  // seconds — the loop itself never ends.
+  //
+  // Held on the whole section, not the row: the arrows sit in the header
+  // beside it, so a row-only hold left the controls whose job is to move the
+  // row outside the one thing that stops it. A press of Back was stepped over
+  // within four seconds, and a press that landed mid-step had part of itself
+  // swallowed, because the step folds from the offset it reads while the
+  // press is still animating.
   return (
-    <section ref={sectionRef} aria-labelledby="home-shelf-title" className="home-shelf mb-6">
+    <section
+      ref={sectionRef}
+      aria-labelledby="home-shelf-title"
+      className="home-shelf mb-6"
+      onPointerEnter={() => setPointerWithin(true)}
+      onPointerLeave={() => setPointerWithin(false)}
+      onFocus={() => setPointerWithin(true)}
+      onBlur={() => setPointerWithin(false)}
+    >
       <div className="mb-3 flex items-end justify-between gap-3">
         <div className="min-w-0">
           <Text as="h2" variant="cardTitle">
@@ -343,21 +370,9 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
         </div>
       </div>
 
-      {/*
-        A pointer over the row, or the focus inside it, yields the loop for as
-        long as the viewer is in it: a card must hold still to be read, aimed
-        at and clicked, and a keyboard must be able to tab the row without it
-        moving. On a touch screen the pointer events bracket the touch, so a
-        finger holds the row for its drag and lets it go after. Leaving starts
-        a fresh four seconds — the loop itself never ends.
-      */}
       <ul
         ref={trackRef}
         className="home-shelf-track"
-        onPointerEnter={() => setPointerWithin(true)}
-        onPointerLeave={() => setPointerWithin(false)}
-        onFocus={() => setPointerWithin(true)}
-        onBlur={() => setPointerWithin(false)}
       >
         {items.map((item, index) => (
           <li key={`${item.kind}-${item.id}`} className="home-shelf-item">

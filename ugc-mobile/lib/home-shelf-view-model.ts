@@ -168,7 +168,9 @@ export function selectHomeShelfPlaybackCandidate(
     cardWidth: number;
     gap: number;
     leading: number;
-    copyDrawn?: boolean;
+    /** Required, so a later caller answers it rather than inheriting the
+     * one-set geometry that left a card playing off the row's left edge. */
+    copyDrawn: boolean;
   },
   failedIds: readonly string[] = [],
 ): ShowcaseFeedItem | null {

@@ -3,6 +3,7 @@ import type { ComponentPropsWithoutRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import HomeShelf, { HomeShelfPlaceholder } from '@/components/HomeShelf';
+import { HOME_SHELF_AUTO_ADVANCE_MS } from '@/lib/home-shelf-auto-advance';
 import type { HomeShelfCreation, HomeShelfItem } from '@/lib/home-shelf';
 import { formatHomeShelfPrice, homeShelfActionCopy } from '@/lib/home-shelf-copy';
 import { forgetHomeShelfRemovalsForTests, removeFromHomeShelf } from '@/lib/home-shelf-removals';
@@ -280,6 +281,8 @@ describe('HomeShelf, once the row is wide enough to cycle', () => {
   function layOutTrack() {
     const track = document.querySelector<HTMLElement>('.home-shelf-track')!;
     Object.defineProperty(track, 'clientWidth', { value: 400, configurable: true });
+    // Both sets, which is what the back arrow's jump needs room inside of.
+    Object.defineProperty(track, 'scrollWidth', { value: SET_WIDTH * 2, configurable: true });
     [...track.children].forEach((child, index) => {
       Object.defineProperty(child, 'offsetLeft', { value: index * STEP, configurable: true });
       Object.defineProperty(child, 'offsetWidth', { value: CARD, configurable: true });
@@ -313,6 +316,38 @@ describe('HomeShelf, once the row is wide enough to cycle', () => {
     // second player for one card, so they carry none.
     for (const copy of copies) {
       expect(copy.querySelector('[data-clip-id]')).toBeNull();
+    }
+  });
+
+  /** Tells the observer watching the whole shelf that it is on screen. */
+  function reportShelfOnScreen() {
+    const section = document.querySelector('.home-shelf')!;
+    const watcher = observers.find((record) => record.elements.includes(section));
+    act(() => {
+      watcher?.callback([{ target: section, intersectionRatio: 1, isIntersecting: true }]);
+    });
+  }
+
+  it('holds the loop while the pointer is on an arrow, which is a control for moving the row', () => {
+    vi.useFakeTimers();
+    try {
+      render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+      const track = layOutTrack();
+      reportShelfOnScreen();
+
+      // The control: left alone, the row steps itself.
+      act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS); });
+      expect(track.scrollTo).toHaveBeenCalled();
+      (track.scrollTo as unknown as ReturnType<typeof vi.fn>).mockClear();
+
+      // A pointer on the back arrow — in the header, not the row — must hold
+      // the loop, or the step undoes the press within four seconds.
+      const back = screen.getByRole('button', { name: 'Scroll the shelf back' });
+      act(() => { back.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })); });
+      act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS * 2); });
+      expect(track.scrollTo).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
     }
   });
 

@@ -189,7 +189,9 @@ describe('the row', () => {
 describe("the shelf's clip in Home's election", () => {
   // The member row: the boat (a clip), the serum (a still), Post, the dance (a clip), Invite.
   const items = endpoint.responseVariants.member.response.items;
-  const row = (scrollX: number) => ({ scrollX, viewportWidth: 390, cardWidth: 149, gap: 12, leading: 18 });
+  const row = (scrollX: number) => ({
+    scrollX, viewportWidth: 390, cardWidth: 149, gap: 12, leading: 18, copyDrawn: false,
+  });
 
   it('plays under an id of its own, never the feed card of the same post', () => {
     expect(homeShelfPlaybackId(creations[0])).toBe('home-shelf:post-1');

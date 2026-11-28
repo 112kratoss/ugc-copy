@@ -28,9 +28,11 @@ export interface LaneSwapOffsetInput {
   /** Where the outgoing lane was scrolled to when the filter was pressed. */
   offset: number;
   /**
-   * The content offset at which the filter row reaches the top of the screen:
-   * its `y` inside the list header plus the content's own top padding. The
-   * header is the top of the content, so the two add up to exactly that.
+   * How deep a swap may ever scroll: the filter row's own `y` inside the list
+   * header, which is the offset that brings it to rest just below the top
+   * scrim. The header is the top of the content, so that `y` is a content
+   * offset already — adding the content's top padding would instead be the
+   * offset that takes the row under the scrim, which is solid there.
    */
   chipsTop: number;
 }

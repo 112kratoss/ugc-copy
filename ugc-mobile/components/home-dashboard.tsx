@@ -1378,9 +1378,10 @@ export function HomeDashboard() {
                 (owner, 2026-11-09). */}
             <SetupReopen />
 
-            {/* The header is the top of the content, so the row's `y` here is
-                the offset at which it reaches the top of the screen — which is
-                as deep as a lane swap ever scrolls. */}
+            {/* The header is the top of the content, so this `y` is already a
+                content offset: the one that rests the row just under the top
+                scrim, which is as deep as a lane swap ever scrolls
+                (`lib/home-lane-swap-scroll.ts`). */}
             <View onLayout={(event) => { chipsTopRef.current = event.nativeEvent.layout.y; }}>
               <FeedChips
                 activeChipId={activeChipId}
