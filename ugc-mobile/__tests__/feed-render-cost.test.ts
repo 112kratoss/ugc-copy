@@ -91,12 +91,22 @@ describe('work a scrolling Home feed does not pay for', () => {
     expect(bar).not.toContain('useTabBarAmbientColor()');
   });
 
-  it('runs no timer on Home: the shelf moves only when the person moves it', () => {
-    // The rail it replaced turned every 4.6 s, gated on the feed being at rest
-    // and the rail on screen. The shelf holds still, so there is no turn to gate.
+  it('runs the shelf’s timer only while the shelf is on screen', () => {
+    // The rail this shelf replaced turned every 4.6 s even after it had
+    // scrolled away, which is the fault this suite is named for. The row steps
+    // itself again since 2026-11-28, so what matters is the gate: Home
+    // measures the shelf when its feed rests and tells a store, the row alone
+    // subscribes, and the step's own effect holds `onScreen`.
     const home = source('components/home-dashboard.tsx');
     const shelf = source('components/home-shelf.tsx');
     expect(home).not.toContain('HOME_SLIDE_INTERVAL_MS');
-    expect(shelf).not.toContain('setInterval');
+    // Home measures into the store and does not re-render for it: no state of
+    // its own holds the answer, so the feed pays nothing as the shelf passes.
+    expect(home).toContain('shelfInView.set(inView)');
+    expect(home).toContain('useState(createHomeShelfInView)');
+    // The row subscribes, and the answer is one of the step's gates.
+    expect(shelf).toContain('useSyncExternalStore(');
+    expect(shelf).toContain('onScreen,');
+    expect(shelf.match(/setInterval/g)).toHaveLength(1);
   });
 });

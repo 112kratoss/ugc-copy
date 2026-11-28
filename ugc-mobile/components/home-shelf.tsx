@@ -1,6 +1,7 @@
+import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
 import { Coins, Gift, ImageIcon, Play, Rocket, Send, Video, type LucideIcon } from 'lucide-react-native';
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -14,10 +15,18 @@ import { FeedVideoPreview } from '@/components/feed-video-preview';
 import { StableMediaImage } from '@/components/media-preview';
 import { SkeletonBone } from '@/components/skeleton';
 import { AppText } from '@/components/ui';
+import { useAppForeground } from '@/lib/app-foreground';
 import { usePreviewPlaybackAllowed } from '@/lib/use-preview-playback-allowed';
 import { hexWithAlpha, linearGradient } from '@/lib/eased-fade';
 import { FeedVideoActivationContext, useFeedVideoActivation } from '@/lib/feed-video-activation';
 import { verticalHitSlop } from '@/lib/hit-target';
+import {
+  HOME_SHELF_AUTO_ADVANCE_MS,
+  nextShelfScrollX,
+  normalisedShelfScrollX,
+  shelfAutoAdvanceRuns,
+  type HomeShelfInView,
+} from '@/lib/home-shelf-auto-advance';
 import { createHomeShelfRowRest, type HomeShelfRowRest } from '@/lib/home-shelf-row-rest';
 import {
   HOME_SHELF_START_BLANK_TOOLS,
@@ -34,7 +43,7 @@ import {
   selectHomeShelfPlaybackCandidate,
   type HomeShelfActionIcon,
 } from '@/lib/home-shelf-view-model';
-import { MotionView, usePressMotion } from '@/lib/motion';
+import { MotionView, usePressMotion, useReducedMotion } from '@/lib/motion';
 import { accentColor, appTheme, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import type { HomeShelfAction, HomeShelfCreation, HomeShelfItem, ShowcaseFeedItem } from '@/lib/types';
@@ -42,9 +51,19 @@ import type { HomeShelfAction, HomeShelfCreation, HomeShelfItem, ShowcaseFeedIte
 /**
  * Home's "Make this" shelf: real creations a viewer can make their own in one
  * tap, with at most two offers for a signed-in member (the server picks them,
- * `GET /api/home/shelf`). A row that holds still: two cards and a sliver of
- * the third, moved only by the person. No page control: it is not page by
- * page, and the sliver is what says it scrolls.
+ * `GET /api/home/shelf`). Two cards and a sliver of the third. No page control:
+ * it is not page by page, and the sliver is what says it scrolls.
+ *
+ * The row loops: one card every four seconds, wrapping at the end
+ * (`lib/home-shelf-auto-advance.ts`, owner 2026-11-28), so the cards past the
+ * sliver are seen without anyone touching it. The loop does not end — a drag
+ * holds it only until the row is back at rest, and it also yields while Home
+ * is not the screen in front, while the app is in the background and while the
+ * feed has scrolled past the shelf. Under Reduce Motion it never steps at all.
+ * A step is a `snapToInterval` wide, so it comes to rest on a
+ * card's edge exactly as a drag does, and React Native reports that rest as
+ * momentum — so `rowRest` below hands the clip on after a step just as it does
+ * after a fling.
  *
  * A card with a clip plays it, muted and looping, when it holds Home's one
  * playing slot: the row puts up its first clip card in view each time it comes
@@ -67,6 +86,12 @@ const SHELF_GAP = appTheme.spacing.gap;
 const CARD_RADIUS = appTheme.radii.lg;
 const ROW_HEIGHT = 36;
 const NO_FAILED_CLIPS: readonly string[] = [];
+
+// Stand-ins for a row mounted without Home's in-view store: nothing to
+// subscribe to, and always on screen. Module constants, so the subscription
+// is stable and `useSyncExternalStore` never resubscribes.
+const NEVER_CHANGES = () => () => {};
+const ALWAYS_ON_SCREEN = () => true;
 
 // The shade under a card's captions, drawn by the render server (a
 // CAGradientLayer on iOS) like the feed's. It shades pictures, so it is the
@@ -102,6 +127,7 @@ export function HomeShelf({
   contentWidth,
   activeRenders,
   pendingId,
+  shelfInView,
   onMake,
   onPlaybackCandidateChange,
 }: {
@@ -118,6 +144,13 @@ export function HomeShelf({
   activeRenders: number;
   /** The post whose remix is being opened: every card waits for it. */
   pendingId: string | null;
+  /**
+   * Whether the shelf is on screen, as Home measures it when its feed rests.
+   * A store, not a value: only this row re-renders when it changes, so a feed
+   * scrolled past the shelf costs the dashboard nothing. Left out (a screen
+   * that mounts the row on its own), the row is taken to be on screen.
+   */
+  shelfInView?: HomeShelfInView;
   onMake: (creation: HomeShelfCreation) => void;
   /**
    * The row's first clip card in view, as the feed item it plays under
@@ -133,10 +166,21 @@ export function HomeShelf({
   // Where the row rests, set when it comes to rest (after the snap) rather
   // than as it moves: one render per rest, none per scroll frame.
   const [rest, setRest] = useState<HomeShelfRowRest>({ scrollX: 0, viewportWidth: 0 });
+  // A finger is on the row, or it is coasting from one — including the coast
+  // of a step of our own, so each card gets its full four seconds at rest
+  // rather than four seconds minus the animation. Cleared where the rest is
+  // reported, which is the one place that knows the row has settled. Declared
+  // above `rowRest`, whose callback closes over the setter: React Compiler
+  // reads a setter named before its own `useState` as a use before
+  // declaration and skips the whole component for it.
+  const [interacting, setInteracting] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
   const [rowRest] = useState(() => createHomeShelfRowRest((next) => {
     setRest((current) => (
       current.scrollX === next.scrollX && current.viewportWidth === next.viewportWidth ? current : next
     ));
+    // The row has settled: the auto-advance may count its four seconds again.
+    setInteracting(false);
   }));
   useEffect(() => () => rowRest.cancel(), [rowRest]);
   const onRowLayout = (event: LayoutChangeEvent) => {
@@ -152,6 +196,61 @@ export function HomeShelf({
       return ids.includes(playbackId) ? current : { items, ids: [...ids, playbackId] };
     });
   }, [items]);
+
+  // The row cycles (`lib/home-shelf-auto-advance.ts`). Every card is the same
+  // width, so one set is exactly its card count in steps — which is why the set
+  // can be measured before its copy is drawn, and the copy drawn only once the
+  // row is known to cycle.
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  const reducedMotion = useReducedMotion();
+  const onScreen = useSyncExternalStore(
+    shelfInView?.subscribe ?? NEVER_CHANGES,
+    shelfInView?.get ?? ALWAYS_ON_SCREEN,
+  );
+  const step = card.width + SHELF_GAP;
+  // The cards the row draws once: the lineup, then the tools tile.
+  const setWidth = (items.length + 1) * step;
+  const setCoversRow = rest.viewportWidth > 0 && setWidth >= rest.viewportWidth;
+
+  // The row has settled past the first set — its own step past the last card,
+  // or a fling into the copy. Take it back by whole sets, unanimated: the copy
+  // draws the same cards, so it lands on the same picture and nothing is seen
+  // to move. Done here rather than in the rest handler above, which is made
+  // once during render and may not read a ref. Folding the recorded offset too
+  // keeps the clip election below inside the real lineup, and the next pass
+  // finds nothing left to fold, so this does not feed itself.
+  useEffect(() => {
+    const folded = normalisedShelfScrollX({ scrollX: rest.scrollX, setWidth: setCoversRow ? setWidth : 0 });
+    if (folded === rest.scrollX) return;
+    scrollRef.current?.scrollTo({ x: folded, animated: false });
+    setRest((current) => (current.scrollX === rest.scrollX ? { ...current, scrollX: folded } : current));
+  }, [rest.scrollX, setCoversRow, setWidth]);
+
+  const autoAdvanceRuns = shelfAutoAdvanceRuns({
+    reducedMotion,
+    interacting,
+    focused,
+    foreground,
+    onScreen,
+    ready: !isLoading && items.length > 0,
+    setCoversRow,
+  });
+
+  // The clock is the effect's own, so every gate that lifts starts a fresh four
+  // seconds. `rest.scrollX` is where the row came to rest after the last step
+  // or drag, already folded onto the first set by the handler above, so the
+  // step always counts from a live offset inside it.
+  useEffect(() => {
+    if (!autoAdvanceRuns) return;
+    const timer = setInterval(() => {
+      scrollRef.current?.scrollTo({
+        x: nextShelfScrollX({ scrollX: rest.scrollX, setWidth, step }),
+        animated: true,
+      });
+    }, HOME_SHELF_AUTO_ADVANCE_MS);
+    return () => clearInterval(timer);
+  }, [autoAdvanceRuns, rest.scrollX, setWidth, step]);
 
   const reportedIdRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
@@ -214,21 +313,32 @@ export function HomeShelf({
       </View>
 
       <ScrollView
+        ref={scrollRef}
         horizontal
         // A tap on a card with the keyboard up (the search over Home) opens it
         // rather than only putting the keyboard away.
         keyboardShouldPersistTaps="handled"
         showsHorizontalScrollIndicator={false}
         // The row scrolls freely and comes to rest on a card's edge, which is
-        // what the gutter-wide padding below lines up with.
-        snapToInterval={card.width + SHELF_GAP}
+        // what the gutter-wide padding below lines up with. A step of the
+        // auto-advance is one of these, so it rests on an edge too.
+        snapToInterval={step}
         snapToAlignment="start"
         decelerationRate="fast"
         scrollEnabled={!isLoading}
         onLayout={onRowLayout}
-        onScrollBeginDrag={rowRest.dragBegin}
+        // A finger on the row, and the coast after it — a step of our own
+        // reaches these as momentum too, which is what holds the next step
+        // until this one has landed.
+        onScrollBeginDrag={() => {
+          setInteracting(true);
+          rowRest.dragBegin();
+        }}
         onScrollEndDrag={(event) => rowRest.dragEnd(event.nativeEvent)}
-        onMomentumScrollBegin={rowRest.momentumBegin}
+        onMomentumScrollBegin={() => {
+          setInteracting(true);
+          rowRest.momentumBegin();
+        }}
         onMomentumScrollEnd={(event) => rowRest.momentumEnd(event.nativeEvent)}
         // Only for a scroll with no finger in it (TalkBack, a keyboard): the
         // tracker leaves every event of a drag or a coast alone.
@@ -273,6 +383,44 @@ export function HomeShelf({
               <ActionCard key={`action-${item.id}`} action={item} width={card.width} height={card.height} />
             )))}
             <StartBlankTile width={card.width} height={card.height} />
+
+            {/*
+              The same cards again, which is what the cycle steps into: once the
+              row has gone a whole set along it is taken back by that width
+              unseen, and it has never scrolled backwards. The copy is scenery —
+              hidden from VoiceOver and TalkBack, since the real cards are above
+              — and it carries no clip, so no card here takes Home's one playing
+              slot and no clip is fetched twice. Tapping one still opens its
+              creation: it is the same card, and a person cannot tell which set
+              they are looking at. Drawn only once a set is known to be wider
+              than the row: a copy the row could see past would show its own end.
+            */}
+            {setCoversRow ? (
+              <View
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={{ flexDirection: 'row', gap: SHELF_GAP, alignItems: 'stretch' }}
+              >
+                {items.map((item) => (item.kind === 'creation' ? (
+                  <CreationCard
+                    key={`copy-creation-${item.id}`}
+                    creation={item}
+                    offerFreeToTry={offerFreeToTry}
+                    signsInFirst={signsInFirst}
+                    width={card.width}
+                    height={card.height}
+                    pending={pendingId === item.post.id}
+                    disabled={pendingId !== null}
+                    onMake={onMake}
+                    onClipFailed={onClipFailed}
+                    copy
+                  />
+                ) : (
+                  <ActionCard key={`copy-action-${item.id}`} action={item} width={card.width} height={card.height} />
+                )))}
+                <StartBlankTile width={card.width} height={card.height} />
+              </View>
+            ) : null}
           </>
         )}
       </ScrollView>
@@ -320,6 +468,7 @@ function CreationCard({
   disabled,
   onMake,
   onClipFailed,
+  copy = false,
 }: {
   creation: HomeShelfCreation;
   offerFreeToTry: boolean;
@@ -333,13 +482,20 @@ function CreationCard({
   onMake: (creation: HomeShelfCreation) => void;
   /** This card's clip failed to play, by its playback id. */
   onClipFailed: (playbackId: string) => void;
+  /**
+   * One of the cycle's trailing copies. It draws the poster and nothing else:
+   * the election names one card per creation, and a copy taking the slot would
+   * fetch the clip a second time and lose it again at the next fold.
+   */
+  copy?: boolean;
 }) {
   const theme = useAppTheme();
   const motion = usePressMotion(disabled, { scale: appTheme.motion.scale.pressedCard });
   const badge = homeShelfBadge(creation, offerFreeToTry);
   const price = formatHomeShelfPrice(creation.price);
   const handle = homeShelfCreatorLabel(creation.creator);
-  const clip = useShelfClip(creation, onClipFailed);
+  const ownClip = useShelfClip(creation, onClipFailed);
+  const clip = copy ? null : ownClip;
 
   return (
     // `width` on the wrapper, the scale a transform: the row lays the card out

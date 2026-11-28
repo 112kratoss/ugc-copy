@@ -45,6 +45,7 @@ import {
 } from '@/lib/home-feed-view-model';
 import { isLaunchRefreshOut, keepRestoredPage } from '@/lib/launch-feed-refresh';
 import { applyShowcaseFeedLaneChange } from '@/lib/showcase-feed-lane-refresh';
+import { createHomeShelfInView } from '@/lib/home-shelf-auto-advance';
 import { takeOffHomeShelf } from '@/lib/home-shelf-cache';
 import { homeShelfGuestReturnTo, isHomeShelfInView, readHomeShelfItems } from '@/lib/home-shelf-view-model';
 import { createHomeFeedPlaybackController } from '@/lib/home-feed-playback';
@@ -223,6 +224,10 @@ export function HomeDashboard() {
   const feedViewableRef = useRef<ShowcaseFeedItem[]>([]);
   const shelfCandidateRef = useRef<ShowcaseFeedItem | null>(null);
   const shelfInViewRef = useRef(true);
+  // The same answer, for the shelf's own auto-advance: a store, so the row
+  // alone re-renders when the shelf comes and goes and this dashboard does not
+  // (`lib/home-shelf-auto-advance.ts`).
+  const [shelfInView] = useState(createHomeShelfInView);
   // The controller picks the prepared players in card order, so it needs the
   // cards as the list shows them, after every page and refetch, and the
   // shelf's candidate ahead of them: the shelf sits above the feed. So while
@@ -246,11 +251,12 @@ export function HomeDashboard() {
     shelfRef.current?.measureInWindow((_x, top, _width, height) => {
       if (!(height > 0)) return;
       const inView = isHomeShelfInView(top, height, Dimensions.get('window').height);
+      shelfInView.set(inView);
       if (inView === shelfInViewRef.current) return;
       shelfInViewRef.current = inView;
       dispatchPlaybackCandidates();
     });
-  }, [dispatchPlaybackCandidates]);
+  }, [dispatchPlaybackCandidates, shelfInView]);
   // Back in front (a reel closed, the app came back): the shelf may have moved unseen.
   useEffect(() => {
     if (isFocused && foreground) measureShelf();
@@ -1287,6 +1293,7 @@ export function HomeDashboard() {
                 contentWidth={contentWidth}
                 activeRenders={activeGenerationCount}
                 pendingId={remixingItemId}
+                shelfInView={shelfInView}
                 // One remix at a time: a second tap while the first is opening
                 // would stack a second creator over it. A guest signs in first
                 // and comes back to this remix's editor, as the web's card does,

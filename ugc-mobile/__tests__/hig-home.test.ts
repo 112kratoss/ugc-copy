@@ -56,15 +56,32 @@ describe('the home top bar', () => {
 
 describe('the Make this shelf', () => {
   /**
-   * Motion: "Make motion optional", and "let people cancel motion". The rail
-   * this replaced turned itself every 4.6 s; the shelf's row holds still, so it
-   * moves only when the person moves it. Its clips play as feed previews do:
-   * one at a time, and never under Reduce Motion or with Autoplay previews set
-   * to Never (Settings → Playback).
+   * Motion: "Make motion optional", and "let people cancel motion".
+   *
+   * The rail this shelf replaced turned itself every 4.6 s and was stopped for
+   * those two rules; the row then held still for a year. On 2026-11-28 the
+   * owner asked for the stepping back ("Step every 4s") and, when it stopped
+   * on a touch, for the loop to keep running ("we dont need the loop to stop
+   * once its touched"). So the row loops, and Reduce Motion is what the two
+   * rules now rest on: it is the one gate that does not lift, which is the
+   * system-wide way a person cancels motion. The rule lives in one place
+   * (`lib/home-shelf-auto-advance.ts`, its own suite), so the row may not grow
+   * a second timer of its own that answers to neither.
    */
-  it('holds still until the person moves it, and plays clips only as the feed does', () => {
-    expect(shelfSource).not.toContain('setInterval');
+  it('steps itself only under the cancellable rule, and plays clips only as the feed does', () => {
+    // One timer, and it is the shared rule's.
+    expect(shelfSource.match(/setInterval/g)).toHaveLength(1);
+    expect(shelfSource).toContain('HOME_SHELF_AUTO_ADVANCE_MS');
+    expect(shelfSource).toContain('shelfAutoAdvanceRuns({');
     expect(shelfSource).not.toContain('setTimeout');
+    // Cancellable: Reduce Motion, read from the hook that answers the phone's
+    // own setting, and handed to the rule as its one settled no.
+    expect(shelfSource).toContain('useReducedMotion()');
+    expect(shelfSource).toContain('reducedMotion,');
+    // A finger still owns the row while it is on it: a step mid-drag would
+    // yank it, and the offset it stepped from would be stale.
+    expect(shelfSource).toContain('interacting,');
+    expect(shelfSource).toContain('onScrollBeginDrag={() => {\n          setInteracting(true);');
     const clip = declaration(shelfSource, 'function useShelfClip(');
     // The feed tile's own question (`usePreviewPlaybackAllowed`: Reduce Motion
     // and Autoplay previews), so a condition added there reaches the shelf too.
@@ -79,7 +96,10 @@ describe('the Make this shelf', () => {
    * indicator either, as App Store shelves do it.
    */
   it('peeks the next card instead of drawing a page control', () => {
-    expect(shelf).toContain('snapToInterval={card.width + SHELF_GAP}');
+    // One card, never a page — and the auto-advance steps by the same `step`,
+    // so it comes to rest on a card's edge as a drag does rather than paging.
+    expect(shelfSource).toContain('const step = card.width + SHELF_GAP;');
+    expect(shelf).toContain('snapToInterval={step}');
     expect(shelf).toContain('showsHorizontalScrollIndicator={false}');
     expect(shelfSource).not.toContain('SlideDots');
   });
