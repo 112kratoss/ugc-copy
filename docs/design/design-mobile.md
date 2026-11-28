@@ -528,8 +528,8 @@ Rules:
 - **Progress bar** (`components/reel-progress-bar.tsx`, rules in `lib/reel-progress-view-model.ts`): a video's thin coral line under the caption, on the unplayed `mediaColors.mediaTrack`.
   - It follows the clip. A sideways drag on it scrubs: the line thickens with a thumb, the time shows on a `mediaChip` above it, and the rail and caption step aside. A tap seeks; letting go plays on, or stays paused if the clip was.
   - A swipe up or down that starts on it still moves the reel.
-  - Its 44pt touch area ends below the caption's own touch areas and runs down into the inset; on a phone with no inset the caption is lifted to make room (`reelCaptionBottom`).
-  - A place dragged or tapped to is not counted as watched, in the reel or in the tile a close lands in.
+  - Its 44pt touch area ends below the caption's own touch areas, the remix credit line's 14pt slop included, and runs down into the inset; on a phone with a small inset or none the caption is lifted to make room (`reelCaptionBottom`). A home indicator or a navigation bar leaves the caption where it was.
+  - A place dragged or tapped to is not counted as watched, in the reel, in the tile a close lands in, or in the reel opened again from that tile.
   - Screen readers: an adjustable "Video progress", stepping a tenth of the clip.
 - **Loading:** before the data lands, the reel shows the tapped tile's own picture (and its playing video), never a spinner.
 

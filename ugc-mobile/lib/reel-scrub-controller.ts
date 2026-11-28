@@ -132,11 +132,16 @@ export function createReelScrubController<Player extends ScrubbablePlayer>({
     setClock(Math.floor(seconds));
   };
 
+  // A clip on its way back from the bar's last move meant to play, whatever
+  // the page says meanwhile: the move's pause is hidden from it. The reader's
+  // own tap ends that (`holdResume`).
+  const meansToPlay = () => store.getSnapshot().resuming || store.wantsPlayback();
+
   // A tap or a screen reader's step: one seek, the clip carrying on as it was.
   const jumpTo = (seconds: number) => {
     const player = store.getSnapshot().player;
     if (!player || scrub) return;
-    const playing = endHold !== null || store.wantsPlayback();
+    const playing = meansToPlay();
     seekTo(player, seconds);
     line.setFraction(reelProgressFraction(seconds, duration));
     if (playing) holdThroughSeek(player, false);
@@ -170,11 +175,16 @@ export function createReelScrubController<Player extends ScrubbablePlayer>({
       tracksClock = tracks;
     },
 
-    /** A player was attached: the line starts from nothing until its first report. */
-    follow() {
+    /**
+     * A player was attached: the line starts where its clip stands, when the
+     * component could tell (`seconds`), and otherwise from nothing until its
+     * first report.
+     */
+    follow(seconds = 0) {
       run = null;
-      position = 0;
-      line.setFraction(0);
+      position = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+      line.setFraction(reelProgressFraction(position, duration));
+      setClock(Math.floor(position));
     },
 
     /** A time report from the attached player. */
@@ -194,10 +204,9 @@ export function createReelScrubController<Player extends ScrubbablePlayer>({
     beginScrub(fraction: number) {
       const player = store.getSnapshot().player;
       if (!player) return;
-      // A clip still coming back from the last move meant to play.
-      const wasResuming = endHold !== null;
+      const wasPlaying = meansToPlay();
       endHold?.();
-      scrub = { wasPlaying: wasResuming || store.wantsPlayback() };
+      scrub = { wasPlaying };
       run = null;
       // The clip and the label go to the finger at once, not at its next move.
       const seconds = reelSeekSeconds(fraction, duration);
@@ -207,6 +216,10 @@ export function createReelScrubController<Player extends ScrubbablePlayer>({
         player.currentTime = seconds;
       });
       position = seconds;
+      // Counted as a seek now, not only where the finger lets go: a page that
+      // lets go of the player first (the app sent to the background mid-drag)
+      // means the let-go never reaches the clip.
+      store.noteSeek(now());
       markVideoMovedByReader(player);
       setClock(Math.floor(seconds));
       store.setScrubbing(true);

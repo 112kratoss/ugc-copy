@@ -193,6 +193,13 @@ describe('a reel with nothing to show', () => {
   });
 });
 
+describe("the reel's watch progress", () => {
+  it('tells the visit whether the reader had moved the clip by hand, for a reel opened again from the tile it closed into', () => {
+    const listener = slice("const subscription = player.addListener('timeUpdate', (event) => {", '});');
+    expect(listener).toContain('movedByReader: wasVideoMovedByReader(player),');
+  });
+});
+
 describe("the reel's vertical list", () => {
   it('ignores the iOS status-bar tap, which would throw the reader back to the first post', () => {
     // A tap on the band above Back (the status bar) scrolled the reel to

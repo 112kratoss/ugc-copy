@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { MIN_HIT_TARGET_PT, verticalHitSlop } from '@/lib/hit-target';
@@ -26,10 +27,31 @@ import {
   reelSeekSeconds,
   spokenReelClock,
 } from '@/lib/reel-progress-view-model';
+import { appTheme } from '@/lib/theme';
+
+/** The remix credit line's row (`components/remix-credit-line.tsx`): the caption's last row on a remix with no title or text. */
+const remixCreditRowHeight = appTheme.type.caption.lineHeight;
 
 describe('the caption and the bar under it', () => {
   it('reaches below the caption by the most any of its rows reaches', () => {
-    expect(REEL_CAPTION_SLOP_BELOW).toBe(Math.max(REEL_FOLLOW_PILL_HIT_SLOP, verticalHitSlop(REEL_CREATOR_ROW_HEIGHT).bottom));
+    expect(REEL_CAPTION_SLOP_BELOW).toBe(Math.max(
+      REEL_FOLLOW_PILL_HIT_SLOP,
+      verticalHitSlop(REEL_CREATOR_ROW_HEIGHT).bottom,
+      verticalHitSlop(remixCreditRowHeight).bottom,
+    ));
+  });
+
+  it('takes no touch from the remix credit line when it is the caption’s last row', () => {
+    for (const inset of [0, 20, 24, 34, 48]) {
+      const frame = reelProgressFrame(inset);
+      expect(frame.bottom + frame.height).toBeLessThanOrEqual(reelCaptionBottom(inset) - verticalHitSlop(remixCreditRowHeight).bottom);
+    }
+  });
+
+  it('reads the remix credit line’s row as that component draws it', () => {
+    const source = readFileSync('components/remix-credit-line.tsx', 'utf8');
+    expect(source).toContain('const ROW_HEIGHT = appTheme.type.caption.lineHeight;');
+    expect(source).toContain('hitSlop={verticalHitSlop(ROW_HEIGHT)}');
   });
 
   it('keeps the caption where it was on a phone with a home indicator or a navigation bar', () => {
@@ -252,17 +274,18 @@ describe('createReelWatchReach', () => {
     expect(reach.sample(3.5, clock.now)).toBe(3.5);
   });
 
-  it('does not count a report from before the seek that arrives after it', () => {
+  it('counts a report from before the seek that arrives after it, and nothing at the new place', () => {
     const clock = { now: 0 };
     const reach = createReelWatchReach();
     play(reach, clock, 0, 2);
     reach.noteSeek();
-    // A report sent just before the seek took effect, then the clip at its new place.
-    expect(reach.sample(2.25, clock.now)).toBe(2);
+    // A report sent just before the seek took effect: the clip did play there.
+    expect(reach.sample(2.25, clock.now)).toBe(2.25);
     clock.now += 250;
-    expect(reach.sample(9, clock.now)).toBe(2);
+    // Then the clip at its new place.
+    expect(reach.sample(9, clock.now)).toBe(2.25);
     clock.now += 250;
-    expect(play(reach, clock, 9.25, 10)).toBe(2);
+    expect(play(reach, clock, 9.25, 10)).toBe(2.25);
   });
 
   it('starts from nothing when the clip was moved before its first report', () => {
@@ -272,6 +295,18 @@ describe('createReelWatchReach', () => {
     expect(reach.sample(7, clock.now)).toBe(0);
     clock.now += 250;
     expect(play(reach, clock, 7.25, 8)).toBe(0);
+  });
+
+  it('counts the loop after a seek made before the first report, from the start', () => {
+    const clock = { now: 0 };
+    const reach = createReelWatchReach();
+    reach.noteSeek();
+    expect(reach.sample(15.1, clock.now)).toBe(0);
+    clock.now += 250;
+    // On from the tapped place to the end: not watched.
+    expect(play(reach, clock, 15.35, 29.85)).toBe(0);
+    // The clip starts over, its first report a little way in: this loop is watched.
+    expect(play(reach, clock, 0.13, 20.13)).toBeCloseTo(20.13);
   });
 
   it('ignores a broken report', () => {
@@ -288,7 +323,7 @@ describe('createReelWatchVisit', () => {
     visit: ReturnType<typeof createReelWatchVisit>,
     seconds: number,
     now: number,
-    extra: Partial<{ scrubbing: boolean; seekGeneration: number; durationSeconds: number }> = {},
+    extra: Partial<{ scrubbing: boolean; seekGeneration: number; durationSeconds: number; movedByReader: boolean }> = {},
   ) => visit.report({
     seconds,
     now,
@@ -296,6 +331,49 @@ describe('createReelWatchVisit', () => {
     rate: 1,
     scrubbing: extra.scrubbing ?? false,
     seekGeneration: extra.seekGeneration ?? 0,
+    movedByReader: extra.movedByReader ?? false,
+  });
+
+  it('starts from nothing on a clip the reader moved before this visit (the reel opened again from the tile it closed into)', () => {
+    const visit = createReelWatchVisit(0);
+    let now = 0;
+    // The tile lends the player back at 27.5 s of 30, where the reader had dragged it.
+    expect(report(visit, 27.5, now, { durationSeconds: 30, movedByReader: true })?.progress).toBe(0);
+    let last = 0;
+    for (let at = 27.75; at < 30; at += 0.25) {
+      now += 250;
+      last = report(visit, at, now, { durationSeconds: 30, movedByReader: true })?.progress ?? -1;
+    }
+    expect(last).toBe(0);
+    // It starts over: this loop is watched, the mark notwithstanding.
+    for (let at = 0.1; at <= 15.1; at += 0.25) {
+      now += 250;
+      last = report(visit, Number(at.toFixed(2)), now, { durationSeconds: 30, movedByReader: true })?.progress ?? -1;
+    }
+    expect(last).toBeCloseTo(15.1 / 30);
+  });
+
+  it('lets the first report of a clip nobody moved stand', () => {
+    const visit = createReelWatchVisit(0);
+    expect(report(visit, 3, 0, { movedByReader: false })?.progress).toBe(3 / 12);
+  });
+
+  it('reads the mark only as a visit begins: a move made during it is the seek count’s', () => {
+    const visit = createReelWatchVisit(0);
+    let now = 0;
+    for (let at = 0; at <= 2; at += 0.25) {
+      report(visit, at, now);
+      now += 250;
+    }
+    // The reader drags to 6 s, then back to 1 s, and the clip plays on past where it was.
+    expect(report(visit, 6, now, { seekGeneration: 1, movedByReader: true })?.progress).toBeCloseTo(2 / 12);
+    now += 250;
+    let last = 0;
+    for (let at = 1; at <= 4; at += 0.25) {
+      last = report(visit, at, now, { seekGeneration: 2, movedByReader: true })?.progress ?? -1;
+      now += 250;
+    }
+    expect(last).toBeCloseTo(4 / 12);
   });
 
   it('reports the share of the clip played, with its length', () => {
@@ -337,6 +415,15 @@ describe('createReelWatchVisit', () => {
     visit.leave(3);
     expect(report(visit, 0, 20_000, { seekGeneration: 3 })?.progress).toBe(0);
     expect(report(visit, 0.25, 20_250, { seekGeneration: 3 })?.progress).toBeCloseTo(0.25 / 12);
+  });
+
+  it('counts a rewound clip from the start even when the reader had moved it before', () => {
+    const visit = createReelWatchVisit(0);
+    for (let i = 0; i <= 8; i += 1) report(visit, i * 0.25, i * 250);
+    visit.leave(1);
+    // Rewound to 0 when the slide was left; the first report comes a little way in.
+    expect(report(visit, 0.1, 20_000, { seekGeneration: 1, movedByReader: true })?.progress).toBeCloseTo(0.1 / 12);
+    expect(report(visit, 0.35, 20_250, { seekGeneration: 1, movedByReader: true })?.progress).toBeCloseTo(0.35 / 12);
   });
 
   it('reports nothing for a clip of no known length', () => {

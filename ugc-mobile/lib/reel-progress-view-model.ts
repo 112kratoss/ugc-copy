@@ -1,4 +1,5 @@
 import { MIN_HIT_TARGET_PT, verticalHitSlop } from '@/lib/hit-target';
+import { appTheme } from '@/lib/theme';
 
 /**
  * The reel's progress bar (`components/reel-progress-bar.tsx`): a thin line
@@ -13,8 +14,18 @@ export const REEL_CAPTION_BOTTOM_LIFT = 24;
 /** The caption's creator row (`components/reel-chrome.tsx`), and the slop of the Follow pill in it. */
 export const REEL_CREATOR_ROW_HEIGHT = 34;
 export const REEL_FOLLOW_PILL_HIT_SLOP = 6;
-/** How far the caption's touch areas reach below its block: the most any of its rows' slop does. */
-export const REEL_CAPTION_SLOP_BELOW = Math.max(REEL_FOLLOW_PILL_HIT_SLOP, verticalHitSlop(REEL_CREATOR_ROW_HEIGHT).bottom);
+/**
+ * The remix credit line's row (`components/remix-credit-line.tsx`): one
+ * caption-sized line, lifted to 44pt with slop. It is the caption's last row
+ * on a remix with no title or text of its own.
+ */
+export const REEL_REMIX_CREDIT_ROW_HEIGHT = appTheme.type.caption.lineHeight;
+/** How far the caption's touch areas reach below its block: the most the slop of any row that can be its last does. */
+export const REEL_CAPTION_SLOP_BELOW = Math.max(
+  REEL_FOLLOW_PILL_HIT_SLOP,
+  verticalHitSlop(REEL_CREATOR_ROW_HEIGHT).bottom,
+  verticalHitSlop(REEL_REMIX_CREDIT_ROW_HEIGHT).bottom,
+);
 /** How far above the bottom inset the line is drawn. */
 export const REEL_PROGRESS_LINE_LIFT = 6;
 /** The line at rest, and its height while a finger is on it. */
@@ -196,20 +207,23 @@ function clockSeconds(seconds: number, rounding: 'floor' | 'round'): number {
 }
 
 /**
- * How far a time report may run ahead of the clock since the last one and
- * still be the clip playing on: reports come four a second, some late and
- * some in a burst after a busy moment, so a step is measured against the time
- * that passed between them, with this much to spare. Anything further was a
- * seek.
+ * How far a time report may be off the clip simply playing on and still count
+ * as it. Reports come four a second, some late and some in a burst after a
+ * busy moment, so a step is measured against the time that passed between
+ * them, with this much to spare; anything further was a jump (a seek, a loop
+ * starting over). And a stretch of playing that begins this close past what
+ * was reached joins it: the first report after a jump comes up to a report's
+ * interval after the place the clip jumped to.
  */
 export const REEL_WATCH_STEP_SLACK_SECONDS = 0.75;
-const REEL_WATCH_EPSILON_SECONDS = 0.05;
 
 /**
  * The furthest point of a clip reached by playing it, for the reel's watch
  * progress (`lib/showcase-media-progress.ts`, which ranking reads). A position
- * the reader scrubbed or tapped to is not watched: after a seek, the clip
- * counts again only once playing carries it past what was reached before.
+ * the reader scrubbed or tapped to is not watched: the reports follow one
+ * stretch of playing at a time, from one jump to the next, and a stretch
+ * counts only when it began within what was reached, so after a seek forward
+ * the clip counts again once it plays on past the old reach, or starts over.
  * Without seeks this is the furthest position, as the reel always reported:
  * the first report stands (a clip taken over from a feed tile starts part-way
  * in), a loop starting over changes nothing, and a gap in the reports (a held
@@ -219,6 +233,8 @@ const REEL_WATCH_EPSILON_SECONDS = 0.05;
 export function createReelWatchReach() {
   let reach: number | null = null;
   let previous: { seconds: number; at: number } | null = null;
+  // Where the stretch of playing the reports follow began.
+  let stretchStart = 0;
   let jumped = false;
 
   return {
@@ -235,20 +251,22 @@ export function createReelWatchReach() {
       if (!Number.isFinite(seconds) || seconds < 0 || !Number.isFinite(now)) return reach ?? 0;
       const last = previous;
       previous = { seconds, at: now };
-      if (jumped) {
-        jumped = false;
-        if (reach === null) reach = 0;
-        return reach;
-      }
+      const seeked = jumped;
+      jumped = false;
       if (reach === null || last === null) {
-        reach = seconds;
-        return reach;
+        // The first report stands, unless the clip was moved before it: then
+        // nothing is watched yet, and its stretch begins where it was put.
+        reach = seeked ? 0 : seconds;
+        stretchStart = seeked ? seconds : 0;
+      } else {
+        const elapsedSeconds = Math.max(0, now - last.at) / 1000;
+        const pace = Math.max(1, Number.isFinite(rate) ? rate : 1);
+        const step = seconds - last.seconds;
+        const playedOn = !seeked && step >= 0 && step <= elapsedSeconds * pace + REEL_WATCH_STEP_SLACK_SECONDS;
+        // A jump begins a new stretch where the clip is now.
+        if (!playedOn) stretchStart = seconds;
       }
-      const elapsedSeconds = Math.max(0, now - last.at) / 1000;
-      const step = seconds - last.seconds;
-      const playedOn = step >= 0
-        && step <= elapsedSeconds * Math.max(1, Number.isFinite(rate) ? rate : 1) + REEL_WATCH_STEP_SLACK_SECONDS;
-      if (playedOn && last.seconds <= reach + REEL_WATCH_EPSILON_SECONDS) reach = Math.max(reach, seconds);
+      if (stretchStart <= reach + REEL_WATCH_STEP_SLACK_SECONDS) reach = Math.max(reach, seconds);
       return reach;
     },
   };
@@ -270,17 +288,22 @@ export type ReelWatchReport = {
  * place scrubbed to before it is still not watched after it. Started over when
  * the slide is left, where the clip is rewound. Seeks are the bar's, counted by
  * the slide's store (`lib/reel-scrubber-store.ts`): a report under a new count
- * follows a seek, and nothing is reported while a finger drags the bar.
+ * follows a seek, and nothing is reported while a finger drags the bar. A clip
+ * the reader had moved by hand before the visit began (`movedByReader`, from
+ * `lib/reader-video-moves.ts`: the reel opened again from the tile it closed
+ * into, which lends the same player back) starts as after a seek.
  */
 export function createReelWatchVisit(seekGeneration: number) {
   let reach = createReelWatchReach();
   let seeks = seekGeneration;
+  let begun = false;
 
   return {
     /** The slide was left: the next visit starts from nothing, at the store's current seek count. */
     leave(currentSeekGeneration: number) {
       reach = createReelWatchReach();
       seeks = currentSeekGeneration;
+      begun = false;
     },
 
     report({
@@ -290,6 +313,7 @@ export function createReelWatchVisit(seekGeneration: number) {
       rate,
       scrubbing,
       seekGeneration: currentSeekGeneration,
+      movedByReader,
     }: {
       seconds: number;
       durationSeconds: number;
@@ -297,9 +321,13 @@ export function createReelWatchVisit(seekGeneration: number) {
       rate: number;
       scrubbing: boolean;
       seekGeneration: number;
+      /** Whether the reader has moved this player's clip by hand (read only as the visit begins). */
+      movedByReader: boolean;
     }): ReelWatchReport | null {
       if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return null;
       if (scrubbing) return null;
+      if (!begun && movedByReader) reach.noteSeek();
+      begun = true;
       if (currentSeekGeneration !== seeks) {
         seeks = currentSeekGeneration;
         reach.noteSeek();

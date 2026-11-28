@@ -1,5 +1,7 @@
 import type { VideoPlayer } from 'expo-video';
 
+import { markVideoMovedByReader, wasVideoMovedByReader } from '@/lib/reader-video-moves';
+
 /**
  * A new URL for the same media must preserve the viewer's playback decision.
  * Returns whether playback was requested on the new player.
@@ -12,6 +14,9 @@ export function restoreVideoPlayback(
 ): boolean {
   if (previous) {
     player.currentTime = previous.currentTime;
+    // A place the reader dragged or tapped the clip to stays theirs on the new
+    // player, so a tile the reel closes into does not count it as watched.
+    if (wasVideoMovedByReader(previous)) markVideoMovedByReader(player);
     player.muted = previous.muted;
     player.volume = previous.volume;
     player.playbackRate = previous.playbackRate;

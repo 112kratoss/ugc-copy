@@ -66,6 +66,7 @@ import {
   useReelScrubberStore,
   useReelScrubbingFor,
 } from '@/components/reel-progress-bar';
+import { wasVideoMovedByReader } from '@/lib/reader-video-moves';
 import { createReelWatchVisit } from '@/lib/reel-progress-view-model';
 import { ZoomPostChrome } from '@/components/zoom-post-chrome';
 import {
@@ -3683,6 +3684,7 @@ function ActiveVideoAttempt({
         rate: player.playbackRate,
         scrubbing: Boolean(scrub && scrub.player === player && scrub.scrubbing),
         seekGeneration: scrubber?.seekGeneration() ?? 0,
+        movedByReader: wasVideoMovedByReader(player),
       });
       if (watched) reportShowcaseMediaProgress(watched.progress, watched.durationMs);
     });

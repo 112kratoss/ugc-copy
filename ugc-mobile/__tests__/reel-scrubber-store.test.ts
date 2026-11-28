@@ -110,6 +110,31 @@ describe('holdResume', () => {
     expect(store.getSnapshot().resuming).toBe(false);
   });
 
+  it('ends when the reader ends the resume (a tap on the clip), letting go of its listener and timer', () => {
+    vi.useFakeTimers();
+    const store = createReelScrubberStore<ReturnType<typeof createPlayingPlayer>>();
+    const player = createPlayingPlayer('a');
+    store.attach(player);
+    const onEnd = vi.fn();
+    holdResume(store, player, { play: true, graceMs: 2500, onEnd });
+    store.setResuming(false);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(player.listening).toBe(0);
+    vi.advanceTimersByTime(5000);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends when its player is let go of', () => {
+    const store = createReelScrubberStore<ReturnType<typeof createPlayingPlayer>>();
+    const player = createPlayingPlayer('a');
+    const detach = store.attach(player);
+    const onEnd = vi.fn();
+    holdResume(store, player, { play: false, graceMs: 2500, onEnd });
+    detach();
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(player.listening).toBe(0);
+  });
+
   it('holds nothing for a player that is no longer the slide’s', () => {
     const store = createReelScrubberStore<ReturnType<typeof createPlayingPlayer>>();
     const player = createPlayingPlayer('a');

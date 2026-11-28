@@ -115,8 +115,10 @@ export type ResumablePlayer = {
  * its "not playing" is the seek's (`lib/reel-scrubber-store.ts`'s `resuming`),
  * so the page shows no Play mark and no loading sparkles for it. A drag paused
  * the clip, so it is asked to play (`play`); a tap or a screen reader's step
- * did not. Returns the function that ends the hold early (a new scrub, the
- * reader's own tap, the bar going); it ends once, and calls `onEnd` once.
+ * did not. It ends by itself when the resume ends anywhere else: the reader's
+ * own tap on the clip (`setResuming(false)`), a new scrub, the page letting go
+ * of the player. Returns the function that ends it early (the bar going); it
+ * ends once, and calls `onEnd` once.
  */
 export function holdResume<Player extends ResumablePlayer>(
   store: ReelScrubberStore<Player>,
@@ -125,11 +127,13 @@ export function holdResume<Player extends ResumablePlayer>(
 ): () => void {
   let ended = false;
   let subscription: { remove(): void } | null = null;
+  let unsubscribe: (() => void) | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const end = () => {
     if (ended) return;
     ended = true;
     subscription?.remove();
+    unsubscribe?.();
     if (timer !== null) clearTimeout(timer);
     if (store.getSnapshot().player === player) store.setResuming(false);
     onEnd?.();
@@ -143,6 +147,10 @@ export function holdResume<Player extends ResumablePlayer>(
       if (event.isPlaying) end();
     });
     store.setResuming(true);
+    unsubscribe = store.subscribe(() => {
+      const snapshot = store.getSnapshot();
+      if (snapshot.player !== player || !snapshot.resuming) end();
+    });
     timer = setTimeout(end, graceMs);
     if (play) player.play();
   } catch {

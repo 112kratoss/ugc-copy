@@ -1,6 +1,6 @@
 import type { VideoPlayer } from 'expo-video';
 import { createContext, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
+import { Platform, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   Easing,
@@ -111,6 +111,28 @@ export function ReelScrubChromeFade({ store, children }: { store: ReelVideoScrub
 
 /** A load right after a seek is the reader's doing, not a stall. */
 export const REEL_SEEK_LOAD_WINDOW_MS = 1500;
+
+/**
+ * Where a clip stands as its player is attached, for the line to start from.
+ * iOS sends no time reports while a clip is paused (AVPlayer's periodic
+ * observer runs on the clip's own time), so a paused clip taken back after
+ * comments or Details would sit at the start; there its time is read once,
+ * which AVPlayer answers at once. Android reports four times a second whatever
+ * the clip does (expo-video's IntervalUpdateClock), and its time read blocks
+ * the JS thread on the main thread (VideoModule.kt), so there the first report
+ * places the line.
+ */
+function attachedClipSeconds(player: VideoPlayer): number {
+  if (Platform.OS !== 'ios') return 0;
+  try {
+    const seconds = player.currentTime;
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+  } catch {
+    // Released under the bar: nothing to start from.
+    return 0;
+  }
+}
+
 const THUMB_SIZE = 14;
 const LINE_BOX_HEIGHT = REEL_PROGRESS_LINE_HELD_HEIGHT;
 const SCRUB_ACCESSIBILITY_ACTIONS = [{ name: 'increment' }, { name: 'decrement' }, { name: 'activate' }];
@@ -183,7 +205,7 @@ export function ReelProgressBar({ store, bottomInset }: { store: ReelVideoScrubb
   // the exact place while it does not, set back only when a report disagrees.
   useEffect(() => {
     if (!player || !(durationSeconds > 0)) return;
-    controller.follow();
+    controller.follow(attachedClipSeconds(player));
     const subscriptions = [
       player.addListener('timeUpdate', (event) => controller.report(player, event.currentTime)),
       player.addListener('playingChange', () => controller.resync(player)),

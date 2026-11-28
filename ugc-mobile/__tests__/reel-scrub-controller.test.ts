@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { wasVideoMovedByReader } from '@/lib/reader-video-moves';
+import { createReelWatchVisit } from '@/lib/reel-progress-view-model';
 import { REEL_RESUME_GRACE_MS, createReelScrubController } from '@/lib/reel-scrub-controller';
 import { createReelScrubberStore } from '@/lib/reel-scrubber-store';
 
@@ -59,7 +60,7 @@ type FakePlayer = ReturnType<typeof createFakePlayer>;
 function setUp({ intent = true, player = createFakePlayer(), duration = 10 } = {}) {
   const store = createReelScrubberStore<FakePlayer>();
   const intentRef = { current: intent };
-  store.attach(player, () => intentRef.current);
+  const detach = store.attach(player, () => intentRef.current);
   const line = { setFraction: vi.fn(), runToEnd: vi.fn() };
   const clock: number[] = [];
   const frames: (() => void)[] = [];
@@ -82,6 +83,7 @@ function setUp({ intent = true, player = createFakePlayer(), duration = 10 } = {
     clock,
     controller,
     intentRef,
+    detach,
     flushFrames: () => {
       for (const frame of frames.splice(0)) frame();
     },
@@ -124,6 +126,73 @@ describe('following the clip', () => {
     player.playing = false;
     controller.resync(player);
     expect(line.setFraction).toHaveBeenLastCalledWith(0.3);
+  });
+
+  it('starts from where the clip stands when told, for a paused clip that reports nothing (iOS)', () => {
+    const { controller, player, line } = setUp({ intent: false, player: createFakePlayer({ playing: false }) });
+    controller.follow(4);
+    expect(line.setFraction).toHaveBeenLastCalledWith(0.4);
+    // A screen reader's step goes on from there, not from the start.
+    expect(controller.step(1)).toBeCloseTo(0.5);
+    expect(player.seeks).toEqual([5]);
+  });
+});
+
+describe('a drag the page lets go of before the finger does', () => {
+  it('is still a seek: the place dragged to is not watched when the clip plays on from there', () => {
+    const { controller, store, player, detach } = setUp({ duration: 30 });
+    const visit = createReelWatchVisit(store.seekGeneration());
+    const report = (seconds: number, now: number) => visit.report({
+      seconds,
+      durationSeconds: 30,
+      now,
+      rate: 1,
+      scrubbing: store.getSnapshot().scrubbing,
+      seekGeneration: store.seekGeneration(),
+      movedByReader: false,
+    });
+    expect(report(3, 0)?.progress).toBeCloseTo(0.1);
+    controller.beginScrub(0.9);
+    // The app goes to the background mid-drag: the page lets go of the player,
+    // then the bar, and only then does the gesture end.
+    detach();
+    controller.release(player);
+    controller.endScrub(0.9);
+    // Half a minute later the reader is back and the clip plays on from 26.9 s.
+    store.attach(player, () => true);
+    expect(report(26.9, 30_000)?.progress).toBeCloseTo(0.1);
+    expect(report(27.15, 30_250)?.progress).toBeCloseTo(0.1);
+  });
+});
+
+describe('the reader’s own tap on the clip while it comes back from a move', () => {
+  // `togglePlayback` in app/viewer.tsx: it ends the resume, pauses, and the Play mark shows.
+  const tapToPause = (store: ReturnType<typeof setUp>['store'], player: FakePlayer, intentRef: { current: boolean }) => {
+    store.setResuming(false);
+    player.pause();
+    intentRef.current = false;
+  };
+
+  it('ends the resume: a drag after it leaves the paused clip paused', () => {
+    const { controller, store, player, intentRef } = setUp();
+    controller.beginScrub(0.2);
+    controller.endScrub(0.3);
+    expect(player.plays).toBe(1);
+    tapToPause(store, player, intentRef);
+    controller.beginScrub(0.5);
+    controller.endScrub(0.6);
+    expect(player.plays).toBe(1);
+    expect(store.getSnapshot().resuming).toBe(false);
+  });
+
+  it('ends the resume: a tap on the bar after it holds nothing', () => {
+    const { controller, store, player, intentRef } = setUp();
+    controller.beginScrub(0.2);
+    controller.endScrub(0.3);
+    tapToPause(store, player, intentRef);
+    controller.tapSeek(0.8);
+    expect(player.seeks.at(-1)).toBe(8);
+    expect(store.getSnapshot().resuming).toBe(false);
   });
 });
 
