@@ -137,6 +137,7 @@ import { buildShareUrl } from '@/lib/viewer-actions';
 import { useShowcaseSaveMutation } from '@/lib/use-showcase-save-mutation';
 import { useActiveGenerationCount } from '@/lib/use-active-generations';
 import { newPostsProbeCategory, newestFeedPostIn, useNewPostsProbe } from '@/lib/use-new-posts-probe';
+import { homeLaneSwapRestoreOffset, homeLaneSwapScrollOffset } from '@/lib/home-lane-swap-scroll';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
 import { useWelcomePromise } from '@/lib/welcome-promise';
 
@@ -187,6 +188,11 @@ export function HomeDashboard() {
   // lane; at the end of the feed it came back scrolled past what was left,
   // drawn empty (Android).
   const keepScrollWithinContent = useScrollWithinContent(feedRef, isFocused);
+  // Swapping lanes mounts a new list, which starts at the top. These two carry
+  // the reader's place across that remount (`lib/home-lane-swap-scroll.ts`):
+  // where the filter row sits in the content, and where the next lane opens.
+  const chipsTopRef = useRef(0);
+  const laneRestoreRef = useRef<number | null>(null);
   const horizontalPadding = isCompact ? 15 : 18;
   const contentWidth = pageWidth - horizontalPadding * 2;
 
@@ -550,6 +556,22 @@ export function HomeDashboard() {
   }, [cards]);
   const hasItems = cards.length > 0;
   const isFirstLoad = feedQuery.isLoading && !hasItems;
+  // A lane reports its size several times as its first page lands, and each
+  // report is a chance to put the reader back where the swap left them. The
+  // rule holds out for a content tall enough to stand at, so the restore is
+  // not spent on the skeleton (`lib/home-lane-swap-scroll.ts`).
+  const onFeedContentSizeChange = useCallback((width: number, height: number) => {
+    keepScrollWithinContent(width, height);
+    const restore = homeLaneSwapRestoreOffset({
+      target: laneRestoreRef.current,
+      contentHeight: height,
+      viewportHeight: feedRef.current?.getWindowSize?.().height ?? 0,
+      laneSettled: !isFirstLoad,
+    });
+    if (restore === null) return;
+    laneRestoreRef.current = null;
+    feedRef.current?.scrollToOffset({ offset: restore, animated: false });
+  }, [isFirstLoad, keepScrollWithinContent]);
   // Reported from the commit that first holds real posts, a frame or so before
   // they are drawn. FlashList's onLoad cannot stand in: it fires once, and on a
   // cold start that is for the empty list it draws while the page loads.
@@ -765,6 +787,13 @@ export function HomeDashboard() {
     cancelAskAgain();
     feedViewableRef.current = [];
     playbackController.dispatch({ type: 'reset' });
+    // Where to open the next lane. Read before the swap, because the list that
+    // knows this offset is about to be unmounted: the filter row must not move
+    // under the finger that just pressed it.
+    laneRestoreRef.current = homeLaneSwapScrollOffset({
+      offset: feedRef.current?.getAbsoluteLastScrollOffset?.() ?? 0,
+      chipsTop: topInset + chipsTopRef.current,
+    }) || null;
     setActiveChipId(chipId);
   };
 
@@ -1237,7 +1266,7 @@ export function HomeDashboard() {
         getItemType={(card) => card.previewKind}
         drawDistance={SHOWCASE_DRAW_DISTANCE}
         maintainVisibleContentPosition={{ disabled: activeChip.filters.sort !== 'recent' }}
-        onContentSizeChange={keepScrollWithinContent}
+        onContentSizeChange={onFeedContentSizeChange}
         onStartReached={requestPreviousPage}
         onStartReachedThreshold={0.25}
         onEndReached={requestNextPage}
@@ -1316,11 +1345,16 @@ export function HomeDashboard() {
                 (owner, 2026-11-09). */}
             <SetupReopen />
 
-            <FeedChips
-              activeChipId={activeChipId}
-              horizontalPadding={horizontalPadding}
-              onSelect={selectChip}
-            />
+            {/* The header is the top of the content, so the row's `y` here is
+                the offset at which it reaches the top of the screen — which is
+                as deep as a lane swap ever scrolls. */}
+            <View onLayout={(event) => { chipsTopRef.current = event.nativeEvent.layout.y; }}>
+              <FeedChips
+                activeChipId={activeChipId}
+                horizontalPadding={horizontalPadding}
+                onSelect={selectChip}
+              />
+            </View>
           </View>
         )}
         ListEmptyComponent={isFirstLoad ? (
