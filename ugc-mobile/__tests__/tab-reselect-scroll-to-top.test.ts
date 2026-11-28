@@ -39,13 +39,28 @@ describe('bottom-tab reselect scroll-to-top wiring', () => {
     expectListFillsRef(source, 'scrollRef', 'scrollView');
   });
 
-  it('starts each Home feed lane from a fresh list origin', () => {
+  it('keeps one Home feed list across a lane swap, and places it itself', () => {
     const source = readSource('components/home-dashboard.tsx');
 
-    expect(source).toContain('key={`home-feed-${activeChipId}`}');
+    // Keying the list by the lane remounted it, which threw away the header
+    // with it: the shelf above the filters was rebuilt on every press, and the
+    // new list painted at the top with an empty feed before the reader could
+    // be put back. The list now stays, and `selectChip` places it.
+    expect(source).not.toContain('key={`home-feed-${activeChipId}`}');
+    expect(source).toContain('feedRef.current?.scrollToOffset({ offset: target, animated: false })');
     // Ranked lanes start at the top; Recent keeps its place as new posts land
     // (since 2026-09-21). Until the shelf replaced the header rail, the rail's
     // own list carried the `disabled: true` this line used to look for.
+    // Keeping the list across a swap does not disturb this: filmed at 60 fps,
+    // the header holds still through a swap into Recent as through any other.
     expect(source).toContain("maintainVisibleContentPosition={{ disabled: activeChip.filters.sort !== 'recent' }}");
+  });
+
+  it('gives a lane still loading the room to hold the offset it was placed at', () => {
+    const source = readSource('components/home-dashboard.tsx');
+
+    // Without this the skeleton collapses the content, the list clamps to the
+    // top, and the filter row slides away from the finger that pressed it.
+    expect(source).toContain('minHeight: windowHeight');
   });
 });

@@ -173,7 +173,7 @@ export function HomeDashboard() {
   const queryClient = useQueryClient();
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height: windowHeight } = useWindowDimensions();
   const topInset = resolvedTopInset(insets.top);
   // Under the top bar's row: where the "New posts" pill floats, and where
   // Android's refresh circle and the refresh book come to rest.
@@ -787,13 +787,19 @@ export function HomeDashboard() {
     cancelAskAgain();
     feedViewableRef.current = [];
     playbackController.dispatch({ type: 'reset' });
-    // Where to open the next lane. Read before the swap, because the list that
-    // knows this offset is about to be unmounted: the filter row must not move
-    // under the finger that just pressed it.
-    laneRestoreRef.current = homeLaneSwapScrollOffset({
+    // Where the next lane opens: where the reader stands, never deeper than
+    // the filter row, so the row does not move under the finger that pressed
+    // it. The list is not remounted, so this takes effect in this frame and
+    // the swap shows no intermediate position.
+    const target = homeLaneSwapScrollOffset({
       offset: feedRef.current?.getAbsoluteLastScrollOffset?.() ?? 0,
       chipsTop: topInset + chipsTopRef.current,
-    }) || null;
+    });
+    feedRef.current?.scrollToOffset({ offset: target, animated: false });
+    // A lane with nothing cached draws its skeleton, and a list cannot hold an
+    // offset its content has no room for. The skeleton is given the room
+    // (`minHeight` below), and this is the second chance either way.
+    laneRestoreRef.current = target || null;
     setActiveChipId(chipId);
   };
 
@@ -1255,10 +1261,17 @@ export function HomeDashboard() {
       <BookPullArea pull={pull}>
       <FlashList
         keyboardShouldPersistTaps="never"
-        // A lane is a new feed, not a mutation of the visible one. Remounting
-        // gives it a true native origin; reusing the list preserves iOS's old
-        // content offset and can place the first media card above the screen.
-        key={`home-feed-${activeChipId}`}
+        // Deliberately not keyed by the lane. Remounting the list gave each
+        // lane a true native origin (c9ed4a46a), but it threw away the header
+        // with it: the shelf above the filters is a way into the creators, not
+        // feed content, and it was rebuilt — scrolled back to its first card,
+        // its cycle restarted — every time a filter was pressed. Worse, the
+        // new list painted at the top with an empty feed before anything could
+        // put the reader back, which is the flicker a swap used to show.
+        //
+        // What that remount was for is done here instead, and said out loud:
+        // `selectChip` puts the list at the offset the next lane opens at
+        // rather than leaving it on the last one's (`lib/home-lane-swap-scroll.ts`).
         ref={attachFeed}
         data={cards}
         keyExtractor={(card) => card.id}
@@ -1358,7 +1371,11 @@ export function HomeDashboard() {
           </View>
         )}
         ListEmptyComponent={isFirstLoad ? (
-          <View style={{ paddingHorizontal: horizontalPadding }}>
+          // A window's worth of room, so a lane still fetching its first page
+          // can still hold the offset the swap put the list at: without it the
+          // content collapses to the header, the list clamps to the top, and
+          // the filter row the reader just pressed slides away from them.
+          <View style={{ paddingHorizontal: horizontalPadding, minHeight: windowHeight }}>
             <HomeFeedSkeleton width={contentWidth} />
           </View>
         ) : (
