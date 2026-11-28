@@ -786,7 +786,17 @@ export function HomeDashboard() {
     lastLoadMoreAtRef.current = 0;
     cancelAskAgain();
     feedViewableRef.current = [];
-    playbackController.dispatch({ type: 'reset' });
+    // The lane's cards leave the election with them. The shelf's clip does
+    // not: it sits above the filters and is nothing to do with which lane is
+    // being read. While the shelf holds the election it is already the only
+    // candidate, so a reset would publish an empty election, stop its clip,
+    // and the re-election a frame later would start the same clip again from
+    // its first second — which is what a swap used to do to it.
+    if (shelfInViewRef.current && shelfCandidateRef.current) {
+      dispatchPlaybackCandidates();
+    } else {
+      playbackController.dispatch({ type: 'reset' });
+    }
     // Where the next lane opens: where the reader stands, never deeper than
     // the filter row, so the row does not move under the finger that pressed
     // it. The list is not remounted, so this takes effect in this frame and
