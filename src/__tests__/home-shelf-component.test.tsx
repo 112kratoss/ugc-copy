@@ -351,6 +351,28 @@ describe('HomeShelf, once the row is wide enough to cycle', () => {
     }
   });
 
+  it('goes on holding the loop for an arrow that still has the focus after the mouse leaves', () => {
+    vi.useFakeTimers();
+    try {
+      render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+      const track = layOutTrack();
+      reportShelfOnScreen();
+      const back = screen.getByRole('button', { name: 'Scroll the shelf back' });
+
+      // Clicking with a mouse brings the pointer and the focus together.
+      act(() => { back.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })); });
+      act(() => { back.focus(); });
+      // The mouse goes; the arrow is still the focused control.
+      act(() => { back.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })); });
+
+      (track.scrollTo as unknown as ReturnType<typeof vi.fn>).mockClear();
+      act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS * 2); });
+      expect(track.scrollTo).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('lets the back arrow out of the start of the row, which is where every fold lands', () => {
     render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
     const track = layOutTrack();

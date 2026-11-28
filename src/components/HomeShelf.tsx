@@ -132,7 +132,14 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
   // and the client reaching different answers changes no markup.
   const [onScreen, setOnScreen] = useState(() => typeof IntersectionObserver === 'undefined');
   const [pageVisible, setPageVisible] = useState(true);
-  const [pointerWithin, setPointerWithin] = useState(false);
+  // Two holds, counted apart. One flag for both let a mouse take away what the
+  // keyboard was holding: clicking an arrow sets the pointer's hold and the
+  // focus's together, and moving the mouse off then cleared the lot while the
+  // arrow still had the focus, so the row started stepping under a control the
+  // reader was still on.
+  const [pointerInside, setPointerInside] = useState(false);
+  const [focusInside, setFocusInside] = useState(false);
+  const pointerWithin = pointerInside || focusInside;
 
   /**
    * The row's geometry, measured from the laid-out cards rather than from the
@@ -322,10 +329,10 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
       ref={sectionRef}
       aria-labelledby="home-shelf-title"
       className="home-shelf mb-6"
-      onPointerEnter={() => setPointerWithin(true)}
-      onPointerLeave={() => setPointerWithin(false)}
-      onFocus={() => setPointerWithin(true)}
-      onBlur={() => setPointerWithin(false)}
+      onPointerEnter={() => setPointerInside(true)}
+      onPointerLeave={() => setPointerInside(false)}
+      onFocus={() => setFocusInside(true)}
+      onBlur={() => setFocusInside(false)}
     >
       <div className="mb-3 flex items-end justify-between gap-3">
         <div className="min-w-0">
