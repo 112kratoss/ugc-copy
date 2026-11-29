@@ -15,8 +15,7 @@ const variants = [
   ['heart', 'Heart', 30, '#ffffff', 'none', true],
   ['heart', 'Heart', 30, '#ff3b64', '#ff3b64', true],
   ['heart', 'Heart', 30, 'rgba(255,255,255,0.5)', 'none', true],
-  ['message-circle', 'MessageCircle', 30, '#ffffff', 'none', false],
-  ['eye', 'Eye', 24, '#ffffff', 'none', true],
+  ['message-circle', 'MessageCircle', 30, '#ffffff', 'none', true],
   ['share', 'Share', 28, '#ffffff', 'none', true],
   ['share-2', 'Share2', 28, '#ffffff', 'none', true],
   ['ellipsis', 'Ellipsis', 28, '#ffffff', 'none', true],
@@ -35,11 +34,23 @@ for (const [file, name, size, color, fill, shadow] of variants) {
     createLucideIcon: (_, value) => { nodes = value; },
   });
   const shape = nodes.map(([tag, attrs]) => `<${tag} ${Object.entries(attrs).filter(([key]) => key !== 'key').map(([key, value]) => `${key}="${value}"`).join(' ')} />`).join('');
-  // Padding carries the original 1.5 pt shadow offset without clipping it.
+  // Padding carries the halo's overhang without clipping it.
   const pad = 3;
   const side = size + pad * 2;
   const group = (stroke, paint, weight, dy) => `<g transform="translate(${pad},${pad + dy}) scale(${size / 24})" stroke="${stroke}" fill="${paint}" stroke-width="${weight}" stroke-linecap="round" stroke-linejoin="round">${shape}</g>`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}">${shadow ? group('rgba(0,0,0,0.55)', fill === 'none' ? 'none' : 'rgba(0,0,0,0.55)', 3.6, 1.5) : ''}${group(color, fill, 2.2, 0)}</svg>`;
+  // The halo is CENTRED on the glyph (dy 0), not dropped below it. It used to be
+  // 3.6 wide at dy 1.5, which put (3.6 - 2.2) / 2 = 0.7 pt of dark on each side
+  // and then shifted the whole thing down 1.5 pt — so the top of every stroke had
+  // 0.7 - 1.5 = none at all, and a white glyph over a pale picture lost its top
+  // edge (the sticker sheets and the KAAPI KADA board, 2026-11-29). Centred at
+  // HALO_STROKE it is (4.6 - 2.2) / 2 = 1.2 pt all the way round.
+  //
+  // The opacity was never the problem: black at 0.55 over white composites to
+  // 0.45, a relative luminance of 0.171, which is 4.76:1 against white — above
+  // the 4.5:1 floor `hig-type-and-contrast.test.ts` holds type to. Only the
+  // geometry was wrong. On dark media the halo is invisible either way, so
+  // nothing there changes.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}">${shadow ? group('rgba(0,0,0,0.55)', fill === 'none' ? 'none' : 'rgba(0,0,0,0.55)', 4.6, 0) : ''}${group(color, fill, 2.2, 0)}</svg>`;
   const id = `${file}-${color.replace(/[^a-z0-9]/gi, '')}-${shadow ? 'shadow' : 'plain'}`;
   for (const scale of [1, 2, 3, 4]) {
     await sharp(Buffer.from(svg), { density: 72 * scale }).png().toFile(path.join(output, `${id}${scale === 1 ? '' : `@${scale}x`}.png`));

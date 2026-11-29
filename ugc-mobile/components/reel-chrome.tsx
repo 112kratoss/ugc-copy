@@ -227,7 +227,6 @@ export function ReelSlideChrome({
                   ? `${item.commentCount} ${item.commentCount === 1 ? 'comment' : 'comments'}`
                   : 'Comment'}
                 icon={<MessageCircle size={30} color="#ffffff" fill="transparent" />}
-                iconShadow={false}
                 label={getRailCountLabel(item.commentCount, formatCompactCount)}
                 onPress={onComments}
                 variant="bare"
@@ -492,6 +491,14 @@ type ShadowableIconProps = { color?: string; fill?: string; strokeWidth?: number
  * copy a pixel below, then the icon itself — a soft halo that reads over
  * both a pale sky and a black dress.
  */
+/**
+ * How much wider the dark halo is than the glyph it sits under, so it shows
+ * (4.6 − 2.2) / 2 = 1.2 pt of dark on every side. Kept in step with
+ * `scripts/generate-reel-icons.mjs`, which bakes the same halo into the
+ * rasters; `reel-glyph-contrast.test.ts` fails if the two drift.
+ */
+export const GLYPH_HALO_WIDTH = 2.4;
+
 export function IconShadow({ children }: { children: ReactElement<ShadowableIconProps> }) {
   const raster = renderReelIcon(children, true);
   if (raster) return raster;
@@ -499,12 +506,16 @@ export function IconShadow({ children }: { children: ReactElement<ShadowableIcon
   const shadow = cloneElement(children, {
     color: 'rgba(0,0,0,0.55)',
     fill: hasFill ? 'rgba(0,0,0,0.55)' : children.props.fill,
-    strokeWidth: (children.props.strokeWidth ?? appTheme.icon.stroke) + 1.4,
+    strokeWidth: (children.props.strokeWidth ?? appTheme.icon.stroke) + GLYPH_HALO_WIDTH,
   });
 
+  // Centred, not dropped: the same halo `scripts/generate-reel-icons.mjs` bakes
+  // into the rasters, for the glyphs that have none. Offsetting it left the top
+  // of every stroke bare, which is where a white glyph over a pale picture
+  // disappeared.
   return (
     <View>
-      <View pointerEvents="none" style={{ position: 'absolute', top: 1.5, left: 0 }}>{shadow}</View>
+      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0 }}>{shadow}</View>
       {children}
     </View>
   );
