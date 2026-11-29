@@ -32,7 +32,9 @@ import { SaverNoticeBar, SaverNoticeSync } from '@/components/saver-notice-bar';
 import { RecipeUnlockedNotice } from '@/components/recipe-unlocked-notice';
 import { menuArrivalAnimation, noteRootScreenShown } from '@/lib/menu-screen-arrival';
 import { nativeMenuTouchGuardProps } from '@/lib/native-menu-shield';
+import { createSideMenuStore, SideMenuHostContext } from '@/lib/side-menu-host';
 import { SignOutOverlay } from '@/components/sign-out-overlay';
+import { RootSideMenu } from '@/components/workspace-side-menu';
 import { AppErrorBoundary, AppErrorFallback, screenErrorLayout } from '@/components/app-error-boundary';
 import { CriticalUpdateSheet } from '@/components/critical-update-sheet';
 import { useIapLaunchConfiguration } from '@/lib/use-iap-launch-configuration';
@@ -287,6 +289,10 @@ function RootLayoutNav() {
     };
   }, []);
 
+  // Whether the ☰ menu is open: held here, above every screen, for Home and
+  // Explore to open and the root to draw (lib/side-menu-host.ts).
+  const [sideMenu] = useState(createSideMenuStore);
+
   // The launch splash holds the app back until the faces and the stored
   // appearance are in, as the native splash used to: the first screen never
   // swaps fonts or schemes in front of anyone. A face that never arrives holds
@@ -351,6 +357,7 @@ function RootLayoutNav() {
                 <DialogHost />
                 <PublicIdentitySheetHost />
                 <SignOutOverlay />
+                <SideMenuHostContext.Provider value={sideMenu}>
                 <AppErrorBoundary>
                 <Stack
                 screenLayout={screenErrorLayout}
@@ -528,7 +535,12 @@ function RootLayoutNav() {
                 <Stack.Screen name="ai-data-sharing" options={{ title: 'AI Data Sharing' }} />
                 <Stack.Screen name="blocked-users" options={{ title: 'Blocked Users' }} />
                 </Stack>
+                {/* The ☰ menu Home and Explore open, drawn beside the navigator
+                    rather than inside any screen: no navigation can take its
+                    Modal down mid-exit (lib/side-menu-host.ts). */}
+                <RootSideMenu />
                 </AppErrorBoundary>
+                </SideMenuHostContext.Provider>
                 </OverlayHost>
                 {/* The one-line notice at an account's first save, above every
                     screen and in the app's own window (lib/saver-notice.ts). */}

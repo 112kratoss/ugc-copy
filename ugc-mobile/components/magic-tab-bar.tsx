@@ -18,7 +18,6 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MagicCreateMenu } from '@/components/magic-create-menu';
-import { TabBarSideMenu } from '@/components/workspace-side-menu';
 import { getCreateMenuActionHref, type CreateMenuActionId } from '@/lib/create-menu-view-model';
 import { useAuth } from '@/lib/auth';
 import { openSignUpSheet, signUpNeededToCreate } from '@/lib/join-navigation';
@@ -280,11 +279,6 @@ export function MagicTabBar({
         horizontalInset={metrics.horizontalPadding}
         bottomInset={metrics.bottomPadding}
       />
-      {/* The ☰ menu Home and Explore open. Drawn here for the reason the
-          Create menu is: this view stays on the window across tab switches,
-          so the Profile and Credits rows, which switch tabs, no longer take
-          the menu's Modal down with the tab they leave (lib/side-menu-host.ts). */}
-      <TabBarSideMenu />
       <View
         pointerEvents="none"
         style={{
