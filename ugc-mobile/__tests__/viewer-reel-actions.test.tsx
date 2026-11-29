@@ -1501,7 +1501,11 @@ describe('a reel a link opened', () => {
     seedPostPageRead();
     authState.api.getShowcaseFeed.mockResolvedValue(forYouPage([feedItem('post-a', maya, 'delivery-a'), feedItem('post-d', nova, 'delivery-d')]));
     const tree = await renderReel('post-link', LINK_ROUTE);
-    expect(tree.root.findByType('flat-list' as never).props.onScrollBeginDrag).toBeUndefined();
+    // A drag's start builds slides at most (lib/reel-slide-build.ts); it asks the server for nothing.
+    act(() => {
+      tree.root.findByType('flat-list' as never).props.onScrollBeginDrag?.();
+    });
+    expect(authState.api.getShowcaseFeed).not.toHaveBeenCalled();
 
     await swipeAndRest(tree);
     await swipeAndRest(tree);

@@ -85,6 +85,17 @@ import { createLeavesMediaReport, leavesMediaPage, viewerNativeBackOptions, view
 import { createReelHandoffPage, useReelChromePage, type ReelHandoffPage } from '@/lib/reel-chrome-page';
 import { createReelClosing, useReelClosing, type ReelClosing } from '@/lib/reel-closing';
 import { reelLeaveFor } from '@/lib/reel-leave';
+import {
+  isReelSlideBuiltTo,
+  keepReelSlideBuilds,
+  nextReelSlideStep,
+  REEL_SLIDE_BUILD_STEP_MS,
+  reelSlideBuild,
+  reelSlideBuildsForDrag,
+  withReelSlideBuild,
+  type ReelSlideBuild,
+  type ReelSlideBuilds,
+} from '@/lib/reel-slide-build';
 import { hydrateViewerAudioMuted, isViewerAudioMuted, toggleViewerAudioMuted, useViewerAudioMuted } from '@/lib/viewer-audio';
 import { viewerTopBadgeTop } from '@/lib/viewer-chrome';
 import { useViewerRefreshSpinner } from '@/lib/viewer-refresh-indicator';
@@ -941,6 +952,43 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     const timer = setTimeout(() => setNeighbourPlayersAllowed(true), NEIGHBOUR_PLAYERS_DELAY_MS);
     return () => clearTimeout(timer);
   }, [neighbourPlayersAllowed, zoom.opened]);
+  // What each slide beside the one in view has built (lib/reel-slide-build.ts).
+  // A slide entering the window mid-swipe mounts as a shell, its media page
+  // alone; its chrome and then its details page are added one step at a time
+  // while the reel rests, so no swipe builds a whole slide as it moves.
+  const [slideBuilds, setSlideBuilds] = useState<ReelSlideBuilds>(() => new Map());
+  const activeItemId = activeItem?.id ?? null;
+  // The slide in view is whole; recorded once it has been, it keeps all of it
+  // when it becomes a neighbour.
+  const builds = activeItemId ? withReelSlideBuild(slideBuilds, activeItemId, 'full') : slideBuilds;
+  useEffect(() => {
+    if (activeItemId) setSlideBuilds((current) => withReelSlideBuild(current, activeItemId, 'full'));
+  }, [activeItemId]);
+  const nextSlideId = items[activeIndex + 1] && !items[activeIndex + 1].noteSet ? items[activeIndex + 1].id : null;
+  const previousSlideId = items[activeIndex - 1] && !items[activeIndex - 1].noteSet ? items[activeIndex - 1].id : null;
+  const slideNeighbourIds = useMemo(
+    () => [nextSlideId, previousSlideId].filter((itemId): itemId is string => Boolean(itemId)),
+    [nextSlideId, previousSlideId],
+  );
+  // Moving from the first touch of a drag until its momentum ends; nothing is
+  // built meanwhile. `reelRestTick` counts the rests, so each one looks again.
+  const reelMovingRef = useRef(false);
+  const reelMomentumRef = useRef(false);
+  const [reelRestTick, setReelRestTick] = useState(0);
+  useEffect(() => {
+    if (!neighbourSlidesAllowed || reelMovingRef.current) return undefined;
+    const step = nextReelSlideStep({ neighbourIds: slideNeighbourIds, builds });
+    if (!step) return undefined;
+    const timer = setTimeout(() => {
+      if (reelMovingRef.current) return;
+      setSlideBuilds((current) => withReelSlideBuild(
+        keepReelSlideBuilds(current, activeItemId ? [activeItemId, ...slideNeighbourIds] : slideNeighbourIds),
+        step.itemId,
+        step.build,
+      ));
+    }, REEL_SLIDE_BUILD_STEP_MS);
+    return () => clearTimeout(timer);
+  }, [activeItemId, builds, neighbourSlidesAllowed, reelRestTick, slideNeighbourIds]);
   // Whom the reader follows, asked ahead for the posts either side of the one
   // on screen, so a slide lands with its Follow pill already right. A slide
   // asks for itself only once it is the one on screen (`useCreatorFollow`):
@@ -1896,7 +1944,33 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         // A page of notes keeps its row mounted as the card in front changes.
         keyExtractor={(item) => `${item.source}-${item.noteSet?.key ?? item.id}`}
         maxToRenderPerBatch={IMMERSIVE_VERTICAL_LIST_TUNING.maxToRenderPerBatch}
+        onScrollBeginDrag={() => {
+          reelMovingRef.current = true;
+          reelMomentumRef.current = false;
+          // A swipe started before the reel finished building at rest: the
+          // slides it can bring in get their chrome now (rare; see
+          // reelSlideBuildsForDrag).
+          if (slideNeighbourIds.some((itemId) => !isReelSlideBuiltTo(builds.get(itemId) ?? 'shell', 'chrome'))) {
+            setSlideBuilds((current) => reelSlideBuildsForDrag({ neighbourIds: slideNeighbourIds, builds: current }));
+          }
+        }}
+        onScrollEndDrag={() => {
+          // A release with no momentum (a slow drag let go on a page boundary,
+          // iOS) is a rest too; a fling begins its momentum within a frame.
+          setTimeout(() => {
+            if (reelMomentumRef.current || !reelMovingRef.current) return;
+            reelMovingRef.current = false;
+            setReelRestTick((tick) => tick + 1);
+          }, 100);
+        }}
+        onMomentumScrollBegin={() => {
+          reelMovingRef.current = true;
+          reelMomentumRef.current = true;
+        }}
         onMomentumScrollEnd={(event) => {
+          reelMovingRef.current = false;
+          reelMomentumRef.current = false;
+          setReelRestTick((tick) => tick + 1);
           const nextIndex = Math.round(event.nativeEvent.contentOffset.y / height);
           // Under a post a link opened: the list is at rest, so its For you
           // page is asked for now, whichever page the swipe came to rest on.
@@ -2023,6 +2097,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         ) : (
           <ImmersiveSlide
             active={index === activeIndex}
+            build={reelSlideBuild({ itemId: item.id, active: index === activeIndex, builds })}
             /* Creating a player is the most expensive thing the reel mounts, so
                while the reel is still growing out of a tile the neighbours'
                players wait (see `neighbourPlayersAllowed`). The slide it opens on
@@ -2416,6 +2491,7 @@ interface ImmersiveSlideHandle {
 // props on every viewer render (see `slideHandlers`), so it skips the render.
 const ImmersiveSlide = memo(function ImmersiveSlide({
   active,
+  build,
   initialSection,
   prepareVideo,
   activeSlideRef,
@@ -2448,6 +2524,8 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   onLeavesMedia,
 }: {
   active: boolean;
+  /** How much of the slide is built (lib/reel-slide-build.ts); the slide in view is always whole. */
+  build: ReelSlideBuild;
   initialSection?: PostDetailsSection;
   prepareVideo: boolean;
   activeSlideRef: MutableRefObject<ImmersiveSlideHandle | null>;
@@ -2662,7 +2740,10 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   // was a layout pass over both neighbours' chrome at the first touch: on an S24
   // the reel followed the finger after a median 47 ms with the hiding and 33 ms
   // without (alternated runs, 2026-09-24).
-  const renderChrome = () => (zoomLanded && !chromeHidden ? (
+  // A slide built as a shell draws its media page alone until the reel rests.
+  const chromeBuilt = isReelSlideBuiltTo(build, 'chrome');
+  const detailsBuilt = isReelSlideBuiltTo(build, 'full');
+  const renderChrome = () => (zoomLanded && !chromeHidden && chromeBuilt ? (
     <View pointerEvents="box-none" onLayout={onChromeLayout} style={{ position: 'absolute', inset: 0 }}>
       {/* Always the same wrapper, so a post that gains or loses its Details
           page keeps its chrome mounted. */}
@@ -2801,7 +2882,10 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
         }}
         pagingEnabled
         removeClippedSubviews={false}
-        renderItem={({ item: page, index: pageIndex }) => (
+        renderItem={({ item: page, index: pageIndex }) => (page.type === 'details' && !detailsBuilt ? (
+          // Built while the reel rests, long before the reader can reach it.
+          <View style={{ width, height, backgroundColor: ground }} />
+        ) : (
           <View collapsable={false} accessibilityElementsHidden={!active || currentHorizontalIndex !== pageIndex} importantForAccessibility={active && currentHorizontalIndex === pageIndex ? 'auto' : 'no-hide-descendants'} style={{ width, height }}>
           <MediaSlidePage
             active={active && currentHorizontalIndex === pageIndex && (page.type !== 'media' || videoPlaybackActive)}
@@ -2830,7 +2914,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
             width={width}
           />
           </View>
-        )}
+        ))}
         scrollEnabled={active}
         showsHorizontalScrollIndicator={false}
         style={{ width, height, backgroundColor: ground }}
