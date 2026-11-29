@@ -131,8 +131,9 @@ export function RemixSourceRow({
   const line = naming?.line ?? (creatorLabel ? `By ${creatorLabel}` : 'Make your own version');
   // The source post opens where every post link in the app opens it (the reel, for media), as
   // the web's notice opens the original in its preview. A remix of a creator's own unposted
-  // creation has no post, and its row stays text.
-  const postHref = remixSourcePostHref(postId);
+  // creation has no post, and its row stays text; so does a post whose own read failed
+  // (deleted, private, blocked), which the route would only answer with "not found".
+  const postHref = row ? remixSourcePostHref(postId) : null;
   const showsPoster = Boolean(thumbnailUrl && thumbnailUrl !== failedPoster);
   const BadgeGlyph = sourceMedia === 'video' ? Play : Expand;
   const content = (

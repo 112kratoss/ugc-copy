@@ -20,6 +20,7 @@ import { AppleZoomReturnLandingCue, AppleZoomTopControlsCue } from '@/components
 import { AppleZoomTarget, useAppleZoomRetarget, useAppleZoomSourceId } from '@/components/apple-zoom';
 import { parseAppleZoomSourceId } from '@/lib/apple-zoom';
 import { createReelTouches } from '@/lib/reel-touches';
+import { remixCreatorUnderReel } from '@/lib/remix-creator-under-reel';
 import { MediaZoomCarriedPicture, MediaZoomChrome, MediaZoomStage, peekOpeningPost, peekOpeningPreview, useMediaZoomLanded, useMediaZoomLentVideo, useMediaZoomOpened, useMediaZoomPaintReport, useMediaZoomReclaims, useMediaZoomStage, useMediaZoomUncovering, type MediaZoomLentVideo } from '@/components/media-zoom';
 import { closesPictureAlone, IOS_BACK_FLIES_PICTURE, mediaItemAspectRatio, mediaRectInScreen, showcaseMediaZoomPreview, showcaseViewerMediaPicture, zoomCloseItemId, type ZoomPreview } from '@/lib/media-zoom-transition';
 import { useMediaSource } from '@/lib/use-media-source';
@@ -354,6 +355,19 @@ function useLeaveReel() {
     if (leaveBy.kind === 'back') leaveViewer();
     else if (leaveBy.kind === 'dispatch') navigation.dispatch(leaveBy.action);
   }, [navigation, routeKey]);
+}
+
+/**
+ * Whether this reel sits on a creator already remixing the post shown
+ * (`remixCreatorUnderReel`): the remix row opened it from there.
+ */
+function useRemixCreatorUnderReel() {
+  const navigation = useNavigation();
+  const routeKey = useRoute().key;
+  return (item: ImmersivePreviewItem) => remixCreatorUnderReel(navigation.getState?.(), routeKey, {
+    postId: item.showcasePostId,
+    generationId: item.generationId,
+  });
 }
 
 function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
@@ -862,6 +876,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   });
   const barBack = nativeBack && !flownBack;
   const leaveReel = useLeaveReel();
+  const remixCreatorBelow = useRemixCreatorUnderReel();
   const zoom = useMediaZoomStage({
     screen: { width, height },
     initialItemId: initialId,
@@ -1331,6 +1346,12 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   };
 
   const recreateItem = async (item: ImmersivePreviewItem) => {
+    // Opened from a creator's remix row: Remix goes back to that creator, as Back
+    // does, rather than stacking a second one on the same remix draft.
+    if (remixCreatorBelow(item)) {
+      zoom.dismiss();
+      return;
+    }
     // A guest can generate, so its own creation opens in the creator as an
     // account's does; anything else asks a guest to sign in first.
     if (!user && !isViewerOwnGeneration(item, identityUserId)) {

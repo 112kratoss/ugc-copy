@@ -9781,6 +9781,14 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
           expect(row(clip).findAll((node) => String(node.type) === 'expand-icon')).toHaveLength(0);
         });
 
+        it('stays text when the post it names cannot be read', async () => {
+          authState.api.getShowcasePost.mockRejectedValue(new ApiError('Post not found.', 404));
+          const tree = await open(idsOnly());
+
+          expect(collectText(row(tree))).toEqual(['Source creation', 'Make your own version']);
+          expect(opener(tree)).toHaveLength(0);
+        });
+
         it('stays text for a remix with no post behind it', async () => {
           const tree = await open(
             <MediaCreationScreen initialTool="image" remixSource={{ generationId: 'gen-9', title: 'Rooftop sparring', creatorLabel: '@whiskers', thumbnailUrl: 'https://cdn.example.com/post-9/poster.webp' }} />,
