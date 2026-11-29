@@ -405,3 +405,161 @@ describe("the shelf's clips", () => {
     expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0]).toMatchObject({ id: 'home-shelf:post-1' });
   });
 });
+
+describe('the row as a ring', () => {
+  // The member row: the boat (a clip), the serum, Post, the dance (a clip),
+  // Invite and the tools tile, drawn twice once the row cycles: twelve cards.
+  const items = () => shelf.responseVariants.member.response.items;
+  const STEP = 149 + 12;
+  const restAt = (x: number) => ({ nativeEvent: { contentOffset: { x }, layoutMeasurement: { width: 390 } } });
+  const rowOf = (tree: renderer.ReactTestRenderer) => tree.root.find((node) => String(node.type) === 'scrollview');
+  /** Every card's outermost view, in the order the row draws them. */
+  const cardRoots = (tree: renderer.ReactTestRenderer) => rowOf(tree)
+    .findAll((node) => String(node.type) === 'view' && node.props.collapsable === false);
+  /** A card by the first words a screen reader would read on it. */
+  const cardName = (root: renderer.ReactTestInstance) => String(
+    root.findAll((node) => String(node.type) === 'pressable')[0]?.props.accessibilityLabel,
+  ).split(',')[0].split('.')[0];
+  const boatTiles = (tree: renderer.ReactTestRenderer) => tree.root
+    .findAll((node) => String(node.type) === 'feed-video-preview')
+    .filter((node) => node.props.streamUrl === (items()[0] as HomeShelfCreation).clipUrl);
+
+  function renderRing(options: { scrollTo?: (to: { x: number; animated: boolean }) => void } = {}) {
+    const store = createFeedVideoActivationStore();
+    const onPlaybackCandidatesChange = vi.fn();
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(
+        <FeedVideoActivationContext.Provider value={store}>
+          <HomeShelf
+            items={items()}
+            isLoading={false}
+            offerFreeToTry={false}
+            horizontalPadding={18}
+            contentWidth={354}
+            activeRenders={0}
+            pendingId={null}
+            onMake={vi.fn()}
+            onPlaybackCandidatesChange={onPlaybackCandidatesChange}
+          />
+        </FeedVideoActivationContext.Provider>,
+        { createNodeMock: (element) => (String(element.type) === 'scrollview' ? { scrollTo: options.scrollTo ?? vi.fn() } : null) },
+      );
+    });
+    renderer.act(() => rowOf(tree).props.onLayout({ nativeEvent: { layout: { width: 390 } } }));
+    return { tree, store, onPlaybackCandidatesChange };
+  }
+
+  it('draws every card twice once the row cycles, each a full card that can play', () => {
+    const { tree } = renderRing();
+    const roots = cardRoots(tree);
+
+    expect(roots.map(cardName)).toEqual([
+      'Paper boat on a sunlit pond', 'Serum on a stone pedestal', 'Share your first post', 'Make anyone dance', 'Invite friends', 'New image',
+      'Paper boat on a sunlit pond', 'Serum on a stone pedestal', 'Share your first post', 'Make anyone dance', 'Invite friends', 'New image',
+    ]);
+    // No poster-only copies: both drawings carry the clip tile for the boat
+    // and the dance, and only the serum, a still, draws a picture alone.
+    expect(boatTiles(tree)).toHaveLength(2);
+    expect(tree.root.findAll((node) => String(node.type) === 'feed-video-preview')).toHaveLength(4);
+    expect(tree.root.findAll((node) => String(node.type) === 'stable-image')).toHaveLength(2);
+    // A screen reader reads each card once: the second drawing is hidden from it.
+    expect(roots.map((root) => root.props.accessibilityElementsHidden)).toEqual([...Array(6).fill(false), ...Array(6).fill(true)]);
+    expect(roots[6].props.importantForAccessibility).toBe('no-hide-descendants');
+  });
+
+  it('holds what is on screen still while the ring turns, and redraws the row in that same frame', () => {
+    const { tree } = renderRing();
+    expect(rowOf(tree).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 0 });
+
+    // Android redraws a scroll view for a new offset a frame late; a change to
+    // its own (transparent) background in the turn's commit redraws it then.
+    const before = rowOf(tree).props.style.backgroundColor;
+    renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(6 * STEP)));
+    const after = rowOf(tree).props.style.backgroundColor;
+    expect(after).not.toBe(before);
+    expect(after).toMatch(/^rgba\(\d+, \d+, \d+, 0\)$/);
+    // A rest that turns nothing leaves it alone.
+    renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(4 * STEP)));
+    expect(rowOf(tree).props.style.backgroundColor).toBe(after);
+  });
+
+  it("plays the boat of the second drawing in the second place, where a copy's poster used to sit", () => {
+    const { tree, onPlaybackCandidatesChange } = renderRing();
+
+    // Five steps along: the tools tile in the first place, the boat again in the second.
+    renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(5 * STEP)));
+    expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.map((candidate: { id: string }) => candidate.id))
+      .toEqual(['home-shelf:post-1~1']);
+  });
+
+  it('turns the cards behind the left edge to the end, leaving the playing card on screen exactly as it was', () => {
+    const { tree, store, onPlaybackCandidatesChange } = renderRing();
+    renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(5 * STEP)));
+    renderer.act(() => store.publish({ activeIds: ['home-shelf:post-1~1'] }));
+    const playing = boatTiles(tree).find((node) => node.props.active)!;
+    const firstBoat = boatTiles(tree).find((node) => !node.props.active)!;
+    expect(playing).toBeDefined();
+    const reported = onPlaybackCandidatesChange.mock.calls.length;
+
+    // One step on: past the middle stop (the fifth of nine), so the first card
+    // of the row, long gone off the left edge, is drawn again at the end.
+    renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(6 * STEP)));
+
+    expect(cardRoots(tree).map(cardName)[0]).toBe('Serum on a stone pedestal');
+    expect(cardRoots(tree).map(cardName)[11]).toBe('Paper boat on a sunlit pond');
+    // The playing card is the same mounted card — same player — and still playing.
+    expect(boatTiles(tree).find((node) => node.props.active)).toBe(playing);
+    // The boat that went round is a new card at the end.
+    expect(boatTiles(tree)).not.toContain(firstBoat);
+    // And a turn changes nothing on screen, so Home is told nothing new.
+    expect(onPlaybackCandidatesChange.mock.calls).toHaveLength(reported);
+  });
+
+  it('steps on from the turned offset, one card forward', () => {
+    vi.useFakeTimers();
+    try {
+      const scrollTo = vi.fn();
+      const { tree } = renderRing({ scrollTo });
+      renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(6 * STEP)));
+      renderer.act(() => { vi.advanceTimersByTime(4000); });
+
+      // Turned back to the fifth stop, so the next step is to the sixth again.
+      expect(scrollTo).toHaveBeenLastCalledWith({ x: 6 * STEP, animated: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts a new lineup on a row of its own, at the start; the same lineup sent again keeps its row', () => {
+    const store = createFeedVideoActivationStore();
+    const onPlaybackCandidatesChange = vi.fn();
+    const element = (lineup: HomeShelfItem[]) => (
+      <FeedVideoActivationContext.Provider value={store}>
+        <HomeShelf
+          items={lineup}
+          isLoading={false}
+          offerFreeToTry={false}
+          horizontalPadding={18}
+          contentWidth={354}
+          activeRenders={0}
+          pendingId={null}
+          onMake={vi.fn()}
+          onPlaybackCandidatesChange={onPlaybackCandidatesChange}
+        />
+      </FeedVideoActivationContext.Provider>
+    );
+    const tree = render(element(items()));
+    renderer.act(() => rowOf(tree).props.onLayout({ nativeEvent: { layout: { width: 390 } } }));
+    renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(3 * STEP)));
+    const row = rowOf(tree);
+
+    renderer.act(() => tree.update(element([...items()])));
+    expect(rowOf(tree)).toBe(row);
+
+    renderer.act(() => tree.update(element(items().filter((item) => item.id !== 'invite'))));
+    expect(rowOf(tree)).not.toBe(row);
+    renderer.act(() => rowOf(tree).props.onLayout({ nativeEvent: { layout: { width: 390 } } }));
+    expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0]).toMatchObject({ id: 'home-shelf:post-1' });
+  });
+});
