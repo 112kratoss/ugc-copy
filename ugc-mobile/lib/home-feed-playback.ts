@@ -70,14 +70,24 @@ export function fastCoastHoldMs(releaseVelocity: number | undefined) {
  *   apart, starting after the election has been published. Mounting a prepared
  *   player and unmounting a released one are the native view changes that cost
  *   a frame, so none of them shares a commit with the election or with each
- *   other. Releases go before mounts, so live players never exceed one playing
- *   plus the autoplay policy's prepared limit (`SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS`
- *   on Wi-Fi, 0 on mobile data under "Wi-Fi only"), plus one waiting out its
+ *   other. Releases go before mounts, so live players never exceed the
+ *   decoder ceiling (`HOME_MAX_LIVE_VIDEO_PLAYERS`, playing and prepared
+ *   together, with the autoplay policy's prepared limit inside it: two on
+ *   Wi-Fi, 0 on mobile data under "Wi-Fi only"), plus one waiting out its
  *   release grace.
  *
- * The election itself touches only the winner and the video it takes over
- * from: the outgoing video stays prepared until the window moves, so the
- * election commit mounts and unmounts nothing.
+ * Home elects for two surfaces at once: the "Make this" shelf's clips and the
+ * feed's card each spend an allowance of their own (`VideoPlaybackAllowance`),
+ * so neither silences the other, and what they play comes off the prepared
+ * window's share of the ceiling.
+ *
+ * A handoff between two cards the window covers touches only the winner and
+ * the video it takes over from: the outgoing video stays prepared until the
+ * window moves, so that commit mounts and unmounts nothing. Two things an
+ * election does beyond that, both for the ceiling (`publishElection`): a
+ * winner with no player yet is built one per commit, the rest held a step
+ * (`admissibleActiveIds`), and an outgoing player the ceiling has no room for
+ * is released there, farthest from the reader first.
  *
  * The window only trades one near neighbour for another when the reader has
  * reached a card it was not built around. Scrolling up and down between two
@@ -234,9 +244,13 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       // rebuilding the one just discarded.
       const outgoing = published.activeIds.filter((id) => !activeIds.includes(id));
       const range = anchorIds.length ? anchorIds : viewableIds;
-      const preparedIds = [...new Set([...published.preparedIds, ...outgoing])]
-        .filter((id) => !activeIds.includes(id))
-        .sort((left, right) => videoGap(items, left, range) - videoGap(items, right, range))
+      const kept = [...new Set([...published.preparedIds, ...outgoing])]
+        .filter((id) => !activeIds.includes(id));
+      // Each distance walks the whole feed, and this is the election's own
+      // commit: measured once per player, not once per comparison of the sort.
+      const gaps = new Map(kept.map((id) => [id, videoGap(items, id, range)]));
+      const preparedIds = kept
+        .sort((left, right) => gaps.get(left)! - gaps.get(right)!)
         .slice(0, Math.max(0, HOME_MAX_LIVE_VIDEO_PLAYERS - activeIds.length));
       store.publish({ activeIds, preparedIds });
     }
@@ -290,16 +304,12 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       publishElection();
       return;
     }
+    // Past that check every winner is published, so what the store holds is
+    // the election's whole answer and the ceiling below is taken off all of it.
     const { activeIds, preparedIds } = published;
     // The autoplay policy's limit: 0 on mobile data under "Wi-Fi only", so
-    // nothing is prepared ahead and what is prepared is released. The ceiling
-    // comes off the election's winners, not the ones published so far, so a
-    // winner still waiting its turn is never prepared and then played.
-    const target = selectPreparedActivationIds(activation, items, {
-      viewableIds,
-      anchorIds,
-      activeIds: activation.activeIds,
-    });
+    // nothing is prepared ahead and what is prepared is released.
+    const target = selectPreparedActivationIds(activation, items, { viewableIds, anchorIds, activeIds });
     const range = anchorIds.length ? anchorIds : viewableIds;
     const gap = (id: string) => videoGap(items, id, range);
     const release = (id: string) => {

@@ -267,7 +267,7 @@ describe("the shelf's clips", () => {
       .find((item): item is HomeShelfCreation => item.kind === 'creation' && item.id === postId)?.clipUrl)!;
   const rowOf = (tree: renderer.ReactTestRenderer) => tree.root.find((node) => String(node.type) === 'scrollview');
 
-  it("plays a card's clip only while it holds Home's one playing slot, under its own id", () => {
+  it("plays a card's clip only while it holds one of the shelf's playing slots, under its own id", () => {
     const store = createFeedVideoActivationStore();
     const { tree } = renderInHome(store);
 

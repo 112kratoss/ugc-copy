@@ -157,7 +157,7 @@ describe("Home's playback budget", () => {
     lab.disconnect();
   });
 
-  it('plays nothing at all with previews off', () => {
+  it('gives the shelf no slot and prepares nothing with previews off', () => {
     const lab = setup('off');
     lab.controller.dispatch({ type: 'itemsChanged', items: [...shelf, ...feed] });
     lab.controller.dispatch({ type: 'viewableItemsChanged', items: [...shelf, feed[0]] });

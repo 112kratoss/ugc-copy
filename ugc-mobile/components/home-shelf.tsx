@@ -396,8 +396,8 @@ export function HomeShelf({
               row has gone a whole set along it is taken back by that width
               unseen, and it has never scrolled backwards. The copy is scenery —
               hidden from VoiceOver and TalkBack, since the real cards are above
-              — and it carries no clip, so no card here takes Home's one playing
-              slot and no clip is fetched twice. Tapping one still opens its
+              — and it carries no clip, so no card here takes one of the
+              shelf's playing slots and no clip is fetched twice. Tapping one still opens its
               creation: it is the same card, and a person cannot tell which set
               they are looking at. Drawn only once a set is known to be wider
               than the row: a copy the row could see past would show its own end.

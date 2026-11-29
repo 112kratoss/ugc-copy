@@ -135,10 +135,11 @@ function mostlyInView(start: number, length: number, viewStart: number, viewEnd:
 }
 
 /**
- * The id a shelf card plays under in Home's one-clip election
+ * The id a shelf card plays under in Home's election
  * (`lib/home-feed-playback.ts`). Never the feed card's own: the same post can
  * be on the shelf and in the feed, and the two tiles must not answer to one
- * activation.
+ * activation. Its prefix is also how the election tells the shelf's cards from
+ * the feed's, each spending its own allowance (`lib/media-performance.ts`).
  */
 export function homeShelfPlaybackId(creation: Pick<HomeShelfCreation, 'post'>): string {
   return `${HOME_SHELF_PLAYBACK_ID_PREFIX}${creation.post.id}`;
