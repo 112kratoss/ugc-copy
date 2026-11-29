@@ -61,6 +61,7 @@ const RUNNING: ShelfAutoAdvanceConditions = {
   foreground: true,
   onScreen: true,
   ready: true,
+  screenReader: false,
   setCoversRow: true,
 };
 
@@ -98,6 +99,13 @@ describe('home shelf auto-advance: when the row steps', () => {
     // scrolled away; `feed-render-cost.test.ts` holds the wiring, this holds
     // the rule.
     expect(shelfAutoAdvanceRuns({ ...RUNNING, onScreen: false })).toBe(false);
+  });
+
+  it('holds still while VoiceOver or TalkBack runs, and steps again once it is off', () => {
+    // A card moving out from under the reader's focus every four seconds is
+    // motion the person did not start and cannot stop.
+    expect(shelfAutoAdvanceRuns({ ...RUNNING, screenReader: true })).toBe(false);
+    expect(shelfAutoAdvanceRuns({ ...RUNNING, screenReader: false })).toBe(true);
   });
 
   it('holds the placeholders still until the first answer lands', () => {

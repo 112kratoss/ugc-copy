@@ -158,3 +158,35 @@ export function homeShelfRingTurn(rest: HomeShelfRingRest): HomeShelfRingTurn {
 export function homeShelfRingRepaint(turns: number): string {
   return `rgba(0, 0, ${Math.max(0, Math.floor(turns)) % 256}, 0)`;
 }
+
+/**
+ * Which of the ring's cards assistive technology reads: of each card of the
+ * lineup, the one drawn nearest the middle of the view, so every card on
+ * screen is readable and each card is read once. Which drawing that is changes
+ * as the ring turns, so it is worked out from where the row rests, never from
+ * the drawing a card belongs to: after a lap of turns the cards on screen are
+ * often all the second drawing's.
+ *
+ * VoiceOver and TalkBack never meet the ring: while one runs the row draws the
+ * lineup once and holds still (`components/home-shelf.tsx`). This is for the
+ * rest of it (Voice Control, Switch Control, a keyboard), which find a control
+ * by its accessibility element.
+ */
+export function homeShelfRingReadable({ cards, scrollX, viewportWidth, cardWidth, gap, leading }: {
+  cards: readonly Pick<HomeShelfRingCard, 'slot'>[];
+  scrollX: number;
+  viewportWidth: number;
+  cardWidth: number;
+  gap: number;
+  leading: number;
+}): boolean[] {
+  const step = cardWidth + gap;
+  const middle = scrollX + Math.max(0, viewportWidth) / 2;
+  const nearest = new Map<number, { index: number; distance: number }>();
+  cards.forEach(({ slot }, index) => {
+    const distance = Math.abs(leading + index * step + cardWidth / 2 - middle);
+    const best = nearest.get(slot);
+    if (!best || distance < best.distance) nearest.set(slot, { index, distance });
+  });
+  return cards.map(({ slot }, index) => nearest.get(slot)?.index === index);
+}

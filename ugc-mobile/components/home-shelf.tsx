@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 
 import { FeedVideoPreview } from '@/components/feed-video-preview';
+import { useScreenReaderRunning } from '@/components/notice-card';
 import { StableMediaImage } from '@/components/media-preview';
 import { SkeletonBone } from '@/components/skeleton';
 import { AppText } from '@/components/ui';
@@ -26,7 +27,13 @@ import {
   shelfAutoAdvanceRuns,
   type HomeShelfInView,
 } from '@/lib/home-shelf-auto-advance';
-import { HOME_SHELF_RING_ROUNDS, homeShelfRing, homeShelfRingRepaint, homeShelfRingTurn } from '@/lib/home-shelf-ring';
+import {
+  HOME_SHELF_RING_ROUNDS,
+  homeShelfRing,
+  homeShelfRingReadable,
+  homeShelfRingRepaint,
+  homeShelfRingTurn,
+} from '@/lib/home-shelf-ring';
 import { createHomeShelfRowRest, type HomeShelfRowRest } from '@/lib/home-shelf-row-rest';
 import {
   HOME_SHELF_START_BLANK_TOOLS,
@@ -107,8 +114,9 @@ const shelfItemKey = (item: HomeShelfItem) => `${item.kind}-${item.id}`;
 /**
  * What every card of the ring carries on its outermost view. Its own native
  * view, never flattened into the row: the scroll view's hold counts the row's
- * children, one per card. And the second drawing of the lineup is hidden from
- * VoiceOver and TalkBack, which read the first: each card once.
+ * children, one per card. And the copy of a card that is not the one read
+ * (`homeShelfRingReadable`) is hidden from assistive technology, so each card
+ * is read once.
  */
 function ringCardProps(hidden: boolean) {
   return {
@@ -194,6 +202,7 @@ export function HomeShelf({
   const { fontScale } = useWindowDimensions();
   const card = getHomeShelfCardSize(contentWidth, SHELF_GAP, fontScale, appTheme.typeScale.control);
   const empty = !isLoading && items.length === 0;
+  const screenReader = useScreenReaderRunning();
 
   return (
     <View style={{ gap: appTheme.spacing.compact }}>
@@ -248,10 +257,14 @@ export function HomeShelf({
         card still on screen from one commit to the next, and a commit that
         took that card away would hand it a view iOS may already have
         recycled into another card, moving the row by however far apart the
-        two are. The same lineup sent again keeps its row and its place.
+        two are. The same lineup sent again keeps its row and its place. A new
+        card width (a phone unfolded, a window resized) is a new row too, since
+        every rest the old one recorded was measured in the old width; and so
+        is VoiceOver or TalkBack starting or stopping, which draws the lineup
+        once instead of the ring.
       */}
       <HomeShelfRow
-        key={isLoading ? 'loading' : empty ? 'empty' : items.map(shelfItemKey).join(' ')}
+        key={isLoading ? 'loading' : empty ? 'empty' : `${items.map(shelfItemKey).join(' ')}|${card.width}${screenReader ? '|reader' : ''}`}
         items={items}
         isLoading={isLoading}
         offerFreeToTry={offerFreeToTry}
@@ -260,6 +273,7 @@ export function HomeShelf({
         card={card}
         pendingId={pendingId}
         shelfInView={shelfInView}
+        screenReader={screenReader}
         onMake={onMake}
         onPlaybackCandidatesChange={onPlaybackCandidatesChange}
       />
@@ -281,6 +295,7 @@ function HomeShelfRow({
   card,
   pendingId,
   shelfInView,
+  screenReader,
   onMake,
   onPlaybackCandidatesChange,
 }: {
@@ -292,6 +307,12 @@ function HomeShelfRow({
   card: { width: number; height: number };
   pendingId: string | null;
   shelfInView?: HomeShelfInView;
+  /**
+   * VoiceOver or TalkBack is running: the row draws the lineup once, in
+   * order, every card read once, and holds still. A ring turning under a
+   * reader would move the focus away and take focused cards off the row.
+   */
+  screenReader: boolean;
   onMake: (creation: HomeShelfCreation) => void;
   onPlaybackCandidatesChange?: (candidates: ShowcaseFeedItem[]) => void;
 }) {
@@ -360,13 +381,25 @@ function HomeShelfRow({
 
   // The cards as drawn, left to right. Before the row is known to cycle it
   // draws the lineup once; the second drawing is appended after it, which
-  // moves nothing on screen.
-  const rounds = setCoversRow ? HOME_SHELF_RING_ROUNDS : 1;
+  // moves nothing on screen. Under a screen reader it never cycles.
+  const cycles = setCoversRow && !screenReader;
+  const rounds = cycles ? HOME_SHELF_RING_ROUNDS : 1;
   const turns = row.turned.rounds === rounds ? row.turned.cards : 0;
   const drawn = homeShelfRing({ slots: items.length + 1, rounds, turns }).map((place) => ({
     ...place,
     item: place.slot < items.length ? items[place.slot] : null,
   }));
+  // Which of them VoiceOver's kin read (Voice Control, Switch Control, a
+  // keyboard): each card of the lineup once, the one nearest the middle of the
+  // view, so a card on screen is always one they can reach.
+  const readable = homeShelfRingReadable({
+    cards: drawn,
+    scrollX: rest.scrollX,
+    viewportWidth: rest.viewportWidth,
+    cardWidth: card.width,
+    gap: SHELF_GAP,
+    leading: horizontalPadding,
+  });
 
   // The row has come to rest past the middle of its track: the cards gone off
   // its left edge are drawn again at its end, and the offset goes back by as
@@ -377,7 +410,7 @@ function HomeShelfRow({
   // the ring. Only from the rest it was worked out for: a second run of this
   // effect for the same rest finds it already turned.
   useEffect(() => {
-    if (!setCoversRow) return;
+    if (!cycles) return;
     const turn = homeShelfRingTurn({
       scrollX: rest.scrollX,
       viewportWidth: rest.viewportWidth,
@@ -395,7 +428,7 @@ function HomeShelfRow({
         turned: { rounds, cards: turns + turn.cards },
       };
     });
-  }, [card.width, drawn.length, horizontalPadding, rest.scrollX, rest.viewportWidth, rounds, setCoversRow, turns]);
+  }, [card.width, cycles, drawn.length, horizontalPadding, rest.scrollX, rest.viewportWidth, rounds, turns]);
 
   const autoAdvanceRuns = shelfAutoAdvanceRuns({
     reducedMotion,
@@ -404,6 +437,7 @@ function HomeShelfRow({
     foreground,
     onScreen,
     ready: !isLoading && items.length > 0,
+    screenReader,
     setCoversRow,
   });
 
@@ -423,6 +457,10 @@ function HomeShelfRow({
   // and a turn, which changes no card on screen, tells it nothing either.
   const reportedIdsRef = useRef<string | undefined>(undefined);
   useEffect(() => {
+    // Nothing is known to be in view before the row has a width. A new row
+    // (a new lineup) says nothing until it does, rather than telling Home its
+    // clips have all gone for the frame before it is measured.
+    if (!(rest.viewportWidth > 0)) return;
     const candidates = isLoading ? [] : selectHomeShelfPlaybackCandidates(drawn, {
       ...rest,
       cardWidth: card.width,
@@ -495,12 +533,12 @@ function HomeShelfRow({
           <ToolCard key={tool.id} tool={tool} width={card.width} height={card.height} />
         ))
       ) : (
-        drawn.map(({ item, round, laps }) => {
+        drawn.map(({ item, round, laps }, index) => {
           // Stable for as long as the card stays drawn, new each time it comes
           // back at the end: React Native then only takes off and appends the
           // cards that moved, and never moves one on screen.
           const key = `${item ? shelfItemKey(item) : 'start-blank'}:${round}:${laps}`;
-          const hidden = round > 0;
+          const hidden = !readable[index];
           if (!item) return <StartBlankTile key={key} width={card.width} height={card.height} hidden={hidden} />;
           return item.kind === 'creation' ? (
             <CreationCard
@@ -575,7 +613,7 @@ function CreationCard({
    * Both are full cards that play; each plays under an id of its own.
    */
   round: number;
-  /** The second drawing, which VoiceOver and TalkBack skip. */
+  /** The other copy of a card assistive technology reads (`homeShelfRingReadable`). */
   hidden: boolean;
   offerFreeToTry: boolean;
   signsInFirst: boolean;
@@ -743,7 +781,7 @@ function ActionCard({ action, width, height, hidden = false }: {
   action: HomeShelfAction;
   width: number;
   height: number;
-  /** The ring's second drawing, which VoiceOver and TalkBack skip. */
+  /** The other copy of a card assistive technology reads (`homeShelfRingReadable`). */
   hidden?: boolean;
 }) {
   const theme = useAppTheme();
@@ -860,7 +898,7 @@ function ToolCard({
 function StartBlankTile({ width, height, hidden = false }: {
   width: number;
   height: number;
-  /** The ring's second drawing, which VoiceOver and TalkBack skip. */
+  /** The other copy of a card assistive technology reads (`homeShelfRingReadable`). */
   hidden?: boolean;
 }) {
   const theme = useAppTheme();

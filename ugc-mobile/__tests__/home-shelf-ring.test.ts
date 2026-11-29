@@ -4,6 +4,7 @@ import { nextShelfScrollX } from '@/lib/home-shelf-auto-advance';
 import {
   HOME_SHELF_RING_ROUNDS,
   homeShelfRing,
+  homeShelfRingReadable,
   homeShelfRingRepaint,
   homeShelfRingTurn,
   type HomeShelfRingCard,
@@ -181,5 +182,34 @@ describe('home shelf ring: the repaint that lands a turn in one frame (Android)'
 
   it('is plain transparent before any turn, so the row draws no background until it needs one', () => {
     expect(homeShelfRingRepaint(0)).toBe('rgba(0, 0, 0, 0)');
+  });
+});
+
+describe('home shelf ring: which copy of a card assistive technology reads', () => {
+  const readableAt = (turns: number, scrollX: number) => homeShelfRingReadable({ ...GEOMETRY, cards: ring(turns), scrollX });
+
+  it('reads the first drawing before the row has been measured', () => {
+    const flags = homeShelfRingReadable({ ...GEOMETRY, viewportWidth: 0, cards: ring(0), scrollX: 0 });
+    expect(flags).toEqual([true, true, true, true, false, false, false, false]);
+  });
+
+  it('reads every card of the lineup exactly once, and every card mostly on screen, at every rest of the cycle', () => {
+    let turns = 0;
+    let scrollX = 0;
+    for (let i = 0; i < SLOTS * 6; i++) {
+      const cards = ring(turns);
+      const flags = readableAt(turns, scrollX);
+      for (let slot = 0; slot < SLOTS; slot++) {
+        expect(cards.filter((card, index) => card.slot === slot && flags[index])).toHaveLength(1);
+      }
+      cards.forEach((_, index) => {
+        const left = GEOMETRY.leading + index * STEP - scrollX;
+        const shown = Math.min(left + GEOMETRY.cardWidth, GEOMETRY.viewportWidth) - Math.max(left, 0);
+        if (shown >= GEOMETRY.cardWidth / 2) expect(flags[index], `card ${index} at ${scrollX}`).toBe(true);
+      });
+      const turn = turnAt(nextShelfScrollX({ scrollX, step: STEP }));
+      turns += turn.cards;
+      scrollX = turn.scrollX;
+    }
   });
 });

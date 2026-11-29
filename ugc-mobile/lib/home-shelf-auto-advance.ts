@@ -109,6 +109,13 @@ export interface ShelfAutoAdvanceConditions {
   /** The first shelf answer has landed: placeholders never step. */
   ready: boolean;
   /**
+   * VoiceOver or TalkBack is running. A card moving away from under a
+   * reader's focus every four seconds is content the person did not move and
+   * cannot stop, so the row holds still, drawing the lineup once
+   * (`components/home-shelf.tsx`). It steps again once the reader is off.
+   */
+  screenReader: boolean;
+  /**
    * One drawing of the lineup is at least as wide as the row shows.
    *
    * This is what makes the cycle safe as well as worth running: the ring draws
@@ -133,8 +140,9 @@ export function shelfAutoAdvanceRuns({
   foreground,
   onScreen,
   ready,
+  screenReader,
   setCoversRow,
 }: ShelfAutoAdvanceConditions): boolean {
   if (reducedMotion) return false;
-  return !interacting && focused && foreground && onScreen && ready && setCoversRow;
+  return !interacting && focused && foreground && onScreen && ready && !screenReader && setCoversRow;
 }

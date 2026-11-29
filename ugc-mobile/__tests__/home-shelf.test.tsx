@@ -10,7 +10,7 @@ const routerPush = vi.hoisted(() => vi.fn());
 // Reduce Motion and Settings → Playback → Autoplay previews, as a test sets them.
 const playbackSettings = vi.hoisted(() => ({ previewsAllowed: true }));
 // Home in front, the app up and full motion: the row may step itself.
-const autoAdvanceEnv = vi.hoisted(() => ({ focused: true, foreground: true, reducedMotion: false }));
+const autoAdvanceEnv = vi.hoisted(() => ({ focused: true, foreground: true, reducedMotion: false, screenReader: false }));
 
 vi.mock('react-native', () => ({
   Platform: { OS: 'ios' },
@@ -69,6 +69,9 @@ vi.mock('@/lib/motion', () => ({
 // which does not resolve here — as `home-dashboard.test.tsx` mocks it too.
 vi.mock('@react-navigation/native', () => ({ useIsFocused: () => autoAdvanceEnv.focused }));
 vi.mock('@/lib/app-foreground', () => ({ useAppForeground: () => autoAdvanceEnv.foreground }));
+// VoiceOver or TalkBack, as `useScreenReaderRunning` reads it (its own module
+// reads AccessibilityInfo, which the react-native mock above leaves out).
+vi.mock('@/components/notice-card', () => ({ useScreenReaderRunning: () => autoAdvanceEnv.screenReader }));
 
 vi.mock('@/lib/theme-context', async () => {
   const { themes } = await import('../lib/theme');
@@ -124,6 +127,7 @@ function renderShelf(items: HomeShelfItem[], overrides: Partial<React.ComponentP
 beforeEach(() => {
   routerPush.mockReset();
   playbackSettings.previewsAllowed = true;
+  autoAdvanceEnv.screenReader = false;
 });
 
 describe('the Make this shelf', () => {
@@ -321,8 +325,8 @@ describe("the shelf's clips", () => {
 
   it('puts up the first clip card in view, and the next once the row rests on it', () => {
     const { tree, onPlaybackCandidatesChange } = renderInHome(createFeedVideoActivationStore());
-    // Nothing is in view before the row has a width.
-    expect(onPlaybackCandidatesChange).toHaveBeenLastCalledWith([]);
+    // Nothing is known to be in view before the row has a width, so nothing is said.
+    expect(onPlaybackCandidatesChange).not.toHaveBeenCalled();
 
     renderer.act(() => rowOf(tree).props.onLayout({ nativeEvent: { layout: { width: 390 } } }));
     expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0]).toMatchObject({ id: 'home-shelf:post-1', mediaKind: 'video' });
@@ -514,6 +518,65 @@ describe('the row as a ring', () => {
     expect(boatTiles(tree)).not.toContain(firstBoat);
     // And a turn changes nothing on screen, so Home is told nothing new.
     expect(onPlaybackCandidatesChange.mock.calls).toHaveLength(reported);
+  });
+
+  it('keeps every card on screen readable to assistive technology after the ring has turned', () => {
+    const { tree } = renderRing();
+    // Six steps along, turned back to the fifth: the cards from the fourth to
+    // the sixth place of the row are on screen, and two of them are now the
+    // second drawing's.
+    renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(6 * STEP)));
+    const roots = cardRoots(tree);
+    const onScreen = roots.filter((_, index) => {
+      const left = 18 + index * STEP - 5 * STEP;
+      return left + 149 > 0 && left < 390;
+    });
+    expect(onScreen.length).toBeGreaterThanOrEqual(3);
+    for (const root of onScreen) expect(root.props.accessibilityElementsHidden, cardName(root)).toBe(false);
+    // Each card of the lineup is still read once.
+    expect(roots.filter((root) => !root.props.accessibilityElementsHidden).map(cardName).sort()).toEqual([
+      'Invite friends', 'Make anyone dance', 'New image', 'Paper boat on a sunlit pond', 'Serum on a stone pedestal', 'Share your first post',
+    ]);
+  });
+
+  it('draws the lineup once and holds still while VoiceOver or TalkBack runs', () => {
+    vi.useFakeTimers();
+    try {
+      autoAdvanceEnv.screenReader = true;
+      const scrollTo = vi.fn();
+      const { tree } = renderRing({ scrollTo });
+      expect(cardRoots(tree).map(cardName)).toEqual([
+        'Paper boat on a sunlit pond', 'Serum on a stone pedestal', 'Share your first post', 'Make anyone dance', 'Invite friends', 'New image',
+      ]);
+      expect(cardRoots(tree).every((root) => root.props.accessibilityElementsHidden === false)).toBe(true);
+      // No step of its own, and a rest far along turns nothing.
+      renderer.act(() => { vi.advanceTimersByTime(12_000); });
+      expect(scrollTo).not.toHaveBeenCalled();
+      renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(3 * STEP)));
+      expect(cardRoots(tree).map(cardName)[0]).toBe('Paper boat on a sunlit pond');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts a new row when the cards change width, since its rests were measured in the old one', () => {
+    const { tree } = renderRing();
+    const row = rowOf(tree);
+    renderer.act(() => tree.update(
+      <FeedVideoActivationContext.Provider value={createFeedVideoActivationStore()}>
+        <HomeShelf
+          items={items()}
+          isLoading={false}
+          offerFreeToTry={false}
+          horizontalPadding={18}
+          contentWidth={600}
+          activeRenders={0}
+          pendingId={null}
+          onMake={vi.fn()}
+        />
+      </FeedVideoActivationContext.Provider>,
+    ));
+    expect(rowOf(tree)).not.toBe(row);
   });
 
   it('steps on from the turned offset, one card forward', () => {
