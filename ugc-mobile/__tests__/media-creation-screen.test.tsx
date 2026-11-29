@@ -232,6 +232,7 @@ vi.mock('lucide-react-native', () => ({
   Check: (props: MockProps) => React.createElement('check-icon', props),
   ChevronDown: (props: MockProps) => React.createElement('chevron-down-icon', props),
   ChevronRight: (props: MockProps) => React.createElement('chevron-right-icon', props),
+  Expand: (props: MockProps) => React.createElement('expand-icon', props),
   GripHorizontal: (props: MockProps) => React.createElement('grip-horizontal-icon', props),
   Image: (props: MockProps) => React.createElement('image-icon', props),
   Layers: (props: MockProps) => React.createElement('layers-icon', props),
@@ -9750,6 +9751,52 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
         await settle();
         expect(authState.api.getShowcasePost).not.toHaveBeenCalled();
+      });
+
+      // As the web's notice opens the original in its preview: the poster and its lines open the
+      // source post where every post link opens it, the reel for media. Use as reference keeps
+      // its own press.
+      describe('opening the source post', () => {
+        const opener = (tree: renderer.ReactTestRenderer) => row(tree)
+          .findAll((node) => node.props.accessibilityHint === 'Opens the original post' && typeof node.props.onPress === 'function');
+        const brought = { generationId: 'gen-9', postId: 'post-9', title: 'Rooftop sparring', creatorLabel: '@whiskers', thumbnailUrl: 'https://cdn.example.com/post-9/poster.webp' };
+
+        it('opens the post through the post route when pressed', async () => {
+          const tree = await open(<MediaCreationScreen initialTool="image" remixSource={brought} />);
+          const [press] = opener(tree);
+          expect(press.props.accessibilityLabel).toBe('Rooftop sparring. By @whiskers');
+
+          routerState.push.mockClear();
+          renderer.act(() => press.props.onPress());
+          expect(routerState.push).toHaveBeenCalledWith('/post/post-9');
+        });
+
+        it('marks the poster with the kind of media it opens', async () => {
+          const picture = await open(<MediaCreationScreen initialTool="image" remixSource={brought} />);
+          expect(row(picture).findAll((node) => String(node.type) === 'expand-icon')).toHaveLength(1);
+          expect(row(picture).findAll((node) => String(node.type) === 'play-icon')).toHaveLength(0);
+
+          const clip = await open(<MediaCreationScreen initialTool="video" remixSource={brought} />);
+          expect(row(clip).findAll((node) => String(node.type) === 'play-icon')).toHaveLength(1);
+          expect(row(clip).findAll((node) => String(node.type) === 'expand-icon')).toHaveLength(0);
+        });
+
+        it('stays text when the post it names cannot be read', async () => {
+          authState.api.getShowcasePost.mockRejectedValue(new ApiError('Post not found.', 404));
+          const tree = await open(idsOnly());
+
+          expect(collectText(row(tree))).toEqual(['Source creation', 'Make your own version']);
+          expect(opener(tree)).toHaveLength(0);
+        });
+
+        it('stays text for a remix with no post behind it', async () => {
+          const tree = await open(
+            <MediaCreationScreen initialTool="image" remixSource={{ generationId: 'gen-9', title: 'Rooftop sparring', creatorLabel: '@whiskers', thumbnailUrl: 'https://cdn.example.com/post-9/poster.webp' }} />,
+          );
+          expect(opener(tree)).toHaveLength(0);
+          expect(row(tree).findAll((node) => String(node.type) === 'expand-icon')).toHaveLength(0);
+          expect(collectText(row(tree))).toEqual(['Rooftop sparring', 'By @whiskers']);
+        });
       });
 
       // Owner, 2026-11-05: the row names whose post is remixed and that they hear of it. Only the
