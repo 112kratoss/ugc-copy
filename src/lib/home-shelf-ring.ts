@@ -24,10 +24,13 @@
  */
 
 /**
- * How many times the lineup is drawn once the row cycles: room on both sides of
- * the middle for a step, a fling and the back arrow.
+ * How many times the lineup is drawn once the row cycles. Three on the web, two
+ * in the app: an arrow press moves the row nine tenths of its width, three cards
+ * on a laptop, and from the middle stop of a twice-drawn lineup that reached the
+ * end of the track, which is no card's edge (see `homeShelfRingTurn`). Three
+ * leave room for a press either way from the middle.
  */
-export const HOME_SHELF_RING_ROUNDS = 2;
+export const HOME_SHELF_RING_ROUNDS = 3;
 
 /** A pixel of slack, for fractional card widths and a rest a hair off an edge. */
 const SLACK = 1;
@@ -37,13 +40,21 @@ export interface HomeShelfRingCard {
   slot: number;
   /** Which drawing of the lineup it belongs to, from 0. */
   round: number;
-  /** How many times it has been taken off the front and drawn again at the end: part of its key. */
+  /**
+   * How many times round the ring it has been taken, forward past the end or
+   * back past the start: part of its key, so each move is a new card.
+   */
   laps: number;
 }
 
 /**
  * The cards in the order the row draws them, once `turns` cards in all have
- * been taken off the front and drawn again at the end.
+ * been taken off the front and drawn again at the end — or, below zero, taken
+ * off the end and drawn again at the front (the back arrow at the start of the
+ * row). Card `place` is the ring's card number `turns + place`, counted for
+ * ever in both directions: its place in one round of the ring is that number
+ * round the ring, and how many times round it has gone is the number of whole
+ * rings in it.
  */
 export function homeShelfRing({ slots, rounds, turns }: {
   slots: number;
@@ -53,15 +64,14 @@ export function homeShelfRing({ slots, rounds, turns }: {
   const lineup = Math.max(0, Math.floor(slots));
   const size = lineup * Math.max(0, Math.floor(rounds));
   if (size === 0) return [];
-  const turned = Math.max(0, Math.floor(turns));
+  const turned = Math.floor(turns);
   return Array.from({ length: size }, (_, place) => {
-    // Where this card stood before any turn; the j-th card ever turned is the
-    // one that stood at j, counted round the ring.
-    const origin = (turned + place) % size;
+    const number = turned + place;
+    const origin = ((number % size) + size) % size;
     return {
       slot: origin % lineup,
       round: Math.floor(origin / lineup),
-      laps: origin < turned ? Math.floor((turned - 1 - origin) / size) + 1 : 0,
+      laps: Math.floor(number / size),
     };
   });
 }
@@ -85,6 +95,12 @@ export interface HomeShelfRingGeometry {
  * as many cards as it is stops past, which puts it back on the middle stop with
  * as much track ahead as behind. Only cards wholly past the left edge, with a
  * pixel to spare, are ever turned, so nothing on screen is taken away.
+ *
+ * From the end of the track the same picture is not on a card's edge (the end
+ * is wherever the last card meets the right side), and a scroll-snapping row
+ * set there snaps to the nearest edge: the row would jump. The component
+ * suspends snapping for that turn and then settles the row forward onto the
+ * next edge.
  */
 export function homeShelfRingTurn({ scrollLeft, clientWidth, cardCount, cardWidth, step, leading }:
   HomeShelfRingGeometry & { scrollLeft: number }): { cards: number; scrollLeft: number } {
@@ -101,6 +117,26 @@ export function homeShelfRingTurn({ scrollLeft, clientWidth, cardCount, cardWidt
   const goneLeft = Math.floor((at - SLACK - leading - cardWidth) / step) + 1;
   const cards = Math.max(0, Math.min(stop - middle, goneLeft));
   return cards === 0 ? unturned : { cards, scrollLeft: at - cards * step };
+}
+
+/**
+ * What to turn the other way when the back arrow is pressed at the start of
+ * the row, where there is less than `room` (the press's distance) behind it:
+ * cards off the end drawn again at the front, and the offset forward by as many
+ * steps, so the picture is the same and the press has somewhere to go. Only
+ * cards wholly past the right edge, with a pixel to spare, are ever turned.
+ */
+export function homeShelfRingTurnBack({ scrollLeft, clientWidth, cardCount, cardWidth, step, leading, room }:
+  HomeShelfRingGeometry & { scrollLeft: number; room: number }): { cards: number; scrollLeft: number } {
+  const unturned = { cards: 0, scrollLeft };
+  if (!(cardWidth > 0) || !(step > 0) || !(clientWidth > 0) || !(cardCount > 0)) return unturned;
+  if (scrollLeft >= room) return unturned;
+  const wanted = Math.ceil((room - scrollLeft) / step);
+  // The first card whose left edge is past the right edge of the view.
+  const firstGone = Math.ceil((scrollLeft + clientWidth + SLACK - leading) / step);
+  const goneRight = Math.max(0, cardCount - firstGone);
+  const cards = Math.max(0, Math.min(wanted, goneRight));
+  return cards === 0 ? unturned : { cards, scrollLeft: scrollLeft + cards * step };
 }
 
 /**

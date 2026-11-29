@@ -6,6 +6,7 @@ import {
   homeShelfRing,
   homeShelfRingReadable,
   homeShelfRingTurn,
+  homeShelfRingTurnBack,
   type HomeShelfRingCard,
 } from '@/lib/home-shelf-ring';
 
@@ -32,8 +33,15 @@ const turnAt = (g: typeof PHONE, scrollLeft: number) => homeShelfRingTurn({ ...g
 const firstPlace = (g: typeof PHONE, scrollLeft: number) => Math.ceil((scrollLeft - g.leading) / g.step);
 
 describe('web shelf ring: the cards as drawn', () => {
-  it('draws the lineup twice, in order, before anything has turned', () => {
-    expect(ring(0).map(keyOf)).toEqual(['0:0:0', '1:0:0', '2:0:0', '3:0:0', '0:1:0', '1:1:0', '2:1:0', '3:1:0']);
+  it('draws the lineup three times, in order, before anything has turned', () => {
+    expect(ring(0).map(keyOf)).toEqual([
+      '0:0:0', '1:0:0', '2:0:0', '3:0:0', '0:1:0', '1:1:0', '2:1:0', '3:1:0', '0:2:0', '1:2:0', '2:2:0', '3:2:0',
+    ]);
+  });
+
+  it('turns the other way too: the last card drawn again at the front, as a new card', () => {
+    expect(ring(-1).slice(1)).toEqual(ring(0).slice(0, CARDS - 1));
+    expect(keyOf(ring(-1)[0])).toBe('3:2:-1');
   });
 
   it('takes a turned card off the front and draws it again at the end, as a new card', () => {
@@ -49,8 +57,16 @@ describe('web shelf ring: the cards as drawn', () => {
     }
   });
 
-  it('never draws two cards under one key', () => {
-    for (let turns = 0; turns < CARDS * 3; turns++) expect(new Set(ring(turns).map(keyOf)).size).toBe(CARDS);
+  it('never draws two cards under one key, turned either way', () => {
+    for (let turns = -CARDS * 3; turns < CARDS * 3; turns++) expect(new Set(ring(turns).map(keyOf)).size).toBe(CARDS);
+  });
+
+  it('leaves every card that stays drawn exactly as it was when turned back', () => {
+    for (let turns = -CARDS * 2; turns < CARDS * 2; turns++) {
+      for (let cards = 1; cards <= 3; cards++) {
+        expect(ring(turns - cards).slice(cards)).toEqual(ring(turns).slice(0, CARDS - cards));
+      }
+    }
   });
 });
 
@@ -70,6 +86,21 @@ describe('web shelf ring: when it turns', () => {
       const middle = Math.ceil(lastStop / 2);
       expect(turnAt(g, middle * g.step).cards).toBe(0);
       expect(turnAt(g, (middle + 1) * g.step)).toEqual({ cards: 1, scrollLeft: middle * g.step });
+    });
+  }
+
+  for (const [name, g] of [['a phone', PHONE], ['a laptop', LAPTOP]] as const) {
+    it(`turns back at the start only cards wholly past the right edge, and leaves a press room, on ${name}`, () => {
+      const room = g.clientWidth * 0.9;
+      for (let scrollLeft = 0; scrollLeft < room; scrollLeft += 1) {
+        const back = homeShelfRingTurnBack({ ...g, cardCount: CARDS, scrollLeft, room });
+        for (let index = CARDS - back.cards; index < CARDS; index++) {
+          expect(g.leading + index * g.step, `card ${index} at ${scrollLeft}`).toBeGreaterThanOrEqual(scrollLeft + g.clientWidth + 1);
+        }
+        expect(back.scrollLeft).toBeGreaterThanOrEqual(room);
+        expect(back.scrollLeft - scrollLeft).toBe(back.cards * g.step);
+      }
+      expect(homeShelfRingTurnBack({ ...g, cardCount: CARDS, scrollLeft: room, room }).cards).toBe(0);
     });
   }
 

@@ -21,6 +21,7 @@ import {
   homeShelfRing,
   homeShelfRingReadable,
   homeShelfRingTurn,
+  homeShelfRingTurnBack,
 } from '@/lib/home-shelf-ring';
 import { useWelcomePromise } from '@/lib/welcome-promise';
 import {
@@ -98,7 +99,23 @@ export default function HomeShelf({
 
   if (visibleItems.length === 0) return null;
 
-  return <HomeShelfRow items={visibleItems} offerFreeToTry={offerFreeToTry && welcomePromise} />;
+  // A new lineup (a card the viewer hid, a fresh answer) is a new row, at its
+  // start, with a ring of its own: the turns counted for the old lineup mean
+  // nothing for this one.
+  return (
+    <HomeShelfRow
+      key={visibleItems.map((item) => `${item.kind}-${item.id}`).join(' ')}
+      items={visibleItems}
+      offerFreeToTry={offerFreeToTry && welcomePromise}
+    />
+  );
+}
+
+/** The index of the card holding the focus, or -1 where none in the row does. */
+function focusedCardIndex(track: HTMLElement) {
+  const active = document.activeElement;
+  if (!active || !track.contains(active)) return -1;
+  return [...track.children].findIndex((child) => child.contains(active));
 }
 
 /**
@@ -184,6 +201,8 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
   // what lets the ring turn unseen and what says there is anything to step to.
   // With it, the geometry the readable copies are worked out from.
   const [setCoversRow, setSetCoversRow] = useState(false);
+  // How many cards the ring has turned, and for how many drawings of the lineup.
+  const [turned, setTurned] = useState({ rounds: 1, cards: 0 });
   const [geometry, setGeometry] = useState<{ step: number; cardWidth: number; leading: number; clientWidth: number } | null>(null);
   const syncMetrics = useCallback(() => {
     const measured = measureTrack();
@@ -191,6 +210,9 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
     // The same value while nothing has changed, so a resize does not re-render
     // every card at the resize event's rate.
     setSetCoversRow((current) => (current === covers ? current : covers));
+    // A row that no longer cycles draws the lineup once and from its start: a
+    // ring turned before the window narrowed must not come back turned.
+    if (!covers) setTurned((current) => (current.rounds === 1 && current.cards === 0 ? current : { rounds: 1, cards: 0 }));
     setGeometry((current) => {
       if (!measured) return current;
       const { step, cardWidth, leading, clientWidth } = measured;
@@ -213,9 +235,8 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
   }, [syncMetrics]);
 
   // The ring (`home-shelf-ring.ts`): the lineup once until the row is known to
-  // cycle, then twice, with however many cards have been turned to the end.
+  // cycle, then three times, with however many cards have been turned.
   const rounds = setCoversRow ? HOME_SHELF_RING_ROUNDS : 1;
-  const [turned, setTurned] = useState({ rounds: 1, cards: 0 });
   const turns = turned.rounds === rounds ? turned.cards : 0;
   const drawn = useMemo(() => homeShelfRing({ slots: cardCount, rounds, turns }).map((place) => ({
     ...place,
@@ -276,13 +297,42 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
     return () => document.removeEventListener('visibilitychange', sync);
   }, []);
 
+  // A smooth scroll of the row's own — a step, an arrow press, the settle onto
+  // an edge after a turn from the end — and where it is going. A `scrollend`
+  // from an earlier instant scroll can arrive while it runs (Chromium sends it
+  // the frame after), and a turn then would set the offset and cut the scroll
+  // short: the back arrow at the start of the row did nothing that way. Until
+  // the row arrives, or a second and a half has gone, a settle is left alone.
+  const glideRef = useRef<{ target: number; until: number } | null>(null);
+  // Snapping suspended while a turn from the end of the track settles onto the
+  // next card's edge (`turnRing`); it comes back once the row is there.
+  const snapSuspendedRef = useRef(false);
+  // A finger on the row. One resting mid-drag sends no scroll events, so where
+  // `scrollend` is missing, a pause in them is no rest while it is down. Touch
+  // events, not pointer events: a touch screen cancels the pointer as soon as
+  // the pan starts, while the touch lasts until the finger lifts.
+  const touchingRef = useRef(false);
+
+  const glideTo = useCallback((left: number) => {
+    const track = trackRef.current;
+    if (!track) return;
+    glideRef.current = { target: left, until: performance.now() + 1500 };
+    track.scrollTo({ left, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+  }, [prefersReducedMotion]);
+
   /**
    * Turn the ring if the row has settled past the middle of its track: the
    * cards gone off its left edge are drawn again at its end, committed at once
    * (`flushSync`), and the offset is set to show the same picture before the
    * browser paints. Set, not moved by: a browser that re-snaps after the cards
    * change (scroll snapping keeps the snapped card) may already be there, and a
-   * relative move would then go twice as far.
+   * relative move would then go twice as far. Never the card holding the focus:
+   * taking it off the page moves the focus away without a blur.
+   *
+   * From the end of the track the same picture is not on a card's edge, and a
+   * snapping row set there jumps to the nearest edge. So snapping is suspended
+   * for that turn, the row is set to the same picture, and it then glides
+   * forward onto the next edge, where snapping comes back.
    */
   const turnRing = useCallback(() => {
     const track = trackRef.current;
@@ -296,41 +346,93 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
       step: measured.step,
       leading: measured.leading,
     });
-    if (turn.cards === 0) return measured;
+    const focused = focusedCardIndex(track);
+    const cards = focused >= 0 ? Math.min(turn.cards, focused) : turn.cards;
+    if (cards <= 0) return measured;
+    const scrollLeft = turn.scrollLeft + (turn.cards - cards) * measured.step;
+    const stops = scrollLeft / measured.step;
+    const offGrid = Math.abs(stops - Math.round(stops)) > 0.01;
+    if (offGrid) {
+      snapSuspendedRef.current = true;
+      track.style.scrollSnapType = 'none';
+    }
     flushSync(() => {
       setTurned((current) => ({
         rounds: HOME_SHELF_RING_ROUNDS,
-        cards: (current.rounds === HOME_SHELF_RING_ROUNDS ? current.cards : 0) + turn.cards,
+        cards: (current.rounds === HOME_SHELF_RING_ROUNDS ? current.cards : 0) + cards,
       }));
+      // The readable copies follow in the same commit, so the card on screen is
+      // never hidden for a frame.
+      setRestLeft(scrollLeft);
     });
-    track.scrollLeft = turn.scrollLeft;
+    track.scrollLeft = scrollLeft;
+    if (offGrid) glideTo(Math.ceil(stops - 0.01) * measured.step);
     return measured;
-  }, [measureTrack, rounds]);
+  }, [glideTo, measureTrack, rounds]);
 
   // As soon as the row settles — after a step of its own as much as after a
   // viewer's own scroll — the ring turns if it has gone past the middle, and the
   // readable copies follow the new rest. Where `scrollend` is not supported, a
-  // pause in the scroll events stands in for it.
+  // pause in the scroll events with no pointer pressed stands in for it.
   useEffect(() => {
     const track = trackRef.current;
     if (!track) return;
     const settle = () => {
+      const glide = glideRef.current;
+      if (glide) {
+        if (Math.abs(track.scrollLeft - glide.target) > 1 && performance.now() < glide.until) return;
+        glideRef.current = null;
+      }
+      if (snapSuspendedRef.current) {
+        snapSuspendedRef.current = false;
+        track.style.scrollSnapType = '';
+      }
       turnRing();
       setRestLeft(track.scrollLeft);
+      // A card can leave the page with the focus in it (a new lineup), which
+      // sends no blur; the hold the focus set must not outlive it.
+      setFocusInside(Boolean(sectionRef.current?.contains(document.activeElement)));
     };
-    if ('onscrollend' in window) {
-      track.addEventListener('scrollend', settle);
-      return () => track.removeEventListener('scrollend', settle);
-    }
+    // The viewer has taken the row over: whatever glide was running is theirs now.
+    const onTake = () => { glideRef.current = null; };
+    const onTouchStart = () => {
+      touchingRef.current = true;
+      onTake();
+    };
+    const listen = (scrolled: () => void, touchEnded: () => void) => {
+      const onTouchEnd = (event: TouchEvent) => {
+        if (event.touches.length > 0) return;
+        touchingRef.current = false;
+        touchEnded();
+      };
+      track.addEventListener('pointerdown', onTake);
+      track.addEventListener('wheel', onTake, { passive: true });
+      track.addEventListener('touchstart', onTouchStart, { passive: true });
+      track.addEventListener('touchend', onTouchEnd);
+      track.addEventListener('touchcancel', onTouchEnd);
+      const scrollEvent = 'onscrollend' in window ? 'scrollend' : 'scroll';
+      track.addEventListener(scrollEvent, scrolled, { passive: true });
+      return () => {
+        track.removeEventListener('pointerdown', onTake);
+        track.removeEventListener('wheel', onTake);
+        track.removeEventListener('touchstart', onTouchStart);
+        track.removeEventListener('touchend', onTouchEnd);
+        track.removeEventListener('touchcancel', onTouchEnd);
+        track.removeEventListener(scrollEvent, scrolled);
+      };
+    };
+    if ('onscrollend' in window) return listen(settle, () => {});
     let timer: number | undefined;
-    const onScroll = () => {
+    const later = () => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(settle, 150);
+      timer = window.setTimeout(() => {
+        if (!touchingRef.current) settle();
+      }, 150);
     };
-    track.addEventListener('scroll', onScroll, { passive: true });
+    const stop = listen(later, later);
     return () => {
       window.clearTimeout(timer);
-      track.removeEventListener('scroll', onScroll);
+      stop();
     };
   }, [turnRing]);
 
@@ -339,11 +441,10 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
     const track = trackRef.current;
     const measured = turnRing();
     if (!track || !measured || measured.step <= 0) return;
-    track.scrollTo({
-      left: nextShelfScrollLeft({ scrollLeft: track.scrollLeft, step: measured.step }),
-      behavior: 'smooth',
-    });
-  }, [turnRing]);
+    // A turn from the end is still settling onto its edge: that is this step.
+    if (glideRef.current) return;
+    glideTo(nextShelfScrollLeft({ scrollLeft: track.scrollLeft, step: measured.step }));
+  }, [glideTo, turnRing]);
 
   const autoAdvanceRuns = shelfAutoAdvanceRuns({
     reducedMotion: prefersReducedMotion,
@@ -364,25 +465,42 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
 
   const scrollByPage = (direction: 1 | -1) => {
     const track = trackRef.current;
-    if (!track) return;
+    const measured = measureTrack();
+    if (!track || !measured || !(measured.step > 0)) return;
     const page = track.clientWidth * 0.9;
     // Back from the start of the row would do nothing — and the start is where
-    // a fresh row begins. So go the other way round the ring: one drawing
-    // forward is the same picture, and the scroll back then comes out of the
-    // second drawing instead of stopping dead at 0.
-    const measured = direction === -1 ? measureTrack() : null;
-    // Only where a whole drawing fits ahead of the row; short of it the browser
-    // would clamp the jump and the press would land a fraction of a drawing
-    // from where it should, on a picture that is not the one it left. There the
-    // arrow stops at the start, as it did.
-    const room = measured ? track.scrollWidth - track.clientWidth - track.scrollLeft : 0;
-    if (measured && measured.setWidth > 0 && track.scrollLeft < page && room >= measured.setWidth) {
-      track.scrollLeft += measured.setWidth;
+    // a fresh row begins. So the ring turns the other way first: cards off the
+    // far end are drawn again in front and the offset moves forward by as many
+    // steps, the same picture, with room behind it for the press.
+    if (direction === -1 && rounds === HOME_SHELF_RING_ROUNDS) {
+      const back = homeShelfRingTurnBack({
+        scrollLeft: track.scrollLeft,
+        clientWidth: measured.clientWidth,
+        cardCount: track.children.length,
+        cardWidth: measured.cardWidth,
+        step: measured.step,
+        leading: measured.leading,
+        room: page,
+      });
+      const focused = focusedCardIndex(track);
+      const cards = focused >= 0 ? Math.min(back.cards, track.children.length - 1 - focused) : back.cards;
+      if (cards > 0) {
+        const scrollLeft = track.scrollLeft + cards * measured.step;
+        flushSync(() => {
+          setTurned((current) => ({
+            rounds: HOME_SHELF_RING_ROUNDS,
+            cards: (current.rounds === HOME_SHELF_RING_ROUNDS ? current.cards : 0) - cards,
+          }));
+          setRestLeft(scrollLeft);
+        });
+        track.scrollLeft = scrollLeft;
+      }
     }
-    track.scrollBy({
-      left: direction * page,
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
-    });
+    // To a card's edge, where a snapping row lands anyway: a target the settle
+    // can recognise as reached.
+    const end = track.scrollWidth - track.clientWidth;
+    const target = Math.min(Math.max(Math.round((track.scrollLeft + direction * page) / measured.step) * measured.step, 0), end);
+    glideTo(target);
   };
 
   // A pointer over the shelf, or the focus inside it, yields the loop for as

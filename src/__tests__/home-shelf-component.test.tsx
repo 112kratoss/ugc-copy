@@ -283,8 +283,8 @@ describe('HomeShelf, once the row is wide enough to cycle', () => {
   function layOutTrack() {
     const track = document.querySelector<HTMLElement>('.home-shelf-track')!;
     Object.defineProperty(track, 'clientWidth', { value: 400, configurable: true });
-    // Both sets, which is what the back arrow's jump needs room inside of.
-    Object.defineProperty(track, 'scrollWidth', { value: SET_WIDTH * 2, configurable: true });
+    // The ring draws the lineup three times.
+    Object.defineProperty(track, 'scrollWidth', { value: SET_WIDTH * 3 - GAP, configurable: true });
     [...track.children].forEach((child, index) => {
       Object.defineProperty(child, 'offsetLeft', { value: index * STEP, configurable: true });
       Object.defineProperty(child, 'offsetWidth', { value: CARD, configurable: true });
@@ -306,52 +306,125 @@ describe('HomeShelf, once the row is wide enough to cycle', () => {
     });
   });
 
-  it('draws every card twice, each a real card that can play, and lets the keyboard reach each once', () => {
+  it('draws every card three times, each a real card that can play, and lets the keyboard reach each once', () => {
     render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
     const track = layOutTrack();
 
-    // One drawing per card plus the tools tile, drawn twice.
-    expect(track.children).toHaveLength((SHELF.length + 1) * 2);
-    // Every creation in both drawings can play, under an id of its own: a
+    // One drawing per card plus the tools tile, drawn three times.
+    expect(track.children).toHaveLength((SHELF.length + 1) * 3);
+    // Every creation in every drawing can play, under an id of its own: a
     // clip coming round again plays as soon as it is first in view.
     const clipIds = [...track.querySelectorAll<HTMLElement>('[data-clip-id]')].map((card) => card.dataset.clipId);
     expect(clipIds).toEqual([
       'creation-a:0:0', 'creation-b:0:0', 'creation-c:0:0',
       'creation-a:1:0', 'creation-b:1:0', 'creation-c:1:0',
+      'creation-a:2:0', 'creation-b:2:0', 'creation-c:2:0',
     ]);
     // At the start of the row the first drawing is the one in view, so it is
     // the one the keyboard and assistive technology reach.
     const hidden = [...track.children].map((child) => child.getAttribute('aria-hidden') === 'true');
-    expect(hidden).toEqual([false, false, false, false, true, true, true, true]);
+    expect(hidden).toEqual([false, false, false, false, ...Array(8).fill(true)]);
   });
+
+  /** Makes the row's scroll events fire as a browser with `scrollend` fires them. */
+  function withScrollEnd(run: () => void) {
+    Object.defineProperty(window, 'onscrollend', { value: null, configurable: true, writable: true });
+    try {
+      run();
+    } finally {
+      delete (window as { onscrollend?: unknown }).onscrollend;
+    }
+  }
 
   it('turns the cards behind the left edge to the end once the row settles past the middle, leaving the playing clip alone', () => {
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    Object.defineProperty(window, 'onscrollend', { value: null, configurable: true, writable: true });
-    try {
+    withScrollEnd(() => {
       const { container } = render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
       const track = layOutTrack();
-      // Four steps along: the first boat of the second drawing is the first
-      // card in view, and its clip plays.
-      track.scrollLeft = 4 * STEP;
-      reportVisible({ 'creation-a:1:0': 1, 'creation-b:1:0': 1 });
+      // Six steps along, one past the middle stop of a 12-card track: the dance
+      // of the second drawing is the first card in view, and its clip plays.
+      track.scrollLeft = 6 * STEP;
+      reportVisible({ 'creation-c:1:0': 1 });
       reportClipOnScreen();
       const playing = container.querySelector('video');
       expect(playing).not.toBeNull();
 
-      // The row settles there, one stop past the middle of its track: the
-      // first card of the row, long off the left edge, is drawn again at the
-      // end, and the row is set a step back, which shows the same picture.
       act(() => { track.dispatchEvent(new Event('scrollend')); });
       const clipIds = [...track.querySelectorAll<HTMLElement>('[data-clip-id]')].map((card) => card.dataset.clipId);
+      // The row's first card, long off the left edge, is drawn again at the end,
+      // and the row is set a step back, which shows the same picture.
       expect(clipIds[0]).toBe('creation-b:0:0');
       expect(clipIds[clipIds.length - 1]).toBe('creation-a:0:1');
-      expect(track.scrollLeft).toBe(3 * STEP);
+      expect(track.scrollLeft).toBe(5 * STEP);
+      // On a card's edge, so snapping is never suspended.
+      expect(track.style.scrollSnapType).toBe('');
       // The card on screen is the same element, and so is its playing clip.
       expect(container.querySelector('video')).toBe(playing);
+    });
+  });
+
+  it('turns from the end of the track without snapping, then glides onto the next card edge', () => {
+    withScrollEnd(() => {
+      render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+      const track = layOutTrack();
+      // The end: 12 cards of 150 and their gaps, less the 400 the row shows.
+      const end = 12 * CARD + 11 * GAP - 400;
+      track.scrollLeft = end;
+      act(() => { track.dispatchEvent(new Event('scrollend')); });
+
+      // Four stops past the middle: four cards turned, the same picture, which
+      // is no card's edge — so snapping is off while the row glides onto one.
+      expect(track.scrollLeft).toBe(end - 4 * STEP);
+      expect(track.style.scrollSnapType).toBe('none');
+      const glide = Math.ceil((end - 4 * STEP) / STEP) * STEP;
+      expect(track.scrollTo).toHaveBeenLastCalledWith({ left: glide, behavior: 'smooth' });
+
+      // A settle before it arrives (the turn's own instant scroll) changes nothing...
+      act(() => { track.dispatchEvent(new Event('scrollend')); });
+      expect(track.style.scrollSnapType).toBe('none');
+      // ...and once it is on the edge, snapping is back.
+      track.scrollLeft = glide;
+      act(() => { track.dispatchEvent(new Event('scrollend')); });
+      expect(track.style.scrollSnapType).toBe('');
+    });
+  });
+
+  it('without scrollend, never turns under a finger resting on the row, and turns once it lifts', () => {
+    vi.useFakeTimers();
+    try {
+      render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+      const track = layOutTrack();
+      const touch = (type: string, touches: number) => Object.assign(new Event(type, { bubbles: true }), {
+        touches: Array.from({ length: touches }),
+      });
+      // A drag past the middle, then the finger rests: no scroll events come.
+      act(() => { track.dispatchEvent(touch('touchstart', 1)); });
+      track.scrollLeft = 6 * STEP;
+      act(() => { track.dispatchEvent(new Event('scroll')); });
+      act(() => { vi.advanceTimersByTime(400); });
+      expect(track.querySelector('[data-clip-id]')?.getAttribute('data-clip-id')).toBe('creation-a:0:0');
+
+      // It lifts: the pause after it is the rest, and the ring turns.
+      act(() => { track.dispatchEvent(touch('touchend', 0)); });
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(track.querySelector('[data-clip-id]')?.getAttribute('data-clip-id')).toBe('creation-b:0:0');
+      expect(track.scrollLeft).toBe(5 * STEP);
     } finally {
-      delete (window as { onscrollend?: unknown }).onscrollend;
+      vi.useRealTimers();
     }
+  });
+
+  it('never turns away the card holding the focus', () => {
+    withScrollEnd(() => {
+      render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+      const track = layOutTrack();
+      // A keyboard focused the row's first card, then scrolled it off the left.
+      act(() => { track.querySelector<HTMLElement>('a')!.focus(); });
+      track.scrollLeft = 6 * STEP;
+      act(() => { track.dispatchEvent(new Event('scrollend')); });
+      expect(track.querySelector('[data-clip-id]')?.getAttribute('data-clip-id')).toBe('creation-a:0:0');
+      expect(track.scrollLeft).toBe(6 * STEP);
+    });
   });
 
   /** Tells the observer watching the whole shelf that it is on screen. */
@@ -408,7 +481,7 @@ describe('HomeShelf, once the row is wide enough to cycle', () => {
     }
   });
 
-  it('lets the back arrow out of the start of the row, which is where every fold lands', () => {
+  it('lets the back arrow out of the start of the row by turning the ring the other way first', () => {
     render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
     const track = layOutTrack();
     expect(track.scrollLeft).toBe(0);
@@ -417,9 +490,12 @@ describe('HomeShelf, once the row is wide enough to cycle', () => {
     expect(back).toBeEnabled();
     act(() => { back.click(); });
 
-    // Taken a whole set forward first — the same picture — so the scroll that
-    // follows comes out of the copy instead of stopping dead at 0.
-    expect(track.scrollLeft).toBe(SET_WIDTH);
-    expect(track.scrollBy).toHaveBeenCalledWith(expect.objectContaining({ left: -(400 * 0.9) }));
+    // Three cards off the far end drawn again in front, and the row set three
+    // steps on — the same picture — so the press has room to go back.
+    const clipIds = [...track.querySelectorAll<HTMLElement>('[data-clip-id]')].map((card) => card.dataset.clipId);
+    expect(clipIds[0]).toBe('creation-b:2:-1');
+    expect(track.scrollLeft).toBe(3 * STEP);
+    // Then back by nine tenths of the row, to the card edge nearest it.
+    expect(track.scrollTo).toHaveBeenLastCalledWith({ left: STEP, behavior: 'smooth' });
   });
 });
