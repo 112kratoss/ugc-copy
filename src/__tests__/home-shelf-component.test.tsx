@@ -163,14 +163,16 @@ describe('HomeShelf', () => {
     const { container } = render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
     expect(container.querySelectorAll('video')).toHaveLength(0);
 
-    reportVisible({ a: 1, b: 1, c: 0.2 });
+    // Each drawn card plays under its own id: the ring draws a creation twice
+    // once the row cycles, and either copy may be the first clip card in view.
+    reportVisible({ 'creation-a:0:0': 1, 'creation-b:0:0': 1, 'creation-c:0:0': 0.2 });
     expect(container.querySelectorAll('video')).toHaveLength(1);
     reportClipOnScreen();
     expect(container.querySelector('video')).toHaveAttribute('src', 'https://cdn.example.test/a/stream.mp4');
     // No poster on the clip: the optimized one under it shows until a frame does.
     expect(container.querySelector('video')).not.toHaveAttribute('poster');
 
-    reportVisible({ a: 0.1, b: 1, c: 1 });
+    reportVisible({ 'creation-a:0:0': 0.1, 'creation-b:0:0': 1, 'creation-c:0:0': 1 });
     reportClipOnScreen();
     expect(container.querySelector('video')).toHaveAttribute('src', 'https://cdn.example.test/b/stream.mp4');
   });
@@ -304,18 +306,51 @@ describe('HomeShelf, once the row is wide enough to cycle', () => {
     });
   });
 
-  it('draws the cards a second time, hidden, and carrying no clip of their own', () => {
+  it('draws every card twice, each a real card that can play, and lets the keyboard reach each once', () => {
     render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
     const track = layOutTrack();
 
-    // One set per card plus the tools tile, drawn twice.
+    // One drawing per card plus the tools tile, drawn twice.
     expect(track.children).toHaveLength((SHELF.length + 1) * 2);
-    const copies = [...track.children].filter((child) => child.getAttribute('aria-hidden') === 'true');
-    expect(copies).toHaveLength(SHELF.length + 1);
-    // The copies are what the fold lands on; a clip of their own would be a
-    // second player for one card, so they carry none.
-    for (const copy of copies) {
-      expect(copy.querySelector('[data-clip-id]')).toBeNull();
+    // Every creation in both drawings can play, under an id of its own: a
+    // clip coming round again plays as soon as it is first in view.
+    const clipIds = [...track.querySelectorAll<HTMLElement>('[data-clip-id]')].map((card) => card.dataset.clipId);
+    expect(clipIds).toEqual([
+      'creation-a:0:0', 'creation-b:0:0', 'creation-c:0:0',
+      'creation-a:1:0', 'creation-b:1:0', 'creation-c:1:0',
+    ]);
+    // At the start of the row the first drawing is the one in view, so it is
+    // the one the keyboard and assistive technology reach.
+    const hidden = [...track.children].map((child) => child.getAttribute('aria-hidden') === 'true');
+    expect(hidden).toEqual([false, false, false, false, true, true, true, true]);
+  });
+
+  it('turns the cards behind the left edge to the end once the row settles past the middle, leaving the playing clip alone', () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    Object.defineProperty(window, 'onscrollend', { value: null, configurable: true, writable: true });
+    try {
+      const { container } = render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+      const track = layOutTrack();
+      // Four steps along: the first boat of the second drawing is the first
+      // card in view, and its clip plays.
+      track.scrollLeft = 4 * STEP;
+      reportVisible({ 'creation-a:1:0': 1, 'creation-b:1:0': 1 });
+      reportClipOnScreen();
+      const playing = container.querySelector('video');
+      expect(playing).not.toBeNull();
+
+      // The row settles there, one stop past the middle of its track: the
+      // first card of the row, long off the left edge, is drawn again at the
+      // end, and the row is set a step back, which shows the same picture.
+      act(() => { track.dispatchEvent(new Event('scrollend')); });
+      const clipIds = [...track.querySelectorAll<HTMLElement>('[data-clip-id]')].map((card) => card.dataset.clipId);
+      expect(clipIds[0]).toBe('creation-b:0:0');
+      expect(clipIds[clipIds.length - 1]).toBe('creation-a:0:1');
+      expect(track.scrollLeft).toBe(3 * STEP);
+      // The card on screen is the same element, and so is its playing clip.
+      expect(container.querySelector('video')).toBe(playing);
+    } finally {
+      delete (window as { onscrollend?: unknown }).onscrollend;
     }
   });
 
