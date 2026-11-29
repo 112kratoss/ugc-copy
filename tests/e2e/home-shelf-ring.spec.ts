@@ -73,9 +73,28 @@ async function openTheShelf(page: Page) {
   await page.getByRole('button', { name: 'Scroll the shelf forward' }).focus();
   await page.locator('.home-shelf').hover();
   await expect(page.locator('.home-shelf-track > li')).toHaveCount(12);
-  // Back at the start, whatever happened before the hold took.
-  await page.evaluate(() => document.querySelector<HTMLElement>('.home-shelf-track')!.scrollTo({ left: 0, behavior: 'instant' }));
-  await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>('.home-shelf-track')!.scrollLeft)).toBe(0);
+  // Back at the start, whatever happened before the hold took. A cold first load
+  // runs steps before the test has the page, and one can still be gliding when
+  // the hold takes. It is let land first. Cut short, its glide would hold the
+  // row's settle, and so the turn under test, for its second and a half; and in
+  // Chromium an instant scroll that cuts a smooth one short can be followed by
+  // one more frame of it, leaving the row 5 to 70 pixels off where it was sent.
+  await expect.poll(() => page.evaluate(async () => {
+    const track = document.querySelector<HTMLElement>('.home-shelf-track')!;
+    const before = track.scrollLeft;
+    await new Promise<void>((resolve) => {
+      let frames = 0;
+      const tick = () => (++frames < 6 ? requestAnimationFrame(tick) : resolve());
+      requestAnimationFrame(tick);
+    });
+    return track.scrollLeft === before;
+  })).toBe(true);
+  await expect.poll(() => page.evaluate(async () => {
+    const track = document.querySelector<HTMLElement>('.home-shelf-track')!;
+    track.scrollTo({ left: 0, behavior: 'instant' });
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    return track.scrollLeft;
+  })).toBe(0);
 }
 
 const VIEWPORTS = [
