@@ -216,6 +216,33 @@ function page(props: Partial<React.ComponentProps<typeof PostDetailsPage>> = {})
 }
 
 describe('PostDetailsPage', () => {
+  // The reel builds a neighbour's page a part at a time while it rests (lib/reel-slide-build.ts).
+  it('draws its parts top to bottom: the facts, then the actions with the prompt, then the recipe', () => {
+    const item = showcaseItem({ sourceType: 'generation', generationId: 'owner-generation',
+      details: { ...showcaseItem().details!, unlock: null, prompt: 'A lighthouse in a violet storm' } });
+    const tree = render(page({ item, parts: 1 }));
+    expect(textValues(tree)).toContain(item.details!.title);
+    expect(textValues(tree)).not.toContain('Share');
+    expect(textValues(tree)).not.toContain('Prompt');
+    expect(tree.root.findAllByType('generation-references' as never)).toHaveLength(0);
+
+    renderer.act(() => tree.update(page({ item, parts: 2 })));
+    expect(textValues(tree)).toContain('Share');
+    expect(textValues(tree)).toContain('Prompt');
+    expect(tree.root.findAllByType('generation-references' as never)).toHaveLength(0);
+
+    renderer.act(() => tree.update(page({ item, parts: 3 })));
+    expect(tree.root.findAllByType('generation-references' as never)).toHaveLength(1);
+  });
+
+  it('draws the whole page for every host that does not ask for parts', () => {
+    const item = showcaseItem({ sourceType: 'generation', generationId: 'owner-generation',
+      details: { ...showcaseItem().details!, unlock: null } });
+    const tree = render(page({ item }));
+    expect(textValues(tree)).toContain('Share');
+    expect(tree.root.findAllByType('generation-references' as never)).toHaveLength(1);
+  });
+
   it('loads owner references only on the active creation details slide', () => {
     const item = showcaseItem({ sourceType: 'generation', generationId: 'owner-generation',
       details: { ...showcaseItem().details!, unlock: null } });
