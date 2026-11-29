@@ -27,9 +27,10 @@ describe('the reel builds a slide entering its window in steps', () => {
   });
 
   it('marks the reel moving from a drag until its momentum ends, and a rest once it does', () => {
-    expect(viewer).toMatch(/onScrollBeginDrag=\{\(\) => \{\s+reelMovingRef\.current = true;/);
+    expect(viewer).toMatch(/onScrollBeginDrag=\{\(\) => \{\s+if \(!reelSlidesStaged\(Platform\.OS\)\) return;\s+reelMovingRef\.current = true;/);
+    expect(viewer).toMatch(/onScrollEndDrag=\{\(\) => \{\s+if \(!reelSlidesStaged\(Platform\.OS\)\) return;/);
     expect(viewer).toMatch(/onMomentumScrollBegin=\{\(\) => \{\s+reelMovingRef\.current = true;/);
-    expect(viewer).toMatch(/onMomentumScrollEnd=\{\(event\) => \{\s+reelMovingRef\.current = false;\s+reelMomentumRef\.current = false;\s+setReelRestTick/);
+    expect(viewer).toMatch(/onMomentumScrollEnd=\{\(event\) => \{\s+reelMovingRef\.current = false;\s+reelMomentumRef\.current = false;\s+\/\/ iOS builds every slide whole[^\n]*\n\s+if \(reelSlidesStaged\(Platform\.OS\)\) setReelRestTick/);
   });
 
   it('gives the neighbours their chrome at once when a drag begins before they have it', () => {

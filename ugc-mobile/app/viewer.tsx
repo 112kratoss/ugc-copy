@@ -1949,6 +1949,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         keyExtractor={(item) => `${item.source}-${item.noteSet?.key ?? item.id}`}
         maxToRenderPerBatch={IMMERSIVE_VERTICAL_LIST_TUNING.maxToRenderPerBatch}
         onScrollBeginDrag={() => {
+          if (!reelSlidesStaged(Platform.OS)) return;
           reelMovingRef.current = true;
           reelMomentumRef.current = false;
           // A swipe started before the reel finished building at rest: the
@@ -1959,8 +1960,9 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           }
         }}
         onScrollEndDrag={() => {
-          // A release with no momentum (a slow drag let go on a page boundary,
-          // iOS) is a rest too; a fling begins its momentum within a frame.
+          if (!reelSlidesStaged(Platform.OS)) return;
+          // A release with no momentum (a slow drag let go on a page boundary)
+          // is a rest too; a fling begins its momentum within a frame.
           setTimeout(() => {
             if (reelMomentumRef.current || !reelMovingRef.current) return;
             reelMovingRef.current = false;
@@ -1974,7 +1976,8 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         onMomentumScrollEnd={(event) => {
           reelMovingRef.current = false;
           reelMomentumRef.current = false;
-          setReelRestTick((tick) => tick + 1);
+          // iOS builds every slide whole and has no rest to mark (lib/reel-slide-build.ts).
+          if (reelSlidesStaged(Platform.OS)) setReelRestTick((tick) => tick + 1);
           const nextIndex = Math.round(event.nativeEvent.contentOffset.y / height);
           // Under a post a link opened: the list is at rest, so its For you
           // page is asked for now, whichever page the swipe came to rest on.
