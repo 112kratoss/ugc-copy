@@ -887,8 +887,6 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   });
   const barBack = nativeBack && !flownBack;
   const leaveReel = useLeaveReel();
-  // The reel's own Back (`zoom.dismiss`), read when Remix is tapped.
-  const backToRemixCreator = useRemixCreatorBelowReel(() => zoom.dismiss());
   const zoom = useMediaZoomStage({
     screen: { width, height },
     initialItemId: initialId,
@@ -910,6 +908,8 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     // By the reel's own route: a screen can be pushed while a close lands.
     onExit: leaveReel,
   });
+  // Remix from a reel the remix row opened goes back to that creator, by the reel's own Back.
+  const backToRemixCreator = useRemixCreatorBelowReel(zoom.dismiss);
   // iOS: the reel keeps its black behind its media, and UIKit's zoom grows and
   // shrinks that page, black, buttons and all, as Instagram's does (filmed on
   // the owner's iPhone 16e beside ours, 2026-11-08), over a page left lit, into
