@@ -342,7 +342,8 @@ vi.mock('@/lib/app-foreground', () => ({
   },
 }));
 
-// The autoplay preference's storage: nothing stored, so Wi-Fi only.
+// The autoplay preference's storage: nothing stored. The suite sets Wi-Fi only
+// itself (`resetAutoplayPreferenceForTests('wifi')` in its beforeEach).
 vi.mock('@react-native-async-storage/async-storage', () => ({
   default: {
     getItem: () => Promise.resolve(null),
@@ -1593,7 +1594,8 @@ describe('Home screen', () => {
     renderer.act(() => tree.unmount());
   });
 
-  // Product decision D3 (2026-10-14): Autoplay previews, Wi-Fi only by default.
+  // Product decision D3 (2026-10-14): Autoplay previews; Wi-Fi only was the
+  // default until 2026-11-29, when Always took its place.
   it('prepares no neighbour video on mobile data under Wi-Fi only, and follows the network as it changes', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     networkState.kind = 'cellular';
