@@ -144,7 +144,12 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
   // When each player this controller has dropped is out of its release grace
   // (Date.now()). A dropped player is paused, not gone: it holds its decoder
   // until its tile releases it, `PLAYER_RELEASE_GRACE_MS` after the commit that
-  // dropped it. A step is added for that commit to land.
+  // unmounts its layer — which lands some time after the publish, and latest
+  // exactly when the feed is flinging and frames are being missed. The two
+  // ways to be wrong are not alike: counted gone too early is a fifth decoder,
+  // counted too late is a clip that starts a tenth of a second later. So the
+  // grace is doubled here rather than trimmed to one step of headroom.
+  const RELEASE_HOLD_MS = PLAYER_RELEASE_GRACE_MS * 2;
   let releasing: number[] = [];
 
   function stillReleasing() {
@@ -159,7 +164,7 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
     store.publish(next);
     const after = store.snapshot();
     const kept = new Set([...after.activeIds, ...after.preparedIds]);
-    const until = Date.now() + PLAYER_RELEASE_GRACE_MS + FEED_PREPARED_WINDOW_STEP_MS;
+    const until = Date.now() + RELEASE_HOLD_MS;
     for (const id of new Set([...before.activeIds, ...before.preparedIds])) {
       if (!kept.has(id)) releasing.push(until);
     }
