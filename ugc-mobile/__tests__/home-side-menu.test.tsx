@@ -2,6 +2,9 @@
 (global as typeof globalThis & { __DEV__: boolean }).__DEV__ = true;
 (global as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+import fs from 'node:fs';
+import path from 'node:path';
+
 import React from 'react';
 import renderer from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -363,5 +366,49 @@ describe('HomeSideMenu unread updates dot', () => {
     const tree = renderMenu(1250, { supportUpdatesUnseen: true });
     renderer.act(() => helpRow(tree).props.onPress());
     expect(routerState.push).toHaveBeenCalledWith('/support?openedFrom=menu');
+  });
+});
+
+/**
+ * Review of #974: a new row opening a root Stack screen, left off
+ * `MENU_SCREENS_ARRIVING_IN_PLACE`, would push it with the default animation
+ * and bring Home back between the menu and the screen. Every row is pressed
+ * here, and each root Stack screen one opens must arrive in place.
+ */
+describe('HomeSideMenu rows and the screens that arrive in place', () => {
+  const appDir = path.join(__dirname, '..', 'app');
+  /** A root Stack screen, other than Sign in's full-screen modal: what must arrive in place. */
+  const isRootStackScreen = (route: string) => {
+    const name = route.replace(/^\//, '');
+    return name !== 'auth'
+      && fs.existsSync(path.join(appDir, `${name}.tsx`))
+      && !fs.existsSync(path.join(appDir, '(tabs)', `${name}.tsx`));
+  };
+
+  it('pushes every root Stack screen a row opens with the arrival param', () => {
+    const labels = renderMenu(1250).root
+      .findAll((node) => String(node.type) === 'pressable' && typeof node.props.accessibilityLabel === 'string')
+      .map((node) => node.props.accessibilityLabel as string)
+      .filter((label) => label !== 'Close menu' && label !== 'Sign out');
+    expect(labels.length).toBeGreaterThanOrEqual(7);
+
+    const pushed: string[] = [];
+    for (const label of labels) {
+      resetRootScreenArrivals();
+      routerState.push.mockClear();
+      const tree = renderMenu(1250);
+      const row = tree.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === label);
+      renderer.act(() => row.props.onPress());
+      for (const [href] of routerState.push.mock.calls as [string][]) pushed.push(href);
+    }
+
+    const stackScreens = pushed.filter((href) => isRootStackScreen(href.split('?')[0]));
+    // A positive control: the rows do open root Stack screens.
+    expect(stackScreens.map((href) => href.split('?')[0])).toEqual(
+      expect.arrayContaining(['/settings', '/seller-dashboard', '/support']),
+    );
+    for (const href of stackScreens) expect(href, href).toMatch(/\?openedFrom=menu$/);
+    // And the tabs go as they are.
+    expect(pushed).toEqual(expect.arrayContaining(['/profile', '/pricing']));
   });
 });

@@ -21,6 +21,8 @@
  * to Home, and the menu is closed.
  */
 
+import { noteRootScreenArrived } from './root-screen-arrivals';
+
 /** The query parameter a menu row's push carries. */
 export const MENU_ARRIVAL_PARAM = 'openedFrom';
 const MENU_ARRIVAL_VALUE = 'menu';
@@ -67,4 +69,22 @@ export function menuArrivalAnimation<Animation extends string>(
  */
 export function settledMenuParams(params: object | undefined): Record<string, undefined> | null {
   return arrivingFromMenu(params) ? { [MENU_ARRIVAL_PARAM]: undefined } : null;
+}
+
+/**
+ * The root Stack's `transitionEnd` for one of its screens (app/_layout.tsx),
+ * after the media zoom's own note. A screen that has appeared (`closing` false:
+ * react-native-screens' native `onAppear`) is reported shown, which is what a
+ * menu leaving over it waits for, and a menu row's screen has its param taken
+ * off, so its Back animates. A screen going away is left alone.
+ */
+export function noteRootScreenShown(
+  event: { data?: { closing?: boolean } },
+  route: { key: string; params?: object },
+  navigation: { setParams(params: Record<string, undefined>): void },
+): void {
+  if (event.data?.closing !== false) return;
+  noteRootScreenArrived(route.key);
+  const settled = settledMenuParams(route.params);
+  if (settled) navigation.setParams(settled);
 }

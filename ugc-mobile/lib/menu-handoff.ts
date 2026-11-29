@@ -43,7 +43,8 @@ export interface MenuHandoff<Row extends string> {
   /**
    * True from the render in which the next screen has taken over from the one
    * under the menu (or none is coming): the menu starts its exit then, over the
-   * arriving screen, and stays closed until it is opened again.
+   * arriving screen, and stays closed until it is opened again. With
+   * `awaitArrival`, taking over means shown on screen, not only routed to.
    */
   leaving: boolean;
   /**

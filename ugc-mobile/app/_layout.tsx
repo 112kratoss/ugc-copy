@@ -30,8 +30,7 @@ import { WelcomeCreditsPopup } from '@/components/welcome-credits-popup';
 import { PublicIdentitySheetHost } from '@/components/public-identity-sheet';
 import { SaverNoticeBar, SaverNoticeSync } from '@/components/saver-notice-bar';
 import { RecipeUnlockedNotice } from '@/components/recipe-unlocked-notice';
-import { menuArrivalAnimation, settledMenuParams } from '@/lib/menu-screen-arrival';
-import { noteRootScreenArrived } from '@/lib/root-screen-arrivals';
+import { menuArrivalAnimation, noteRootScreenShown } from '@/lib/menu-screen-arrival';
 import { nativeMenuTouchGuardProps } from '@/lib/native-menu-shield';
 import { SignOutOverlay } from '@/components/sign-out-overlay';
 import { AppErrorBoundary, AppErrorFallback, screenErrorLayout } from '@/components/app-error-boundary';
@@ -369,10 +368,7 @@ function RootLayoutNav() {
                   transitionStart: noteRootScreenTransitionStart,
                   transitionEnd: (event) => {
                     noteRootScreenTransitionEnd(event);
-                    if (event.data?.closing !== false) return;
-                    noteRootScreenArrived(route.key);
-                    const settled = settledMenuParams(route.params);
-                    if (settled) navigation.setParams(settled);
+                    noteRootScreenShown(event, route, navigation);
                   },
                 })}
                 screenOptions={({ route }) => ({

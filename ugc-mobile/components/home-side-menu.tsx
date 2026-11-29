@@ -134,16 +134,20 @@ export function HomeSideMenu({
     });
   }, [open, progress, reduceMotionEnabled, rendered]);
 
+  // While a row's screen is opening under it, Back is swallowed: closing then
+  // would slide the drawer off over Home before the screen is drawn, with the
+  // screen still on its way (review of #974).
+  const screenOpening = handoff.chosen !== null;
   useEffect(() => {
     if (IS_TEST_ENVIRONMENT || !open || !BackHandler.addEventListener) return;
 
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      onClose();
+      if (!screenOpening) onClose();
       return true;
     });
 
     return () => subscription.remove();
-  }, [onClose, open]);
+  }, [onClose, open, screenOpening]);
 
   const openScreen = (path: string) => {
     // A Stack screen arrives in place under the menu, which leaves once it is

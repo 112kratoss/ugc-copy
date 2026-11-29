@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   MENU_ARRIVAL_PARAM,
@@ -9,8 +9,10 @@ import {
   arrivingFromMenu,
   menuArrivalAnimation,
   menuRowHref,
+  noteRootScreenShown,
   settledMenuParams,
 } from '../lib/menu-screen-arrival';
+import { resetRootScreenArrivals, rootScreenHasArrived } from '../lib/root-screen-arrivals';
 
 const appDir = join(__dirname, '..', 'app');
 const rootLayout = readFileSync(join(appDir, '_layout.tsx'), 'utf8');
@@ -67,8 +69,45 @@ describe('menu screens arrive in place', () => {
     }
   });
 
-  it('is read by the root Stack\'s options and listeners, which report each screen shown', () => {
+  it('is read by the root Stack\'s options and listeners, after the media zoom\'s note', () => {
     expect(rootLayout).toMatch(/screenOptions=\{\(\{ route \}\) => \(\{[\s\S]*?menuArrivalAnimation\(route\.params, 'default'\)/);
-    expect(rootLayout).toMatch(/transitionEnd:[\s\S]*?closing !== false\) return;\s*noteRootScreenArrived\(route\.key\);\s*const settled = settledMenuParams\(route\.params\);\s*if \(settled\) navigation\.setParams\(settled\);/);
+    // The media zoom hears every transition end, closing ones included, before this one.
+    expect(rootLayout).toMatch(/transitionEnd: \(event\) => \{\s*noteRootScreenTransitionEnd\(event\);\s*noteRootScreenShown\(event, route, navigation\);\s*\}/);
+  });
+});
+
+describe('the root Stack\'s transition end', () => {
+  beforeEach(() => {
+    resetRootScreenArrivals();
+  });
+
+  const menuRoute = { key: 'settings-key', params: { [MENU_ARRIVAL_PARAM]: 'menu' } };
+
+  it('reports a screen that has appeared, and takes a menu row\'s param off', () => {
+    const navigation = { setParams: vi.fn() };
+
+    noteRootScreenShown({ data: { closing: false } }, menuRoute, navigation);
+
+    expect(rootScreenHasArrived('settings-key')).toBe(true);
+    expect(navigation.setParams).toHaveBeenCalledWith({ [MENU_ARRIVAL_PARAM]: undefined });
+  });
+
+  it('reports any screen shown, and leaves the params of one the menu did not open', () => {
+    const navigation = { setParams: vi.fn() };
+
+    noteRootScreenShown({ data: { closing: false } }, { key: 'post-key', params: { id: 'p1' } }, navigation);
+
+    expect(rootScreenHasArrived('post-key')).toBe(true);
+    expect(navigation.setParams).not.toHaveBeenCalled();
+  });
+
+  it('leaves a screen that is going away alone', () => {
+    const navigation = { setParams: vi.fn() };
+
+    noteRootScreenShown({ data: { closing: true } }, menuRoute, navigation);
+    noteRootScreenShown({}, menuRoute, navigation);
+
+    expect(rootScreenHasArrived('settings-key')).toBe(false);
+    expect(navigation.setParams).not.toHaveBeenCalled();
   });
 });
