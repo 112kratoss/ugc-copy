@@ -40,7 +40,7 @@ vi.mock('lucide-react-native', () => ({
 vi.mock('@/components/ui', () => ({
   AppText: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   BrandLockup: (props: MockProps) =>
-    React.createElement('view', { accessibilityRole: 'header', accessibilityLabel: 'Magicbooklet', ...props }),
+    React.createElement('view', { accessibilityRole: 'header', accessibilityLabel: 'Magic Booklet', ...props }),
   Kicker: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   PrimaryButton: ({ label, onPress, ...props }: MockProps) => React.createElement(
     'pressable',
@@ -108,7 +108,7 @@ describe('Onboarding booklet components', () => {
       tree = renderer.create(<OnboardingHeader onSkip={onSkip} />);
     });
 
-    expect(tree!.root.findByProps({ accessibilityLabel: 'Magicbooklet' }).props.accessibilityRole).toBe('header');
+    expect(tree!.root.findByProps({ accessibilityLabel: 'Magic Booklet' }).props.accessibilityRole).toBe('header');
     const skip = tree!.root.findByProps({ accessibilityLabel: 'Skip onboarding and explore as guest' });
     expect(skip.props.accessibilityRole).toBe('button');
 

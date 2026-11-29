@@ -19,6 +19,7 @@ import { SheetBackdrop, SheetGrabber, SheetPanel, sheetMotion, useSheetDismissDr
 import { applyEditedPostToShowcaseFeedLanes, refreshShowcaseFeedTimelines } from '@/lib/showcase-feed-lane-refresh';
 import { showConfirmDialog, showMessageDialog } from '@/lib/dialog';
 import { showActionSheet } from '@/lib/action-sheet';
+import { displaySourceToolLabel } from '@/lib/app-source-tool';
 import { StableMediaImage } from '@/components/media-preview';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
@@ -4502,7 +4503,7 @@ function MadeWithSection({
           const toolPickerOptions = uniquePickerOptions([
             ...toolOptions.map((tool) => ({
               value: tool.slug,
-              label: tool.label,
+              label: displaySourceToolLabel(tool.label),
               keywords: [
                 ...(tool.aliases ?? []),
                 tool.toolType ?? '',

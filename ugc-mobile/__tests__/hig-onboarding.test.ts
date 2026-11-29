@@ -40,7 +40,8 @@ describe('the product has one wordmark', () => {
     const offenders = sourceFiles(path.join(mobileRoot, 'app'))
       .concat(sourceFiles(path.join(mobileRoot, 'components')))
       .filter((filePath) => path.basename(filePath) !== 'ui.tsx')
-      .filter((filePath) => /<Text[^>]*>\s*Magicbooklet\s*<\/Text>|>Magicbooklet<\/AppText>/.test(readFileSync(filePath, 'utf8')))
+      // The name in two words since 2026-11-28, and the one-word spelling it had before.
+      .filter((filePath) => /<Text[^>]*>\s*Magic ?[Bb]ooklet\s*<\/Text>|>\s*Magic ?[Bb]ooklet\s*<\/AppText>/.test(readFileSync(filePath, 'utf8')))
       .map((filePath) => path.relative(mobileRoot, filePath));
 
     expect(offenders).toEqual([]);

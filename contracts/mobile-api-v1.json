@@ -3321,7 +3321,7 @@
           "toolsUsed": [
             {
               "slug": "magicbooklet",
-              "label": "Magic Booklet",
+              "label": "Magicbooklet",
               "count": 2
             }
           ]
@@ -3351,7 +3351,7 @@
               "avatar": "https://cdn.example.test/luna-avatar.png"
             },
             "sourceKind": "magicbooklet",
-            "sourceTool": "Magic Booklet",
+            "sourceTool": "Magicbooklet",
             "generationId": "generation-1",
             "asset": null,
             "canRemix": true
@@ -3693,7 +3693,7 @@
         "tools": [
           {
             "slug": "magicbooklet",
-            "label": "Magic Booklet",
+            "label": "Magicbooklet",
             "models": [
               {
                 "slug": "nano-banana",
@@ -4129,11 +4129,11 @@
             "archivedAt": null,
             "tombstonedAt": null,
             "generationId": "generation-1",
-            "sourceTool": "Magic Booklet",
+            "sourceTool": "Magicbooklet",
             "sourceToolSlug": "magicbooklet",
             "sourceTools": [
               {
-                "toolLabel": "Magic Booklet",
+                "toolLabel": "Magicbooklet",
                 "toolSlug": "magicbooklet",
                 "modelLabel": "Nano Banana 2.0",
                 "modelSlug": "nano-banana-2"
@@ -4196,11 +4196,11 @@
             "archivedAt": null,
             "tombstonedAt": null,
             "generationId": "generation-1",
-            "sourceTool": "Magic Booklet",
+            "sourceTool": "Magicbooklet",
             "sourceToolSlug": "magicbooklet",
             "sourceTools": [
               {
-                "toolLabel": "Magic Booklet",
+                "toolLabel": "Magicbooklet",
                 "toolSlug": "magicbooklet",
                 "modelLabel": "Nano Banana 2.0",
                 "modelSlug": "nano-banana-2"
@@ -4282,11 +4282,11 @@
           "archivedAt": null,
           "tombstonedAt": null,
           "generationId": "generation-1",
-          "sourceTool": "Magic Booklet",
+          "sourceTool": "Magicbooklet",
           "sourceToolSlug": "magicbooklet",
           "sourceTools": [
             {
-              "toolLabel": "Magic Booklet",
+              "toolLabel": "Magicbooklet",
               "toolSlug": "magicbooklet",
               "modelLabel": "Nano Banana 2.0",
               "modelSlug": "nano-banana-2"

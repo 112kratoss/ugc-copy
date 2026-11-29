@@ -18,6 +18,7 @@ import { FeedLoadMoreErrorFooter } from '@/components/feed-pagination-footer';
 import { NativeMenu } from '@/components/native-menu';
 import { AppText, IconButton, iconButtonMenuTrigger, PrimaryButton, SecondaryButton, SegmentedControl, StatusBlock, ToggleButton } from '@/components/ui';
 import { showActionSheet } from '@/lib/action-sheet';
+import { displaySourceToolLabel } from '@/lib/app-source-tool';
 import { mergeRefreshedFirstPage, type ProfilePageAdapter } from '@/lib/profile-media-refresh';
 import { FEED_NEXT_PAGE_RUNWAY_SCREENS, nextFeedPageRequestDelay } from '@/lib/feed-pagination';
 import { actionSheetFromMenu, menuAction, type NativeMenuModel } from '@/lib/native-menu';
@@ -991,7 +992,7 @@ function CreatorPostTile({ activeVideoPreview, item, onPress, width }: { activeV
         <View style={{ minHeight: TILE_CAPTION_MIN_HEIGHT, padding: 10, gap: 6 }}>
           <Text numberOfLines={2} style={{ minHeight: 38, color: theme.colors.text, ...appTheme.type.bodySm, fontWeight: '700' }}>{item.title || displayText}</Text>
           <Text numberOfLines={1} style={{ minHeight: 15, color: theme.colors.faint, ...appTheme.type.caption }}>
-            {item.sourceTool ? `Made with ${item.sourceTool}` : ' '}
+            {item.sourceTool ? `Made with ${displaySourceToolLabel(item.sourceTool)}` : ' '}
           </Text>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
             <TileStat icon={<Heart size={appTheme.icon.xs} color={theme.colors.muted} />} label={formatCompactCount(item.saveCount)} />
@@ -1008,10 +1009,12 @@ function CreatorPostTile({ activeVideoPreview, item, onPress, width }: { activeV
 
 function CreatorToolRow({ tool }: { tool: CreatorTool }) {
   const theme = useAppTheme();
+  // The stored name, read as the web's creator page reads it: the app's own is the product's name.
+  const label = displaySourceToolLabel(tool.label);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`View posts made with ${tool.label}`}
+      accessibilityLabel={`View posts made with ${label}`}
       onPress={() => router.push({ pathname: '/(tabs)/showcase', params: { tool: tool.slug } } as never)}
       style={({ pressed }) => ({ minHeight: 76, marginBottom: 10, borderRadius: appTheme.radii.lg, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderSubtle, backgroundColor: theme.colors.panel, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: pressed ? appTheme.opacity.pressed : 1 })}
     >
@@ -1019,7 +1022,7 @@ function CreatorToolRow({ tool }: { tool: CreatorTool }) {
         <Layers3 size={20} color={theme.colors.image} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ color: theme.colors.text, ...appTheme.type.cardTitle }}>{tool.label}</Text>
+        <Text numberOfLines={1} style={{ color: theme.colors.text, ...appTheme.type.cardTitle }}>{label}</Text>
         <Text numberOfLines={1} style={{ color: theme.colors.muted, ...appTheme.type.caption }}>{formatCompactCount(tool.count)} post{tool.count === 1 ? '' : 's'}</Text>
       </View>
       <ChevronRight size={appTheme.icon.default} color={theme.colors.faint} />

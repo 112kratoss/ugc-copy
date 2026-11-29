@@ -55,7 +55,7 @@ vi.mock('@/lib/motion', () => ({
 
 vi.mock('@/components/ui', () => ({
   BrandLockup: (props: MockProps) =>
-    React.createElement('view', { accessibilityRole: 'header', accessibilityLabel: 'Magicbooklet', ...props }),
+    React.createElement('view', { accessibilityRole: 'header', accessibilityLabel: 'Magic Booklet', ...props }),
   AppText: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   PrimaryButton: ({ label, onPress, ...props }: MockProps) => React.createElement(
     'pressable',
@@ -94,7 +94,7 @@ describe('OnboardingWelcome', () => {
     });
 
     const text = collectText(tree!.toJSON());
-    expect(text).not.toContain('Welcome to Magicbooklet');
+    expect(text).not.toMatch(/Welcome to Magic ?booklet/i);
     expect(text).toContain('Create. Share. Earn.');
     expect(text).toContain('Turn ideas into polished images, video, and motion—then share what you create.');
     // The headline is the `pageTitle` token now, not a hand-set 32pt/900 in
