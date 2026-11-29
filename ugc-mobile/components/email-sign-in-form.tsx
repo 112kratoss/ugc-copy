@@ -281,7 +281,7 @@ function OrDivider() {
 
 /**
  * Where "Forgot password?" stood (decision D2). There is no reset to offer:
- * Magicbooklet has no mail sender, so the link led to a form whose mail never
+ * Magic Booklet has no mail sender, so the link led to a form whose mail never
  * came (audit 01-2). The few accounts made with a password before July are
  * helped by support instead, and so is anyone else who cannot get in. The
  * address is written out, so it is there to copy where no mail app opens; the

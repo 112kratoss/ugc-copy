@@ -10,7 +10,7 @@ import { SUPPORT_EMAIL } from '@/lib/support-conversation-policy/support-convers
 export function supportMailUrl(details: ReadonlyArray<string | null>) {
   const lines = details.filter((line): line is string => Boolean(line));
   const body = lines.length > 0 ? `&body=${encodeURIComponent(`\n\n${lines.join('\n')}`)}` : '';
-  return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Magicbooklet app support')}${body}`;
+  return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Magic Booklet app support')}${body}`;
 }
 
 /** What the support screen says when no mail app takes the link, and its Copy. */

@@ -166,7 +166,7 @@ async function updateResumableRun(
 }
 
 function creatorName(template: Pick<MediaTemplateSummary, 'creator'>) {
-  return template.creator?.displayName || template.creator?.username || 'Magicbooklet creator';
+  return template.creator?.displayName || template.creator?.username || 'Magic Booklet creator';
 }
 
 function creditLabel(value: number | null) {

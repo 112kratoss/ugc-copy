@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import '@/app/non-public-utilities.css';
 
 export const metadata: Metadata = {
-  title: 'Admin — Magicbooklet',
+  title: 'Admin — Magic Booklet',
   // The admin console must never enter an index, and Next's metadata robots
   // directive is belt-and-braces alongside the X-Robots-Tag set in src/proxy.ts.
   robots: {

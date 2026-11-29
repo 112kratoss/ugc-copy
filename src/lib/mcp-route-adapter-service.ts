@@ -112,7 +112,7 @@ const NO_STORE = 'private, no-store';
 
 function disabledResponse(): NextResponse {
   return NextResponse.json(
-    { error: 'The Magicbooklet MCP server is switched off for maintenance. Try again later.', code: 'MCP_SERVER_DISABLED' },
+    { error: 'The Magic Booklet MCP server is switched off for maintenance. Try again later.', code: 'MCP_SERVER_DISABLED' },
     { status: 503, headers: { 'Retry-After': String(MCP_DISABLED_RETRY_AFTER_SECONDS), 'Cache-Control': NO_STORE } },
   );
 }
@@ -277,7 +277,7 @@ async function handleMcpPost(request: NextRequest, dependencies: McpRouteDepende
     // Every connection starts with this call: the challenge it answers is how a client finds the
     // authorization server. Information, not a warning.
     logBackendInfo('mcp_request_refused', { code: 'UNAUTHORIZED', reason: 'no_token', surface });
-    return unauthorizedResponse(siteOrigin, 'Sign in to Magicbooklet to use this server.', surface);
+    return unauthorizedResponse(siteOrigin, 'Sign in to Magic Booklet to use this server.', surface);
   }
 
   const bearer = bearerTokenOf(authorization);

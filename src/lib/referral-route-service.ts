@@ -399,7 +399,7 @@ export async function createReferralLinkResponse(request: Request) {
 
 export async function recordReferralVisitResponse(request: Request) {
   if (isCrossSiteBrowserRequest(request)) {
-    return referralErrorResponse(request, 'Open this invite on Magicbooklet.', 403);
+    return referralErrorResponse(request, 'Open this invite on Magic Booklet.', 403);
   }
 
   const body = await readBody(request);

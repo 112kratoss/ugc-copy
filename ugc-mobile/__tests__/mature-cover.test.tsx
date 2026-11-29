@@ -25,7 +25,7 @@ vi.mock('@/components/ui', () => ({
 
 import { MatureCover } from '../components/mature-cover';
 
-const GUIDANCE = 'Mature content is off by default. Adults can enable it on the Magicbooklet website, then return here to show it.';
+const GUIDANCE = 'Mature content is off by default. Adults can enable it on the Magic Booklet website, then return here to show it.';
 
 function render(element: React.ReactElement) {
   let tree!: renderer.ReactTestRenderer;

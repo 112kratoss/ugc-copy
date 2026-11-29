@@ -130,7 +130,7 @@ export default function ReferralLandingScreen() {
   return (
     <Screen>
       <SectionTitle
-        eyebrow="Magicbooklet invite"
+        eyebrow="Magic Booklet invite"
         title="Your creative bonus is waiting."
         body={`New users get ${bonusCreditsPhrase(program?.inviteeFirstPurchasePercent)} on their first verified credit-pack purchase.`}
       />
@@ -161,7 +161,7 @@ export default function ReferralLandingScreen() {
             tone={state.keptEarlierInvite ? 'info' : 'success'}
             title={state.keptEarlierInvite ? 'Your first invite is already saved' : 'Invite saved'}
             body={state.keptEarlierInvite
-              ? 'Magicbooklet keeps the first eligible invite opened on this device.'
+              ? 'Magic Booklet keeps the first eligible invite opened on this device.'
               : 'Create your new account now. The invite will be claimed after authentication.'}
           />
           <PrimaryButton
@@ -189,7 +189,7 @@ export default function ReferralLandingScreen() {
           ) : (
             <StatusBlock tone="success" title="Invite applied" body={`Your ${firstTopUpBonus} will be added to your first verified credit-pack purchase.`} />
           )}
-          <PrimaryButton label="Continue to Magicbooklet" onPress={() => router.replace(destination as never)} />
+          <PrimaryButton label="Continue to Magic Booklet" onPress={() => router.replace(destination as never)} />
           <SecondaryButton label="View Invite & Earn" onPress={() => router.replace('/invite' as never)} />
         </>
       ) : null}
@@ -197,7 +197,7 @@ export default function ReferralLandingScreen() {
       {state.status === 'ineligible' ? (
         <>
           <StatusBlock tone="warning" title="Invite not applied" body={claimReasonMessage(state.reason)} />
-          <PrimaryButton label="Continue to Magicbooklet" onPress={() => router.replace(destination as never)} />
+          <PrimaryButton label="Continue to Magic Booklet" onPress={() => router.replace(destination as never)} />
         </>
       ) : null}
 
@@ -228,7 +228,7 @@ export default function ReferralLandingScreen() {
             ? `The first eligible invite opened within ${program.attributionWindowDays} days is used.`
             : 'The first eligible invite you open is used.'}
         />
-        <Rule icon={<UserPlus size={19} color={theme.colors.primary} />} text="The bonus is available to new Magicbooklet accounts only." />
+        <Rule icon={<UserPlus size={19} color={theme.colors.primary} />} text="The bonus is available to new Magic Booklet accounts only." />
         <Rule icon={<CheckCircle2 size={19} color={theme.colors.success} />} text="Rewards are issued after payment verification." />
         <Rule icon={<ShieldCheck size={19} color={theme.colors.warning} />} text="Self-referrals, refunded purchases, and abuse do not qualify." />
       </Card>
@@ -258,7 +258,7 @@ function claimReasonMessage(reason?: string) {
     case 'visit_unavailable':
       return 'This invite link is no longer active. It may have expired or already been used.';
     default:
-      return 'This account is not eligible for this invite, but you can continue using Magicbooklet.';
+      return 'This account is not eligible for this invite, but you can continue using Magic Booklet.';
   }
 }
 

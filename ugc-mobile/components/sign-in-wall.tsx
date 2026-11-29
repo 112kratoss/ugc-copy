@@ -393,11 +393,12 @@ function SignInWallBody({
 
           {/* The headline runs on into the wordmark (owner, 2026-11-08: like "Start working in",
               with the name below it), at a size that finishes the sentence, and is read as the
-              one line it is: "Start filling your Magicbooklet" (owner, 2026-11-08). */}
+              one line it is: "Start filling your Magic Booklet" (owner, 2026-11-08; the name in two
+              words since 2026-11-28). */}
           <View
             accessible
             accessibilityRole="header"
-            accessibilityLabel="Start filling your Magicbooklet"
+            accessibilityLabel="Start filling your Magic Booklet"
             style={{ marginTop: 20, gap: 6, maxWidth: 360 }}
           >
             <AppText

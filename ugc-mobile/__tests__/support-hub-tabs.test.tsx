@@ -367,7 +367,7 @@ describe("Help & Support's Updates", () => {
     let tree = mount(element());
     expect(tree.root.findByType('status-block' as never).props).toMatchObject({
       title: 'No updates yet',
-      body: 'News from the Magicbooklet team will show up here.',
+      body: 'News from the Magic Booklet team will show up here.',
     });
     act(() => tree.unmount());
 

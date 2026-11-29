@@ -332,7 +332,7 @@ function fetchHop(
         finish({
           ok: false,
           code: 'UNSUPPORTED_MEDIA',
-          message: `The server sent ${contentType || 'no media type'}, which is not a picture, clip or track type Magicbooklet takes.`,
+          message: `The server sent ${contentType || 'no media type'}, which is not a picture, clip or track type Magic Booklet takes.`,
           details: { content_type: contentType || null },
         });
         return;
@@ -394,7 +394,7 @@ export async function fetchPublicHttpsMedia(value: string, options: PublicMediaF
           code: 'UNSUPPORTED_MEDIA',
           message: sniffed
             ? `The server called the file ${result.contentType}, but its bytes are a ${sniffed}.`
-            : `The server called the file ${result.contentType}, but its bytes are not a picture of a type Magicbooklet takes.`,
+            : `The server called the file ${result.contentType}, but its bytes are not a picture of a type Magic Booklet takes.`,
           details: { content_type: result.contentType, sniffed_kind: sniffed },
         };
       }

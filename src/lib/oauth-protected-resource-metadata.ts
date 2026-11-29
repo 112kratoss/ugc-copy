@@ -37,8 +37,8 @@ export type OAuthProtectedResourceEnvironment = {
 };
 
 const RESOURCE_NAMES: Readonly<Record<McpSurface, string>> = {
-  full: 'Magicbooklet MCP server',
-  posts: 'Magicbooklet posting server',
+  full: 'Magic Booklet MCP server',
+  posts: 'Magic Booklet posting server',
 };
 
 const RESOURCE_DOCUMENTATION_PATHS: Readonly<Record<McpSurface, string>> = {

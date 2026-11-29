@@ -823,7 +823,7 @@ function generationToImmersiveItem(
       ? `A finished step of a template run that was ${templateRun.endedAs}. Open the run to see every step.`
       : 'Made with a template. Open the run to see every step.'
     : null;
-  const displayText = item.prompt?.trim() || item.description?.trim() || templateSummary || item.title?.trim() || 'Saved Magicbooklet generation.';
+  const displayText = item.prompt?.trim() || item.description?.trim() || templateSummary || item.title?.trim() || 'Saved Magic Booklet generation.';
   const title = item.title?.trim() || templateTitle || displayText;
   const mediaKind = getGenerationRenderableMediaKind(kind);
   const previewUrl = item.previewUrl ?? item.preview_url ?? null;

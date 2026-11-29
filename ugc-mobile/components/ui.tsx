@@ -291,7 +291,7 @@ export function BrandLockup({ size = 'compact' }: { size?: 'compact' | 'title' |
   const lockup = (
     <View
       accessibilityRole="header"
-      accessibilityLabel="Magicbooklet"
+      accessibilityLabel="Magic Booklet"
       style={{
         flexDirection: 'row',
         alignItems: 'center',
@@ -311,7 +311,7 @@ export function BrandLockup({ size = 'compact' }: { size?: 'compact' | 'title' |
         accessibilityRole="none"
         style={fittedStyle}
       >
-        Magicbooklet
+        Magic Booklet
       </AppText>
     </View>
   );
@@ -337,7 +337,7 @@ export function BrandLockup({ size = 'compact' }: { size?: 'compact' | 'title' |
           accessibilityRole="none"
           onLayout={(event) => setNaturalWidth(event.nativeEvent.layout.width)}
         >
-          Magicbooklet
+          Magic Booklet
         </AppText>
       </View>
     </View>

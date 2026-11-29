@@ -775,7 +775,7 @@ export function SupportChat({
   title: string;
   avatar: ReactNode;
   statusLine: string;
-  /** The other side's name, for quotes and reactions: "Magicbooklet support", or the account's name. */
+  /** The other side's name, for quotes and reactions: "Magic Booklet support", or the account's name. */
   otherName: string;
   headerActions?: ReactNode;
   privacyNote?: string | null;

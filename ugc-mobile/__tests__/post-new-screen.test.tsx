@@ -1557,7 +1557,7 @@ describe('mobile external post composer', () => {
         generationId: 'gen-1',
         category: 'image',
         visibility: 'public',
-        sourceTool: 'Magicbooklet',
+        sourceTool: 'Magic Booklet',
         sourceToolSlug: 'magicbooklet',
         mediaUrl: 'https://cdn.example.com/output.png',
         mediaKind: 'image',
@@ -1584,23 +1584,23 @@ describe('mobile external post composer', () => {
     it('names the creation’s model as its post does', async () => {
       generationState.item = { ...generationItem, model: 'nano-banana-pro' };
       const tree = await renderScreen();
-      expect(madeWithSummary(tree)).toBe('Magicbooklet · Nano Banana Pro');
+      expect(madeWithSummary(tree)).toBe('Magic Booklet · Nano Banana Pro');
       // The creation's card above it names the model the same way.
-      expect(collectText(tree.root)).toContain('Created in Magicbooklet with Nano Banana Pro.');
+      expect(collectText(tree.root)).toContain('Created in Magic Booklet with Nano Banana Pro.');
     });
 
     it('names no model for a template result', async () => {
       generationState.item = { ...generationItem, model: 'template-workflow' };
       const tree = await renderScreen();
-      expect(madeWithSummary(tree)).toBe('Magicbooklet');
-      expect(collectText(tree.root)).toContain('Created in Magicbooklet.');
+      expect(madeWithSummary(tree)).toBe('Magic Booklet');
+      expect(collectText(tree.root)).toContain('Created in Magic Booklet.');
       expect(collectText(tree.root).join('\n')).not.toContain('template-workflow');
     });
 
     it('names a newer model the app’s first tables left out', async () => {
       generationState.item = { ...generationItem, model: 'pixverse-v6' };
       const tree = await renderScreen();
-      expect(madeWithSummary(tree)).toBe('Magicbooklet · PixVerse V6');
+      expect(madeWithSummary(tree)).toBe('Magic Booklet · PixVerse V6');
     });
 
     it('takes the creation’s row over the one a draft kept by an older build holds', async () => {
@@ -1614,7 +1614,7 @@ describe('mobile external post composer', () => {
             title: 'Kept before the update',
             madeWithRows: [{
               id: 'mw-generation',
-              toolLabel: 'Magicbooklet',
+              toolLabel: 'Magic Booklet',
               toolSlug: 'magicbooklet',
               modelLabel: 'nano-banana-pro',
               modelSlug: 'nano-banana-pro',
@@ -1629,7 +1629,7 @@ describe('mobile external post composer', () => {
       const tree = await renderScreen();
       expect(collectText(tree.root)).toContain('Draft restored');
       expect(findTextInputByPlaceholder(tree.root, 'What is this creation about?').props.value).toBe('Kept before the update');
-      expect(madeWithSummary(tree)).toBe('Magicbooklet · Nano Banana Pro');
+      expect(madeWithSummary(tree)).toBe('Magic Booklet · Nano Banana Pro');
     });
 
     it('reads the same on an edit of the published post', async () => {
@@ -1654,7 +1654,7 @@ describe('mobile external post composer', () => {
         hasPaidOrders: false,
       };
       const tree = await renderScreen();
-      expect(madeWithSummary(tree)).toBe('Magicbooklet · Nano Banana Pro');
+      expect(madeWithSummary(tree)).toBe('Magic Booklet · Nano Banana Pro');
     });
   });
 
@@ -2845,7 +2845,7 @@ describe('mobile external post composer', () => {
       generationId: 'gen-1',
       category: 'image',
       visibility: 'public',
-      sourceTool: 'Magicbooklet',
+      sourceTool: 'Magic Booklet',
       sourceToolSlug: 'magicbooklet',
       mediaUrl: 'https://cdn.example.com/output.png',
       mediaKind: 'image',

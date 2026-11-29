@@ -440,7 +440,7 @@ export function EditProfileScreen() {
   if (!user) {
     return (
       <EditProfileShell header={header} scrollBottomPadding={scrollBottomPadding} horizontalPadding={horizontalPadding}>
-        <StatusBlock title="Sign in required" body="Sign in to update your Magicbooklet profile." />
+        <StatusBlock title="Sign in required" body="Sign in to update your Magic Booklet profile." />
         {/* Signing in comes back to this form, not Home (audit 01-12). */}
         <PrimaryButton
           label="Sign in"
@@ -479,7 +479,7 @@ export function EditProfileScreen() {
               <StatusBlock
                 tone="warning"
                 title="Photo access is off"
-                body="Magicbooklet cannot open your photo library. Allow photo access in system settings to choose a display photo or cover."
+                body="Magic Booklet cannot open your photo library. Allow photo access in system settings to choose a display photo or cover."
               />
               <SecondaryButton label="Settings" onPress={() => { void Linking.openSettings(); }} />
             </View>

@@ -1826,7 +1826,7 @@ describe('post new view model', () => {
       mode: 'creation',
       title: 'Sports edit prompt',
       caption: 'Broadcast framing details.',
-      sourceTool: 'Magicbooklet',
+      sourceTool: 'Magic Booklet',
       sourceToolSlug: 'magicbooklet',
       category: 'video',
       visibility: 'public',
@@ -1847,10 +1847,10 @@ describe('post new view model', () => {
       description: undefined,
       body: 'Broadcast framing details.',
       category: 'video',
-      sourceTool: 'Magicbooklet',
+      sourceTool: 'Magic Booklet',
       sourceToolSlug: 'magicbooklet',
       sourceTools: [{
-        toolLabel: 'Magicbooklet',
+        toolLabel: 'Magic Booklet',
         toolSlug: 'magicbooklet',
         modelLabel: 'seedream',
         modelSlug: 'seedream',
@@ -1883,7 +1883,7 @@ describe('post new view model', () => {
       category: 'image',
       visibility: 'public',
       selectedGenerationId: 'gen-with-inputs',
-      sourceTool: 'Magicbooklet',
+      sourceTool: 'Magic Booklet',
       sourceToolSlug: 'magicbooklet',
     } as const;
     const payload = buildPublishGenerationPostPayload(item, draft);
@@ -1909,7 +1909,7 @@ describe('post new view model', () => {
       category: 'image',
       visibility: 'public',
       selectedGenerationId: 'gen-with-inputs',
-      sourceTool: 'Magicbooklet',
+      sourceTool: 'Magic Booklet',
       sourceToolSlug: 'magicbooklet',
       creationPackage: {
         ...getDefaultPostComposerDraft().creationPackage,
@@ -1943,7 +1943,7 @@ describe('post new view model', () => {
       category: 'image',
       visibility: 'private',
       selectedGenerationId: 'gen-private-inputs',
-      sourceTool: 'Magicbooklet',
+      sourceTool: 'Magic Booklet',
       sourceToolSlug: 'magicbooklet',
     } as const;
     const payload = buildPublishGenerationPostPayload(item, draft);
@@ -2013,7 +2013,7 @@ describe('post new view model', () => {
       visibility: 'public' as const,
       category: 'image' as const,
       selectedGenerationId: 'gen-summary',
-      sourceTool: 'Magicbooklet',
+      sourceTool: 'Magic Booklet',
       sourceToolSlug: 'magicbooklet',
       creationPackage: {
         attachGenerationReferences: true,
@@ -2656,7 +2656,7 @@ describe('optimistic owner post cache updates', () => {
 describe('a creation’s Made with row', () => {
   it('names the model as its post does and keeps its id as the slug', () => {
     expect(buildCreationMadeWithRow('veo-3.1')).toMatchObject({
-      toolLabel: 'Magicbooklet',
+      toolLabel: 'Magic Booklet',
       toolSlug: 'magicbooklet',
       modelLabel: 'Veo 3.1',
       modelSlug: 'veo-3.1',
@@ -2670,7 +2670,7 @@ describe('a creation’s Made with row', () => {
   });
 
   it('spells the app as the app does, whatever case the catalog stores', () => {
-    expect(getMadeWithToolLabel({ toolLabel: 'magicbooklet', toolSlug: 'magicbooklet' })).toBe('Magicbooklet');
+    expect(getMadeWithToolLabel({ toolLabel: 'magicbooklet', toolSlug: 'magicbooklet' })).toBe('Magic Booklet');
     expect(getMadeWithToolLabel({ toolLabel: ' Runway ', toolSlug: 'runway' })).toBe('Runway');
   });
 });

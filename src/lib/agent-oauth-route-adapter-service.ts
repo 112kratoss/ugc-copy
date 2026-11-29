@@ -161,7 +161,7 @@ async function handleAuthorize(request: Request, dependencies: AgentOAuthRouteDe
       return plainPage(429, 'Too many connection requests from this network. Wait a minute and try again.');
     }
     logBackendError('agent_oauth_authorize_failed', { error });
-    return plainPage(503, 'Magicbooklet could not start this connection. Try again in a moment.');
+    return plainPage(503, 'Magic Booklet could not start this connection. Try again in a moment.');
   }
 }
 

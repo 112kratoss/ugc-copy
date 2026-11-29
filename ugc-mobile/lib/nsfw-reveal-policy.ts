@@ -4,7 +4,7 @@
  * iOS follows Apple's rule for mature user content: off by default, turned on
  * from the website, then revealed one post at a time. Google Play allows
  * mature user posts in an app only when the whole app screens out children
- * with a neutral age screen, which Magicbooklet does not have yet. Until it
+ * with a neutral age screen, which Magic Booklet does not have yet. Until it
  * does, Android keeps every NSFW post behind its warning card and never
  * requests the original (Play policy notice, 2026-09-28).
  *

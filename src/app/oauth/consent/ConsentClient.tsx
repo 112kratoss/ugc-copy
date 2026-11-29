@@ -90,7 +90,7 @@ export default function ConsentClient({
       <div className="space-y-3">
         <Kicker>Connect an app</Kicker>
         <Text as="h1" variant="sectionTitle" id="consent-title">
-          Allow <span className="text-[var(--ui-primary)]">{details.clientName}</span> to use your Magicbooklet account?
+          Allow <span className="text-[var(--ui-primary)]">{details.clientName}</span> to use your Magic Booklet account?
         </Text>
         {details.clientUri ? (
           <a

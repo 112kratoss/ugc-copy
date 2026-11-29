@@ -716,7 +716,7 @@ function normalizeGenerationMediaUrls(root: string, item: GenerationListItem): G
     // Template consumers receive the result and public attribution, never the
     // underlying model, prompt, or source references from the private recipe.
     ...(isTemplateResult ? {
-      model: 'Magicbooklet template',
+      model: 'Magic Booklet template',
       prompt: null,
       input_media: [],
     } : { input_media: item.input_media?.map((media) => ({ ...media, url: absolutizeMediaUrl(root, media.url) })) }),

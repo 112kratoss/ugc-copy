@@ -864,7 +864,7 @@ export default function ShowcaseScreen() {
     setFeedbackItem(null);
     void showConfirmDialog({
       title: 'Report content?',
-      message: 'Magicbooklet will send this post to the moderation team for a safety review.',
+      message: 'Magic Booklet will send this post to the moderation team for a safety review.',
       confirmLabel: 'Report content',
       destructive: true,
     }).then(async (confirmed) => {
@@ -897,7 +897,7 @@ export default function ShowcaseScreen() {
     setFeedbackItem(null);
     void showConfirmDialog({
       title: 'Report user?',
-      message: `Magicbooklet will review ${formatCreatorLabel(item.creator.username || item.creator.name)} for unsafe or abusive behavior.`,
+      message: `Magic Booklet will review ${formatCreatorLabel(item.creator.username || item.creator.name)} for unsafe or abusive behavior.`,
       confirmLabel: 'Report user',
       destructive: true,
     }).then(async (confirmed) => {

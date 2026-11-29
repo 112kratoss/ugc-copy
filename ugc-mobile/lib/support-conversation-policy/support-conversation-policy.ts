@@ -264,9 +264,9 @@ export const SUPPORT_REFUSAL_WORDS: Record<SupportMessageRefusalCode, string> = 
 /** The words both clients draw, so the web and the app say the same. */
 export const SUPPORT_WORDS = {
   title: 'Message support',
-  supportName: 'Magicbooklet support',
+  supportName: 'Magic Booklet support',
   intro: 'Ask about a creation, a purchase or your account. We reply here, and you get a notification when we do.',
-  privacyNote: 'Only you and the Magicbooklet team can read this conversation.',
+  privacyNote: 'Only you and the Magic Booklet team can read this conversation.',
   emptyTitle: 'How can we help?',
   emptyBody: 'Tell us what happened and where: the creation, the purchase or the screen. The more detail, the faster we can fix it.',
   placeholder: 'Message',
