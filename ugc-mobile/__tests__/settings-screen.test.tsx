@@ -244,7 +244,7 @@ describe('settings screen — playback', () => {
     expect(groupLabels(tree)).toEqual(['Account', 'Display', 'Playback', 'Privacy', 'Support & legal']);
     const autoplay = radioOptions(tree, 'Autoplay previews');
     expect(autoplay.map((node) => node.props.accessibilityLabel)).toEqual(['Wi-Fi only', 'Always', 'Never']);
-    expect(autoplay.map((node) => node.props.accessibilityState.checked)).toEqual([true, false, false]);
+    expect(autoplay.map((node) => node.props.accessibilityState.checked)).toEqual([false, true, false]);
   });
 
   it('keeps Playback on a binary that still pins the app dark', () => {

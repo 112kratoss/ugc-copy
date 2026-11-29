@@ -168,8 +168,13 @@ describe('the autoplay policy (D3)', () => {
 });
 
 describe('the stored preference', () => {
-  it('answers Wi-Fi only before anything is stored', async () => {
-    expect(getAutoplayPreference()).toBe('wifi');
+  it('answers Always before anything is stored', async () => {
+    expect(getAutoplayPreference()).toBe('always');
+    await expect(readAutoplayPreference()).resolves.toBe('always');
+  });
+
+  it('keeps a Wi-Fi only choice someone made before Always became the default', async () => {
+    storage.values.set(STORAGE_KEY, 'wifi');
     await expect(readAutoplayPreference()).resolves.toBe('wifi');
   });
 
@@ -195,21 +200,21 @@ describe('the stored preference', () => {
   });
 
   it('reads storage once per launch', async () => {
-    storage.values.set(STORAGE_KEY, 'always');
+    storage.values.set(STORAGE_KEY, 'never');
     await readAutoplayPreference();
     const unsubscribe = subscribeAutoplayPreference(() => {});
-    await expect(readAutoplayPreference()).resolves.toBe('always');
+    await expect(readAutoplayPreference()).resolves.toBe('never');
     expect(storage.getItem).toHaveBeenCalledTimes(1);
     unsubscribe();
   });
 
   it('ignores a stored value it does not know, and a read that fails', async () => {
     storage.values.set(STORAGE_KEY, 'cellular-only');
-    await expect(readAutoplayPreference()).resolves.toBe('wifi');
+    await expect(readAutoplayPreference()).resolves.toBe('always');
 
     resetAutoplayPreferenceForTests();
     storage.getItem.mockRejectedValueOnce(new Error('storage unavailable'));
-    await expect(readAutoplayPreference()).resolves.toBe('wifi');
+    await expect(readAutoplayPreference()).resolves.toBe('always');
   });
 
   it('applies a choice in the same call, tells subscribers, and stores it', async () => {
@@ -218,11 +223,11 @@ describe('the stored preference', () => {
     await flush();
     listener.mockClear();
 
-    const written = writeAutoplayPreference('always');
-    expect(getAutoplayPreference()).toBe('always');
+    const written = writeAutoplayPreference('wifi');
+    expect(getAutoplayPreference()).toBe('wifi');
     expect(listener).toHaveBeenCalledTimes(1);
     await written;
-    expect(storage.setItem).toHaveBeenCalledWith(STORAGE_KEY, 'always');
+    expect(storage.setItem).toHaveBeenCalledWith(STORAGE_KEY, 'wifi');
     unsubscribe();
   });
 
@@ -235,12 +240,12 @@ describe('the stored preference', () => {
     const unsubscribe = subscribeAutoplayPreference(() => {});
     await flush();
 
-    await writeAutoplayPreference('always');
+    await writeAutoplayPreference('wifi');
     finishRead();
     await flush();
 
-    expect(getAutoplayPreference()).toBe('always');
-    await expect(readAutoplayPreference()).resolves.toBe('always');
+    expect(getAutoplayPreference()).toBe('wifi');
+    await expect(readAutoplayPreference()).resolves.toBe('wifi');
     unsubscribe();
   });
 
