@@ -68,9 +68,14 @@ async function openTheShelf(page: Page) {
   // The arrows are enabled only once the page's own script has measured the row and
   // found it wide enough to cycle: a sign the server's HTML cannot give.
   await expect(page.getByRole('button', { name: 'Scroll the shelf forward' })).toBeEnabled({ timeout: 45_000 });
-  // A pointer on the shelf holds its own stepping, so only this test moves the row.
+  // The focus inside the shelf holds its own stepping (a pointer over it does too,
+  // but a hover can land after the first step), so only this test moves the row.
+  await page.getByRole('button', { name: 'Scroll the shelf forward' }).focus();
   await page.locator('.home-shelf').hover();
   await expect(page.locator('.home-shelf-track > li')).toHaveCount(12);
+  // Back at the start, whatever happened before the hold took.
+  await page.evaluate(() => document.querySelector<HTMLElement>('.home-shelf-track')!.scrollTo({ left: 0, behavior: 'instant' }));
+  await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>('.home-shelf-track')!.scrollLeft)).toBe(0);
 }
 
 const VIEWPORTS = [
@@ -118,15 +123,19 @@ for (const [name, viewport] of VIEWPORTS) {
     const stops = last.scrollLeft / result.step;
     expect(Math.abs(stops - Math.round(stops))).toBeLessThan(0.02);
     expect(result.snapping).toBe('');
-    // Never a jump: from one painted frame to the next, every card on screen moves by
-    // a glide's few pixels at most — a snap to the nearest edge moved it 28 to 60.
-    for (let index = 1; index < result.frames.length; index++) {
-      const before = new Map(result.frames[index - 1].cards);
-      for (const [mark, left] of result.frames[index].cards) {
-        const was = before.get(mark);
-        if (was !== undefined) expect(Math.abs(left - was), `frame ${index}, card ${mark}`).toBeLessThanOrEqual(24);
-      }
-    }
+    // Never a jump. The turn itself moves nothing: the frame it lands in shows the
+    // picture from before it, where the row used to snap 28 to 60 pixels to the nearest
+    // edge. Then the row glides forward onto an edge, which is a scroll the browser
+    // animates over several frames (a short one, as quick as a snap settling after a
+    // fling) and never more than a card.
+    const tracked = result.frames[0].cards.find(([mark]) => result.frames.every((frame) => frame.cards.some(([other]) => other === mark)));
+    expect(tracked).toBeDefined();
+    const lefts = result.frames.map((frame) => frame.cards.find(([mark]) => mark === tracked![0])![1]);
+    const moves = lefts.slice(1).map((left, index) => Math.abs(left - lefts[index]));
+    expect(moves[0], moves.join(',')).toBeLessThanOrEqual(1);
+    const glide = moves.reduce((sum, move) => sum + move, 0);
+    expect(glide, moves.join(',')).toBeLessThanOrEqual(result.step + 2);
+    if (glide > 2) expect(Math.max(...moves), moves.join(',')).toBeLessThan(glide);
   });
 
   test(`the back arrow goes back from the start of the row, on ${name}`, async ({ page }) => {
@@ -136,9 +145,8 @@ for (const [name, viewport] of VIEWPORTS) {
       const track = document.querySelector<HTMLElement>('.home-shelf-track')!;
       const items = [...track.children] as Array<HTMLElement & { ringMark?: number }>;
       items.forEach((item, index) => { item.ringMark = index; });
-      return { scrollLeft: track.scrollLeft, left: Math.round(items[0].getBoundingClientRect().left) };
+      return { left: Math.round(items[0].getBoundingClientRect().left) };
     });
-    expect(before.scrollLeft).toBe(0);
 
     await page.getByRole('button', { name: 'Scroll the shelf back' }).click();
     // The row's first card moves right by most of the row's width as the press glides
