@@ -487,15 +487,26 @@ type ShadowableIconProps = { color?: string; fill?: string; strokeWidth?: number
 
 /**
  * A bare icon over a photograph needs an edge. Native shadows cannot follow a
- * glyph on Android, so the icon is drawn twice: a darker, slightly thicker
- * copy a pixel below, then the icon itself — a soft halo that reads over
- * both a pale sky and a black dress.
- */
-/**
- * How much wider the dark halo is than the glyph it sits under, so it shows
- * (4.6 − 2.2) / 2 = 1.2 pt of dark on every side. Kept in step with
- * `scripts/generate-reel-icons.mjs`, which bakes the same halo into the
- * rasters; `reel-glyph-contrast.test.ts` fails if the two drift.
+ * glyph on Android, so the icon is drawn twice: a darker, thicker copy
+ * *centred* on it, then the icon itself — a halo that reads over both a pale
+ * sky and a black dress.
+ *
+ * How much wider that copy is, so it shows (4.6 − 2.2) / 2 = 1.2 pt of dark on
+ * every side. Kept in step with `scripts/generate-reel-icons.mjs`, which bakes
+ * the same halo into the rasters the rail actually draws;
+ * `reel-glyph-contrast.test.ts` fails if the two drift.
+ *
+ * It was offset a point below the glyph until 2026-11-29, which left the top of
+ * every stroke bare — on a pale picture the rail's icons lost their top edge
+ * entirely. That test carries the measurements.
+ *
+ * The SVG path has no padding of its own, where the generator pads each raster
+ * by 3, so on a glyph whose ink reaches the edge of lucide's 24-unit box (the
+ * sound control's at x=2 and x=22) the outermost 0.3 of the halo falls outside
+ * the viewBox and is clipped. It is immaterial: every glyph on this path —
+ * Back and the sound control — is drawn inside `ViewerTopControl`'s own glass
+ * or dark circle, so the halo is a second line of defence there rather than
+ * the only one. The glyphs that sit straight on the media all have rasters.
  */
 export const GLYPH_HALO_WIDTH = 2.4;
 

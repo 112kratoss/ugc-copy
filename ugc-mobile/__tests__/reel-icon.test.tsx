@@ -8,7 +8,7 @@ vi.mock('react-native', () => ({
 vi.mock('../lib/reel-icon-assets', () => ({ reelIconAssets: {
   'Heart|30|#ffffff|none|2.2|true': 1,
   'Heart|30|#ff3b64|#ff3b64|2.2|true': 2,
-  'MessageCircle|30|#ffffff|none|2.2|false': 3,
+  'MessageCircle|30|#ffffff|none|2.2|true': 3,
   'Share|28|#ffffff|none|2.2|true': 4,
   'Share2|28|#ffffff|none|2.2|true': 5,
 } }));
@@ -30,7 +30,10 @@ describe('bundled reel glyphs', () => {
     expect(glyph).toMatchObject({ props: { fadeDuration: 0, resizeMode: 'contain' } });
   });
   it('preserves the transparent comment and each platform share shape', () => {
-    expect(renderReelIcon(<MessageCircle size={30} color="#ffffff" fill="transparent" />, false)).toMatchObject({ props: { source: 3 } });
+    // The bubble takes the halo variant since 2026-11-29; asking for the plain
+    // one is a lookup production can no longer make, and it has no raster.
+    expect(renderReelIcon(<MessageCircle size={30} color="#ffffff" fill="transparent" />, true)).toMatchObject({ props: { source: 3 } });
+    expect(renderReelIcon(<MessageCircle size={30} color="#ffffff" fill="transparent" />, false)).toBeNull();
     expect(renderReelIcon(<Share size={28} color="#ffffff" />, true)).toMatchObject({ props: { source: 4 } });
     expect(renderReelIcon(<Share2 size={28} color="#ffffff" />, true)).toMatchObject({ props: { source: 5 } });
   });

@@ -3,10 +3,11 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * The reel's bare glyphs are white, and they sit straight on the media — the
- * caption's scrim is sized to the text it protects and never reaches the rail
- * or the top controls. So each glyph carries its own dark halo, and that halo
- * is the only thing between a white stroke and a pale picture.
+ * The reel's bare glyphs are white, and the rail's sit straight on the media:
+ * the caption's scrim is sized to the text it protects and stops well below
+ * them, and the top shade (`TopScrim`) reaches only the control row at the
+ * other end. So each rail glyph carries its own dark halo, and that halo is
+ * the only thing between a white stroke and a pale picture.
  *
  * It used to be drawn 3.6 wide and dropped 1.5 pt below the glyph, which put
  * (3.6 − 2.2) / 2 = 0.7 pt of dark on each side and then moved all of it down:
@@ -37,8 +38,15 @@ const chrome = readFileSync(path.join(mobileRoot, 'components/reel-chrome.tsx'),
 const assetKeys = [...readFileSync(path.join(mobileRoot, 'lib/reel-icon-assets.ts'), 'utf8')
   .matchAll(/^\s*"([^"]+)":/gm)].map((match) => match[1]);
 
-/** The glyph's own stroke, which the halo has to beat on every side. */
-const GLYPH_STROKE = 2.2;
+/**
+ * The glyph's own stroke, which the halo has to beat on every side. Read from
+ * the theme, not written here: the rasters are keyed by it
+ * (`Heart|30|#ffffff|none|2.2|true`), so moving it without regenerating them
+ * silently drops every rail icon back to the SVG path.
+ */
+const GLYPH_STROKE = Number(
+  readFileSync(path.join(mobileRoot, 'lib/theme.ts'), 'utf8').match(/\bstroke: ([\d.]+),/)![1],
+);
 /**
  * Read from the source rather than imported: importing `reel-chrome` pulls in
  * expo-router and the whole component tree, which this guard has no use for.
@@ -61,6 +69,12 @@ describe('the reel glyphs read on pale media', () => {
     // `IconShadow` positions its dark copy; anything but 0 reintroduces the bug.
     expect(chrome).toContain("strokeWidth: (children.props.strokeWidth ?? appTheme.icon.stroke) + GLYPH_HALO_WIDTH");
     expect(chrome).toMatch(/position: 'absolute', top: 0, left: 0/);
+  });
+
+  it('keys the rasters by the theme stroke they were drawn at', () => {
+    // A theme change that never reaches the generator breaks every lookup.
+    for (const key of assetKeys) expect(key.split('|')[4]).toBe(String(GLYPH_STROKE));
+    expect(generator).toContain(`group(color, fill, ${GLYPH_STROKE}, 0)`);
   });
 
   it('keeps every white rail raster on the halo variant', () => {
