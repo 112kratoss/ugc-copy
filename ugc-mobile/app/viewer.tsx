@@ -20,6 +20,7 @@ import { AppleZoomReturnLandingCue, AppleZoomTopControlsCue } from '@/components
 import { AppleZoomTarget, useAppleZoomRetarget, useAppleZoomSourceId } from '@/components/apple-zoom';
 import { parseAppleZoomSourceId } from '@/lib/apple-zoom';
 import { createReelTouches } from '@/lib/reel-touches';
+import { popToRemixCreator, remixCreatorBelowReel, removeRemixCreator, type RemixStackState } from '@/lib/remix-creator-under-reel';
 import { MediaZoomCarriedPicture, MediaZoomChrome, MediaZoomStage, peekOpeningPost, peekOpeningPreview, useMediaZoomLanded, useMediaZoomLentVideo, useMediaZoomOpened, useMediaZoomPaintReport, useMediaZoomReclaims, useMediaZoomStage, useMediaZoomUncovering, type MediaZoomLentVideo } from '@/components/media-zoom';
 import { closesPictureAlone, IOS_BACK_FLIES_PICTURE, mediaItemAspectRatio, mediaRectInScreen, showcaseMediaZoomPreview, showcaseViewerMediaPicture, zoomCloseItemId, type ZoomPreview } from '@/lib/media-zoom-transition';
 import { useMediaSource } from '@/lib/use-media-source';
@@ -354,6 +355,30 @@ function useLeaveReel() {
     if (leaveBy.kind === 'back') leaveViewer();
     else if (leaveBy.kind === 'dispatch') navigation.dispatch(leaveBy.action);
   }, [navigation, routeKey]);
+}
+
+/**
+ * A Remix tap's way to a creator already remixing the post shown, somewhere under this
+ * reel (`remixCreatorBelowReel`): the remix row opened the post from there. Answers
+ * whether it took the tap.
+ */
+function useRemixCreatorBelowReel(dismissReel: () => void) {
+  const navigation = useNavigation();
+  const routeKey = useRoute().key;
+  return (item: ImmersivePreviewItem, { afterUnlock }: { afterUnlock: boolean }) => {
+    const state = navigation.getState?.() as RemixStackState | undefined;
+    const creator = remixCreatorBelowReel(state, routeKey, { postId: item.showcasePostId, generationId: item.generationId });
+    if (!state || !creator) return false;
+    if (afterUnlock) {
+      // It could not read the recipe before this unlock: a new creator reads it in its place.
+      navigation.dispatch(removeRemixCreator(state, creator));
+      return false;
+    }
+    // Right under the reel, the way Back goes; under other screens, back past them all.
+    if (creator.depth === 1) dismissReel();
+    else navigation.dispatch(popToRemixCreator(state, routeKey, creator));
+    return true;
+  };
 }
 
 function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
@@ -883,6 +908,8 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     // By the reel's own route: a screen can be pushed while a close lands.
     onExit: leaveReel,
   });
+  // Remix from a reel the remix row opened goes back to that creator, by the reel's own Back.
+  const backToRemixCreator = useRemixCreatorBelowReel(zoom.dismiss);
   // iOS: the reel keeps its black behind its media, and UIKit's zoom grows and
   // shrinks that page, black, buttons and all, as Instagram's does (filmed on
   // the owner's iPhone 16e beside ours, 2026-11-08), over a page left lit, into
@@ -1330,7 +1357,10 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     }
   };
 
-  const recreateItem = async (item: ImmersivePreviewItem) => {
+  const recreateItem = async (item: ImmersivePreviewItem, { afterUnlock = false }: { afterUnlock?: boolean } = {}) => {
+    // Opened from a creator's remix row: Remix goes back to that creator rather than
+    // stacking a second one on the same remix draft.
+    if (backToRemixCreator(item, { afterUnlock })) return;
     // A guest can generate, so its own creation opens in the creator as an
     // account's does; anything else asks a guest to sign in first.
     if (!user && !isViewerOwnGeneration(item, identityUserId)) {
@@ -2133,7 +2163,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         bottomInset={bottomInset}
         item={unlockRemixSheetItem}
         onClose={() => setUnlockRemixOpenItemId(null)}
-        onUnlocked={(item) => recreateItem(item)}
+        onUnlocked={(item) => recreateItem(item, { afterUnlock: true })}
         visible={Boolean(unlockRemixOpenItemId)}
       />
       </AppSchemeScope>
