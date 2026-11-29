@@ -110,7 +110,7 @@ import {
   type ShowcaseMasonryCard,
 } from '@/lib/showcase-feed-view-model';
 import { getMagicTabBarMetrics } from '@/lib/tab-bar-layout';
-import { SHOWCASE_DRAW_DISTANCE, SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS } from '@/lib/media-performance';
+import { SHOWCASE_DRAW_DISTANCE, SHOWCASE_PLAYBACK_ALLOWANCE } from '@/lib/media-performance';
 import { getShowcasePreviewMediaItems, hasShowcasePreviewMedia } from '@/lib/showcase-media';
 import { Reveal } from '@/components/reveal';
 import { SkeletonBone } from '@/components/skeleton';
@@ -187,7 +187,7 @@ function runShowcaseActivation(
   setActiveVideoIds: (ids: string[]) => void,
 ) {
   const previous = refs.activation.current;
-  const next = reduceShowcaseActivation(previous, event, SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS);
+  const next = reduceShowcaseActivation(previous, event, SHOWCASE_PLAYBACK_ALLOWANCE);
   refs.activation.current = next;
 
   if (refs.settleTimer.current) {

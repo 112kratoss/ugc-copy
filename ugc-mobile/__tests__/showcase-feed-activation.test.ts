@@ -16,6 +16,10 @@ import {
 } from '../lib/showcase-feed-activation';
 import type { ShowcaseFeedItem } from '../lib/types';
 
+/** The feed's own allowance, as a bare number used to be. */
+const feedOnly = (feed: number) => ({ feed, shelf: 0 });
+
+
 function item(id: string, overrides: Partial<ShowcaseFeedItem> = {}) {
   return {
     id,
@@ -33,7 +37,7 @@ function item(id: string, overrides: Partial<ShowcaseFeedItem> = {}) {
 const imageItem = (id: string) => item(id, { category: 'image', mediaKind: 'image' });
 
 function run(events: ShowcaseActivationEvent[], start: ShowcaseActivationState = INITIAL_SHOWCASE_ACTIVATION_STATE) {
-  return events.reduce((state, event) => reduceShowcaseActivation(state, event, 1), start);
+  return events.reduce((state, event) => reduceShowcaseActivation(state, event, feedOnly(1)), start);
 }
 
 const sawVideos = (items: ShowcaseFeedItem[]): ShowcaseActivationEvent => ({
@@ -113,7 +117,7 @@ describe('reduceShowcaseActivation', () => {
     expect(flung.activeIds).toEqual([]);
 
     // The timer fires only when momentum never arrived.
-    const settled = reduceShowcaseActivation(flung, { type: 'settleTimeout' }, 1);
+    const settled = reduceShowcaseActivation(flung, { type: 'settleTimeout' }, feedOnly(1));
     expect(settled.scroll).toBe('idle');
     expect(settled.activeIds).toEqual(['a']);
   });
@@ -137,7 +141,7 @@ describe('reduceShowcaseActivation', () => {
       { type: 'momentumBegin' },
     ]);
 
-    const stale = reduceShowcaseActivation(state, { type: 'settleTimeout' }, 1);
+    const stale = reduceShowcaseActivation(state, { type: 'settleTimeout' }, feedOnly(1));
     expect(stale).toBe(state);
     expect(stale.activeIds).toEqual([]);
   });
@@ -160,14 +164,14 @@ describe('reduceShowcaseActivation', () => {
 
   it('ignores a drag-end that arrives without a matching drag-begin', () => {
     const start = run([sawVideos([item('a')])]);
-    const state = reduceShowcaseActivation(start, { type: 'dragEnd', velocityY: 0 }, 1);
+    const state = reduceShowcaseActivation(start, { type: 'dragEnd', velocityY: 0 }, feedOnly(1));
 
     expect(state).toBe(start);
   });
 
   it('survives an idle reorder, such as a masonry relayout, without a handoff', () => {
     const start = run([sawVideos([item('a'), item('b')])]);
-    const state = reduceShowcaseActivation(start, sawVideos([item('b'), item('a')]), 1);
+    const state = reduceShowcaseActivation(start, sawVideos([item('b'), item('a')]), feedOnly(1));
 
     // Reordering must not restart playback: 'a' is still on screen.
     expect(state.activeIds).toBe(start.activeIds);
@@ -175,7 +179,7 @@ describe('reduceShowcaseActivation', () => {
 
   it('re-elects on an idle viewability change that drops the playing video', () => {
     const start = run([sawVideos([item('a'), item('b')])]);
-    const state = reduceShowcaseActivation(start, sawVideos([item('b')]), 1);
+    const state = reduceShowcaseActivation(start, sawVideos([item('b')]), feedOnly(1));
 
     expect(state.activeIds).toEqual(['b']);
   });
@@ -193,7 +197,7 @@ describe('reduceShowcaseActivation', () => {
 
   it('keeps the previous array when an election changes nothing', () => {
     const start = run([sawVideos([item('a')])]);
-    const state = reduceShowcaseActivation(start, sawVideos([item('a')]), 1);
+    const state = reduceShowcaseActivation(start, sawVideos([item('a')]), feedOnly(1));
 
     expect(state.activeIds).toBe(start.activeIds);
   });
@@ -202,19 +206,19 @@ describe('reduceShowcaseActivation', () => {
     const ready = new Set(['b']);
     const isReady = (candidate: ShowcaseFeedItem) => ready.has(candidate.id);
     const moving = [sawVideos([item('a')]), { type: 'dragBegin' } as const]
-      .reduce((state, event) => reduceShowcaseActivation(state, event, 1, isReady), INITIAL_SHOWCASE_ACTIVATION_STATE);
+      .reduce((state, event) => reduceShowcaseActivation(state, event, feedOnly(1), isReady), INITIAL_SHOWCASE_ACTIVATION_STATE);
 
     // 'c' has no player yet: the slot stays with 'a' while it is still on screen…
-    const held = reduceShowcaseActivation(moving, sawVideos([item('c'), item('a')]), 1, isReady);
+    const held = reduceShowcaseActivation(moving, sawVideos([item('c'), item('a')]), feedOnly(1), isReady);
     expect(held.activeIds).toBe(moving.activeIds);
     // …and empties once 'a' leaves, rather than mounting 'c' mid-scroll.
-    const waiting = reduceShowcaseActivation(held, sawVideos([item('c')]), 1, isReady);
+    const waiting = reduceShowcaseActivation(held, sawVideos([item('c')]), feedOnly(1), isReady);
     expect(waiting.activeIds).toEqual([]);
     // A drawn player is a resume: 'b' starts at once.
-    const resumed = reduceShowcaseActivation(waiting, sawVideos([item('b'), item('c')]), 1, isReady);
+    const resumed = reduceShowcaseActivation(waiting, sawVideos([item('b'), item('c')]), feedOnly(1), isReady);
     expect(resumed.activeIds).toEqual(['b']);
     // Rest elects among everyone, as before.
-    const rested = reduceShowcaseActivation(waiting, { type: 'dragEnd', velocityY: 0 }, 1, isReady);
+    const rested = reduceShowcaseActivation(waiting, { type: 'dragEnd', velocityY: 0 }, feedOnly(1), isReady);
     expect(rested.activeIds).toEqual(['c']);
   });
 
@@ -225,7 +229,7 @@ describe('reduceShowcaseActivation', () => {
 
   it('clears everything on reset', () => {
     const start = run([sawVideos([item('a')]), { type: 'dragBegin' }]);
-    const state = reduceShowcaseActivation(start, { type: 'reset' }, 1);
+    const state = reduceShowcaseActivation(start, { type: 'reset' }, feedOnly(1));
 
     expect(state).toEqual(INITIAL_SHOWCASE_ACTIVATION_STATE);
   });
@@ -242,7 +246,7 @@ describe('the autoplay policy in the election (D3)', () => {
   const feed = [item('a'), item('b'), item('c'), item('d')];
 
   function step(state: ShowcaseActivationState, event: ShowcaseActivationEvent) {
-    return reduceShowcaseActivation(state, event, 1, everyCardDrawn);
+    return reduceShowcaseActivation(state, event, feedOnly(1), everyCardDrawn);
   }
 
   it('starts at the feed as it was: handoffs in motion and two prepared neighbours', () => {
@@ -250,7 +254,7 @@ describe('the autoplay policy in the election (D3)', () => {
     expect(INITIAL_SHOWCASE_ACTIVATION_STATE.preparedLimit).toBe(SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS);
     // Always, and Wi-Fi only off mobile data, change nothing.
     for (const event of [policy('always', 'cellular'), policy('wifi', 'wifi'), policy('wifi', 'unknown')]) {
-      expect(reduceShowcaseActivation(INITIAL_SHOWCASE_ACTIVATION_STATE, event, 1)).toBe(INITIAL_SHOWCASE_ACTIVATION_STATE);
+      expect(reduceShowcaseActivation(INITIAL_SHOWCASE_ACTIVATION_STATE, event, feedOnly(1))).toBe(INITIAL_SHOWCASE_ACTIVATION_STATE);
     }
   });
 

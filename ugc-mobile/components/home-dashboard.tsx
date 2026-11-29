@@ -213,22 +213,30 @@ export function HomeDashboard() {
       type: 'policyChanged',
       electOnlyAtRest: autoplayPolicy.electOnlyAtRest,
       preparedLimit: autoplayPolicy.preparedLimit,
+      shelfActiveLimit: autoplayPolicy.shelfActiveLimit,
     });
-  }, [autoplayPolicy.electOnlyAtRest, autoplayPolicy.preparedLimit, playbackController]);
+  }, [
+    autoplayPolicy.electOnlyAtRest,
+    autoplayPolicy.preparedLimit,
+    autoplayPolicy.shelfActiveLimit,
+    playbackController,
+  ]);
   useEffect(() => {
     if (!isFocused || !foreground) playbackController.dispatch({ type: 'stop' });
   }, [foreground, isFocused, playbackController]);
-  // Home's one playing clip may be the shelf's. While the shelf is mostly on
-  // screen and has a clip card in view (HomeShelf reports it), that card is
-  // the election's only candidate: the shelf heads the screen, and the feed's
-  // first video, half under it, would otherwise keep the slot it already held.
-  // Once the shelf has gone, or shows no clip, the feed's cards stand again,
-  // under the feed's rules for both. Where the shelf is gets read when the
-  // list comes to rest, never per scroll frame.
+  // Home's shelf and its feed play at the same time. While the shelf is mostly
+  // on screen, every clip card in the row's view (HomeShelf reports them) joins
+  // the feed's viewable cards in one election, and each surface spends an
+  // allowance of its own (`lib/media-performance.ts`): the shelf used to be the
+  // only candidate while it was up, which is why a clip there silenced the card
+  // below it and a card below silenced the shelf once it had gone. Once the
+  // shelf has gone, or shows no clip, the feed's cards stand alone, exactly as
+  // before. Where the shelf is gets read when the list comes to rest, never per
+  // scroll frame.
   const shelfRef = useRef<View>(null);
   const feedItemsRef = useRef<ShowcaseFeedItem[]>([]);
   const feedViewableRef = useRef<ShowcaseFeedItem[]>([]);
-  const shelfCandidateRef = useRef<ShowcaseFeedItem | null>(null);
+  const shelfCandidatesRef = useRef<ShowcaseFeedItem[]>([]);
   const shelfInViewRef = useRef(true);
   // The same answer, for the shelf's own auto-advance: a store, so the row
   // alone re-renders when the shelf comes and goes and this dashboard does not
@@ -236,19 +244,23 @@ export function HomeDashboard() {
   const [shelfInView] = useState(createHomeShelfInView);
   // The controller picks the prepared players in card order, so it needs the
   // cards as the list shows them, after every page and refetch, and the
-  // shelf's candidate ahead of them: the shelf sits above the feed. So while
-  // the shelf plays, the feed's first video stays prepared under it, and the
-  // shelf's player stays in the window once the slot goes back to the feed.
+  // shelf's cards ahead of them: the shelf sits above the feed. So the feed's
+  // first video is the nearest neighbour to prepare while the shelf plays, and
+  // the shelf's players stay in the window once the reader has moved past it.
   const dispatchPlaybackItems = useCallback(() => {
-    const shelf = shelfCandidateRef.current;
-    playbackController.dispatch({ type: 'itemsChanged', items: shelf ? [shelf, ...feedItemsRef.current] : feedItemsRef.current });
+    playbackController.dispatch({
+      type: 'itemsChanged',
+      items: [...shelfCandidatesRef.current, ...feedItemsRef.current],
+    });
   }, [playbackController]);
   // Search is a screen pushed over Home (app/search.tsx): Home loses the
   // focus, which stops its playback above, as a post opened over it does.
   const dispatchPlaybackCandidates = useCallback(() => {
-    const shelf = shelfInViewRef.current ? shelfCandidateRef.current : null;
-    const items = shelf ? [shelf] : feedViewableRef.current;
-    playbackController.dispatch({ type: 'viewableItemsChanged', items });
+    const shelf = shelfInViewRef.current ? shelfCandidatesRef.current : [];
+    playbackController.dispatch({
+      type: 'viewableItemsChanged',
+      items: [...shelf, ...feedViewableRef.current],
+    });
   }, [playbackController]);
   // Synchronous on Fabric: a rest handler measures first, so the election at
   // rest already has the right candidates. A shelf measured at no size is out
@@ -267,8 +279,8 @@ export function HomeDashboard() {
   useEffect(() => {
     if (isFocused && foreground) measureShelf();
   }, [foreground, isFocused, measureShelf]);
-  const onShelfPlaybackCandidateChange = useCallback((candidate: ShowcaseFeedItem | null) => {
-    shelfCandidateRef.current = candidate;
+  const onShelfPlaybackCandidatesChange = useCallback((candidates: ShowcaseFeedItem[]) => {
+    shelfCandidatesRef.current = candidates;
     dispatchPlaybackItems();
     dispatchPlaybackCandidates();
   }, [dispatchPlaybackCandidates, dispatchPlaybackItems]);
@@ -786,13 +798,14 @@ export function HomeDashboard() {
     lastLoadMoreAtRef.current = 0;
     cancelAskAgain();
     feedViewableRef.current = [];
-    // The lane's cards leave the election with them. The shelf's clip does
-    // not: it sits above the filters and is nothing to do with which lane is
-    // being read. While the shelf holds the election it is already the only
-    // candidate, so a reset would publish an empty election, stop its clip,
-    // and the re-election a frame later would start the same clip again from
-    // its first second — which is what a swap used to do to it.
-    if (shelfInViewRef.current && shelfCandidateRef.current) {
+    // The lane's cards leave the election with them. The shelf's clips do not:
+    // they sit above the filters and are nothing to do with which lane is being
+    // read. A reset would publish an empty election, stop them, and the
+    // re-election a frame later would start the same clips again from their
+    // first second — which is what a swap used to do to the one that played.
+    // So with the shelf up, the election is re-run on the shelf's cards alone
+    // (the lane's are gone) rather than cleared.
+    if (shelfInViewRef.current && shelfCandidatesRef.current.length) {
       dispatchPlaybackCandidates();
     } else {
       playbackController.dispatch({ type: 'reset' });
@@ -1368,7 +1381,7 @@ export function HomeDashboard() {
                   }
                   remixItem(creation.post);
                 }}
-                onPlaybackCandidateChange={onShelfPlaybackCandidateChange}
+                onPlaybackCandidatesChange={onShelfPlaybackCandidatesChange}
               />
             </View>
 

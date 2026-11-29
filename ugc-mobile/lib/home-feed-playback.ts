@@ -3,7 +3,9 @@ import {
   FEED_DECELERATION_PER_MS,
   FEED_FAST_COAST_PT_PER_MS,
   FEED_PREPARED_WINDOW_STEP_MS,
-  SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS,
+  HOME_MAX_LIVE_VIDEO_PLAYERS,
+  SHOWCASE_PLAYBACK_ALLOWANCE,
+  type VideoPlaybackAllowance,
 } from './media-performance';
 import {
   isShowcaseVideoPreviewCandidate,
@@ -94,6 +96,11 @@ export function fastCoastHoldMs(releaseVelocity: number | undefined) {
  */
 export function createHomeFeedPlaybackController(store: FeedVideoActivationStore) {
   let activation = INITIAL_SHOWCASE_ACTIVATION_STATE;
+  // How many clips each of Home's surfaces may play. The shelf's share follows
+  // the autoplay preference against the network, as the prepared limit does
+  // (`policyChanged`), so Home starts on the feed's own allowance and the first
+  // policy opens the shelf's share.
+  let allowance: VideoPlaybackAllowance = SHOWCASE_PLAYBACK_ALLOWANCE;
   let items: ShowcaseFeedItem[] = [];
   // The last report that had any viewable card, and the videos that report
   // would elect at rest — the winner, or the qualified card whose player is
@@ -125,7 +132,7 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
     activation = reduceShowcaseActivation(
       activation,
       { type: 'viewableItemsChanged', items: activation.candidates },
-      SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS,
+      allowance,
       readyWhileMoving,
     );
     publishElection();
@@ -139,6 +146,17 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
     }
 
     const previousPhase = activation.scroll;
+    // The shelf's share of the election is held here, beside the reducer's half
+    // of the same policy (both follow whether the feed may load ahead). A
+    // policy change does not re-elect on its own — a feed in motion keeps its
+    // winner to rest — but a share that has grown is a slot standing empty, and
+    // nothing else would fill it until the next report, so it elects again.
+    let allowanceChanged = false;
+    if (event.type === 'policyChanged') {
+      const shelf = Math.max(0, event.shelfActiveLimit ?? allowance.shelf);
+      allowanceChanged = shelf !== allowance.shelf;
+      if (allowanceChanged) allowance = { ...allowance, shelf };
+    }
     if (event.type === 'dragEnd') {
       const hold = fastCoastHoldMs(event.velocityY);
       // Whole milliseconds, so the step waiting it out fires after it, not a step later.
@@ -158,10 +176,10 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       activation = reduceShowcaseActivation(
         activation,
         { type: 'viewableItemsChanged', items: activation.candidates },
-        SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS,
+        allowance,
       );
     } else {
-      activation = reduceShowcaseActivation(activation, event, SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS, readyWhileMoving);
+      activation = reduceShowcaseActivation(activation, event, allowance, readyWhileMoving);
     }
 
     if (activation.scroll !== 'settling') clearSettleTimer();
@@ -182,14 +200,15 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       return;
     }
 
-    publishElection();
+    if (allowanceChanged) reelect();
+    else publishElection();
   }
 
   function publishElection() {
     const candidateIds = activation.candidates.map((item) => item.id);
     if (candidateIds.length) {
       if (!sameStringList(candidateIds, viewableIds)) viewableIds = candidateIds;
-      const anchors = selectActiveShowcaseVideoIds(activation.candidates, SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS, activation.activeIds);
+      const anchors = selectActiveShowcaseVideoIds(activation.candidates, allowance, activation.activeIds);
       if (!sameStringList(anchors, anchorIds)) anchorIds = anchors;
     }
 
@@ -198,9 +217,19 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       // The video losing the slot keeps its player until the window moves:
       // the reader may come straight back, and unmounting it here would put a
       // native view change in the election's own commit.
+      //
+      // Only while the ceiling has room for it, though. An election that hands
+      // slots between the surfaces can both mount a player and leave several
+      // behind — the shelf scrolling away as the reader moves down the feed
+      // gave three outgoing players and one new one, four at once, which is
+      // where the Pixel refuses. So what does not fit is released here after
+      // all: a release costs a commit a view change, and a decoder the device
+      // will not give costs a clip that never plays. The window's own steps
+      // take it from there.
       const outgoing = published.activeIds.filter((id) => !activation.activeIds.includes(id));
       const preparedIds = [...new Set([...published.preparedIds, ...outgoing])]
-        .filter((id) => !activation.activeIds.includes(id));
+        .filter((id) => !activation.activeIds.includes(id))
+        .slice(0, Math.max(0, HOME_MAX_LIVE_VIDEO_PLAYERS - activation.activeIds.length));
       store.publish({ activeIds: activation.activeIds, preparedIds });
     }
     scheduleWindowStep();
@@ -244,7 +273,9 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       builtFor = [...builtFor.filter((id) => !anchorIds.includes(id)), ...anchorIds].slice(-2);
       return;
     }
-    const hasRoom = new Set([...activeIds, ...preparedIds]).size < SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS + activation.preparedLimit;
+    // The decoder ceiling, not the prepared limit: what plays has already
+    // taken its share, so a shelf playing two leaves no room to prepare into.
+    const hasRoom = new Set([...activeIds, ...preparedIds]).size < HOME_MAX_LIVE_VIDEO_PLAYERS;
     const reached = missing.find((id) => anchorIds.includes(id));
     const movedOn = anchorIds.some((id) => !builtFor.includes(id));
     if (!hasRoom && reached === undefined && !movedOn) return;

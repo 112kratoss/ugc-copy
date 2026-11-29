@@ -40,7 +40,7 @@ import {
   homeShelfCreatorLabel,
   homeShelfPlaybackId,
   homeShelfPosterCacheKey,
-  selectHomeShelfPlaybackCandidate,
+  selectHomeShelfPlaybackCandidates,
   type HomeShelfActionIcon,
 } from '@/lib/home-shelf-view-model';
 import { MotionView, usePressMotion, useReducedMotion } from '@/lib/motion';
@@ -65,15 +65,16 @@ import type { HomeShelfAction, HomeShelfCreation, HomeShelfItem, ShowcaseFeedIte
  * momentum — so `rowRest` below hands the clip on after a step just as it does
  * after a fling.
  *
- * A card with a clip plays it, muted and looping, when it holds Home's one
- * playing slot: the row puts up its first clip card in view each time it comes
- * to rest (`onPlaybackCandidateChange`), Home enters it in the feed's own
- * election (`lib/home-feed-playback.ts`) as the only candidate while the shelf
- * is on screen, and the card plays while it holds the slot. So the Autoplay
- * previews setting, mobile data, Reduce Motion and the one-clip rule apply to
- * it exactly as to a feed card. A clip that fails is passed over for the next
- * one in view until the lineup changes: the card has no Retry, and a failed
- * clip holding the slot would leave Home's first screen still.
+ * A card with a clip plays it, muted and looping, while it holds one of the
+ * shelf's playing slots: the row puts up every clip card in view each time it
+ * comes to rest (`onPlaybackCandidatesChange`), Home adds them to the feed's
+ * own election (`lib/home-feed-playback.ts`), and the shelf spends an allowance
+ * the feed's cards cannot touch — so both play at once, and a clip here no
+ * longer silences the card below. The Autoplay previews setting, mobile data
+ * and Reduce Motion apply to it exactly as to a feed card. A clip that fails is
+ * passed over for the next one in view until the lineup changes: the card has
+ * no Retry, and a failed clip holding a slot would leave Home's first screen
+ * stiller than it should be.
  *
  * The row keeps one height in every state, because it sits in the feed's list
  * header and FlashList anchors on it: placeholders while the first answer
@@ -129,7 +130,7 @@ export function HomeShelf({
   pendingId,
   shelfInView,
   onMake,
-  onPlaybackCandidateChange,
+  onPlaybackCandidatesChange,
 }: {
   items: HomeShelfItem[];
   /** The first answer has not come yet. */
@@ -153,11 +154,12 @@ export function HomeShelf({
   shelfInView?: HomeShelfInView;
   onMake: (creation: HomeShelfCreation) => void;
   /**
-   * The row's first clip card in view, as the feed item it plays under
-   * (`homeShelfPlaybackId`), or null: told when it changes, as the row comes to
-   * rest or its cards change.
+   * Every clip card in the row's view, in row order, as the feed items they
+   * play under (`homeShelfPlaybackId`): told when that set changes, as the row
+   * comes to rest or its cards change. Which of them actually play is Home's
+   * election to decide (`HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS`).
    */
-  onPlaybackCandidateChange?: (candidate: ShowcaseFeedItem | null) => void;
+  onPlaybackCandidatesChange?: (candidates: ShowcaseFeedItem[]) => void;
 }) {
   const { fontScale } = useWindowDimensions();
   const card = getHomeShelfCardSize(contentWidth, SHELF_GAP, fontScale, appTheme.typeScale.control);
@@ -252,9 +254,11 @@ export function HomeShelf({
     return () => clearInterval(timer);
   }, [autoAdvanceRuns, rest.scrollX, setWidth, step]);
 
-  const reportedIdRef = useRef<string | null | undefined>(undefined);
+  // The ids last reported, joined: a rest that lands on the same cards tells
+  // Home nothing, so no election is re-run for a row that has not moved on.
+  const reportedIdsRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const candidate = isLoading ? null : selectHomeShelfPlaybackCandidate(items, {
+    const candidates = isLoading ? [] : selectHomeShelfPlaybackCandidates(items, {
       ...rest,
       cardWidth: card.width,
       gap: SHELF_GAP,
@@ -263,11 +267,11 @@ export function HomeShelf({
       // scrolls into it, so the election has to know the track it is reading.
       copyDrawn: setCoversRow,
     }, failedIds);
-    const id = candidate?.id ?? null;
-    if (id === reportedIdRef.current) return;
-    reportedIdRef.current = id;
-    onPlaybackCandidateChange?.(candidate);
-  }, [card.width, failedIds, horizontalPadding, isLoading, items, onPlaybackCandidateChange, rest, setCoversRow]);
+    const ids = candidates.map((candidate) => candidate.id).join('\n');
+    if (ids === reportedIdsRef.current) return;
+    reportedIdsRef.current = ids;
+    onPlaybackCandidatesChange?.(candidates);
+  }, [card.width, failedIds, horizontalPadding, isLoading, items, onPlaybackCandidatesChange, rest, setCoversRow]);
 
   return (
     <View style={{ gap: appTheme.spacing.compact }}>

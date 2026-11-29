@@ -23,6 +23,78 @@ export const SHOWCASE_DRAW_DISTANCE = 900;
 export const SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS = 1;
 
 /**
+ * The two surfaces that elect clips, and how a player's id says which it is.
+ *
+ * Home draws both: the "Make this" shelf across the top and the feed under it.
+ * They share one election and one store (`lib/feed-video-activation.ts`), and a
+ * shelf card plays under an id of its own (`homeShelfPlaybackId`) because the
+ * same post can sit on the shelf and in the feed, and the two tiles must not
+ * answer to one activation. That prefix is also what tells the budget below
+ * which surface a candidate belongs to, so it lives here beside the numbers
+ * rather than in the view model that formats it.
+ *
+ * Explore's grid is a feed too: it has no shelf, so its allowance is
+ * `SHOWCASE_PLAYBACK_ALLOWANCE`, whose shelf half is zero and never used.
+ */
+export type VideoPlaybackSurface = 'feed' | 'shelf';
+
+export const HOME_SHELF_PLAYBACK_ID_PREFIX = 'home-shelf:';
+
+export function videoPlaybackSurfaceOf(id: string): VideoPlaybackSurface {
+  return id.startsWith(HOME_SHELF_PLAYBACK_ID_PREFIX) ? 'shelf' : 'feed';
+}
+
+/** How many clips each surface may play at once. */
+export interface VideoPlaybackAllowance {
+  feed: number;
+  shelf: number;
+}
+
+/**
+ * How many of the shelf's clips play at once.
+ *
+ * Every card the row shows, which is two: a card is `(contentWidth - gap) / 2.3`
+ * wide and the row snaps to a card's edge, so at rest two cards clear the 55%
+ * the election counts as in view (`SHOWCASE_PLAYBACK_VIEWABILITY`) and the third
+ * shows about a third of itself. Adding cards to the shelf does not change that
+ * — it is the card width that decides it — so this number does not grow with the
+ * lineup, and the decoder budget below does not either.
+ *
+ * Owner, 2026-11-29: "i want to make all the videos in the sliders playing
+ * simultaneously … both the paper boat and the kunfu cats should be playing
+ * without one being paused".
+ */
+export const HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS = 2;
+
+/** A feed with no shelf over it: Explore's grid, and Home once the shelf has gone. */
+export const SHOWCASE_PLAYBACK_ALLOWANCE: VideoPlaybackAllowance = {
+  feed: SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS,
+  shelf: 0,
+};
+
+/**
+ * How many players Home may hold at once, playing and prepared together.
+ *
+ * Hardware decoders are a hard per-device limit — the Pixel emulator refuses a
+ * fifth — and the handoff grace means one more player can be alive for a moment
+ * beyond this count, so three is what keeps the device at four at its worst.
+ *
+ * It is a ceiling over the two budgets rather than a third budget: the shelf's
+ * clips are paid for out of the feed's read-ahead, and only while the shelf is
+ * on screen. Two shelf clips and one feed card playing leaves nothing to
+ * prepare; one shelf clip leaves one; no shelf leaves the two the feed has
+ * always had (`SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS`). The shelf is more than
+ * half on screen only at the very top of Home, where the reader has not started
+ * on the feed, so the read-ahead being spent there is read-ahead for cards they
+ * were not about to reach.
+ *
+ * The price is that scrolling off the shelf straight into the feed starts the
+ * first feed clip cold — poster first, then the clip — which is the handoff
+ * those prepared players exist to smooth. Measured on a device before it ships.
+ */
+export const HOME_MAX_LIVE_VIDEO_PLAYERS = 3;
+
+/**
  * How far ahead a feed preview may buffer, in seconds.
  *
  * ExoPlayer defaults to 20s of forward buffer on Android, so a single
