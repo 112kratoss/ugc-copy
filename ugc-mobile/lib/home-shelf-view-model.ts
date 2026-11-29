@@ -140,9 +140,23 @@ function mostlyInView(start: number, length: number, viewStart: number, viewEnd:
  * be on the shelf and in the feed, and the two tiles must not answer to one
  * activation. Its prefix is also how the election tells the shelf's cards from
  * the feed's, each spending its own allowance (`lib/media-performance.ts`).
+ *
+ * The row draws its lineup twice (`home-shelf-ring.ts`), so a post is on it
+ * twice, and the second drawing's card has an id of its own (`~1`): a clip
+ * elected at one card would otherwise build a player at the other as well,
+ * off screen, past the budget the election keeps.
  */
-export function homeShelfPlaybackId(creation: Pick<HomeShelfCreation, 'post'>): string {
-  return `${HOME_SHELF_PLAYBACK_ID_PREFIX}${creation.post.id}`;
+export function homeShelfPlaybackId(creation: Pick<HomeShelfCreation, 'post'>, round = 0): string {
+  const id = `${HOME_SHELF_PLAYBACK_ID_PREFIX}${creation.post.id}`;
+  return round > 0 ? `${id}~${round}` : id;
+}
+
+/** A card as the row draws it (`home-shelf-ring.ts`). */
+export interface HomeShelfDrawnCard {
+  /** The lineup's card, or null for the Start from scratch tile. */
+  item: HomeShelfItem | null;
+  /** Which drawing of the lineup it belongs to, which its playback id carries. */
+  round: number;
 }
 
 /**
@@ -153,46 +167,38 @@ export function homeShelfPlaybackId(creation: Pick<HomeShelfCreation, 'post'>): 
  * plays at `HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS` anyway, so this reports what
  * the row shows and leaves the budget to the budget.
  *
- * Cards whose clip failed (`failedIds`, by that id) are passed over, so a clip
- * that plays takes the place of one that cannot. Every card, offers included,
- * sits `cardWidth + gap` after the one before it, the first at `leading`, and
- * the row ends in the Start from scratch tile. `scrollX` is where the row last
- * came to rest, held to where the row can still be: one that has since lost
- * cards was pulled back by the scroll view without a word.
- *
- * `copyDrawn` says the cycle is drawing the cards a second time
- * (`home-shelf-auto-advance.ts`), which is the track the row then scrolls into.
- * Holding `scrollX` to one set while two are drawn freezes this election at the
- * end of the real cards: the row steps on into the copy and the clip of a card
- * now off the left edge goes on playing. The copies carry no clip of their own,
- * so a view that has reached them elects nothing, which is what they show.
+ * `cards` is the row as drawn, left to right: the ring's two drawings of the
+ * lineup in whatever order it has turned to, each card a full one that plays
+ * as the first drawing's does. A card whose clip failed (`failedPostIds`) is
+ * passed over in both drawings, so a clip that plays takes the place of one
+ * that cannot. Every card sits `cardWidth + gap` after the one before it, the
+ * first at `leading`. `scrollX` is where the row last came to rest, held to
+ * where the row can still be: one that has since lost cards was pulled back by
+ * the scroll view without a word.
  */
 export function selectHomeShelfPlaybackCandidates(
-  items: HomeShelfItem[],
+  cards: readonly HomeShelfDrawnCard[],
   row: {
     scrollX: number;
     viewportWidth: number;
     cardWidth: number;
     gap: number;
     leading: number;
-    /** Required, so a later caller answers it rather than inheriting the
-     * one-set geometry that left a card playing off the row's left edge. */
-    copyDrawn: boolean;
   },
-  failedIds: readonly string[] = [],
+  failedPostIds: readonly string[] = [],
 ): ShowcaseFeedItem[] {
-  if (!(row.cardWidth > 0) || !(row.viewportWidth > 0)) return [];
-  const set = (items.length + 1) * row.cardWidth + items.length * row.gap;
-  const contentWidth = row.leading * 2 + set + (row.copyDrawn ? row.gap + set : 0);
+  if (!(row.cardWidth > 0) || !(row.viewportWidth > 0) || cards.length === 0) return [];
+  const contentWidth = row.leading * 2 + cards.length * row.cardWidth + (cards.length - 1) * row.gap;
   const viewStart = Math.min(Math.max(row.scrollX, 0), Math.max(0, contentWidth - row.viewportWidth));
   const viewEnd = viewStart + row.viewportWidth;
   const candidates: ShowcaseFeedItem[] = [];
-  for (const [index, item] of items.entries()) {
-    if (item.kind !== 'creation' || !item.clipUrl) continue;
-    const id = homeShelfPlaybackId(item);
-    if (failedIds.includes(id)) continue;
+  for (const [index, { item, round }] of cards.entries()) {
+    if (item?.kind !== 'creation' || !item.clipUrl) continue;
+    if (failedPostIds.includes(item.post.id)) continue;
     const start = row.leading + index * (row.cardWidth + row.gap);
-    if (mostlyInView(start, row.cardWidth, viewStart, viewEnd)) candidates.push({ ...item.post, id });
+    if (mostlyInView(start, row.cardWidth, viewStart, viewEnd)) {
+      candidates.push({ ...item.post, id: homeShelfPlaybackId(item, round) });
+    }
   }
   return candidates;
 }

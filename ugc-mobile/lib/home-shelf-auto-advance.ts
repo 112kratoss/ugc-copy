@@ -6,83 +6,53 @@
  * the row's own `snapToInterval`, so each stop is a card's edge exactly as a
  * drag's would be.
  *
- * How the cycle is made. The row draws its cards twice, one set after the
- * other, and simply keeps stepping forward into the copy. Once it has stepped a
- * whole set's width it is taken back by exactly that width, unanimated: the
- * copy is the same cards in the same order, so the offset it lands on draws
- * the same cards at the same places, and nothing is seen to move. Not quite
- * pixel for pixel: the row's leading padding sits before the first set and not
- * before the copy, so a few points of a card's edge appear at the left margin
- * as it folds.
- * That is the whole trick — the row never scrolls backwards, and there is no
- * end to arrive at. `normalisedShelfScrollX` is that fold, applied before each
- * step and again whenever the row comes to rest, so a fling into the copy is
- * folded back too.
+ * How the cycle is made. The row is drawn as a ring (`home-shelf-ring.ts`):
+ * the lineup twice, and whenever the row comes to rest past the middle of its
+ * track, the cards gone off its left edge are drawn again at its end while the
+ * scroll view keeps what is on screen still. So the row only ever steps
+ * forward, there is always a card after the one it rests on, and nothing on
+ * screen is ever swapped for a copy — a clip coming round again plays as soon
+ * as it is in view.
  *
  * The loop does not end. A drag holds it only until the row is back at rest,
  * and then it picks up from wherever the person left it (owner, 2026-11-28:
  * "we dont need the loop to stop once its touched").
  *
  * The web shelf keeps its own copy of this rule
- * (`src/lib/home-shelf-auto-advance.ts`) — the policy is the same, the geometry
- * is each platform's own, and both tests name the interval, so one changed
- * alone shows up red.
+ * (`src/lib/home-shelf-auto-advance.ts`) — the policy is the same, the way the
+ * cycle is drawn is each platform's own (the web still folds a drawn copy back
+ * onto the first set), and both tests name the interval, so one changed alone
+ * shows up red.
  */
 
 /** One card every four seconds (owner, 2026-11-28). */
 export const HOME_SHELF_AUTO_ADVANCE_MS = 4000;
 
 /**
- * A point of slack: a card width scaled for Dynamic Type is fractional, so a
- * fold lands a hair short of the set's width and folding at exactly the width
- * would leave the row a point inside the copy for ever.
+ * A point of slack: a card width scaled for Dynamic Type is fractional, and
+ * Android rounds an offset to its pixels, so a rest on a card's edge can read a
+ * hair short of it.
  */
 const SLACK = 1;
 
-export interface ShelfCyclePosition {
+export interface ShelfStepMetrics {
   /** Where the row rests now (`HomeShelfRowRest.scrollX`). */
   scrollX: number;
-  /**
-   * One full set of cards: the distance from the first card to its copy, which
-   * is the card count times the step. Not the row's whole content width, which
-   * also holds the copy and the gutters.
-   */
-  setWidth: number;
-}
-
-/**
- * The same offset, expressed within the first set.
- *
- * Both sets draw the same cards in the same order, so `x` and `x - setWidth`
- * show exactly the same thing: moving between them is invisible, which is what
- * lets the row keep going forward for ever. Whole sets are taken off rather
- * than one, so a fling deep into the copy is folded back in one go.
- */
-export function normalisedShelfScrollX({ scrollX, setWidth }: ShelfCyclePosition): number {
-  if (setWidth <= SLACK) return scrollX;
-  // The slack goes inside the count, so an offset a hair short of a whole set
-  // counts as having reached it; without that the row would sit a fraction of
-  // a point inside the copy and never fold.
-  const laps = Math.floor((scrollX + SLACK) / setWidth);
-  if (laps <= 0) return scrollX;
-  // That same slack can carry the result a hair below zero, which is no offset
-  // at all: the start of the row is as far back as the fold goes.
-  return Math.max(0, scrollX - setWidth * laps);
-}
-
-export interface ShelfStepMetrics extends ShelfCyclePosition {
   /** One card plus the gap after it: the row's `snapToInterval`. */
   step: number;
 }
 
 /**
- * Where the next step lands: one card on from here, counted from the folded
- * offset so the row never runs away into the copy. There is no end to clamp to
- * and no wrap backwards — the fold is what closes the cycle.
+ * Where the next step lands: the next card's edge after wherever the row
+ * rests. From a card's edge that is one step on. From a rest between two edges
+ * (the end of the track, which is no card's edge, or a scroll with no finger in
+ * it) it is the next edge, so one step puts the row back on its grid. The ring
+ * has always turned before the row could step past its end
+ * (`home-shelf-ring.ts`), so there is no end to clamp to and no wrap backwards.
  */
-export function nextShelfScrollX({ scrollX, setWidth, step }: ShelfStepMetrics): number {
-  if (step <= 0) return normalisedShelfScrollX({ scrollX, setWidth });
-  return normalisedShelfScrollX({ scrollX, setWidth }) + step;
+export function nextShelfScrollX({ scrollX, step }: ShelfStepMetrics): number {
+  if (!(step > 0)) return scrollX;
+  return (Math.floor((scrollX + SLACK) / step) + 1) * step;
 }
 
 /**
@@ -139,13 +109,19 @@ export interface ShelfAutoAdvanceConditions {
   /** The first shelf answer has landed: placeholders never step. */
   ready: boolean;
   /**
-   * One set of cards is at least as wide as the row shows.
+   * VoiceOver or TalkBack is running. A card moving away from under a
+   * reader's focus every four seconds is content the person did not move and
+   * cannot stop, so the row holds still, drawing the lineup once
+   * (`components/home-shelf.tsx`). It steps again once the reader is off.
+   */
+  screenReader: boolean;
+  /**
+   * One drawing of the lineup is at least as wide as the row shows.
    *
-   * This is what makes the cycle safe as well as worth running: at the moment
-   * the row is folded back it is a whole set along, so everything on screen is
-   * being drawn by the copy — which only reaches across the row if one set is
-   * that wide. A set narrower than the row fits on screen entire, so there is
-   * nothing to step to anyway.
+   * This is what makes the cycle safe as well as worth running: the ring draws
+   * the lineup a second time only then (`home-shelf-ring.ts`), since a lineup
+   * narrower than the row would show both drawings side by side. Such a lineup
+   * fits on screen entire, so there is nothing to step to anyway.
    */
   setCoversRow: boolean;
 }
@@ -164,8 +140,9 @@ export function shelfAutoAdvanceRuns({
   foreground,
   onScreen,
   ready,
+  screenReader,
   setCoversRow,
 }: ShelfAutoAdvanceConditions): boolean {
   if (reducedMotion) return false;
-  return !interacting && focused && foreground && onScreen && ready && setCoversRow;
+  return !interacting && focused && foreground && onScreen && ready && !screenReader && setCoversRow;
 }

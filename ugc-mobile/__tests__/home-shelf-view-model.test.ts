@@ -17,6 +17,7 @@ import {
   readHomeShelfItems,
   selectHomeShelfPlaybackCandidates,
 } from '../lib/home-shelf-view-model';
+import type { HomeShelfDrawnCard } from '../lib/home-shelf-view-model';
 import type { HomeShelfAction, HomeShelfCreation, HomeShelfItem, HomeShelfPrice, HomeShelfResponse } from '../lib/types';
 
 const endpoint = mobileApiContract.endpoints.getHomeShelf as unknown as {
@@ -189,81 +190,89 @@ describe('the row', () => {
 describe("the shelf's clip in Home's election", () => {
   // The member row: the boat (a clip), the serum (a still), Post, the dance (a clip), Invite.
   const items = endpoint.responseVariants.member.response.items;
-  const row = (scrollX: number) => ({
-    scrollX, viewportWidth: 390, cardWidth: 149, gap: 12, leading: 18, copyDrawn: false,
-  });
+  const row = (scrollX: number) => ({ scrollX, viewportWidth: 390, cardWidth: 149, gap: 12, leading: 18 });
+  /** A lineup as the row draws it once: its cards, then the tools tile. */
+  const once = (lineup: HomeShelfItem[], round = 0): HomeShelfDrawnCard[] => [
+    ...lineup.map((item) => ({ item, round })),
+    { item: null, round },
+  ];
+  const creation = (id: string) => items.find((item) => item.kind === 'creation' && item.id === id)!;
 
   it('plays under an id of its own, never the feed card of the same post', () => {
     expect(homeShelfPlaybackId(creations[0])).toBe('home-shelf:post-1');
     expect(homeShelfPlaybackId(creations[0])).not.toBe(creations[0].post.id);
   });
 
+  it("gives the ring's second drawing of a post an id of its own too", () => {
+    // Otherwise a clip elected at one card would build a player at the other.
+    expect(homeShelfPlaybackId(creations[0], 1)).toBe('home-shelf:post-1~1');
+    expect(homeShelfPlaybackId(creations[0], 0)).toBe(homeShelfPlaybackId(creations[0]));
+  });
+
   it('puts up the clip cards mostly in view, as the feed items they play under', () => {
     // The boat and the serum are the two cards in view; only the boat has a clip.
-    const first = selectHomeShelfPlaybackCandidates(items, row(0));
+    const first = selectHomeShelfPlaybackCandidates(once(items), row(0));
     expect(first).toHaveLength(1);
     expect(first[0]).toMatchObject({ id: 'home-shelf:post-1', mediaKind: 'video', mediaUrl: creations[0].post.mediaUrl });
 
     // Rested on the Post offer: the boat has gone, the dance is two cards on and in view.
-    expect(selectHomeShelfPlaybackCandidates(items, row(2 * 161))[0]?.id).toBe('home-shelf:post-3');
+    expect(selectHomeShelfPlaybackCandidates(once(items), row(2 * 161))[0]?.id).toBe('home-shelf:post-3');
   });
 
   it('puts up both clip cards when the row shows two, in row order', () => {
     // Two clips side by side, which is what the row shows at rest once the
     // lineup has them adjacent: both are candidates, and Home's allowance
     // (HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS) is what decides they both play.
-    const creation = (id: string) => items.find((item) => item.kind === 'creation' && item.id === id)!;
     const bothClips = [creation('post-1'), creation('post-3'), creation('post-2')];
 
-    expect(selectHomeShelfPlaybackCandidates(bothClips, row(0)).map((candidate) => candidate.id))
+    expect(selectHomeShelfPlaybackCandidates(once(bothClips), row(0)).map((candidate) => candidate.id))
       .toEqual(['home-shelf:post-1', 'home-shelf:post-3']);
   });
 
   it('skips a clip card too little in view, and puts up nothing without one', () => {
     // The boat is 45% in view: under the feed's 55%, so the next clip card is looked for and is off screen.
     const almostGone = 18 + 149 * 0.55;
-    expect(selectHomeShelfPlaybackCandidates(items, { ...row(almostGone), viewportWidth: 300 })).toEqual([]);
-    expect(selectHomeShelfPlaybackCandidates(items.filter((item) => item.kind !== 'creation' || !item.clipUrl), row(0))).toEqual([]);
-    expect(selectHomeShelfPlaybackCandidates(items, { ...row(0), viewportWidth: 0 })).toEqual([]);
+    expect(selectHomeShelfPlaybackCandidates(once(items), { ...row(almostGone), viewportWidth: 300 })).toEqual([]);
+    expect(selectHomeShelfPlaybackCandidates(once(items.filter((item) => item.kind !== 'creation' || !item.clipUrl)), row(0))).toEqual([]);
+    expect(selectHomeShelfPlaybackCandidates(once(items), { ...row(0), viewportWidth: 0 })).toEqual([]);
+    expect(selectHomeShelfPlaybackCandidates([], row(0))).toEqual([]);
   });
 
   it('passes over a clip that failed, for the next clip card in view', () => {
-    expect(selectHomeShelfPlaybackCandidates(items, row(0), ['home-shelf:post-1'])).toEqual([]);
-    expect(selectHomeShelfPlaybackCandidates(items, row(2 * 161), ['home-shelf:post-1'])[0]?.id).toBe('home-shelf:post-3');
-    expect(selectHomeShelfPlaybackCandidates(items, row(2 * 161), ['home-shelf:post-3'])).toEqual([]);
+    expect(selectHomeShelfPlaybackCandidates(once(items), row(0), ['post-1'])).toEqual([]);
+    expect(selectHomeShelfPlaybackCandidates(once(items), row(2 * 161), ['post-1'])[0]?.id).toBe('home-shelf:post-3');
+    expect(selectHomeShelfPlaybackCandidates(once(items), row(2 * 161), ['post-3'])).toEqual([]);
   });
 
   it('reads a rest the row can no longer have as its end: a row that lost cards was pulled back', () => {
     // Rested on the dance, then the lineup shrank to the boat alone: the row
     // (the boat and the tools, narrower than the screen) can only be at 0.
     const boatOnly = items.filter((item) => item.id === 'post-1');
-    expect(selectHomeShelfPlaybackCandidates(boatOnly, row(3 * 161))[0]?.id).toBe('home-shelf:post-1');
+    expect(selectHomeShelfPlaybackCandidates(once(boatOnly), row(3 * 161))[0]?.id).toBe('home-shelf:post-1');
     // The serum and the dance: a rest past the end is the end, where the dance is in view.
     const stillThenDance = items.filter((item) => item.id === 'post-2' || item.id === 'post-3');
-    expect(selectHomeShelfPlaybackCandidates(stillThenDance, row(5000))[0]?.id).toBe('home-shelf:post-3');
+    expect(selectHomeShelfPlaybackCandidates(once(stillThenDance), row(5000))[0]?.id).toBe('home-shelf:post-3');
   });
 
-  it('elects nothing once the cycle has carried the row into the copy', () => {
-    // A lineup with its clips at the end, which is where holding the row to one
-    // set strands this election: still, Post, Invite, then the boat and the
-    // dance at 501..650 and 662..811 of a 954-wide set.
-    const creation = (id: string) => items.find((item) => item.kind === 'creation' && item.id === id)!;
-    const actions = items.filter((item) => item.kind === 'action');
-    const clipsLast = [creation('post-2'), actions[0], actions[1], creation('post-1'), creation('post-3')];
+  it("plays the ring's second drawing as it plays the first, under its own ids", () => {
+    // The signed-out row: the boat, the serum, the dance and the tools, drawn
+    // twice. Three steps along, the tools tile is in the first place and the
+    // boat of the second drawing in the second: it plays there (it used to be
+    // a copy that drew its poster alone until it reached the first place).
+    const signedOut = endpoint.response.items;
+    const ring = [...once(signedOut, 0), ...once(signedOut, 1)];
+    expect(selectHomeShelfPlaybackCandidates(ring, row(3 * 161)).map((candidate) => candidate.id))
+      .toEqual(['home-shelf:post-1~1']);
 
-    // One whole set on, which the cycle reaches every lap: the row is showing
-    // the copy, whose cards carry no clip of their own, so nothing plays.
-    expect(selectHomeShelfPlaybackCandidates(clipsLast, { ...row(966), copyDrawn: true })).toEqual([]);
+    // Turned one card (the first boat drawn again at the end), the same picture
+    // is a step further back, and the same card is elected under the same id.
+    const turned = [...ring.slice(1), ring[0]];
+    expect(selectHomeShelfPlaybackCandidates(turned, row(2 * 161)).map((candidate) => candidate.id))
+      .toEqual(['home-shelf:post-1~1']);
 
-    // Drawn once, that same rest is a row that has lost cards, pulled back to
-    // its end — which is the clamp this election has always had, and where the
-    // dance really is in view. Reading the cycle's two sets that way instead
-    // left the dance playing 300pt off the left edge.
-    expect(selectHomeShelfPlaybackCandidates(clipsLast, row(966))[0]?.id).toBe('home-shelf:post-3');
-
-    // And with the copy drawn the row still elects normally inside the first set.
-    expect(selectHomeShelfPlaybackCandidates(clipsLast, { ...row(501), copyDrawn: true })[0]?.id)
-      .toBe('home-shelf:post-1');
+    // A clip that failed is passed over in both drawings.
+    expect(selectHomeShelfPlaybackCandidates(ring, row(3 * 161), ['post-1'])).toEqual([]);
+    expect(selectHomeShelfPlaybackCandidates(ring, row(0), ['post-1'])).toEqual([]);
   });
 
   it("counts the shelf in view while 55% of it is on screen, as the feed counts a card", () => {

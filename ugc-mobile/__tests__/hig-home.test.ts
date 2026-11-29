@@ -26,6 +26,8 @@ function declaration(source: string, header: string) {
 
 const topBar = declaration(dashboard, 'function HomeTopBar(');
 const shelf = declaration(shelfSource, 'export function HomeShelf(');
+// The row itself: its scroll view, cards and cycle, keyed by its lineup.
+const shelfRow = declaration(shelfSource, 'function HomeShelfRow(');
 const startBlank = declaration(shelfSource, 'function StartBlankTile(');
 
 describe('the home top bar', () => {
@@ -82,7 +84,7 @@ describe('the Make this shelf', () => {
     // A finger still owns the row while it is on it: a step mid-drag would
     // yank it, and the offset it stepped from would be stale.
     expect(shelfSource).toContain('interacting,');
-    expect(shelfSource).toContain('onScrollBeginDrag={() => {\n          setInteracting(true);');
+    expect(shelfRow).toMatch(/onScrollBeginDrag=\{\(\) => \{\s*setInteracting\(true\);/);
     const clip = declaration(shelfSource, 'function useShelfClip(');
     // The feed tile's own question (`usePreviewPlaybackAllowed`: Reduce Motion
     // and Autoplay previews), so a condition added there reaches the shelf too.
@@ -100,8 +102,8 @@ describe('the Make this shelf', () => {
     // One card, never a page — and the auto-advance steps by the same `step`,
     // so it comes to rest on a card's edge as a drag does rather than paging.
     expect(shelfSource).toContain('const step = card.width + SHELF_GAP;');
-    expect(shelf).toContain('snapToInterval={step}');
-    expect(shelf).toContain('showsHorizontalScrollIndicator={false}');
+    expect(shelfRow).toContain('snapToInterval={step}');
+    expect(shelfRow).toContain('showsHorizontalScrollIndicator={false}');
     expect(shelfSource).not.toContain('SlideDots');
   });
 
@@ -111,7 +113,7 @@ describe('the Make this shelf', () => {
    * card's height is a floor and the row takes its tallest card.
    */
   it('lets the tallest card set the row instead of cutting its words', () => {
-    expect(shelf).toContain("alignItems: 'stretch'");
+    expect(shelfRow).toContain("alignItems: 'stretch'");
     for (const name of ['function CreationCard(', 'function ActionCard(', 'function ToolCard(', 'function StartBlankTile(']) {
       const card = declaration(shelfSource, name);
       expect(card, name).toContain('minHeight: height');
@@ -139,7 +141,8 @@ describe('the Make this shelf', () => {
    */
   it('keeps one height whatever it is showing', () => {
     expect(shelf).not.toContain('return null');
-    expect(shelf).toContain('HOME_SHELF_START_BLANK_TOOLS.map((tool) => (');
+    expect(shelfRow).not.toContain('return null');
+    expect(shelfRow).toContain('HOME_SHELF_START_BLANK_TOOLS.map((tool) => (');
     expect(shelf).toContain("<View style={{ minHeight: 44, justifyContent: 'center' }}>");
     expect(declaration(shelfSource, 'function ActiveRendersLine(')).toContain('minHeight: 44,');
     expect(dashboard).toContain('isLoading={shelfQuery.isPending}');

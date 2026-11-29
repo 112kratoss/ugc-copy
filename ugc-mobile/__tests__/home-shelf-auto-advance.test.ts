@@ -4,7 +4,6 @@ import {
   createHomeShelfInView,
   HOME_SHELF_AUTO_ADVANCE_MS,
   nextShelfScrollX,
-  normalisedShelfScrollX,
   shelfAutoAdvanceRuns,
   type ShelfAutoAdvanceConditions,
 } from '@/lib/home-shelf-auto-advance';
@@ -17,11 +16,8 @@ import {
  * one changed without the other shows up red.
  */
 
-/** A 390pt phone: 150pt cards, a 12pt gap, seven of them — six and the tools tile. */
-const CARDS = 7;
+/** A 390pt phone: 150pt cards and a 12pt gap. */
 const STEP = 162;
-const SET_WIDTH = CARDS * STEP; // 1134
-const ROW = { setWidth: SET_WIDTH, step: STEP };
 
 describe('home shelf auto-advance: the interval', () => {
   it('steps one card every four seconds', () => {
@@ -29,69 +25,31 @@ describe('home shelf auto-advance: the interval', () => {
   });
 });
 
-describe('home shelf auto-advance: folding the copy onto the first set', () => {
-  it('leaves an offset inside the first set alone', () => {
-    expect(normalisedShelfScrollX({ scrollX: 0, setWidth: SET_WIDTH })).toBe(0);
-    expect(normalisedShelfScrollX({ scrollX: 972, setWidth: SET_WIDTH })).toBe(972);
-  });
-
-  it('folds the start of the copy back onto the start of the row', () => {
-    expect(normalisedShelfScrollX({ scrollX: SET_WIDTH, setWidth: SET_WIDTH })).toBe(0);
-  });
-
-  it('folds a hair short of a set, which a Dynamic Type card width leaves', () => {
-    expect(normalisedShelfScrollX({ scrollX: SET_WIDTH - 0.4, setWidth: SET_WIDTH })).toBe(0);
-  });
-
-  it('takes off whole sets, so a fling deep into the copy folds in one go', () => {
-    expect(normalisedShelfScrollX({ scrollX: SET_WIDTH + 300, setWidth: SET_WIDTH })).toBe(300);
-    expect(normalisedShelfScrollX({ scrollX: SET_WIDTH * 2 + 132, setWidth: SET_WIDTH })).toBe(132);
-  });
-
-  it('leaves the row alone before it has been measured', () => {
-    expect(normalisedShelfScrollX({ scrollX: 480, setWidth: 0 })).toBe(480);
-  });
-});
-
 describe('home shelf auto-advance: where the next step lands', () => {
-  it('moves one card forward from the start', () => {
-    expect(nextShelfScrollX({ ...ROW, scrollX: 0 })).toBe(STEP);
+  it('moves one card forward from a card edge', () => {
+    expect(nextShelfScrollX({ scrollX: 0, step: STEP })).toBe(STEP);
+    expect(nextShelfScrollX({ scrollX: 3 * STEP, step: STEP })).toBe(4 * STEP);
   });
 
-  it('steps past the last card into the copy, still going forward', () => {
-    // The last card of the set leads at 6 steps; the step after it goes on to
-    // the copy's first card rather than rewinding to 0. That forward move is
-    // the whole point: the row is never seen to go backwards.
-    const lastCard = (CARDS - 1) * STEP;
-    expect(nextShelfScrollX({ ...ROW, scrollX: lastCard })).toBe(SET_WIDTH);
-    expect(nextShelfScrollX({ ...ROW, scrollX: lastCard })).toBeGreaterThan(lastCard);
+  it('counts a rest a hair short of an edge as that edge, which Dynamic Type and Android rounding leave', () => {
+    expect(nextShelfScrollX({ scrollX: 3 * STEP - 0.4, step: STEP })).toBe(4 * STEP);
+    expect(nextShelfScrollX({ scrollX: 3 * STEP + 0.4, step: STEP })).toBe(4 * STEP);
   });
 
-  it('counts from the folded offset, so a fling into the copy cannot run away', () => {
-    expect(nextShelfScrollX({ ...ROW, scrollX: SET_WIDTH + 300 })).toBe(300 + STEP);
+  it('goes on to the next edge from a rest between two, such as the end of the track', () => {
+    // The end of the track is no card's edge (the row flung there, then turned
+    // back by whole steps: `home-shelf-ring.ts`). One step puts it on the grid.
+    expect(nextShelfScrollX({ scrollX: 3 * STEP + 117, step: STEP })).toBe(4 * STEP);
+  });
+
+  it('only ever moves forward', () => {
+    for (let scrollX = 0; scrollX < 6 * STEP; scrollX += 7) {
+      expect(nextShelfScrollX({ scrollX, step: STEP })).toBeGreaterThan(scrollX);
+    }
   });
 
   it('stays put when no card has been laid out to measure', () => {
-    expect(nextShelfScrollX({ ...ROW, step: 0, scrollX: 324 })).toBe(324);
-  });
-
-  it('cycles through every card in order, for ever, never moving backwards', () => {
-    // Three times round, as the row and its rest handler run it: step, then
-    // fold where the row settles. The folded offsets are what a person sees.
-    let raw = 0;
-    const seen: number[] = [normalisedShelfScrollX({ scrollX: raw, setWidth: SET_WIDTH })];
-    for (let i = 0; i < CARDS * 3; i++) {
-      const next = nextShelfScrollX({ ...ROW, scrollX: raw });
-      // Every step moves forward. A rewind would show as a smaller number here.
-      expect(next).toBeGreaterThan(raw);
-      raw = normalisedShelfScrollX({ scrollX: next, setWidth: SET_WIDTH });
-      seen.push(raw);
-    }
-    const oneLap = Array.from({ length: CARDS }, (_, i) => i * STEP);
-    expect(seen.slice(0, CARDS)).toEqual(oneLap);
-    // And the lap repeats exactly, which is what "cycle" means.
-    expect(seen.slice(CARDS, CARDS * 2)).toEqual(oneLap);
-    expect(seen.slice(CARDS * 2, CARDS * 3)).toEqual(oneLap);
+    expect(nextShelfScrollX({ scrollX: 324, step: 0 })).toBe(324);
   });
 });
 
@@ -103,6 +61,7 @@ const RUNNING: ShelfAutoAdvanceConditions = {
   foreground: true,
   onScreen: true,
   ready: true,
+  screenReader: false,
   setCoversRow: true,
 };
 
@@ -142,14 +101,21 @@ describe('home shelf auto-advance: when the row steps', () => {
     expect(shelfAutoAdvanceRuns({ ...RUNNING, onScreen: false })).toBe(false);
   });
 
+  it('holds still while VoiceOver or TalkBack runs, and steps again once it is off', () => {
+    // A card moving out from under the reader's focus every four seconds is
+    // motion the person did not start and cannot stop.
+    expect(shelfAutoAdvanceRuns({ ...RUNNING, screenReader: true })).toBe(false);
+    expect(shelfAutoAdvanceRuns({ ...RUNNING, screenReader: false })).toBe(true);
+  });
+
   it('holds the placeholders still until the first answer lands', () => {
     expect(shelfAutoAdvanceRuns({ ...RUNNING, ready: false })).toBe(false);
   });
 
-  it('holds still where one set is narrower than the row', () => {
-    // Both halves of the same condition: a set that short fits on screen, so
-    // there is nothing to step to — and its copy could not cover the row at
-    // the fold, so the cycle would show its own seam.
+  it('holds still where one drawing of the lineup is narrower than the row', () => {
+    // Both halves of the same condition: a lineup that short fits on screen,
+    // so there is nothing to step to — and the ring draws it a second time
+    // only when it is wider, since two drawings would show side by side.
     expect(shelfAutoAdvanceRuns({ ...RUNNING, setCoversRow: false })).toBe(false);
   });
 
