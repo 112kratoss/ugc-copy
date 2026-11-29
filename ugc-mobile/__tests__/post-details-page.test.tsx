@@ -347,6 +347,41 @@ describe('PostDetailsPage', () => {
       expect(viewCount(render(page({ item: counted(null) })))).toBeUndefined();
       expect(viewCount(render(page({ item: counted(0) })))).toBeUndefined();
     });
+
+    // The count used to be `PostViewCount`, whose 44pt box is sized for a row
+    // of buttons: it took the line from 21pt to 44pt, and only on a post that
+    // had views, so the lines under it sat differently post to post in one reel
+    // (review of #968). `PostViewCountLine` carries no height of its own.
+    it('leaves the line its own height, with no box of its own', () => {
+      const count = viewCount(render(page({ item: counted(1234) })));
+      const style = Array.isArray(count.props.style)
+        ? Object.assign({}, ...count.props.style.filter(Boolean))
+        : count.props.style;
+      expect(style.minHeight).toBeUndefined();
+      expect(style.height).toBeUndefined();
+      expect(style.paddingHorizontal).toBeUndefined();
+      expect(style.paddingVertical).toBeUndefined();
+      // Its place in the line is all the caller sets.
+      expect(style.marginLeft).toBe('auto');
+    });
+
+    // Both sides of the row's condition: the meta line and the count come and
+    // go with the post, so each may be there without the other.
+    it('draws the count on a post whose line has no other facts', () => {
+      const tree = render(page({
+        item: showcaseItem({
+          viewLabels: postViewCountLabels({ viewCount: 7, visibility: 'public' }),
+          details: { ...showcaseItem().details!, categoryLabel: '', sourceLabel: '' },
+        }),
+      }));
+      expect(viewCount(tree)).toBeDefined();
+    });
+
+    it('draws the line with no count on a post that has views to hide', () => {
+      const tree = render(page({ item: counted(null) }));
+      expect(viewCount(tree)).toBeUndefined();
+      expect(textValues(tree).some((value) => value.includes('Image'))).toBe(true);
+    });
   });
 
   it('shows no unlock button and no locked copy while the bundle is still loading', () => {

@@ -9,7 +9,7 @@ import { RemixCreditLine } from '@/components/remix-credit-line';
 import { ResourcePrompt } from '@/components/resource-prompt';
 import { GenerationOutputs, GenerationReferences } from '@/components/generation-references';
 import { PostResourceBundleContent, ResourceRevisionSwitch } from '@/components/post-resource-bundle-content';
-import { PostViewCount } from '@/components/post-view-count';
+import { PostViewCountLine } from '@/components/post-view-count';
 import { ResourceAction } from '@/components/resource-action';
 import { ResourceKindRow } from '@/components/resource-kind-row';
 import { CreatorAvatar, IconButton, iconButtonMenuTrigger, Pill, PrimaryButton, SecondaryButton } from '@/components/ui';
@@ -453,12 +453,7 @@ export function PostDetailsPage({
                   {meta.metaParts.join(' · ')}
                 </Text>
               ) : null}
-              {/* The count's own padding would hold it off the right edge, which
-                  its neighbours above and below sit flush against. */}
-              <PostViewCount
-                labels={item.viewLabels}
-                style={{ marginLeft: 'auto', marginRight: -appTheme.spacing.compact }}
-              />
+              <PostViewCountLine labels={item.viewLabels} style={{ marginLeft: 'auto' }} />
             </View>
           ) : null}
           {remixesLink ? (

@@ -1,9 +1,15 @@
 /**
  * A post's view count as both clients draw it (post view counts, steps 2 and
  * 3; plan: docs/plans/post-view-counts-2026-11-23.md). The owner's decisions
- * of 2026-11-23: everyone sees a post's views, on the post page and the reel
- * next to saves and comments, on profile grid tiles, in a Home card's action
- * row and as a Views total in the creator page's header.
+ * of 2026-11-23: everyone sees a post's views, on the post page, on profile
+ * grid tiles, in a Home card's action row and as a Views total in the creator
+ * page's header.
+ *
+ * They were next to saves and comments in the reel's rail too, until #968 took
+ * them out of it: the rail stood over half an iPhone 17 Pro's height, and a
+ * count is the one thing in it nobody can act on. A post's details page shows
+ * them instead, on both clients — the web's phone rail had already made that
+ * trade (`src/app/showcase/ShowcaseReelViewer.tsx`).
  *
  * The server counts a view once per person per post per UTC day, while the
  * post is public, never its creator's own (migration 20261123070740), and

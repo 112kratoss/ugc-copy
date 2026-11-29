@@ -15,7 +15,12 @@ import type { ViewCountLabels } from '@/lib/view-count/view-count';
  *
  * A count is information, never an action: no Pressable, no press state, no
  * button role. A screen reader hears the whole number ("1,234 views").
- * The reel's rail draws its own, among its bare icons (`components/reel-chrome.tsx`).
+ *
+ * Three shapes, because the places differ: `PostViewCount` for a row of
+ * actions, as tall as the buttons beside it; `PostViewCountLine` for the end
+ * of a line of writing, as tall as that line; `PostViewCountChip` for a grid
+ * tile. The reel's rail draws none — the details page carries a post's views
+ * there (`components/post-details-page.tsx`).
  */
 
 /** In a row of actions (the post page's): as tall as its neighbours, with no border, so it reads as no button. */
@@ -48,6 +53,41 @@ export function PostViewCount({
     >
       <Eye size={appTheme.icon.compact} color={theme.colors.faint} />
       <Text style={{ color: theme.colors.faint, ...appTheme.type.caption, fontWeight: '800', fontVariant: ['tabular-nums'] }}>
+        {labels.compact}
+      </Text>
+    </View>
+  );
+}
+
+/**
+ * At the end of a line of writing (the details page's "Image · Made with …"):
+ * as tall as that line and no taller, with no padding of its own.
+ *
+ * `PostViewCount`'s 44pt touch-sized box belongs in a row of buttons; on a
+ * 21pt line it added about 11 points of air above and below, and only on a
+ * post that had views to show, so the lines under it sat differently from one
+ * post to the next (review of #968).
+ */
+export function PostViewCountLine({
+  labels,
+  style,
+}: {
+  labels: ViewCountLabels | null | undefined;
+  /** Places the count in its line (an auto margin); never restyles it. */
+  style?: StyleProp<ViewStyle>;
+}) {
+  const theme = useAppTheme();
+  if (!labels) return null;
+  return (
+    <View
+      testID="post-view-count"
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel={labels.spoken}
+      style={[{ flexDirection: 'row', alignItems: 'center', gap: 5 }, style]}
+    >
+      <Eye size={appTheme.icon.sm} color={theme.colors.faint} />
+      <Text style={{ color: theme.colors.faint, ...appTheme.type.bodySm, fontWeight: '800', fontVariant: ['tabular-nums'] }}>
         {labels.compact}
       </Text>
     </View>
