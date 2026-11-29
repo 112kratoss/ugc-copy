@@ -51,8 +51,8 @@ export function WorkspaceSideMenuGestureLayer({
   topOffset = 0,
 }: WorkspaceSideMenuGestureLayerProps) {
   const { height } = useWindowDimensions();
-  // Drawn by the tab bar under the tabs layout, which outlives this tab
-  // (lib/side-menu-host.ts); drawn here anywhere else.
+  // Drawn by the root layout, beside the navigator (lib/side-menu-host.ts);
+  // drawn here only without its host (a screen rendered alone, in tests).
   const sideMenu = useWorkspaceSideMenuState();
   const openMenu = sideMenu.open;
   const touchStartRef = useRef<WorkspaceSideMenuTouchPoint | null>(null);

@@ -1,12 +1,11 @@
 import { Tabs, useNavigation } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Platform, StyleSheet } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 
 import { screenErrorLayout } from '@/components/app-error-boundary';
 import { MagicTabBar } from '@/components/magic-tab-bar';
 import { useReducedMotion } from '@/lib/motion';
-import { createSideMenuStore, SideMenuHostContext } from '@/lib/side-menu-host';
 import { useAppTheme } from '@/lib/theme-context';
 import { zoomUnderlayHidden } from '@/lib/zoom-underlay';
 
@@ -14,10 +13,6 @@ export default function TabLayout() {
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
   const navigation = useNavigation();
-  // The ☰ menu's open state, for Home and Explore to open and the tab bar to
-  // draw: hosted by the bar, the menu outlives the tab it was opened from
-  // (lib/side-menu-host.ts).
-  const [sideMenu] = useState(createSideMenuStore);
   // Not drawn while a settled reel covers it (see zoom-underlay), but only the
   // tabs the reel is covering. Tabs opened on top of a reel — a
   // tab route pushed from a screen the reel led to — are the focused screen,
@@ -39,7 +34,6 @@ export default function TabLayout() {
 
   return (
     <Animated.View style={[styles.fill, underlayStyle]}>
-      <SideMenuHostContext.Provider value={sideMenu}>
       <Tabs
         screenLayout={screenErrorLayout}
         backBehavior="history"
@@ -99,7 +93,6 @@ export default function TabLayout() {
           }}
         />
       </Tabs>
-      </SideMenuHostContext.Provider>
     </Animated.View>
   );
 }

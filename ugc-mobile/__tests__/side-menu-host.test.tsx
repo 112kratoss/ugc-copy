@@ -13,8 +13,23 @@ type MockProps = Record<string, unknown>;
 
 // The drawer itself has its own suites (home-side-menu*.test.tsx); here it is
 // a host element whose props say what it was asked to draw.
+// It counts its mounts, and can be told to throw while it is open.
+const drawerState = vi.hoisted(() => ({ mounts: 0, throwWhileOpen: false }));
 vi.mock('@/components/home-side-menu', () => ({
-  HomeSideMenu: (props: MockProps) => React.createElement('home-side-menu', props),
+  HomeSideMenu: (props: MockProps) => {
+    React.useEffect(() => {
+      drawerState.mounts += 1;
+    }, []);
+    if (drawerState.throwWhileOpen && props.visible) throw new Error('drawer failed');
+    return React.createElement('home-side-menu', props);
+  },
+}));
+
+const reported = vi.hoisted(() => ({ errors: [] as unknown[] }));
+vi.mock('@/lib/client-error-report', () => ({
+  reportClientError: (error: unknown) => {
+    reported.errors.push(error);
+  },
 }));
 
 const signOut = vi.fn(async () => undefined);
@@ -44,7 +59,7 @@ vi.mock('@/lib/support-updates-seen', () => ({
   },
 }));
 
-import { TabBarSideMenu } from '../components/workspace-side-menu';
+import { RootSideMenu } from '../components/workspace-side-menu';
 import {
   createSideMenuStore,
   SideMenuHostContext,
@@ -96,13 +111,13 @@ function renderTabs(store: SideMenuStore, { withScreen }: { withScreen: boolean 
   const element = (
     <SideMenuHostContext.Provider value={store}>
       {withScreen ? <ScreenFixture onState={(state) => { screenState = state; }} /> : null}
-      <TabBarSideMenu />
+      <RootSideMenu />
     </SideMenuHostContext.Provider>
   );
   return { element, screen: () => screenState };
 }
 
-describe('the side menu drawn by the tab bar', () => {
+describe('the side menu drawn by the root', () => {
   it('opens and closes without rendering the screen that offers it', () => {
     // Home is the app's heaviest render. Subscribed to the menu, it was
     // rendered again, at sync priority, by every open and by the close that
@@ -127,8 +142,8 @@ describe('the side menu drawn by the tab bar', () => {
     // Profile and Credits switch tabs, and react-native-screens takes the tab
     // that is left off the window at once on Android. Drawn inside Home's
     // screen, the menu's Modal went with it, and Home showed bare for two
-    // frames before the new tab (Pixel 9a emulator, 2026-11-03). Drawn by the
-    // tab bar, it stays up while the screen that opened it goes.
+    // frames before the new tab (Pixel 9a emulator, 2026-11-03). Drawn beside
+    // the navigator, it stays up while the screen that opened it goes.
     const store = createSideMenuStore();
     const tabs = renderTabs(store, { withScreen: true });
     let tree!: renderer.ReactTestRenderer;
@@ -190,14 +205,14 @@ describe('the side menu drawn by the tab bar', () => {
     expect(drawer(tree)[0].props.supportUpdatesUnseen).toBe(true);
   });
 
-  it('draws nothing without the tabs layout, and a screen there keeps the menu itself', () => {
+  it('draws nothing without the root\'s host, and a screen there keeps the menu itself', () => {
     let screenState: WorkspaceSideMenuState | null = null;
     let tree!: renderer.ReactTestRenderer;
     renderer.act(() => {
       tree = renderer.create(
         <>
           <ScreenFixture onState={(state) => { screenState = state; }} />
-          <TabBarSideMenu />
+          <RootSideMenu />
         </>,
       );
     });
@@ -214,29 +229,90 @@ describe('the side menu drawn by the tab bar', () => {
 });
 
 describe('where the side menu is drawn', () => {
-  it('is provided around the tab screens and the tab bar, and drawn by the bar', () => {
-    const layout = read('app/(tabs)/_layout.tsx');
-    const provided = layout.slice(
-      layout.indexOf('<SideMenuHostContext.Provider value={sideMenu}>'),
-      layout.indexOf('</SideMenuHostContext.Provider>'),
+  it('is provided around the root navigator and drawn beside it, by no screen', () => {
+    // Any screen that hosts the menu's Modal can take it down on Android. In
+    // Home's tab, a tab switch did (11-03); in the tab bar, a push did: the tabs
+    // screen is detached once the pushed screen has arrived, the menu vanished
+    // instead of sliding, and the owner's S24 showed one frame of Home between
+    // it and Settings (2026-11-29, after #974).
+    const root = read('app/_layout.tsx');
+    const provided = root.slice(
+      root.indexOf('<SideMenuHostContext.Provider value={sideMenu}>'),
+      root.indexOf('</SideMenuHostContext.Provider>'),
     );
-    expect(provided).toContain('<Tabs');
-    expect(provided).toContain('<MagicTabBar');
+    expect(provided).toContain('<Stack');
+    // A plain memoised sibling of the Stack, inside the navigator's error
+    // boundary: not mounted through the overlay host (the 11-03 attempt).
+    const besideStack = provided.slice(provided.indexOf('</Stack>'), provided.indexOf('</AppErrorBoundary>'));
+    expect(besideStack).toContain('<RootSideMenu />');
+    expect(root).toContain('const [sideMenu] = useState(createSideMenuStore);');
 
-    // In the bar's root view, beside the Create menu: the view that stays on
-    // the window across tab switches and is never flattened.
-    const bar = read('components/magic-tab-bar.tsx');
-    const root = bar.slice(bar.indexOf('collapsable={false}'), bar.indexOf('<AndroidNavigationDock'));
-    expect(root).toContain('<MagicCreateMenu');
-    expect(root).toContain('<TabBarSideMenu />');
+    expect(read('app/(tabs)/_layout.tsx')).not.toContain('SideMenuHostContext');
+    expect(read('components/magic-tab-bar.tsx')).not.toContain('SideMenu');
   });
 
-  it('is never drawn by Home or Explore while the tab bar draws it', () => {
+  it('is never drawn by Home or Explore while the root draws it', () => {
     for (const file of ['components/home-dashboard.tsx', 'components/workspace-side-menu-gesture-layer.tsx']) {
       const source = read(file);
       expect(source, file).not.toContain('<HomeSideMenu');
       expect(source, file).toContain('useWorkspaceSideMenuState()');
       expect(source, file).toMatch(/sideMenu\.hosted \? null : \(\s*<WorkspaceSideMenu /);
     }
+  });
+});
+
+/**
+ * Review of #977. Drawn at the root, the menu must not be rebuilt by the
+ * root's own renders while it opens or leaves (the 11-03 root attempt was, and
+ * froze ☰ → Settings), and a menu that throws must not reach the navigator's
+ * boundary, which would replace every screen.
+ */
+describe('the root-drawn menu', () => {
+  function RootFixture({ store, tick }: { store: SideMenuStore; tick: number }) {
+    return (
+      <SideMenuHostContext.Provider value={store}>
+        {React.createElement('root-render', { tick })}
+        <RootSideMenu />
+      </SideMenuHostContext.Provider>
+    );
+  }
+
+  it('is mounted once across the root\'s renders while it opens and leaves', () => {
+    drawerState.mounts = 0;
+    const store = createSideMenuStore();
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(<RootFixture store={store} tick={0} />);
+    });
+
+    renderer.act(() => store.open());
+    for (const tick of [1, 2, 3]) renderer.act(() => tree.update(<RootFixture store={store} tick={tick} />));
+    renderer.act(() => store.close());
+    for (const tick of [4, 5]) renderer.act(() => tree.update(<RootFixture store={store} tick={tick} />));
+
+    expect(drawerState.mounts).toBe(1);
+  });
+
+  it('draws nothing, closes and reports when the drawer throws, and tries again at the next opening', () => {
+    reported.errors.length = 0;
+    const store = createSideMenuStore();
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(<RootFixture store={store} tick={0} />);
+    });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    drawerState.throwWhileOpen = true;
+    renderer.act(() => store.open());
+
+    expect(tree.root.findAll((node) => String(node.type) === 'root-render')).toHaveLength(1);
+    expect(drawer(tree)).toHaveLength(0);
+    expect(store.isOpen()).toBe(false);
+    expect(reported.errors).toHaveLength(1);
+
+    drawerState.throwWhileOpen = false;
+    renderer.act(() => store.open());
+    expect(drawer(tree)[0].props.visible).toBe(true);
+    consoleError.mockRestore();
   });
 });
