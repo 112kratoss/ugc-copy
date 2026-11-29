@@ -6,6 +6,7 @@ import {
   REEL_DETAILS_PAGE_PARTS,
   reelSlideBuild,
   reelSlideDetailsParts,
+  reelSlidesStaged,
   reelSlideBuildsForDrag,
   withReelSlideBuild,
   type ReelSlideBuild,
@@ -36,6 +37,13 @@ describe('the details page in parts', () => {
     expect(reelSlideDetailsParts('details1')).toBe(1);
     expect(reelSlideDetailsParts('details2')).toBe(2);
     expect(reelSlideDetailsParts('full')).toBe(REEL_DETAILS_PAGE_PARTS);
+  });
+});
+
+describe('where slides are staged', () => {
+  it('stages them on Android only', () => {
+    expect(reelSlidesStaged('android')).toBe(true);
+    expect(reelSlidesStaged('ios')).toBe(false);
   });
 });
 

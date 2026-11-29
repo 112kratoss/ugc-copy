@@ -23,6 +23,14 @@
  */
 export type ReelSlideBuild = 'shell' | 'chrome' | 'details1' | 'details2' | 'full';
 
+/**
+ * Android only: the swipe cost was traced and the staged build A/B'd there (S24). iOS keeps building
+ * a slide whole as it enters the window until the same is measured on an iPhone.
+ */
+export function reelSlidesStaged(os: string) {
+  return os === 'android';
+}
+
 const BUILD_ORDER: Record<ReelSlideBuild, number> = { shell: 0, chrome: 1, details1: 2, details2: 3, full: 4 };
 const BUILD_STEPS = ['chrome', 'details1', 'details2', 'full'] as const;
 

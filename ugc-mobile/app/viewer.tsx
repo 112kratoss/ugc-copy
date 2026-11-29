@@ -92,6 +92,7 @@ import {
   REEL_SLIDE_BUILD_STEP_MS,
   reelSlideBuild,
   reelSlideDetailsParts,
+  reelSlidesStaged,
   reelSlideBuildsForDrag,
   withReelSlideBuild,
   type ReelSlideBuild,
@@ -979,7 +980,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // A sideways swipe to Details and a sheet on the move are motion too: nothing is built under them.
   const reelHeldStill = isHorizontalScrolling || Boolean(overlayOpenItemId);
   useEffect(() => {
-    if (!neighbourSlidesAllowed || reelHeldStill || reelMovingRef.current) return undefined;
+    if (!reelSlidesStaged(Platform.OS) || !neighbourSlidesAllowed || reelHeldStill || reelMovingRef.current) return undefined;
     const step = nextReelSlideStep({ neighbourIds: slideNeighbourIds, builds });
     if (!step) return undefined;
     const timer = setTimeout(() => {
@@ -2100,7 +2101,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         ) : (
           <ImmersiveSlide
             active={index === activeIndex}
-            build={reelSlideBuild({ itemId: item.id, active: index === activeIndex, builds })}
+            build={reelSlidesStaged(Platform.OS) ? reelSlideBuild({ itemId: item.id, active: index === activeIndex, builds }) : 'full'}
             /* Creating a player is the most expensive thing the reel mounts, so
                while the reel is still growing out of a tile the neighbours'
                players wait (see `neighbourPlayersAllowed`). The slide it opens on

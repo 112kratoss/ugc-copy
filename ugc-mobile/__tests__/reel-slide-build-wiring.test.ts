@@ -15,13 +15,14 @@ const detailsPage = readFileSync('components/post-details-page.tsx', 'utf8');
 
 describe('the reel builds a slide entering its window in steps', () => {
   it('tells each slide how much of it is built, the slide in view always whole', () => {
-    expect(viewer).toContain('build={reelSlideBuild({ itemId: item.id, active: index === activeIndex, builds })}');
+    // Android only until it is measured on an iPhone.
+    expect(viewer).toContain("build={reelSlidesStaged(Platform.OS) ? reelSlideBuild({ itemId: item.id, active: index === activeIndex, builds }) : 'full'}");
     expect(viewer).toContain("const builds = activeItemId ? withReelSlideBuild(slideBuilds, activeItemId, 'full') : slideBuilds;");
   });
 
   it('builds nothing while the reel moves, a sideways swipe runs or a sheet is up', () => {
     expect(viewer).toContain('const reelHeldStill = isHorizontalScrolling || Boolean(overlayOpenItemId);');
-    expect(viewer).toContain('if (!neighbourSlidesAllowed || reelHeldStill || reelMovingRef.current) return undefined;');
+    expect(viewer).toContain('if (!reelSlidesStaged(Platform.OS) || !neighbourSlidesAllowed || reelHeldStill || reelMovingRef.current) return undefined;');
     expect(viewer).toContain('if (reelMovingRef.current) return;');
   });
 
