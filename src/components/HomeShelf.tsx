@@ -313,12 +313,26 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
   // the pan starts, while the touch lasts until the finger lifts.
   const touchingRef = useRef(false);
 
+  /** Snapping back on, if a turn had suspended it. */
+  const restoreSnap = useCallback((track: HTMLElement) => {
+    if (!snapSuspendedRef.current) return;
+    snapSuspendedRef.current = false;
+    track.style.scrollSnapType = '';
+  }, []);
+
   const glideTo = useCallback((left: number) => {
     const track = trackRef.current;
     if (!track) return;
+    // Already there: a scroll that goes nowhere sends no `scrollend`, and a glide
+    // waiting for one would hold every settle, and the stepping, until it expired.
+    if (Math.abs(left - track.scrollLeft) <= 1) {
+      glideRef.current = null;
+      restoreSnap(track);
+      return;
+    }
     glideRef.current = { target: left, until: performance.now() + 1500 };
     track.scrollTo({ left, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
-  }, [prefersReducedMotion]);
+  }, [prefersReducedMotion, restoreSnap]);
 
   /**
    * Turn the ring if the row has settled past the middle of its track: the
@@ -377,24 +391,35 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
   useEffect(() => {
     const track = trackRef.current;
     if (!track) return;
+    // A settle skipped for a glide still on its way runs again once the glide
+    // has had its time, so a glide cut short (the focus scrolled a card into
+    // view mid-step) cannot leave the row unsettled.
+    let retry: number | undefined;
     const settle = () => {
+      window.clearTimeout(retry);
       const glide = glideRef.current;
       if (glide) {
-        if (Math.abs(track.scrollLeft - glide.target) > 1 && performance.now() < glide.until) return;
+        const left = glide.until - performance.now();
+        if (Math.abs(track.scrollLeft - glide.target) > 1 && left > 0) {
+          retry = window.setTimeout(settle, left + 50);
+          return;
+        }
         glideRef.current = null;
       }
-      if (snapSuspendedRef.current) {
-        snapSuspendedRef.current = false;
-        track.style.scrollSnapType = '';
-      }
+      restoreSnap(track);
       turnRing();
       setRestLeft(track.scrollLeft);
       // A card can leave the page with the focus in it (a new lineup), which
-      // sends no blur; the hold the focus set must not outlive it.
-      setFocusInside(Boolean(sectionRef.current?.contains(document.activeElement)));
+      // sends no blur; the hold the focus set must not outlive it. A window in
+      // the background keeps its focused element without holding the focus.
+      setFocusInside(document.hasFocus() && Boolean(sectionRef.current?.contains(document.activeElement)));
     };
-    // The viewer has taken the row over: whatever glide was running is theirs now.
-    const onTake = () => { glideRef.current = null; };
+    // The viewer has taken the row over: whatever glide was running is theirs
+    // now, and their own scroll snaps as it always does.
+    const onTake = () => {
+      glideRef.current = null;
+      restoreSnap(track);
+    };
     const onTouchStart = () => {
       touchingRef.current = true;
       onTake();
@@ -421,7 +446,13 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
         track.removeEventListener(scrollEvent, scrolled);
       };
     };
-    if ('onscrollend' in window) return listen(settle, () => {});
+    if ('onscrollend' in window) {
+      const stop = listen(settle, () => {});
+      return () => {
+        window.clearTimeout(retry);
+        stop();
+      };
+    }
     let timer: number | undefined;
     const later = () => {
       window.clearTimeout(timer);
@@ -432,19 +463,30 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
     const stop = listen(later, later);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(retry);
       stop();
     };
-  }, [turnRing]);
+  }, [restoreSnap, turnRing]);
 
   /** One card forward, after any turn the row was owed. */
   const autoAdvance = useCallback(() => {
     const track = trackRef.current;
+    // Never under a finger: a touch screen lets the pointer go as the pan starts,
+    // so the pointer's hold has already lifted from a finger resting mid-drag.
+    if (!track || touchingRef.current) return;
+    const glide = glideRef.current;
+    if (glide) {
+      // A turn from the end still settling onto its edge: that is this step.
+      if (performance.now() < glide.until) return;
+      // One that never arrived holds nothing any more.
+      glideRef.current = null;
+      restoreSnap(track);
+    }
     const measured = turnRing();
-    if (!track || !measured || measured.step <= 0) return;
-    // A turn from the end is still settling onto its edge: that is this step.
+    if (!measured || measured.step <= 0) return;
     if (glideRef.current) return;
     glideTo(nextShelfScrollLeft({ scrollLeft: track.scrollLeft, step: measured.step }));
-  }, [glideTo, turnRing]);
+  }, [glideTo, restoreSnap, turnRing]);
 
   const autoAdvanceRuns = shelfAutoAdvanceRuns({
     reducedMotion: prefersReducedMotion,
@@ -486,6 +528,13 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
       const cards = focused >= 0 ? Math.min(back.cards, track.children.length - 1 - focused) : back.cards;
       if (cards > 0) {
         const scrollLeft = track.scrollLeft + cards * measured.step;
+        // Pressed mid-step the row is between edges, and so is the same picture
+        // after the turn: snapping waits until the press's glide lands on one.
+        const stops = scrollLeft / measured.step;
+        if (Math.abs(stops - Math.round(stops)) > 0.01) {
+          snapSuspendedRef.current = true;
+          track.style.scrollSnapType = 'none';
+        }
         flushSync(() => {
           setTurned((current) => ({
             rounds: HOME_SHELF_RING_ROUNDS,

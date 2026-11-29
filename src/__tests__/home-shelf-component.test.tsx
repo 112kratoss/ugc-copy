@@ -414,6 +414,43 @@ describe('HomeShelf, once the row is wide enough to cycle', () => {
     }
   });
 
+  it('goes on stepping after a glide that never arrived, and never steps under a resting finger', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
+    try {
+      withScrollEnd(() => {
+        render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+        const track = layOutTrack();
+        reportShelfOnScreen();
+        const steps = () => (track.scrollTo as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
+
+        // A step starts its glide, and something cuts it short (the focus scrolled
+        // a card into view): the row comes to rest away from where it was going.
+        act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS); });
+        expect(steps()).toBe(1);
+        track.scrollLeft = 100;
+        act(() => { track.dispatchEvent(new Event('scrollend')); });
+        // Once the glide has had its time the row settles anyway, and steps on.
+        act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS); });
+        expect(steps()).toBe(2);
+
+        // A finger resting on the row holds the step; lifting it lets the row go on.
+        track.scrollLeft = STEP;
+        act(() => { track.dispatchEvent(new Event('scrollend')); });
+        const touch = (type: string, touches: number) => Object.assign(new Event(type, { bubbles: true }), {
+          touches: Array.from({ length: touches }),
+        });
+        act(() => { track.dispatchEvent(touch('touchstart', 1)); });
+        act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS * 2); });
+        expect(steps()).toBe(2);
+        act(() => { track.dispatchEvent(touch('touchend', 0)); });
+        act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS); });
+        expect(steps()).toBe(3);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('never turns away the card holding the focus', () => {
     withScrollEnd(() => {
       render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
