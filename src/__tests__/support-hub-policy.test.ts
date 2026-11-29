@@ -101,8 +101,8 @@ describe('updates', () => {
   });
 
   it('words the alerts', () => {
-    expect(supportUpdateAlertWords('shipped', 'Folders are here')).toEqual({ title: 'New on Magicbooklet', body: 'Folders are here' });
-    expect(supportUpdateAlertWords('announcement', '  ')).toEqual({ title: 'News from Magicbooklet', body: 'Open it to read more.' });
+    expect(supportUpdateAlertWords('shipped', 'Folders are here')).toEqual({ title: 'New on Magic Booklet', body: 'Folders are here' });
+    expect(supportUpdateAlertWords('announcement', '  ')).toEqual({ title: 'News from Magic Booklet', body: 'Open it to read more.' });
     expect(supportRoadmapShippedAlertWords('Folders')).toEqual({ title: 'You asked, it’s live', body: 'Folders is here. Take a look.' });
   });
 });

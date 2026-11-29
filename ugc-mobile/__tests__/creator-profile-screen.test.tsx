@@ -849,3 +849,47 @@ describe('paging the grid', () => {
     }
   });
 });
+
+// The server passes a post's stored tool name through (`magicbooklet` for the
+// app's own, capitalised on older posts), so the page reads it as the web's
+// creator page does: the app's own tool is the product, in two words (#969).
+describe('the tool a post was made with', () => {
+  it("names the app's own tool as the product, whatever spelling the post stored, and any other tool as stored", async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage({
+      items: [
+        { ...post('post-1'), sourceTool: 'magicbooklet' },
+        { ...post('post-2'), sourceTool: 'Kling 2.6' },
+      ],
+    }));
+    const tree = await renderScreen(newQueryClient());
+
+    expect(texts(tree)).toEqual(expect.arrayContaining(['Made with Magic Booklet', 'Made with Kling 2.6']));
+    expect(texts(tree).join('\n')).not.toMatch(/magicbooklet/i);
+  });
+
+  it("lists the app's own tool under Tools by the product's name, and still opens Explore on its slug", async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage({
+      stats: {
+        publicCreations: 2, totalSaves: 5, totalRemixes: 1, unlocks: 0, totalUnlockSales: 0,
+        toolsUsed: [{ slug: 'magicbooklet', label: 'Magicbooklet', count: 2 }],
+      },
+    }));
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(
+        <QueryClientProvider client={newQueryClient()}>
+          <CreatorProfileScreen username="luna" initialTab="tools" />
+        </QueryClientProvider>,
+      );
+    });
+    await settle();
+
+    expect(texts(tree)).toContain('Magic Booklet');
+    const row = tree.root.find((node) => String(node.type) === 'pressable'
+      && node.props.accessibilityLabel === 'View posts made with Magic Booklet');
+    act(() => {
+      row.props.onPress();
+    });
+    expect(mocks.router.push).toHaveBeenCalledWith({ pathname: '/(tabs)/showcase', params: { tool: 'magicbooklet' } });
+  });
+});

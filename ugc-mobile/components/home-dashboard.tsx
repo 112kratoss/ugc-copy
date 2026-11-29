@@ -1137,7 +1137,7 @@ export function HomeDashboard() {
     setFeedbackItem(null);
     void showConfirmDialog({
       title: 'Report content?',
-      message: 'Magicbooklet will send this post to the moderation team for a safety review.',
+      message: 'Magic Booklet will send this post to the moderation team for a safety review.',
       confirmLabel: 'Report content',
       destructive: true,
     }).then(async (confirmed) => {

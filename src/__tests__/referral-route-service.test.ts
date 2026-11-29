@@ -717,7 +717,7 @@ describe('referral API route service', () => {
       const response = await visit(headers as Record<string, string>);
 
       expect(response.status).toBe(403);
-      await expect(response.json()).resolves.toEqual({ success: false, error: 'Open this invite on Magicbooklet.' });
+      await expect(response.json()).resolves.toEqual({ success: false, error: 'Open this invite on Magic Booklet.' });
       expect(response.headers.get('set-cookie')).toBeNull();
       expect(mocks.enforceBackendRateLimit).not.toHaveBeenCalled();
       expect(mocks.rpc).not.toHaveBeenCalled();

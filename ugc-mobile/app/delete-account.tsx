@@ -135,7 +135,7 @@ export default function DeleteAccountScreen() {
       showMessageDialog(outcome === 'deleted'
         ? {
           title: 'Account deleted',
-          message: 'Your Magicbooklet account and personal data were permanently deleted.',
+          message: 'Your Magic Booklet account and personal data were permanently deleted.',
         }
         : ACCOUNT_DELETION_SCHEDULED_NOTICE);
     } catch (nextError) {
@@ -165,7 +165,7 @@ export default function DeleteAccountScreen() {
       <SectionTitle
         eyebrow="Account"
         title="Delete your account"
-        body="This permanently removes your Magicbooklet account, effective immediately. This action cannot be undone."
+        body="This permanently removes your Magic Booklet account, effective immediately. This action cannot be undone."
       />
 
       <UnpaidEarningsWarning payout={payoutQuery.data} unknown={payoutQuery.isError} />
@@ -257,7 +257,7 @@ export default function DeleteAccountScreen() {
             <StatusBlock
               tone="warning"
               title="Use the original sign-in device"
-              body="Open Magicbooklet on the device used for this account, then try account deletion again."
+              body="Open Magic Booklet on the device used for this account, then try account deletion again."
             />
           ) : null}
         </Card>
@@ -309,7 +309,7 @@ function NoAccountSignedIn({ isGuest }: { isGuest: boolean }) {
         eyebrow="Account"
         title="No account is signed in"
         body={isGuest
-          ? 'You’re using Magicbooklet as a guest on this phone. To delete what you made as a guest, use Delete guest data in Settings.'
+          ? 'You’re using Magic Booklet as a guest on this phone. To delete what you made as a guest, use Delete guest data in Settings.'
           : 'Sign in to the account you want to delete.'}
       />
       {isGuest ? (

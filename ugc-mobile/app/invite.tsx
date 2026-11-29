@@ -69,7 +69,7 @@ export default function InviteScreen() {
   // offer and the referral disclosure travel with the link.
   const inviteText = (code: string | null) => {
     const codeLine = inviteCodeShareLine(code);
-    return `Try Magicbooklet and get ${inviteeBonus} on your first top-up.${codeLine ? ` ${codeLine}.` : ''} ${REFERRAL_DISCLOSURE}`;
+    return `Try Magic Booklet and get ${inviteeBonus} on your first top-up.${codeLine ? ` ${codeLine}.` : ''} ${REFERRAL_DISCLOSURE}`;
   };
 
   const ensureShareUrl = async (): Promise<{ url: string; code: string | null }> => {
@@ -86,7 +86,7 @@ export default function InviteScreen() {
     setNotice(null);
     try {
       const { url, code } = await ensureShareUrl();
-      const result = await Share.share(shareMessageContent({ title: 'Invite & Earn with Magicbooklet', text: inviteText(code), url }));
+      const result = await Share.share(shareMessageContent({ title: 'Invite & Earn with Magic Booklet', text: inviteText(code), url }));
       // Android's share intent cannot report a dismissal — it answers
       // "shared" either way — so only iOS may claim success. Confirming an
       // action that may not have happened is worse than staying quiet; on

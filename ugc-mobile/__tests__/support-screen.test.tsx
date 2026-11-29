@@ -348,7 +348,7 @@ describe('Message support', () => {
     expect(routerState.push).toHaveBeenCalledWith({ pathname: '/auth', params: { returnTo: '/support' } });
 
     act(() => { (tree.root.findByType('secondary-button' as never).props.onPress as () => void)(); });
-    expect(openUrl).toHaveBeenCalledWith('mailto:info@magicbooklet.com?subject=Magicbooklet%20app%20support');
+    expect(openUrl).toHaveBeenCalledWith('mailto:info@magicbooklet.com?subject=Magic%20Booklet%20app%20support');
   });
 
   // Help & Support opens this screen itself (owner, 2026-11-26), so the guest's mail carries what
@@ -364,7 +364,7 @@ describe('Message support', () => {
 
     const url = new URL(openUrl.mock.calls[0][0] as string);
     expect(`${url.protocol}${url.pathname}`).toBe('mailto:info@magicbooklet.com');
-    expect(url.searchParams.get('subject')).toBe('Magicbooklet app support');
+    expect(url.searchParams.get('subject')).toBe('Magic Booklet app support');
     expect(url.searchParams.get('body')).toBe([
       '',
       '',
@@ -382,7 +382,7 @@ describe('Message support', () => {
     expect(drawn).toContain('https://magicbooklet.com/help');
     expect(drawn).toContain('You deleted this message');
     expect(drawn).toContain('👍');
-    expect(drawn).toContain('Only you and the Magicbooklet team can read this conversation.');
+    expect(drawn).toContain('Only you and the Magic Booklet team can read this conversation.');
     // Support read past the first message, not the last. The list is drawn
     // upside down, newest first.
     const ticks = tree.root.findAll((node) => String(node.type) === 'icon' && ['CheckCheck', 'Check'].includes(String(node.props.name)));
@@ -398,7 +398,7 @@ describe('Message support', () => {
     const header = tree.root.findByType('stack-screen' as never).props.options as { headerTitle: () => React.ReactElement };
     let headerTree!: renderer.ReactTestRenderer;
     act(() => { headerTree = renderer.create(header.headerTitle()); });
-    expect(drawnText(headerTree)).toEqual(['Magicbooklet support', 'typing…']);
+    expect(drawnText(headerTree)).toEqual(['Magic Booklet support', 'typing…']);
   });
 
   it('marks support\'s new replies read while the screen is in front', async () => {
@@ -747,7 +747,7 @@ describe('photos in Message support', () => {
     act(() => { (opener.props.onPress as () => void)(); });
     const lightbox = tree.root.findByType('media-lightbox' as never);
     expect(lightbox.props.activeIndex).toBe(0);
-    expect(lightbox.props.items).toEqual([{ id: 'p1', url: photo.url, mediaKind: 'image', label: 'Magicbooklet support', caption: 'Here' }]);
+    expect(lightbox.props.items).toEqual([{ id: 'p1', url: photo.url, mediaKind: 'image', label: 'Magic Booklet support', caption: 'Here' }]);
   });
 
   it('titles a photo\'s long press "📷 Photo" and offers no Copy or Edit without a caption', () => {

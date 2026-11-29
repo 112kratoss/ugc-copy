@@ -209,7 +209,7 @@ describe('MCP route adapter', () => {
     const response = await handlers.POST(rpc('tools/list', undefined, { token: null }));
     expect(response.status).toBe(401);
     expect(response.headers.get('www-authenticate')).toBe(
-      `Bearer resource_metadata="${METADATA_URL}", error="invalid_token", error_description="Sign in to Magicbooklet to use this server."`,
+      `Bearer resource_metadata="${METADATA_URL}", error="invalid_token", error_description="Sign in to Magic Booklet to use this server."`,
     );
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     await expect(response.json()).resolves.toEqual({ error: 'Unauthorized', code: 'UNAUTHORIZED' });

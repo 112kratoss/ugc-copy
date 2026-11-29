@@ -206,7 +206,7 @@ export function formatMediaDiagnosticsReport({
   ].filter(Boolean).join(' '));
 
   return [
-    'Magicbooklet media diagnostics',
+    'Magic Booklet media diagnostics',
     versionLabel ?? 'Version unknown',
     `Session ${diagnostics.sessionId}, started ${new Date(diagnostics.startedAt).toISOString()}, copied ${new Date(now).toISOString()}`,
     `Events ${summary.total} · stalls ${summary.stalls} · failures ${summary.failures} · recoveries ${summary.recoveries}`,

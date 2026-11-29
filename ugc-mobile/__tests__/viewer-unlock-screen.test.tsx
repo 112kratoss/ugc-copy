@@ -389,7 +389,7 @@ describe('the cover', () => {
 });
 
 describe('a mature unlock', () => {
-  const GUIDANCE = 'Mature content is off by default. Adults can enable it on the Magicbooklet website, then return here to show it.';
+  const GUIDANCE = 'Mature content is off by default. Adults can enable it on the Magic Booklet website, then return here to show it.';
   const referencePicture = {
     type: 'reference_image', role: 'character_reference', sectionId: null, title: '@alisa', description: null, textContent: null,
     externalUrl: null, storagePath: 'references/alisa.jpg', contentType: 'image/jpeg', sizeBytes: 1200, workflowSnapshot: null,

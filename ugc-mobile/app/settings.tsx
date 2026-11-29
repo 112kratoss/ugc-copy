@@ -45,7 +45,7 @@ export default function SettingsScreen() {
     <Screen>
       <SectionTitle
         title="Account settings."
-        body={user ? 'Manage profile details, credits, and app preferences.' : 'Sign in to manage your Magicbooklet account.'}
+        body={user ? 'Manage profile details, credits, and app preferences.' : 'Sign in to manage your Magic Booklet account.'}
       />
 
       <GroupLabel>Account</GroupLabel>
@@ -135,7 +135,7 @@ export default function SettingsScreen() {
       <SettingsCard
         icon={<ShieldCheck size={appTheme.icon.feature} color={theme.colors.info} />}
         title="Privacy policy"
-        body="Review how Magicbooklet collects, uses, stores, and deletes data."
+        body="Review how Magic Booklet collects, uses, stores, and deletes data."
         external
         onPress={() => void Linking.openURL(`${env.siteUrl}/privacy`)}
       />
@@ -171,7 +171,7 @@ export default function SettingsScreen() {
           <SettingsCard
             icon={<Trash2 size={appTheme.icon.feature} color={theme.colors.danger} />}
             title="Account deletion"
-            body="See how to request deletion of an existing Magicbooklet account."
+            body="See how to request deletion of an existing Magic Booklet account."
             external
             onPress={() => void Linking.openURL(`${env.siteUrl}/delete-account`)}
           />

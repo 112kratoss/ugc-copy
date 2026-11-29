@@ -11,3 +11,16 @@ const APP_TOOL_NAMES = new Set(['magicbooklet', 'emptybooklet']);
 export function isAppSourceToolLabel(label: string | null | undefined): boolean {
   return APP_TOOL_NAMES.has((label ?? '').replace(/[\s-]+/g, '').toLowerCase());
 }
+
+/** The product's name as people read it (owner, 2026-11-28), the web's `APP_SOURCE_TOOL_DISPLAY_LABEL`. */
+export const APP_SOURCE_TOOL_DISPLAY_LABEL = 'Magic Booklet';
+
+/**
+ * A tool's name as a screen draws it where the tool is named: the app's own
+ * reads as the product's name whatever spelling a post stored (`magicbooklet`,
+ * capitalised on older posts), any other tool as it was stored. The web's
+ * `displaySourceToolLabel` (`src/lib/source-tools.ts`) does the same.
+ */
+export function displaySourceToolLabel(label: string): string {
+  return isAppSourceToolLabel(label) ? APP_SOURCE_TOOL_DISPLAY_LABEL : label;
+}

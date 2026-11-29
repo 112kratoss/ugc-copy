@@ -38,7 +38,8 @@ describe('the home top bar', () => {
    * valuable information and controls."
    */
   it('does not title the view with the app name', () => {
-    expect(topBar).not.toContain('Magicbooklet');
+    // "Magic Booklet" since 2026-11-28; the one-word spelling it had before is held too.
+    expect(topBar).not.toMatch(/Magic ?[Bb]ooklet/);
   });
 
   /**

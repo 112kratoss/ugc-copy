@@ -22,7 +22,7 @@ describe('OAuth protected resource metadata (RFC 9728)', () => {
       resource: 'https://magicbooklet.com/api/mcp',
       authorization_servers: ['https://magicbooklet.com'],
       bearer_methods_supported: ['header'],
-      resource_name: 'Magicbooklet MCP server',
+      resource_name: 'Magic Booklet MCP server',
       resource_documentation: 'https://magicbooklet.com/developers/mcp',
     });
   });
@@ -33,7 +33,7 @@ describe('OAuth protected resource metadata (RFC 9728)', () => {
       resource: 'https://magicbooklet.com/api/mcp/posts',
       authorization_servers: ['https://magicbooklet.com'],
       bearer_methods_supported: ['header'],
-      resource_name: 'Magicbooklet posting server',
+      resource_name: 'Magic Booklet posting server',
       resource_documentation: 'https://magicbooklet.com/developers/mcp/posting',
     });
     expect(mcpResourceUrl('https://magicbooklet.com', 'posts')).toBe('https://magicbooklet.com/api/mcp/posts');

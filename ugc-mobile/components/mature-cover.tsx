@@ -118,7 +118,7 @@ function MatureCard({
       {/* The post notice's guidance, since only the website turns it on. */}
       {reveal === 'website' ? (
         <AppText variant="bodySm" color="muted" style={{ textAlign: 'center' }}>
-          Mature content is off by default. Adults can enable it on the Magicbooklet website, then return here to show it.
+          Mature content is off by default. Adults can enable it on the Magic Booklet website, then return here to show it.
         </AppText>
       ) : null}
       {reveal === 'show' ? (

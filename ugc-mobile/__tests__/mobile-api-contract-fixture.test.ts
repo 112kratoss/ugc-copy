@@ -1688,7 +1688,7 @@ describe('the shared answers the pricing and invite screens read', () => {
       tone: 'success',
       title: 'Purchases restored',
       body: '1 purchase was added to your balance. 1 purchase (Starter) is already on file for another '
-        + 'Magicbooklet account, so it was not added here.',
+        + 'Magic Booklet account, so it was not added here.',
     });
   });
 });

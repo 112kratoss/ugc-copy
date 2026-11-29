@@ -470,7 +470,7 @@ export function useViewerActionHandlers({
       if (!requireSignedIn()) return;
       void showConfirmDialog({
         title: 'Report user?',
-        message: `Magicbooklet will review ${item.creatorLabel} for unsafe or abusive behavior.`,
+        message: `Magic Booklet will review ${item.creatorLabel} for unsafe or abusive behavior.`,
         confirmLabel: 'Report user',
         destructive: true,
       }).then(async (confirmed) => {

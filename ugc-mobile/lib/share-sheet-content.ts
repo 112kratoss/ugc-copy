@@ -4,7 +4,7 @@ import type { PlatformOSType, ShareContent } from 'react-native';
 export interface ShareLink {
   /** The page's name: the share's subject on Android, and the line above the link there. */
   title: string;
-  /** Android's line above the link, when it is not the name itself ("Nova on Magicbooklet"). */
+  /** Android's line above the link, when it is not the name itself ("Nova on Magic Booklet"). */
   text?: string;
   url: string;
 }

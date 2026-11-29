@@ -92,7 +92,7 @@ export async function admitAgentAccessToken(
       ok: false,
       status: 403,
       code: 'AGENT_SURFACE_NOT_ALLOWED',
-      error: 'This app was connected for posting only. It can use the Magicbooklet posting server, not this one.',
+      error: 'This app was connected for posting only. It can use the Magic Booklet posting server, not this one.',
     };
   }
   const user: User = {

@@ -51,7 +51,7 @@ test("an account is shown a request of the app's own server: the full list, and 
   const { authorization, client } = consentRequests.full;
   await page.goto(`/oauth/consent?authorization_id=${authorization.id}`, { waitUntil: 'commit' });
 
-  await expect(page.getByRole('heading', { level: 1, name: `Allow ${client.client_name} to use your Magicbooklet account?` })).toBeVisible(COLD_PAGE);
+  await expect(page.getByRole('heading', { level: 1, name: `Allow ${client.client_name} to use your Magic Booklet account?` })).toBeVisible(COLD_PAGE);
   await expect(page.getByRole('link', { name: 'agent.example.test' })).toHaveAttribute('href', client.client_uri as string);
   const access = page.getByRole('list', { name: 'It will be able to' });
   await expect(access.getByRole('listitem')).toHaveCount(3);
@@ -70,7 +70,7 @@ test('a request for the posting server lists the posting access, and names the s
   const { authorization, client } = consentRequests.posts;
   await page.goto(`/oauth/consent?authorization_id=${authorization.id}`, { waitUntil: 'commit' });
 
-  await expect(page.getByRole('heading', { level: 1, name: `Allow ${client.client_name} to use your Magicbooklet account?` })).toBeVisible(COLD_PAGE);
+  await expect(page.getByRole('heading', { level: 1, name: `Allow ${client.client_name} to use your Magic Booklet account?` })).toBeVisible(COLD_PAGE);
   const access = page.getByRole('list', { name: 'It will be able to' });
   await expect(access.getByRole('listitem')).toHaveCount(4);
   await expect(access).toContainText('No tool that spends credits');

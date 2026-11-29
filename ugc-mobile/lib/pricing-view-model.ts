@@ -166,7 +166,7 @@ export function restoreLandedPurchase(
 /**
  * Purchases the restore left alone because their store transaction is on file
  * for another account: a guest's purchase whose credits moved with the guest,
- * or a store account shared by two Magicbooklet accounts. Reported by pack, so
+ * or a store account shared by two Magic Booklet accounts. Reported by pack, so
  * a missing purchase is explained rather than silently absent.
  */
 export function describeSkippedPurchases(skipped: readonly SkippedMobileCreditPurchase[] | null | undefined) {
@@ -175,8 +175,8 @@ export function describeSkippedPurchases(skipped: readonly SkippedMobileCreditPu
     .filter((name): name is string => Boolean(name));
   const named = packs.length > 0 ? ` (${packs.join(', ')})` : '';
   return skipped.length === 1
-    ? `1 purchase${named} is already on file for another Magicbooklet account, so it was not added here.`
-    : `${skipped.length} purchases${named} are already on file for another Magicbooklet account, so they were not added here.`;
+    ? `1 purchase${named} is already on file for another Magic Booklet account, so it was not added here.`
+    : `${skipped.length} purchases${named} are already on file for another Magic Booklet account, so they were not added here.`;
 }
 
 export function describeRestoreOutcome(

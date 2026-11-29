@@ -175,7 +175,7 @@ describe('DeleteAccountScreen with no account signed in', () => {
 
     expect(byType(tree, 'section-title')[0].props).toMatchObject({
       title: 'No account is signed in',
-      body: 'You’re using Magicbooklet as a guest on this phone. To delete what you made as a guest, use Delete guest data in Settings.',
+      body: 'You’re using Magic Booklet as a guest on this phone. To delete what you made as a guest, use Delete guest data in Settings.',
     });
     expect(accountDeletionControls(tree)).toHaveLength(0);
     // Nothing about the account it would delete, nor its earnings.
@@ -451,7 +451,7 @@ describe('DeleteAccountScreen answers', () => {
     // No navigation of its own: the provider has moved the phone to Home once.
     expect(showMessageDialog).toHaveBeenCalledWith({
       title: 'Account deleted',
-      message: 'Your Magicbooklet account and personal data were permanently deleted.',
+      message: 'Your Magic Booklet account and personal data were permanently deleted.',
     });
   });
 

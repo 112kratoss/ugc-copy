@@ -26,7 +26,7 @@ export const CONTENT_POLICY_STORAGE_KEY = 'magicbooklet.content-policy.v1';
 export const CONTENT_POLICY_TITLE = 'Before you create.';
 
 export const CONTENT_POLICY_INTRO =
-  'Magicbooklet is for people 13 and older. Everything you make and share has to follow these rules.';
+  'Magic Booklet is for people 13 and older. Everything you make and share has to follow these rules.';
 
 // Each line restates a rule in the Terms of Service (section 6, Acceptable Use).
 export const CONTENT_POLICY_RULES = [

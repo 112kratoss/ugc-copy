@@ -312,7 +312,7 @@ const IMAGE_VIDEO: SourceToolCapability[] = ['image', 'video'];
 // creator choose a tool that was never sent.
 export const POST_COMPOSER_SOURCE_OPTIONS: SourceToolOption[] = [
   fallbackSourceTool({
-    slug: 'magicbooklet', label: 'Magicbooklet', media: ['image', 'video'], toolType: 'platform',
+    slug: 'magicbooklet', label: 'Magic Booklet', media: ['image', 'video'], toolType: 'platform',
     capabilities: IMAGE_VIDEO, catalogTier: 'featured', aliases: ['magic booklet', 'creator studio'],
     models: [
       catalogModel('nano-banana-2-lite', 'Nano Banana 2 Lite', IMAGE, 'google', ['gemini image']),
@@ -2496,7 +2496,7 @@ export function buildCreationMadeWithRow(model: string | null | undefined): Post
   const modelLabel = homeModelLabel(model);
   return createMadeWithRow({
     id: 'mw-generation',
-    toolLabel: 'Magicbooklet',
+    toolLabel: 'Magic Booklet',
     toolSlug: 'magicbooklet',
     modelLabel: modelLabel ?? '',
     modelSlug: modelLabel && model ? model : '',
@@ -2505,7 +2505,7 @@ export function buildCreationMadeWithRow(model: string | null | undefined): Post
 
 /** A Made with row's tool as the app names it: its own by the app's spelling, which the catalog stores in lower case. */
 export function getMadeWithToolLabel(row: Pick<PostComposerMadeWithRow, 'toolLabel' | 'toolSlug'>): string {
-  return row.toolSlug === 'magicbooklet' ? 'Magicbooklet' : row.toolLabel.trim();
+  return row.toolSlug === 'magicbooklet' ? 'Magic Booklet' : row.toolLabel.trim();
 }
 
 function buildSourceToolsPayload(
@@ -2531,7 +2531,7 @@ function buildSourceToolsPayload(
       .filter((row) => row.toolLabel);
   }
 
-  // Only a creation falls back to the draft's own tool (Magicbooklet, with the
+  // Only a creation falls back to the draft's own tool (Magic Booklet, with the
   // creation's model); any other post with no row names no tool.
   const toolLabel = item ? draft.sourceTool.trim() : '';
   if (!toolLabel) {

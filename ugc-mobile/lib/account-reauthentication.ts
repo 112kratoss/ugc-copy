@@ -66,7 +66,7 @@ export function getAccountReauthenticationMethods(
   ]);
 
   // Apple requires its own authorization code for token revocation, even when
-  // another identity is linked to the same Magicbooklet account.
+  // another identity is linked to the same Magic Booklet account.
   if (providers.has('apple')) return getAppleReauthenticationMethods(platform);
 
   const methods: AccountReauthenticationMethod[] = [];

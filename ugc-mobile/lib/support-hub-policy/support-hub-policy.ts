@@ -9,7 +9,7 @@
  * It imports nothing from React Native, Expo or Node: the web bundle and the
  * server compile it too.
  *
- * - Updates are news from the Magicbooklet team: announcements and features
+ * - Updates are news from the Magic Booklet team: announcements and features
  *   just shipped. Each is a post of the official account, so it opens on the
  *   post page with its comments; people react with the chat's six quick
  *   reactions, one each.
@@ -338,7 +338,7 @@ export const SUPPORT_FEATURE_IDEA_PREFIX = 'Feature idea: ';
 /** The alert that announces an update to every account: its kind's line, then the update's title. */
 export function supportUpdateAlertWords(kind: SupportUpdateKind, title: string): { title: string; body: string } {
   return {
-    title: kind === 'shipped' ? 'New on Magicbooklet' : 'News from Magicbooklet',
+    title: kind === 'shipped' ? 'New on Magic Booklet' : 'News from Magic Booklet',
     body: title.trim().slice(0, 300) || 'Open it to read more.',
   };
 }
@@ -364,7 +364,7 @@ export const SUPPORT_HUB_WORDS = {
   unreadUpdates: 'New updates',
   kinds: { announcement: 'Announcement', shipped: 'New' } satisfies Record<SupportUpdateKind, string>,
   updatesEmptyTitle: 'No updates yet',
-  updatesEmptyBody: 'News from the Magicbooklet team will show up here.',
+  updatesEmptyBody: 'News from the Magic Booklet team will show up here.',
   updatesLoadFailed: 'Updates could not be loaded. Check your connection, then try again.',
   loadMore: 'Show more',
   commentsOff: 'Comments are off',

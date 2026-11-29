@@ -295,7 +295,7 @@ export function decodeAgentBase64(base64: string, mimeType: string): DecodedByte
     return {
       ok: false,
       code: 'UNSUPPORTED_MEDIA',
-      message: `${contentType || 'No media type'} is not a picture, clip or track type Magicbooklet takes. Give mime_type as the file's own type.`,
+      message: `${contentType || 'No media type'} is not a picture, clip or track type Magic Booklet takes. Give mime_type as the file's own type.`,
       details: { mime_type: contentType || null },
     };
   }
@@ -323,7 +323,7 @@ export function decodeAgentBase64(base64: string, mimeType: string): DecodedByte
       code: 'UNSUPPORTED_MEDIA',
       message: sniffed
         ? `mime_type says ${contentType}, but the bytes are a ${sniffed}. Give the file's own type.`
-        : `mime_type says ${contentType}, but the bytes are not a picture of a type Magicbooklet takes.`,
+        : `mime_type says ${contentType}, but the bytes are not a picture of a type Magic Booklet takes.`,
       details: { mime_type: contentType, sniffed_kind: sniffed },
     };
   }
@@ -486,7 +486,7 @@ async function refuseStoredSignature({
     code: 'UNSUPPORTED_MEDIA',
     message: sniffed
       ? `request_upload was told ${contentType}, but the file's bytes are ${KIND_NOUN[sniffed]}. It was removed; call request_upload again with the file's own type.`
-      : `request_upload was told ${contentType}, but the file's bytes are not a picture of a type Magicbooklet takes. It was removed.`,
+      : `request_upload was told ${contentType}, but the file's bytes are not a picture of a type Magic Booklet takes. It was removed.`,
     details: { upload_id: uploadId, mime_type: contentType, sniffed_kind: sniffed },
   };
 }
@@ -709,7 +709,7 @@ export async function requestAgentUpload({
     return {
       ok: false,
       code: 'UNSUPPORTED_MEDIA',
-      message: `${contentType || 'No media type'} is not a picture, clip or track type Magicbooklet takes. Give mime_type as the file's own type.`,
+      message: `${contentType || 'No media type'} is not a picture, clip or track type Magic Booklet takes. Give mime_type as the file's own type.`,
       details: { mime_type: contentType || null },
     };
   }

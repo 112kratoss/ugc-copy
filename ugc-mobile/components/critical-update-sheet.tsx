@@ -92,7 +92,7 @@ export function CriticalUpdateSheet({
             }}
           >
             <PrimaryButton
-              accessibilityHint="Restarts Magicbooklet to finish updating"
+              accessibilityHint="Restarts Magic Booklet to finish updating"
               label="Restart now"
               onPress={onRestart}
             />

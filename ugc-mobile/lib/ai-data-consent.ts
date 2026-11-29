@@ -62,7 +62,7 @@ export const AI_DATA_CONSENT_TITLE = 'Share your prompts and media with AI servi
 // What is sent, who receives it, why, and what never goes: the four things
 // 5.1.2(i) asks an app to say before it sends anything.
 export const AI_DATA_CONSENT_MESSAGE =
-  'To create, Magicbooklet sends your prompt and any photos, videos or audio you add to Kie.ai, '
+  'To create, Magic Booklet sends your prompt and any photos, videos or audio you add to Kie.ai, '
   + 'which runs our AI models, and to the company that made the model: '
   + `${formatAiModelMakers('or')}. `
   + 'It’s sent only to make your result, and never with your name or email. '
