@@ -72,7 +72,7 @@ const LETTER = {
   bodyBefore: 'Thank you for downloading ',
   bodyAfter:
     '. We’re building a kind, creative community where anyone can make something amazing, share it, and earn when others build on it. We’re so glad you’re here.',
-  signature: '— Magicbooklet',
+  signature: '— Magic Booklet',
   // It opens onto Home for a new install: this button only moves on, and
   // says where to (owner, 2026-11-11: "make it explore").
   action: 'Explore',
@@ -241,7 +241,7 @@ export function FirstOpenIntro({ onDone, held = false }: { onDone: () => void; /
     // The note arriving is said out loud, so VoiceOver and TalkBack users
     // know the page has changed under them.
     const announceLetter = () => {
-      AccessibilityInfo.announceForAccessibility(`${LETTER.headline}. ${LETTER.bodyBefore}Magicbooklet${LETTER.bodyAfter}`);
+      AccessibilityInfo.announceForAccessibility(`${LETTER.headline}. ${LETTER.bodyBefore}Magic Booklet${LETTER.bodyAfter}`);
     };
 
     if (reducedMotion) {
@@ -431,7 +431,7 @@ export function FirstOpenIntro({ onDone, held = false }: { onDone: () => void; /
           {/* Scrolls only when Dynamic Type makes the note taller than the room. */}
           <ScrollView
             accessible
-            accessibilityLabel={`${LETTER.headline}. ${LETTER.bodyBefore}Magicbooklet${LETTER.bodyAfter} ${LETTER.signature.replace('—', '').trim()}.`}
+            accessibilityLabel={`${LETTER.headline}. ${LETTER.bodyBefore}Magic Booklet${LETTER.bodyAfter} ${LETTER.signature.replace('—', '').trim()}.`}
             style={{ flex: 1 }}
             contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingHorizontal: 32, paddingVertical: 28 }}
             showsVerticalScrollIndicator={false}
@@ -447,7 +447,8 @@ export function FirstOpenIntro({ onDone, held = false }: { onDone: () => void; /
                   the lavender of its pages (owner, 2026-11-07), spelled as the
                   app spells it everywhere (__tests__/hig-branding.test.ts). */}
               <Text style={{ fontWeight: '700', color: page.colors.primary }}>Magic</Text>
-              <Text style={{ fontWeight: '700', color: page.colors.motion }}>booklet</Text>
+              {' '}
+              <Text style={{ fontWeight: '700', color: page.colors.motion }}>Booklet</Text>
               {LETTER.bodyAfter}
             </Animated.Text>
             <View style={{ marginTop: 22, alignSelf: 'flex-start' }}>
@@ -466,7 +467,7 @@ export function FirstOpenIntro({ onDone, held = false }: { onDone: () => void; /
                     }}
                   >
                     {/* In the logo's two colours, as the name in the paragraph is. */}
-                    — Magic<Text style={{ color: page.colors.motion }}>booklet</Text>
+                    — Magic <Text style={{ color: page.colors.motion }}>Booklet</Text>
                   </Text>
                 </Animated.View>
               </Animated.View>

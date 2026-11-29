@@ -174,7 +174,7 @@ export function ProfileDashboard({
   // /profile has both). Filed as the owner's own share, not a visitor's.
   const shareOwnProfile = async (username: string, name: string) => {
     const url = ownProfileShareUrl(env.siteUrl, username);
-    const result = await Share.share(shareLinkContent({ title: name, text: `${name} on Magicbooklet`, url }, Platform.OS));
+    const result = await Share.share(shareLinkContent({ title: name, text: `${name} on Magic Booklet`, url }, Platform.OS));
     if (result.action !== Share.sharedAction) return;
     await api.shareCreatorProfile(username, { sourceSurface: OWN_PROFILE_SHARE_SOURCE }).catch(() => null);
   };

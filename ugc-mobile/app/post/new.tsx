@@ -2533,7 +2533,7 @@ function NewPostComposer() {
             selectedGenerationId: found.id,
             title: current.title || getCreationPostTitleSuggestion(found, withRecipe.resource.accessMode).title,
             contentText: '',
-            sourceTool: 'Magicbooklet',
+            sourceTool: 'Magic Booklet',
             sourceToolSlug: 'magicbooklet',
             madeWithRows: [buildCreationMadeWithRow(found.model)],
             category,
@@ -4441,7 +4441,7 @@ function MadeWithSection({
   const lockedRow = rows[0];
 
   if (compactReadOnly && lockedRow) {
-    const toolLabel = getMadeWithToolLabel(lockedRow) || 'Magicbooklet';
+    const toolLabel = getMadeWithToolLabel(lockedRow) || 'Magic Booklet';
     const modelLabel = lockedRow.modelLabel.trim();
 
     return (
@@ -5003,7 +5003,7 @@ function GeneratedProofCard({ item }: { item: GenerationListItem }) {
             {getPublishGenerationTitle(item)}
           </AppText>
           <AppText variant="caption" color="muted" numberOfLines={2}>
-            {`Created in Magicbooklet${modelName ? ` with ${modelName}` : ''}.`}
+            {`Created in Magic Booklet${modelName ? ` with ${modelName}` : ''}.`}
           </AppText>
         </View>
         <View style={{ flexShrink: 0, alignItems: 'flex-end', gap: appTheme.spacing.compact }}>

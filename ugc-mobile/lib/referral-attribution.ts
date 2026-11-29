@@ -260,7 +260,7 @@ export async function capturePendingReferral(
   const kind = options.kind ?? 'invite';
   const requestedCode = kind === 'code' ? readTypedInviteCode(rawCode) : normalizeReferralCode(rawCode);
   if (!requestedCode) {
-    throw new Error(kind === 'code' ? TYPED_INVITE_CODE_INVALID : 'Enter a valid Magicbooklet invite code.');
+    throw new Error(kind === 'code' ? TYPED_INVITE_CODE_INVALID : 'Enter a valid Magic Booklet invite code.');
   }
 
   const existing = await getPendingReferral(storage, now);

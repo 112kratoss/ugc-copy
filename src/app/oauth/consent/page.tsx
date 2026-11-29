@@ -59,7 +59,7 @@ export default async function OAuthConsentPage({ searchParams }: ConsentPageProp
             <Kicker>Connect an app</Kicker>
             <Text as="h1" variant="sectionTitle">This link is incomplete</Text>
             <Text>
-              An app connects to Magicbooklet by sending you here with its request. Go back to the
+              An app connects to Magic Booklet by sending you here with its request. Go back to the
               app and start the connection again.
             </Text>
           </Surface>

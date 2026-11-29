@@ -169,7 +169,7 @@ export function signInProviderButtons(platform: string): SignInProvider[] {
 }
 
 /**
- * Where someone who cannot sign in is sent (decision D2). Magicbooklet signs
+ * Where someone who cannot sign in is sent (decision D2). Magic Booklet signs
  * people in with Apple and Google and has no mail sender, so no password reset
  * or confirmation mail is ever sent: the few accounts made with an email and a
  * password before July are helped by support, by hand (the deployment

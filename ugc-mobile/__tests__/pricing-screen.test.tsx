@@ -380,7 +380,7 @@ describe('refresh and restore (03-10)', () => {
       tone: 'success',
       title: 'Purchases restored',
       body: '1 purchase was added to your balance. 1 purchase (Starter) is already on file for another '
-        + 'Magicbooklet account, so it was not added here.',
+        + 'Magic Booklet account, so it was not added here.',
     });
     // The restore credited a guest, which now holds value.
     expect(harness.auth.ensureGuestMergeTicket).toHaveBeenCalledTimes(1);

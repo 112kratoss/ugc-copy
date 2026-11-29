@@ -578,7 +578,7 @@ export function ownerPostToProfileMediaCard(item: OwnerPostListItem): ProfileMed
     || item.prompt?.trim()
     || item.description?.trim()
     || item.title
-    || 'A creator-ready idea from the Magicbooklet community.';
+    || 'A creator-ready idea from the Magic Booklet community.';
 
   return {
     id: item.id,

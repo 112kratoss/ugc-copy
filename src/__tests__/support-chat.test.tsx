@@ -88,10 +88,10 @@ function Harness({ transport }: { transport: SupportChatTransport }) {
     <SupportChat
       chat={chat}
       viewer="user"
-      title="Magicbooklet support"
+      title="Magic Booklet support"
       statusLine="Usually replies within a day"
-      otherName="Magicbooklet support"
-      privacyNote="Only you and the Magicbooklet team can read this conversation."
+      otherName="Magic Booklet support"
+      privacyNote="Only you and the Magic Booklet team can read this conversation."
       emptyTitle="How can we help?"
       emptyBody="Tell us what happened."
       avatar={null}
@@ -126,7 +126,7 @@ describe('the support chat on the web', () => {
     expect(screen.getByText('Today')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'https://magicbooklet.com/help' })).toHaveAttribute('href', 'https://magicbooklet.com/help');
     expect(screen.getByText('You deleted this message')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Magicbooklet support reacted 👍' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Magic Booklet support reacted 👍' })).toBeDisabled();
     // Support read past the first message, not the last.
     expect(within(bubbleRow('My video failed.')).getByLabelText('Read')).toBeInTheDocument();
     expect(within(bubbleRow('Thanks!')).getByLabelText('Sent')).toBeInTheDocument();

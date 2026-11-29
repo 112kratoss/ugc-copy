@@ -134,7 +134,7 @@ describe('Invite & Earn prints the program the server runs (03-7)', () => {
     const share = tree.root.find((node) => String(node.type) === 'primary-button' && node.props.label === 'Share invite');
     await renderer.act(async () => { (share.props.onPress as () => void)(); });
     expect(harness.share).toHaveBeenCalledWith(expect.objectContaining({
-      message: expect.stringContaining('Try Magicbooklet and get 3% bonus credits on your first top-up. Invite code: K7P2QX.'),
+      message: expect.stringContaining('Try Magic Booklet and get 3% bonus credits on your first top-up. Invite code: K7P2QX.'),
     }));
     renderer.act(() => tree.unmount());
   });
@@ -149,8 +149,8 @@ describe('Invite & Earn prints the program the server runs (03-7)', () => {
     // One text item on iOS too: a url item would repeat the link, and the
     // words alone would arrive without it in anything that reads only the text.
     const sent = harness.share.mock.calls[0][0] as { title?: string; message: string; url?: string };
-    expect(sent).toEqual({ title: 'Invite & Earn with Magicbooklet', message: expect.any(String) });
-    expect(sent.message.startsWith('Try Magicbooklet and get 3% bonus credits on your first top-up. Invite code: K7P2QX.')).toBe(true);
+    expect(sent).toEqual({ title: 'Invite & Earn with Magic Booklet', message: expect.any(String) });
+    expect(sent.message.startsWith('Try Magic Booklet and get 3% bonus credits on your first top-up. Invite code: K7P2QX.')).toBe(true);
     expect(sent.message).toContain('I may earn bonus credits if you top up.');
     expect(sent.message.endsWith(`\n${link}`)).toBe(true);
     expect(sent.message.split(link)).toHaveLength(2);
@@ -186,7 +186,7 @@ describe('Invite & Earn prints the program the server runs (03-7)', () => {
     const copy = tree.root.find((node) => String(node.type) === 'secondary-button' && node.props.label === 'Copy referral link');
     await renderer.act(async () => { (copy.props.onPress as () => void)(); });
     expect(harness.copyToClipboard).toHaveBeenCalledWith(
-      expect.stringContaining('Try Magicbooklet and get bonus credits on your first top-up.'),
+      expect.stringContaining('Try Magic Booklet and get bonus credits on your first top-up.'),
       expect.any(String),
     );
     renderer.act(() => tree.unmount());

@@ -117,7 +117,7 @@ describe('publishSupportUpdate', () => {
     expect(writes).toEqual([{
       table: 'support_update_broadcasts',
       op: 'insert',
-      values: { post_id: POST_ID, title: 'New on Magicbooklet', body: 'Folders are here' },
+      values: { post_id: POST_ID, title: 'New on Magic Booklet', body: 'Folders are here' },
     }]);
   });
 
@@ -179,7 +179,7 @@ describe('publishSupportUpdate', () => {
     expect(result).toEqual({ ok: true, value: { postId: POST_ID, announced: true } });
     expect(createOwnerPostForRoute).not.toHaveBeenCalled();
     expect(rpc).not.toHaveBeenCalledWith('set_support_update', expect.anything());
-    expect(writes).toEqual([{ table: 'support_update_broadcasts', op: 'insert', values: { post_id: POST_ID, title: 'News from Magicbooklet', body: 'Hi' } }]);
+    expect(writes).toEqual([{ table: 'support_update_broadcasts', op: 'insert', values: { post_id: POST_ID, title: 'News from Magic Booklet', body: 'Hi' } }]);
   });
 
   it('counts a broadcast recorded by the earlier try as announced', async () => {
@@ -399,7 +399,7 @@ describe('announceSupportUpdate', () => {
     expect(writes).toEqual([{
       table: 'support_update_broadcasts',
       op: 'insert',
-      values: { post_id: POST_ID, title: 'News from Magicbooklet', body: 'Folders are here' },
+      values: { post_id: POST_ID, title: 'News from Magic Booklet', body: 'Folders are here' },
     }]);
   });
 

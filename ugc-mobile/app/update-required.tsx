@@ -56,7 +56,7 @@ export default function UpdateRequiredScreen() {
         </View>
         <View style={{ alignItems: 'center', gap: 8 }}>
           <Kicker color="primary">Update required</Kicker>
-          <AppText heading variant="pageTitle" style={{ textAlign: 'center' }}>A newer Magicbooklet is ready</AppText>
+          <AppText heading variant="pageTitle" style={{ textAlign: 'center' }}>A newer Magic Booklet is ready</AppText>
           <AppText variant="bodySm" color="muted" style={{ textAlign: 'center' }}>
             Update to keep creating and to use the latest account, credit, and store protections.
           </AppText>

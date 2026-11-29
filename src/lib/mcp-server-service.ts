@@ -500,7 +500,7 @@ const listModelsTool = defineTool({
   name: 'list_models',
   title: 'List generation models',
   description: [
-    'List the generation models a creator can run on Magicbooklet, with the catalog_revision every quote and run must name.',
+    'List the generation models a creator can run on Magic Booklet, with the catalog_revision every quote and run must name.',
     'Call it first, before quote_generation or create_media, and again when a call answers CATALOG_CHANGED or MODEL_UNAVAILABLE.',
     'Filter by kind (image, video or motion) and page with next_cursor; defaults names the model each kind opens on.',
     'Then call get_model for a model\'s settings and inputs.',
@@ -714,9 +714,9 @@ const quoteGenerationTool = defineTool({
 const CREATE_MEDIA_INPUT = z.object({
   slot: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/).describe('The input slot key from get_model (for example references, startFrame, endFrame).'),
   kind: INPUT_KIND,
-  url: z.url().optional().describe('The media\'s URL as Magicbooklet gave it: the input.url upload_input answered for a file you staged, or an output URL from get_generation or list_creations (one of the creator\'s own creations). Any other web URL is refused: stage outside media with upload_input first.'),
+  url: z.url().optional().describe('The media\'s URL as Magic Booklet gave it: the input.url upload_input answered for a file you staged, or an output URL from get_generation or list_creations (one of the creator\'s own creations). Any other web URL is refused: stage outside media with upload_input first.'),
   storage_path: z.string().min(1).max(512).optional().describe('The input.storage_path upload_input answered beside the URL; send both for a staged file.'),
-  asset_id: z.string().min(1).max(200).optional().describe('A Magicbooklet asset id (a saved input of the creator\'s, or a prepared Seedance asset) in place of a URL.'),
+  asset_id: z.string().min(1).max(200).optional().describe('A Magic Booklet asset id (a saved input of the creator\'s, or a prepared Seedance asset) in place of a URL.'),
   duration_seconds: z.number().nonnegative().optional().describe('A clip or track\'s length, where known.'),
   label: z.string().max(200).optional(),
   handle: z.string().max(64).optional().describe('The @handle the prompt names this input by, on models that take named subjects.'),
@@ -1186,7 +1186,7 @@ const uploadInputTool = defineTool({
     'Stage a picture, clip or track of the person\'s own, and get back what create_media takes for it as an input and publish_post as an upload.',
     `Give exactly one source. url: a public https URL this server fetches (at most ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.image)} for a picture, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.video)} for a clip, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.audio)} for a track; one redirect on the same host is followed). base64 with mime_type (at most ${megabytes(AGENT_BASE64_MAX_BYTES)} decoded; send a larger file by url). upload_id: a file on your own machine that you sent to the upload_url request_upload gave, once that upload has finished.`,
     'The answer\'s input (url and storage_path) feeds a run in create_media.inputs[], with the slot and kind get_model names, or becomes a post as it is: its storage_path goes into publish_post.uploads[] (a picture or a clip; a track is for a run only). The staged file is kept about two hours and the signed URL about an hour, so stage right before you create or publish.',
-    'Only public hosts are fetched (PRIVATE_ADDRESS otherwise), and only the picture, clip and track types Magicbooklet takes, checked against the file\'s own bytes (UNSUPPORTED_MEDIA). The creator\'s own outputs need no staging: pass their URL from get_generation or list_creations.',
+    'Only public hosts are fetched (PRIVATE_ADDRESS otherwise), and only the picture, clip and track types Magic Booklet takes, checked against the file\'s own bytes (UNSUPPORTED_MEDIA). The creator\'s own outputs need no staging: pass their URL from get_generation or list_creations.',
     'With upload_id, NOT_READY means nothing is stored yet (send the file, then call again), and UPLOAD_BYTES_LIMIT, from any source, that the creator\'s open uploads hold all the staging space an account has.',
   ].join(' '),
   postsDescription: [
@@ -1286,14 +1286,14 @@ const requestUploadTool = defineTool({
   name: 'request_upload',
   title: 'Request an upload for a local file',
   description: [
-    'Get a signed URL to send a file from your own machine to Magicbooklet\'s staging, for an agent that can run a command (Claude Code, Codex, Cursor). An agent with no shell stages by link instead: upload_input with url.',
+    'Get a signed URL to send a file from your own machine to Magic Booklet\'s staging, for an agent that can run a command (Claude Code, Codex, Cursor). An agent with no shell stages by link instead: upload_input with url.',
     `Tell it the file's name, its own type (mime_type) and its exact size in bytes (size_bytes): at most ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.image)} for a picture, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.video)} for a clip, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.audio)} for a track.`,
     'The answer gives upload_url, the headers to send and the one curl command that does it (PUT the raw bytes; any HTTP client that sends the same method, headers and body works). Run it with the file\'s path, wait for it to finish, then call upload_input with the upload_id: that checks the stored file against the size and type given here and its own bytes, and answers the input create_media and publish_post take.',
     'Nothing is staged until upload_input says so, and a file whose size or type differs from what was declared is removed. The URL lasts about two hours; tell the person which file you are sending before you send it.',
     `Send and stage one file at a time (request_upload, the command, upload_input, then the next file): a creator can have at most ${AGENT_OPEN_UPLOADS_MAX} uploads open at once, and one that was refused or never finished keeps its place for up to a day (UPLOAD_BYTES_LIMIT says so).`,
   ].join(' '),
   postsDescription: [
-    'Get a signed URL to send a file from your own machine to Magicbooklet\'s staging, for an agent that can run a command (Claude Code, Codex, Cursor). An agent with no shell stages by link instead: upload_input with url.',
+    'Get a signed URL to send a file from your own machine to Magic Booklet\'s staging, for an agent that can run a command (Claude Code, Codex, Cursor). An agent with no shell stages by link instead: upload_input with url.',
     `Tell it the file's name, its own type (mime_type) and its exact size in bytes (size_bytes): at most ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.image)} for a picture, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.video)} for a clip.`,
     'The answer gives upload_url, the headers to send and the one curl command that does it (PUT the raw bytes; any HTTP client that sends the same method, headers and body works). Run it with the file\'s path, wait for it to finish, then call upload_input with the upload_id: that checks the stored file against the size and type given here and its own bytes, and answers the upload publish_post takes.',
     'Nothing is staged until upload_input says so, and a file whose size or type differs from what was declared is removed. The URL lasts about two hours; tell the person which file you are sending before you send it.',
@@ -2068,7 +2068,7 @@ async function publishComposedPost(args: PublishPostArgs, context: McpToolContex
 /** publish_post's description; only how an agent learns a creation has finished differs by server. */
 function publishPostDescription(surface: McpSurface): string {
   return [
-    'Publish a post on the creator\'s profile and in the Magicbooklet showcase, from one of three sources. generation_id: one of the creator\'s finished creations made here. uploads: media made elsewhere (another tool, the person\'s own files), as 1 to 5 pictures or clips you staged with upload_input. Neither of them: a text post, of a title and a body. Never generation_id and uploads together.',
+    'Publish a post on the creator\'s profile and in the Magic Booklet showcase, from one of three sources. generation_id: one of the creator\'s finished creations made here. uploads: media made elsewhere (another tool, the person\'s own files), as 1 to 5 pictures or clips you staged with upload_input. Neither of them: a text post, of a title and a body. Never generation_id and uploads together.',
     `The post is public at once (visibility public, the default): anyone can see it, and it enters the feed and the moderation queue as any post does. Pass visibility private instead to keep it on the creator's profile, visible to them alone, which they can make public later. ${surface === 'posts' ? 'Ask the person before you publish' : 'Tell the person before you publish'}, and give them post_url after.`,
     `With generation_id, only the creator's own succeeded creation publishes (NOT_FOUND for any other creation, NOT_READY for a run still going or a creation its creator archived); ${surface === 'posts' ? 'list_creations gives each creation\'s status' : 'get_generation says when a run has succeeded'}. Give a title, or leave it out for the title the web suggests from the creation; description, body (the post's text) and category are optional.`,
     'allow_remixes (default true) publishes the creation\'s recipe with the post, so others can remix it: its exact prompt and the saved inputs it may share, free unless resource_price_tokens prices it. False posts the media alone, with no recipe.',
@@ -2472,7 +2472,7 @@ export function mcpToolDescription(tool: McpToolDefinition, surface: McpSurface 
 }
 
 export const MCP_SERVER_INSTRUCTIONS = [
-  'Magicbooklet makes AI images, videos and motion clips with the signed-in creator\'s credits, and publishes them, media the creator made elsewhere, and text posts with prompts, guides or skills attached, to the creator\'s profile.',
+  'Magic Booklet makes AI images, videos and motion clips with the signed-in creator\'s credits, and publishes them, media the creator made elsewhere, and text posts with prompts, guides or skills attached, to the creator\'s profile.',
   'Flow for a creation: list_models → get_model → (upload_input for the person\'s own files) → quote_generation → tell the person the price → create_media with expected_cost_credits → get_generation with wait_seconds until settled.',
   'Flow for a post: once get_generation says succeeded, publish_post with the generation_id and a title. The post is public at once unless visibility is private; tell the person before publishing and give them post_url after. get_post reads a post, delete_post removes one of the creator\'s own.',
   'Flow for media made elsewhere (another tool, the person\'s own files): stage each picture or clip with upload_input, by url, or for a file on your machine request_upload → run the curl command it gives → upload_input with the upload_id; then publish_post with uploads, a title and made_with naming what made the media. Ask the person before posting it publicly, and keep the post_id.',
@@ -2481,7 +2481,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
 ].join(' ');
 
 export const MCP_POSTS_SERVER_INSTRUCTIONS = [
-  'This server publishes to the signed-in creator\'s Magicbooklet profile: media the creator made elsewhere, text posts with prompts, guides or skills attached, and creations already in their Magicbooklet library. It starts no run and spends no credits.',
+  'This server publishes to the signed-in creator\'s Magic Booklet profile: media the creator made elsewhere, text posts with prompts, guides or skills attached, and creations already in their Magic Booklet library. It starts no run and spends no credits.',
   'Flow for media made elsewhere (another tool, the person\'s own files): stage each picture or clip with upload_input, by url, or for a file on your machine request_upload → run the curl command it gives → upload_input with the upload_id; then publish_post with uploads, a title and made_with naming what made the media. Ask the person before posting it publicly, and keep the post_id.',
   'Flow for a text post, or for sharing a prompt, a guide or a skill: publish_post with a title and a body and neither generation_id nor uploads; resources attaches cards of text and links, where the whole prompt or skill goes. A resource is free unless the person names a price: state resource_price_tokens to them (100 tokens = $1.00) and get their yes before publishing, and never choose a price yourself.',
   'Flow for a creation in the library: list_creations → publish_post with its generation_id and a title. That also shares the creation\'s recipe (its exact prompt) for others to remix unless allow_remixes is false: say so when you ask.',
@@ -2489,8 +2489,8 @@ export const MCP_POSTS_SERVER_INSTRUCTIONS = [
 ].join(' ');
 
 const SERVER_DESCRIPTIONS: Readonly<Record<McpSurface, string>> = {
-  full: 'Create AI media with your Magicbooklet credits, and publish it, media you made elsewhere, or text posts that share a prompt, a guide or a skill, to your profile.',
-  posts: 'Publish to your Magicbooklet profile: media you made elsewhere, text posts that share a prompt, a guide or a skill, and creations already in your library.',
+  full: 'Create AI media with your Magic Booklet credits, and publish it, media you made elsewhere, or text posts that share a prompt, a guide or a skill, to your profile.',
+  posts: 'Publish to your Magic Booklet profile: media you made elsewhere, text posts that share a prompt, a guide or a skill, and creations already in your library.',
 };
 
 /** The tools whose successful answer charged the creator; a quote's cost_credits is a price, not a charge. */
@@ -2567,7 +2567,7 @@ export function createMcpServer(context: McpToolContext): McpServer {
     {
       name: MCP_SERVER_NAME,
       version: MCP_SERVER_VERSION,
-      title: 'Magicbooklet',
+      title: 'Magic Booklet',
       websiteUrl: context.siteOrigin,
       description: SERVER_DESCRIPTIONS[surface],
     },

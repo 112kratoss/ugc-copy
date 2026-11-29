@@ -13,7 +13,7 @@ import { supabase } from '@/lib/supabase';
 
 import { SUPPORT_WORDS } from '../../../ugc-mobile/lib/support-conversation-policy/support-conversation-policy';
 
-export const SUPPORT_MAILTO = `mailto:${siteConfig.supportEmail}?subject=${encodeURIComponent('Magicbooklet support')}`;
+export const SUPPORT_MAILTO = `mailto:${siteConfig.supportEmail}?subject=${encodeURIComponent('Magic Booklet support')}`;
 
 /** Where Help & Support's sign-in goes, and comes back to the chat from. */
 export const SUPPORT_SIGN_IN_HREF = '/login?returnUrl=%2Fsupport';

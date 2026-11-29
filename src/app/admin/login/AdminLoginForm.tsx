@@ -60,7 +60,7 @@ export function AdminLoginForm() {
     <Surface variant="panel" padding="lg" className="w-full max-w-sm">
       <Text as="h1" variant="cardTitle">Admin sign in</Text>
       <Text variant="bodySm" className="mt-1.5">
-        Restricted to Magicbooklet operators.
+        Restricted to Magic Booklet operators.
       </Text>
 
       {/* A post, not the default GET: Enter pressed before the page's script has run submits

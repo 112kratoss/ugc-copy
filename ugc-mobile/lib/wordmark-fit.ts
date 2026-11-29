@@ -1,10 +1,11 @@
 /**
- * The size the large "Magicbooklet" wordmark is drawn at so it fits its row.
+ * The size the large "Magic Booklet" wordmark is drawn at so it fits its row.
  *
  * The welcome screen's header gives the name the room left between Skip and a
  * matching spacer: 258pt on a 402pt-wide iPhone, 191pt beside the glyph on a
- * 375pt one (iPhone SE, mini). At 30pt the name is 199pt wide, so it is cut on
- * the smaller phones, and on every phone once the text size is raised. The
+ * 375pt one (iPhone SE, mini). At 30pt the one-word name was 199pt wide, and
+ * "Magic Booklet" (2026-11-28) is wider still, so it is cut on the smaller
+ * phones, and on every phone once the text size is raised. The
  * shared text primitives do not shrink to fit (React Native 0.83 floors that at
  * 4pt and ignores `minimumFontScale`), so the size is worked out here instead,
  * from the name's width at its full size and the width it has.

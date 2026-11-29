@@ -267,7 +267,7 @@ export function CreatorProfileScreen({
       'creator-profile'
     );
     const result = await Share.share(shareLinkContent(
-      { title: data.profile.displayName, text: `${data.profile.displayName} on Magicbooklet`, url },
+      { title: data.profile.displayName, text: `${data.profile.displayName} on Magic Booklet`, url },
       Platform.OS
     ));
     if (result.action !== Share.sharedAction) return;
@@ -290,7 +290,7 @@ export function CreatorProfileScreen({
     if (!data || data.viewer.isOwner || !requireSafetySignIn()) return;
     void showConfirmDialog({
       title: 'Report user?',
-      message: `Magicbooklet will review @${data.profile.username} for unsafe or abusive behavior.`,
+      message: `Magic Booklet will review @${data.profile.username} for unsafe or abusive behavior.`,
       confirmLabel: 'Report user',
       destructive: true,
     }).then(async (confirmed) => {

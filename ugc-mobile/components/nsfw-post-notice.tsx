@@ -84,7 +84,7 @@ export function NsfwPostNotice({
       <AppText variant="body">The creator marked this post NSFW. Mature posts stay covered in this app.</AppText>
     </> : <>
       <AppText variant="body">The creator marked this post NSFW. Its media and text stay hidden until you choose to reveal them.</AppText>
-      <AppText variant="body" color="muted">Mature content is off by default. Adults can enable it on the Magicbooklet website, then return here to reveal individual posts.</AppText>
+      <AppText variant="body" color="muted">Mature content is off by default. Adults can enable it on the Magic Booklet website, then return here to reveal individual posts.</AppText>
       <PrimaryButton label="Reveal post" loading={loading} loadingLabel="Loading…" onPress={() => void reveal()} />
       <SecondaryButton label="Manage on website" onPress={() => void Linking.openURL(`${env.siteUrl}/showcase/${encodeURIComponent(postId)}`)} />
     </>}

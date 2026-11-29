@@ -478,7 +478,7 @@ async function probeAppleWebDeletion() {
  * (they open the same address): Google's authorize page, for an OAuth client,
  * returning to Supabase's callback. Without a verified brand, Google's account
  * page names that callback's site ("to continue to magicbooklet.com" from the
- * custom domain on). Since 2026-11-28 it names the verified app, Magicbooklet.
+ * custom domain on). Since 2026-11-28 it names the verified app, "Magic Booklet".
  */
 function assertGoogleWebAuthorizeRedirect({
   status,

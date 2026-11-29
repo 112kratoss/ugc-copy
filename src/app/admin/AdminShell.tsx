@@ -75,7 +75,7 @@ export function AdminShell({
         <div className="flex items-center justify-between gap-3 px-5 py-5">
           <div>
             <Text as="span" variant="caption" className="uppercase tracking-[0.14em]">
-              Magicbooklet
+              Magic Booklet
             </Text>
             <Text as="div" variant="cardTitle">
               Admin

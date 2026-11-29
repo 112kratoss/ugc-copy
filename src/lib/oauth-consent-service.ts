@@ -158,7 +158,7 @@ export type ConsentDetails = {
 export const CONSENT_UNAVAILABLE_MESSAGE =
   'This connection request has expired or was already answered. Go back to the app that asked and connect again.';
 export const CONSENT_DECISION_FAILED_MESSAGE =
-  'Your answer did not reach Magicbooklet. Try again, or go back to the app that asked and connect again.';
+  'Your answer did not reach Magic Booklet. Try again, or go back to the app that asked and connect again.';
 
 export function httpUrlOrNull(value: unknown): string | null {
   if (typeof value !== 'string' || !value.trim()) return null;

@@ -196,14 +196,14 @@ describe('restore purchases (03-10)', () => {
 
   it('names a conflicting purchase it skipped rather than failing the whole restore', () => {
     expect(describeSkippedPurchases([conflict('magicbooklet.credits.starter')]))
-      .toBe('1 purchase (Starter) is already on file for another Magicbooklet account, so it was not added here.');
+      .toBe('1 purchase (Starter) is already on file for another Magic Booklet account, so it was not added here.');
     expect(describeRestoreOutcome({
       restoredCreditPurchases: 0,
       skipped: [conflict('magicbooklet.credits.starter')],
     })).toEqual({
       tone: 'neutral',
       title: 'Nothing new to restore',
-      body: '1 purchase (Starter) is already on file for another Magicbooklet account, so it was not added here.',
+      body: '1 purchase (Starter) is already on file for another Magic Booklet account, so it was not added here.',
     });
     expect(describeRestoreOutcome({
       restoredCreditPurchases: 1,
@@ -213,9 +213,9 @@ describe('restore purchases (03-10)', () => {
         conflict('magicbooklet.credits.unknown'),
       ],
     }).body).toBe('1 purchase was added to your balance. 3 purchases (Creator) are already on file for another '
-      + 'Magicbooklet account, so they were not added here.');
+      + 'Magic Booklet account, so they were not added here.');
     expect(describeSkippedPurchases([conflict('magicbooklet.credits.unknown')]))
-      .toBe('1 purchase is already on file for another Magicbooklet account, so it was not added here.');
+      .toBe('1 purchase is already on file for another Magic Booklet account, so it was not added here.');
     expect(describeSkippedPurchases(undefined)).toBeNull();
     expect(describeSkippedPurchases([])).toBeNull();
   });

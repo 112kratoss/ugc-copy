@@ -43,7 +43,7 @@ function openUpdate(postId: string) {
 }
 
 /**
- * Help & Support's Updates: news from the Magicbooklet team, newest first,
+ * Help & Support's Updates: news from the Magic Booklet team, newest first,
  * twenty to a page. Each card says its kind, title, date and first lines,
  * with its reactions and its comments; the card opens the update's post page.
  * Everyone reads them; a guest's reaction asks them to sign up. Once the

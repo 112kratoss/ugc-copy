@@ -169,7 +169,7 @@ export async function checkAuthorizeRequest(
   if (!isClientId(clientId)) return { ok: false, kind: 'page', description: 'The app that sent you here did not say who it is.' };
   const client = await options.findClient(clientId);
   if (!client || client.disabledAt) {
-    return { ok: false, kind: 'page', description: 'The app that sent you here is not registered with Magicbooklet.' };
+    return { ok: false, kind: 'page', description: 'The app that sent you here is not registered with Magic Booklet.' };
   }
   if (!redirectUri || !isRegisteredRedirectUri(client, redirectUri)) {
     return { ok: false, kind: 'page', description: 'The app that sent you here asked to return to an address it is not registered with.' };
@@ -197,7 +197,7 @@ export async function checkAuthorizeRequest(
     const scope = singleParameter(params, 'scope');
     if (scope !== null && scope.length > MAX_SCOPE_LENGTH) return refuse('invalid_scope', 'The scope parameter is too long.');
     const surface = resolveGrantSurface(client, singleParameter(params, 'resource'), options.siteOrigin);
-    if (!surface) return refuse('invalid_target', 'resource must be a Magicbooklet MCP server this app may connect to.');
+    if (!surface) return refuse('invalid_target', 'resource must be a Magic Booklet MCP server this app may connect to.');
     return {
       ok: true,
       request: { clientId: client.clientId, redirectUri, surface, state, scope, codeChallenge: challenge },

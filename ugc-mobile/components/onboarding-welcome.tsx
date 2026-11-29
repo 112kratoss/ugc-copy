@@ -131,7 +131,7 @@ export function OnboardingWelcome({
         <PrimaryButton
           label="Get started"
           size="roomy"
-          accessibilityHint="Continue to the Magicbooklet onboarding guide"
+          accessibilityHint="Continue to the Magic Booklet onboarding guide"
           onPress={onGetStarted}
         />
         <Pressable

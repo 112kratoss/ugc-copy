@@ -37,7 +37,7 @@ function jsonResponse(body: unknown) {
 function upgradeRequiredResponse() {
   return new Response(JSON.stringify({
     code: 'MOBILE_UPDATE_REQUIRED',
-    error: 'Update Magicbooklet to continue.',
+    error: 'Update Magic Booklet to continue.',
     compatibility: {
       currentApiVersion: 1,
       minimumApiVersion: 1,
@@ -634,7 +634,7 @@ describe('mobile api client caching', () => {
       name: 'UpgradeRequiredError',
       status: 426,
       code: 'MOBILE_UPDATE_REQUIRED',
-      message: 'Update Magicbooklet to continue.',
+      message: 'Update Magic Booklet to continue.',
     });
   });
 
@@ -1512,7 +1512,7 @@ describe('mobile api client caching', () => {
     const item = (await api.listGenerations(true)).generations[0];
     expect(item).toMatchObject({
       origin: 'template',
-      model: 'Magicbooklet template',
+      model: 'Magic Booklet template',
       prompt: null,
       input_media: [],
       template: { runId: 'run-1', templateId: 'template-1', templateTitle: 'Ghost rider' },

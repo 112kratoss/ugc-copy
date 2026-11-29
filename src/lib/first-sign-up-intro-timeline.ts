@@ -21,7 +21,7 @@ export const INTRO_WORDS: ReadonlyArray<{ lead: string; note: string; tone: Intr
 /** What a screen reader reads for the words, as one item. */
 export const INTRO_WORDS_SPOKEN = INTRO_WORDS.map((word) => `${word.lead} ${word.note}.`).join(' ');
 
-/** The note from the team. The web spells the name in two words (since #697); the app says "Magicbooklet". */
+/** The note from the team. The name in two words, as everywhere (the web since #697, the app since 2026-11-28). */
 export const INTRO_LETTER = {
   headline: 'A note from the team',
   bodyBefore: 'Thank you for joining ',

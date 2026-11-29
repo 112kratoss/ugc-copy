@@ -589,7 +589,7 @@ export default function PricingScreen() {
           label={busyProductId === 'refresh' ? 'Refreshing…' : 'Refresh credit balance'}
           onPress={() => void refreshBalance()}
           disabled={!identityUserId || busyProductId !== null}
-          accessibilityHint="Reads your Magicbooklet credit balance again"
+          accessibilityHint="Reads your Magic Booklet credit balance again"
         />
         <SecondaryButton
           label={busyProductId === 'restore' ? 'Restoring…' : 'Restore purchases'}

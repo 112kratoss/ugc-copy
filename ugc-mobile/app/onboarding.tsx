@@ -76,7 +76,7 @@ const GOALS: BookletGoal[] = [
     body: 'Campaign visuals and product shots',
     tone: 'image',
     image: imagePreview,
-    imageLabel: 'A cinematic mountain landscape created with Magicbooklet',
+    imageLabel: 'A cinematic mountain landscape created with Magic Booklet',
     icon: ImageIcon,
   },
   {
@@ -94,7 +94,7 @@ const GOALS: BookletGoal[] = [
     body: 'Animate a character or reference video',
     tone: 'motion',
     image: motionPreview,
-    imageLabel: 'An energetic purple motion scene created with Magicbooklet',
+    imageLabel: 'An energetic purple motion scene created with Magic Booklet',
     icon: WandSparkles,
   },
 ];
