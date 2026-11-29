@@ -13,8 +13,23 @@ type MockProps = Record<string, unknown>;
 
 // The drawer itself has its own suites (home-side-menu*.test.tsx); here it is
 // a host element whose props say what it was asked to draw.
+// It counts its mounts, and can be told to throw while it is open.
+const drawerState = vi.hoisted(() => ({ mounts: 0, throwWhileOpen: false }));
 vi.mock('@/components/home-side-menu', () => ({
-  HomeSideMenu: (props: MockProps) => React.createElement('home-side-menu', props),
+  HomeSideMenu: (props: MockProps) => {
+    React.useEffect(() => {
+      drawerState.mounts += 1;
+    }, []);
+    if (drawerState.throwWhileOpen && props.visible) throw new Error('drawer failed');
+    return React.createElement('home-side-menu', props);
+  },
+}));
+
+const reported = vi.hoisted(() => ({ errors: [] as unknown[] }));
+vi.mock('@/lib/client-error-report', () => ({
+  reportClientError: (error: unknown) => {
+    reported.errors.push(error);
+  },
 }));
 
 const signOut = vi.fn(async () => undefined);
@@ -243,5 +258,61 @@ describe('where the side menu is drawn', () => {
       expect(source, file).toContain('useWorkspaceSideMenuState()');
       expect(source, file).toMatch(/sideMenu\.hosted \? null : \(\s*<WorkspaceSideMenu /);
     }
+  });
+});
+
+/**
+ * Review of #977. Drawn at the root, the menu must not be rebuilt by the
+ * root's own renders while it opens or leaves (the 11-03 root attempt was, and
+ * froze ☰ → Settings), and a menu that throws must not reach the navigator's
+ * boundary, which would replace every screen.
+ */
+describe('the root-drawn menu', () => {
+  function RootFixture({ store, tick }: { store: SideMenuStore; tick: number }) {
+    return (
+      <SideMenuHostContext.Provider value={store}>
+        {React.createElement('root-render', { tick })}
+        <RootSideMenu />
+      </SideMenuHostContext.Provider>
+    );
+  }
+
+  it('is mounted once across the root\'s renders while it opens and leaves', () => {
+    drawerState.mounts = 0;
+    const store = createSideMenuStore();
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(<RootFixture store={store} tick={0} />);
+    });
+
+    renderer.act(() => store.open());
+    for (const tick of [1, 2, 3]) renderer.act(() => tree.update(<RootFixture store={store} tick={tick} />));
+    renderer.act(() => store.close());
+    for (const tick of [4, 5]) renderer.act(() => tree.update(<RootFixture store={store} tick={tick} />));
+
+    expect(drawerState.mounts).toBe(1);
+  });
+
+  it('draws nothing, closes and reports when the drawer throws, and tries again at the next opening', () => {
+    reported.errors.length = 0;
+    const store = createSideMenuStore();
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(<RootFixture store={store} tick={0} />);
+    });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    drawerState.throwWhileOpen = true;
+    renderer.act(() => store.open());
+
+    expect(tree.root.findAll((node) => String(node.type) === 'root-render')).toHaveLength(1);
+    expect(drawer(tree)).toHaveLength(0);
+    expect(store.isOpen()).toBe(false);
+    expect(reported.errors).toHaveLength(1);
+
+    drawerState.throwWhileOpen = false;
+    renderer.act(() => store.open());
+    expect(drawer(tree)[0].props.visible).toBe(true);
+    consoleError.mockRestore();
   });
 });

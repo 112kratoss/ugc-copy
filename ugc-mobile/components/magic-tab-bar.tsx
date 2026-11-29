@@ -245,7 +245,7 @@ export function MagicTabBar({
       // (opacity 0, no pointer events, hidden from accessibility) made Fabric
       // create one and move the bar's children into it
       // (`ViewShadowNode.cpp`, `formsStackingContext`). The create menu's Modal
-      // is one of them (the ☰ side menu's is another), and a Modal host taken
+      // is one of them (the ☰ side menu's is drawn at the root since #977), and a Modal host taken
       // off the window dismisses its
       // window: Android's `onDetachedFromWindow` drops the Dialog until a later
       // prop update shows it again, and iOS dismisses when it loses its

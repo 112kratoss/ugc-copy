@@ -39,7 +39,7 @@ vi.mock('expo-router', () => ({ useNavigationContainerRef: () => container.ref }
 import { useMenuHandoff, type MenuHandoff } from '../lib/menu-handoff';
 import { noteRootScreenArrived, resetRootScreenArrivals } from '../lib/root-screen-arrivals';
 
-type Options = { visible: boolean; onClose: () => void };
+type Options = { visible: boolean; onClose: () => void; closeOnNavigationAway?: boolean };
 
 function Harness({ options, onRender }: { options: Options; onRender: (handoff: MenuHandoff<string>) => void }) {
   onRender(useMenuHandoff<string>(options));
@@ -231,5 +231,49 @@ describe('useMenuHandoff awaiting the screen on screen', () => {
     renderer.act(() => container.land('profile-key'));
 
     expect(menu.latest().leaving).toBe(true);
+  });
+});
+
+/**
+ * Review of #977: drawn at the root, the ☰ menu is no longer taken down with a
+ * screen, so it closes itself when navigation it did not start moves the
+ * focused route (an update-required redirect, a notification, a deep link).
+ */
+describe('useMenuHandoff closing on navigation it did not start', () => {
+  beforeEach(() => {
+    resetRootScreenArrivals();
+  });
+
+  it('closes when the route moves with no row chosen', () => {
+    const onClose = vi.fn();
+    renderHandoff({ visible: true, onClose, closeOnNavigationAway: true });
+
+    renderer.act(() => container.land('update-required-key'));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a row\'s own navigation to the hand-off', () => {
+    const onClose = vi.fn();
+    const menu = renderHandoff({ visible: true, onClose, closeOnNavigationAway: true });
+
+    renderer.act(() => menu.latest().handOff('/settings', pushSettings, { awaitArrival: true }));
+    renderer.act(() => container.land('settings-key'));
+    expect(onClose).not.toHaveBeenCalled();
+
+    renderer.act(() => noteRootScreenArrived('settings-key'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('listens only while open, and only when asked', () => {
+    const onClose = vi.fn();
+    const closed = renderHandoff({ visible: false, onClose, closeOnNavigationAway: true });
+    renderer.act(() => container.land('other-key'));
+    closed.unmount();
+
+    renderHandoff({ visible: true, onClose });
+    renderer.act(() => container.land('another-key'));
+
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

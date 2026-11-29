@@ -100,9 +100,17 @@ export interface MenuHandoff<Row extends string> {
 export function useMenuHandoff<Row extends string>({
   visible,
   onClose,
+  closeOnNavigationAway = false,
 }: {
   visible: boolean;
   onClose: () => void;
+  /**
+   * Close the menu when the focused route changes while it is open and none of
+   * its own rows navigated: a forced-update redirect, a notification tap, a
+   * deep link. For a menu drawn outside every screen (the ☰ menu, drawn at the
+   * root), which no navigation takes down by itself.
+   */
+  closeOnNavigationAway?: boolean;
 }): MenuHandoff<Row> {
   const navigation = useNavigationContainerRef();
   const [handoff, setHandoff] = useState<Handoff<Row> | null>(null);
@@ -189,6 +197,28 @@ export function useMenuHandoff<Row extends string>({
   useEffect(() => {
     if (visible) claimedRef.current = false;
   }, [visible]);
+
+  // Navigation the menu did not start, while it is open. Drawn by a screen, the
+  // menu went with that screen; drawn at the root it stayed over an
+  // update-required redirect (which its own profile read can set off), with
+  // rows that led away from a screen meant to hold (review of #977). A row's
+  // own navigation is told apart by the claim, taken at the tap, before any
+  // route can move.
+  const latestCloseRef = useRef(onClose);
+  useEffect(() => {
+    latestCloseRef.current = onClose;
+  }, [onClose]);
+  // Not listened to once a row is chosen: the hand-off's own subscription takes
+  // over. The claim covers the moment before this one is removed.
+  const rowChosen = handoff !== null;
+  useEffect(() => {
+    if (!closeOnNavigationAway || !visible || rowChosen) return;
+    const openedOn = focusedRouteKey(navigation);
+    return navigation.addListener('state', () => {
+      if (claimedRef.current) return;
+      if (focusedRouteKey(navigation) !== openedOn) latestCloseRef.current();
+    });
+  }, [closeOnNavigationAway, navigation, rowChosen, visible]);
 
   // Stable for the menu's life by hand, not only where the compiler memoizes
   // this hook: the comments sheet, which the compiler skips, lists `handOff`

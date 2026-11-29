@@ -117,7 +117,7 @@ export function HomeSideMenu({
   // pushed: expo-router builds a pushed screen a render later, so the drawer
   // slid away first and Home showed until Settings came in, 450–860 ms after
   // the tap (Pixel 9a emulator, 2026-11-03).
-  const handoff = useMenuHandoff<string>({ visible, onClose });
+  const handoff = useMenuHandoff<string>({ visible, onClose, closeOnNavigationAway: true });
   const open = visible && !handoff.leaving;
   const [rendered, setRendered] = useState(open);
   const progress = useRef(createAnimatedValue(open ? 1 : 0)).current;

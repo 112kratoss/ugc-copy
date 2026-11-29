@@ -196,7 +196,7 @@ export function HomeDashboard() {
   const horizontalPadding = isCompact ? 15 : 18;
   const contentWidth = pageWidth - horizontalPadding * 2;
 
-  // Drawn by the tab bar, which outlives this tab (lib/side-menu-host.ts).
+  // Drawn by the root layout, beside the navigator (lib/side-menu-host.ts).
   const sideMenu = useWorkspaceSideMenuState();
   const [activeChipId, setActiveChipId] = useState<HomeFeedChipId>('for-you');
   // Playback lives outside React state: each tile subscribes to its own id,
