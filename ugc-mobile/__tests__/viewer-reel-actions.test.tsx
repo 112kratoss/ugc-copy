@@ -656,6 +656,29 @@ describe("a guest's reel", () => {
   });
 });
 
+// Review of #979: on Android a drag's start can give the slides it may bring in
+// their chrome (lib/reel-slide-build.ts), a state change. It reads and writes
+// nothing: a request made or answered mid-swipe cost Android its snap.
+describe("a drag's start in a reel with posts either side", () => {
+  it('asks the server for nothing on Android', async () => {
+    platformState.os = 'android';
+    seedLane('viewer-1', lanePosts());
+    const tree = await renderReel('post-b');
+    const apiCalls = () => Object.values(authState.api)
+      .reduce((sum, fn) => sum + ((fn as { mock?: { calls: unknown[] } }).mock?.calls.length ?? 0), 0);
+    const before = apiCalls();
+
+    act(() => {
+      tree.root.findByType('flat-list' as never).props.onScrollBeginDrag?.();
+    });
+    await settle();
+
+    expect(apiCalls()).toBe(before);
+    expect(reelIds(tree)).toEqual(['post-a', 'post-b', 'post-c', 'post-d']);
+    expect(activeId()).toBe('post-b');
+  });
+});
+
 // A guest can generate, so the reel's Recreate opens a guest's own creation in
 // the creator, as it does an account's; anyone else's post still asks the guest
 // to sign in first.
@@ -1498,10 +1521,16 @@ describe('a reel a link opened', () => {
   // answered, while the list still moved cost Android its snap, and the first
   // swipe sprang back to the post (Pixel_9a, 2026-11-24).
   it("asks for one For you page once the reader's first swipe comes to rest, and keeps the post first", async () => {
+    // Android, where a drag's start does anything at all (lib/reel-slide-build.ts).
+    platformState.os = 'android';
     seedPostPageRead();
     authState.api.getShowcaseFeed.mockResolvedValue(forYouPage([feedItem('post-a', maya, 'delivery-a'), feedItem('post-d', nova, 'delivery-d')]));
     const tree = await renderReel('post-link', LINK_ROUTE);
-    expect(tree.root.findByType('flat-list' as never).props.onScrollBeginDrag).toBeUndefined();
+    // A drag's start builds slides at most; it asks the server for nothing.
+    act(() => {
+      tree.root.findByType('flat-list' as never).props.onScrollBeginDrag?.();
+    });
+    expect(authState.api.getShowcaseFeed).not.toHaveBeenCalled();
 
     await swipeAndRest(tree);
     await swipeAndRest(tree);
