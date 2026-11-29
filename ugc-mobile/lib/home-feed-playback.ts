@@ -4,6 +4,7 @@ import {
   FEED_FAST_COAST_PT_PER_MS,
   FEED_PREPARED_WINDOW_STEP_MS,
   HOME_MAX_LIVE_VIDEO_PLAYERS,
+  PLAYER_RELEASE_GRACE_MS,
   SHOWCASE_PLAYBACK_ALLOWANCE,
   type VideoPlaybackAllowance,
 } from './media-performance';
@@ -140,6 +141,62 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
   const readAheadWhole = (playing: number) =>
     HOME_MAX_LIVE_VIDEO_PLAYERS - playing >= activation.preparedLimit;
 
+  // When each player this controller has dropped is out of its release grace
+  // (Date.now()). A dropped player is paused, not gone: it holds its decoder
+  // until its tile releases it, `PLAYER_RELEASE_GRACE_MS` after the commit that
+  // dropped it. A step is added for that commit to land.
+  let releasing: number[] = [];
+
+  function stillReleasing() {
+    const now = Date.now();
+    if (releasing.length) releasing = releasing.filter((until) => until > now);
+    return releasing.length;
+  }
+
+  /** Publishes to the store and notes every player the change drops. */
+  function publish(next: Partial<FeedVideoActivationSnapshot>) {
+    const before = store.snapshot();
+    store.publish(next);
+    const after = store.snapshot();
+    const kept = new Set([...after.activeIds, ...after.preparedIds]);
+    const until = Date.now() + PLAYER_RELEASE_GRACE_MS + FEED_PREPARED_WINDOW_STEP_MS;
+    for (const id of new Set([...before.activeIds, ...before.preparedIds])) {
+      if (!kept.has(id)) releasing.push(until);
+    }
+  }
+
+  /**
+   * Whether a change that builds a player may land now: with `live` players
+   * wanted after it and `dropping` more leaving in the same commit, the device
+   * must hold four at most, counting the ones still in their grace. The ceiling
+   * bounds what is wanted; this bounds what exists. Without it two commits a
+   * frame apart, each building one player and dropping one, kept three live
+   * beside two still releasing: five decoders, which the Pixel refuses.
+   * Whatever is turned away is tried again a step later, and the grace is
+   * short, so the wait is a tenth of a second at most.
+   */
+  function mayBuild(live: number, dropping: number) {
+    return live + dropping + stillReleasing() <= HOME_MAX_LIVE_VIDEO_PLAYERS + 1;
+  }
+
+  /**
+   * The prepared players an election keeps beside `activeIds`: the outgoing
+   * winners and what was prepared already, nearest the reader first, as many
+   * as the ceiling has room for.
+   */
+  function keptPrepared(published: FeedVideoActivationSnapshot, activeIds: string[]) {
+    const outgoing = published.activeIds.filter((id) => !activeIds.includes(id));
+    const range = anchorIds.length ? anchorIds : viewableIds;
+    const kept = [...new Set([...published.preparedIds, ...outgoing])]
+      .filter((id) => !activeIds.includes(id));
+    // Each distance walks the whole feed, and this is the election's own
+    // commit: measured once per player, not once per comparison of the sort.
+    const gaps = new Map(kept.map((id) => [id, videoGap(items, id, range)]));
+    return kept
+      .sort((left, right) => gaps.get(left)! - gaps.get(right)!)
+      .slice(0, Math.max(0, HOME_MAX_LIVE_VIDEO_PLAYERS - activeIds.length));
+  }
+
   const readyWhileMoving = (item: ShowcaseFeedItem) => store.isReady(item.id);
 
   function clearSettleTimer() {
@@ -220,7 +277,7 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       anchorIds = [];
       builtFor = [];
       clearStepTimer();
-      store.publish({ activeIds: [], preparedIds: [] });
+      publish({ activeIds: [], preparedIds: [] });
       return;
     }
 
@@ -237,7 +294,7 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
     }
 
     const published = store.snapshot();
-    const activeIds = admissibleActiveIds(published);
+    let activeIds = admissibleActiveIds(published);
     if (!readAheadWhole(activation.activeIds.length)) builtFor = [];
     if (!sameStringList(activeIds, published.activeIds)) {
       // The video losing the slot keeps its player until the window moves:
@@ -257,17 +314,20 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       // card just scrolled off — the one the comment above says to keep — and
       // the window then spent two more steps releasing a distant player and
       // rebuilding the one just discarded.
-      const outgoing = published.activeIds.filter((id) => !activeIds.includes(id));
-      const range = anchorIds.length ? anchorIds : viewableIds;
-      const kept = [...new Set([...published.preparedIds, ...outgoing])]
-        .filter((id) => !activeIds.includes(id));
-      // Each distance walks the whole feed, and this is the election's own
-      // commit: measured once per player, not once per comparison of the sort.
-      const gaps = new Map(kept.map((id) => [id, videoGap(items, id, range)]));
-      const preparedIds = kept
-        .sort((left, right) => gaps.get(left)! - gaps.get(right)!)
-        .slice(0, Math.max(0, HOME_MAX_LIVE_VIDEO_PLAYERS - activeIds.length));
-      store.publish({ activeIds, preparedIds });
+      let preparedIds = keptPrepared(published, activeIds);
+      // A winner with no player yet waits while too many are still releasing
+      // (`mayBuild`); the winners that have one go ahead without it, and the
+      // step below brings it back to try again.
+      const before = new Set([...published.activeIds, ...published.preparedIds]);
+      if (activeIds.some((id) => !before.has(id))) {
+        const after = new Set([...activeIds, ...preparedIds]);
+        const dropping = [...before].filter((id) => !after.has(id)).length;
+        if (!mayBuild(after.size, dropping)) {
+          activeIds = activeIds.filter((id) => before.has(id));
+          preparedIds = keptPrepared(published, activeIds);
+        }
+      }
+      if (!sameStringList(activeIds, published.activeIds)) publish({ activeIds, preparedIds });
     }
     scheduleWindowStep();
   }
@@ -328,7 +388,7 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
     const range = anchorIds.length ? anchorIds : viewableIds;
     const gap = (id: string) => videoGap(items, id, range);
     const release = (id: string) => {
-      store.publish({ preparedIds: preparedIds.filter((preparedId) => preparedId !== id) });
+      publish({ preparedIds: preparedIds.filter((preparedId) => preparedId !== id) });
       scheduleWindowStep();
     };
 
@@ -361,7 +421,11 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       if (spare !== undefined) release(spare);
       return;
     }
-    store.publish({ preparedIds: [...preparedIds, reached ?? missing[0]] });
+    // The window's own mounts wait out the grace too: two releases and a mount
+    // a step apart are a new player beside two still releasing.
+    if (mayBuild(new Set([...activeIds, ...preparedIds]).size + 1, 0)) {
+      publish({ preparedIds: [...preparedIds, reached ?? missing[0]] });
+    }
     scheduleWindowStep();
   }
 

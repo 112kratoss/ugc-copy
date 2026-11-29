@@ -104,6 +104,23 @@ export const SHOWCASE_PLAYBACK_ALLOWANCE: VideoPlaybackAllowance = {
 export const HOME_MAX_LIVE_VIDEO_PLAYERS = 3;
 
 /**
+ * How long a feed player outlives the tile that held it, paused, before it is
+ * released.
+ *
+ * Fabric can apply a queued VideoView mount after React has already unmounted
+ * the layer, and releasing the player in that same commit leaves Android trying
+ * to attach a dead one; the pause gives the native view transaction time to
+ * detach (`components/feed-video-preview.tsx`).
+ *
+ * Through it the player still holds its decoder. That is the "one more" beyond
+ * `HOME_MAX_LIVE_VIDEO_PLAYERS`, and it is one only if the controller makes it
+ * so: two players dropped a frame apart are two more. So the controller counts
+ * the players still inside this grace and builds a new one only when the device
+ * would hold four at most (`lib/home-feed-playback.ts`).
+ */
+export const PLAYER_RELEASE_GRACE_MS = 100;
+
+/**
  * How far ahead a feed preview may buffer, in seconds.
  *
  * ExoPlayer defaults to 20s of forward buffer on Android, so a single

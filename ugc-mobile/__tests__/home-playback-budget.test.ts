@@ -10,6 +10,7 @@ import {
   FEED_PREPARED_WINDOW_STEP_MS,
   HOME_MAX_LIVE_VIDEO_PLAYERS,
   HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS,
+  PLAYER_RELEASE_GRACE_MS,
   SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS,
   SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS,
   videoPlaybackSurfaceOf,
@@ -74,6 +75,29 @@ const dropped = (before: FeedVideoActivationSnapshot, after: FeedVideoActivation
 const decodersAt = (before: FeedVideoActivationSnapshot, after: FeedVideoActivationSnapshot) =>
   live(after).size + dropped(before, after).length;
 
+/**
+ * The most decoders a device holds at any moment of a run. A player opens at
+ * the publish that first wants its id and closes `PLAYER_RELEASE_GRACE_MS`
+ * after the publish that stops wanting it; an id wanted again inside that grace
+ * is a second player, since the tile that lost it has gone. Counting what one
+ * commit drops (`decodersAt`) cannot see two commits a frame apart whose graces
+ * overlap, which is exactly how five were reached with three live.
+ */
+function peakDecoders(publishes: FeedVideoActivationSnapshot[], publishedAt: number[]) {
+  const closing: number[] = [];
+  let previous = new Set<string>();
+  let peak = 0;
+  publishes.forEach((snapshot, index) => {
+    const now = publishedAt[index];
+    const current = live(snapshot);
+    for (const id of previous) if (!current.has(id)) closing.push(now + PLAYER_RELEASE_GRACE_MS);
+    const open = current.size + closing.filter((until) => until > now).length;
+    peak = Math.max(peak, open);
+    previous = current;
+  });
+  return peak;
+}
+
 const onSurface = (ids: string[], surface: 'feed' | 'shelf') =>
   ids.filter((id) => videoPlaybackSurfaceOf(id) === surface);
 
@@ -86,10 +110,13 @@ function setup(policy: keyof typeof POLICIES = 'wifi') {
   // Every state the store announced, so the ceiling is checked at each step of
   // the window as well as where it comes to rest.
   const publishes: FeedVideoActivationSnapshot[] = [];
+  // When each one landed, on the fake clock: the grace is a matter of time.
+  const publishedAt: number[] = [];
   const publish = store.publish;
   store.publish = (next) => {
     publish(next);
     publishes.push(store.snapshot());
+    publishedAt.push(Date.now());
   };
   const controller = createHomeFeedPlaybackController(store);
   const disconnect = controller.connect();
@@ -98,7 +125,7 @@ function setup(policy: keyof typeof POLICIES = 'wifi') {
   // handoff in motion waits, which is a different rule from this one.
   const ready = (ids: string[]) => ids.forEach((id) => store.setReady(id, true));
   const settle = () => vi.advanceTimersByTime(FEED_PREPARED_WINDOW_STEP_MS * 8);
-  return { store, controller, disconnect, publishes, ready, settle };
+  return { store, controller, disconnect, publishes, publishedAt, ready, settle };
 }
 
 afterEach(() => {
@@ -235,6 +262,49 @@ describe("Home's playback budget", () => {
         .includes('a'));
     expect(rebuilt).toEqual([]);
     lab.disconnect();
+  });
+
+  it('never holds a fifth decoder, counting the players still in their release grace', () => {
+    // The fling back to the top: deep in the feed with both neighbours ready,
+    // then at rest where two shelf clips and the first feed card take the
+    // slots. Two players are built and two dropped; a frame apart, the two
+    // dropped ones are both still holding their decoders beside three live.
+    const lab = setup();
+    lab.controller.dispatch({ type: 'itemsChanged', items: [...shelf, ...feed] });
+    lab.controller.dispatch({ type: 'viewableItemsChanged', items: [feed[1]] });
+    lab.ready(['b']);
+    lab.settle();
+    expect(lab.store.snapshot().preparedIds.slice().sort()).toEqual(['a', 'c']);
+
+    lab.controller.dispatch({ type: 'viewableItemsChanged', items: [...shelf, feed[0]] });
+    // Tiles report drawn as soon as they can, which re-elects at once.
+    lab.ready([...shelf.map((card) => card.id), 'a']);
+    lab.settle();
+    lab.ready([...shelf.map((card) => card.id), 'a']);
+    lab.settle();
+
+    expect(lab.store.snapshot().activeIds.slice().sort())
+      .toEqual([...shelf.map((card) => card.id), 'a'].sort());
+    expect(peakDecoders(lab.publishes, lab.publishedAt)).toBeLessThanOrEqual(HOME_MAX_LIVE_VIDEO_PLAYERS + 1);
+    lab.disconnect();
+  });
+
+  it('holds that over every walk across the two surfaces', () => {
+    const walks: ShowcaseFeedItem[][] = [
+      [...shelf, feed[0]], [feed[1]], [...shelf, feed[0]], [feed[2], feed[3]], [...shelf],
+      [shelf[0], feed[0]], [feed[3]], [...shelf, feed[1]], [], [feed[0]], [...shelf, feed[0]],
+    ];
+    for (const policy of ['wifi', 'cellular'] as const) {
+      const lab = setup(policy);
+      lab.controller.dispatch({ type: 'itemsChanged', items: [...shelf, ...feed] });
+      for (const items of walks) {
+        lab.controller.dispatch({ type: 'viewableItemsChanged', items });
+        lab.ready(items.map((item) => item.id));
+        lab.settle();
+      }
+      expect(peakDecoders(lab.publishes, lab.publishedAt)).toBeLessThanOrEqual(HOME_MAX_LIVE_VIDEO_PLAYERS + 1);
+      lab.disconnect();
+    }
   });
 
   it('readies the next feed video once a shelf that played two has gone', () => {
