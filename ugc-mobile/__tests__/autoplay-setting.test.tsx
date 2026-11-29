@@ -76,24 +76,24 @@ beforeEach(() => {
 });
 
 describe('Autoplay previews (Settings → Playback)', () => {
-  it('offers Wi-Fi only, Always and Never as one radio group, Wi-Fi only by default', async () => {
+  it('offers Wi-Fi only, Always and Never as one radio group, Always by default', async () => {
     const tree = await renderSetting();
     const group = tree.root.find((node) => String(node.type) === 'view' && node.props.accessibilityRole === 'radiogroup');
     expect(group.props.accessibilityLabel).toBe('Autoplay previews');
     expect(choices(tree).map((node) => node.props.accessibilityLabel)).toEqual(['Wi-Fi only', 'Always', 'Never']);
-    expect(checked(tree)).toEqual(['Wi-Fi only']);
+    expect(checked(tree)).toEqual(['Always']);
     expect(tree.root.find((node) => String(node.type) === 'text' && node.props.variant === 'cardTitle').props.children)
       .toBe('Autoplay previews');
-    expect(body(tree)).toBe('On mobile data, only the video you stop on plays.');
+    expect(body(tree)).toBe('Videos play and load ahead on any network.');
     renderer.act(() => tree.unmount());
   });
 
   it('says what each choice does', async () => {
     const tree = await renderSetting();
-    const [, always, never] = choices(tree);
+    const [wifi, , never] = choices(tree);
 
-    await renderer.act(async () => { (always.props.onPress as () => void)(); });
-    expect(body(tree)).toBe('Videos play and load ahead on any network.');
+    await renderer.act(async () => { (wifi.props.onPress as () => void)(); });
+    expect(body(tree)).toBe('On mobile data, only the video you stop on plays.');
     await renderer.act(async () => { (never.props.onPress as () => void)(); });
     expect(body(tree)).toBe('Videos show a still frame until you open them.');
     renderer.act(() => tree.unmount());
@@ -118,8 +118,8 @@ describe('Autoplay previews (Settings → Playback)', () => {
 
   it('does nothing for the choice already made', async () => {
     const tree = await renderSetting();
-    const wifi = choices(tree)[0];
-    await renderer.act(async () => { (wifi.props.onPress as () => void)(); });
+    const always = choices(tree)[1];
+    await renderer.act(async () => { (always.props.onPress as () => void)(); });
 
     expect(select).not.toHaveBeenCalled();
     expect(storage.setItem).not.toHaveBeenCalled();

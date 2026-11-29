@@ -10,7 +10,8 @@ import type { PlaybackNetwork } from '@/lib/playback-metrics';
 
 /**
  * Whether feed previews play by themselves: Settings → Playback → Autoplay
- * previews, the pattern YouTube and Instagram use. Wi-Fi only is the default.
+ * previews, the pattern YouTube and Instagram use. Always is the default
+ * (owner, 2026-11-29); Wi-Fi only and Never are there for whoever picks them.
  *
  * One store for the process, the same shape as `lib/appearance.ts`. The stored
  * choice is read as this module loads, with the feeds that import it, and it
@@ -21,7 +22,7 @@ export type AutoplayPreference = 'wifi' | 'always' | 'never';
 
 export const AUTOPLAY_PREFERENCES: readonly AutoplayPreference[] = ['wifi', 'always', 'never'];
 
-export const DEFAULT_AUTOPLAY_PREFERENCE: AutoplayPreference = 'wifi';
+export const DEFAULT_AUTOPLAY_PREFERENCE: AutoplayPreference = 'always';
 
 const STORAGE_KEY = 'autoplay-preference-v1';
 

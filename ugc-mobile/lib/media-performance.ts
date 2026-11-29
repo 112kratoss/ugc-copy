@@ -161,8 +161,8 @@ export const FEED_PREVIEW_FORWARD_BUFFER_SECONDS = 8;
  *
  * This is the most a feed prepares. Every prepared player downloads up to
  * FEED_PREVIEW_FORWARD_BUFFER_SECONDS of a clip the reader may never reach, so
- * on mobile data under the default Wi-Fi only autoplay preference a feed
- * prepares none (`lib/autoplay-preference.ts`).
+ * on mobile data under the Wi-Fi only autoplay preference a feed prepares
+ * none (`lib/autoplay-preference.ts`; Always, the default, prepares this many).
  */
 export const SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS = 2;
 
