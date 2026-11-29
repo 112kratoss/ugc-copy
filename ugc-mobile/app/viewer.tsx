@@ -976,8 +976,10 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   const reelMovingRef = useRef(false);
   const reelMomentumRef = useRef(false);
   const [reelRestTick, setReelRestTick] = useState(0);
+  // A sideways swipe to Details and a sheet on the move are motion too: nothing is built under them.
+  const reelHeldStill = isHorizontalScrolling || Boolean(overlayOpenItemId);
   useEffect(() => {
-    if (!neighbourSlidesAllowed || reelMovingRef.current) return undefined;
+    if (!neighbourSlidesAllowed || reelHeldStill || reelMovingRef.current) return undefined;
     const step = nextReelSlideStep({ neighbourIds: slideNeighbourIds, builds });
     if (!step) return undefined;
     const timer = setTimeout(() => {
@@ -989,7 +991,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
       ));
     }, REEL_SLIDE_BUILD_STEP_MS);
     return () => clearTimeout(timer);
-  }, [activeItemId, builds, neighbourSlidesAllowed, reelRestTick, slideNeighbourIds]);
+  }, [activeItemId, builds, neighbourSlidesAllowed, reelHeldStill, reelRestTick, slideNeighbourIds]);
   // Whom the reader follows, asked ahead for the posts either side of the one
   // on screen, so a slide lands with its Follow pill already right. A slide
   // asks for itself only once it is the one on screen (`useCreatorFollow`):
