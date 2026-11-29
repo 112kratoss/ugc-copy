@@ -126,6 +126,20 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
   // The last two anchors the window was completed around, oldest first.
   let builtFor: string[] = [];
 
+  /**
+   * Whether the decoder ceiling leaves the read-ahead whole beside `playing`
+   * clips. One feed card playing does; the shelf's clips beside it do not, and
+   * a window the ceiling has cut short has not been built around anything: its
+   * anchors' neighbours are the players it could not hold. So such a window
+   * records no anchors and forgets the ones it had. Without that, the first
+   * feed card counted as built while two shelf clips played beside it and the
+   * window held nothing, and once the shelf had gone the window kept both
+   * spare shelf players rather than trade one for the next feed video, which
+   * then started cold however long the reader rested (it was prepared on main).
+   */
+  const readAheadWhole = (playing: number) =>
+    HOME_MAX_LIVE_VIDEO_PLAYERS - playing >= activation.preparedLimit;
+
   const readyWhileMoving = (item: ShowcaseFeedItem) => store.isReady(item.id);
 
   function clearSettleTimer() {
@@ -224,6 +238,7 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
 
     const published = store.snapshot();
     const activeIds = admissibleActiveIds(published);
+    if (!readAheadWhole(activation.activeIds.length)) builtFor = [];
     if (!sameStringList(activeIds, published.activeIds)) {
       // The video losing the slot keeps its player until the window moves:
       // the reader may come straight back, and unmounting it here would put a
@@ -326,7 +341,9 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
 
     const missing = target.filter((id) => !preparedIds.includes(id));
     if (!missing.length) {
-      builtFor = [...builtFor.filter((id) => !anchorIds.includes(id)), ...anchorIds].slice(-2);
+      if (readAheadWhole(activeIds.length)) {
+        builtFor = [...builtFor.filter((id) => !anchorIds.includes(id)), ...anchorIds].slice(-2);
+      }
       return;
     }
     // The decoder ceiling, not the prepared limit: what plays has already

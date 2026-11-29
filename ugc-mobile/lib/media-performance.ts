@@ -88,9 +88,18 @@ export const SHOWCASE_PLAYBACK_ALLOWANCE: VideoPlaybackAllowance = {
  * on the feed, so the read-ahead being spent there is read-ahead for cards they
  * were not about to reach.
  *
- * The price is that scrolling off the shelf straight into the feed starts the
- * first feed clip cold — poster first, then the clip — which is the handoff
- * those prepared players exist to smooth. Measured on a device before it ships.
+ * What that costs the feed, walked through the controller and pinned in
+ * `__tests__/home-playback-budget.test.ts`: the first feed video stays
+ * prepared under a shelf playing two (two and one is the ceiling), so it starts
+ * warm. Only while all three play is nothing prepared, and the window builds
+ * the next feed video as soon as the shelf has gone.
+ *
+ * A prepared player counts in full: paused, it still holds its hardware
+ * decoder. Live players and hardware decoders were equal in every sample on
+ * the Pixel emulator (2026-11-29, `ExoPlayerImpl` Init/Release in logcat
+ * against `dumpsys media.resource_manager`, on a build that plays one clip, so
+ * the second player of a pair was a paused one). There is no room to reclaim
+ * by treating prepared players as free.
  */
 export const HOME_MAX_LIVE_VIDEO_PLAYERS = 3;
 

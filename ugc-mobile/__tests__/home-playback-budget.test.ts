@@ -237,6 +237,55 @@ describe("Home's playback budget", () => {
     lab.disconnect();
   });
 
+  it('readies the next feed video once a shelf that played two has gone', () => {
+    // Both shelf clips and the first feed card were all playing, so the
+    // ceiling left nothing to prepare. When the shelf scrolls away its two
+    // players are spare, and one of them has to make way for the video the
+    // reader is heading to — or that video starts cold however long they rest.
+    const lab = setup();
+    lab.controller.dispatch({ type: 'itemsChanged', items: [...shelf, ...feed] });
+    lab.controller.dispatch({ type: 'viewableItemsChanged', items: [...shelf, feed[0]] });
+    lab.ready([...shelf.map((card) => card.id), 'a']);
+    lab.settle();
+    expect(lab.store.snapshot().activeIds).toHaveLength(3);
+
+    lab.publishes.length = 0;
+    lab.controller.dispatch({ type: 'viewableItemsChanged', items: [feed[0]] });
+    lab.settle();
+
+    const rest = lab.store.snapshot();
+    expect(rest.activeIds).toEqual(['a']);
+    // The next video down, and the shelf card nearest the reader for a scroll back up.
+    expect(rest.preparedIds.slice().sort()).toEqual(['b', shelf[1].id].sort());
+    expect(live(rest).size).toBe(HOME_MAX_LIVE_VIDEO_PLAYERS);
+    lab.disconnect();
+  });
+
+  it('does so even where the window had been built around that card before', () => {
+    // On the first feed card with its neighbours ready, up to the top where
+    // three play, and down again: what the window built the first time is
+    // gone, so having been here before must not stop it building again. (The
+    // card is held through the trip here, the other order its anchor can
+    // arrive in; the walk above is the one that failed before the fix.)
+    const lab = setup();
+    lab.controller.dispatch({ type: 'itemsChanged', items: [...shelf, ...feed] });
+    lab.controller.dispatch({ type: 'viewableItemsChanged', items: [feed[0]] });
+    lab.ready(['a']);
+    lab.settle();
+    expect(lab.store.snapshot().preparedIds).toContain('b');
+
+    lab.controller.dispatch({ type: 'viewableItemsChanged', items: [...shelf, feed[0]] });
+    lab.ready(shelf.map((card) => card.id));
+    lab.settle();
+    expect(lab.store.snapshot().preparedIds).toEqual([]);
+
+    lab.controller.dispatch({ type: 'viewableItemsChanged', items: [feed[0]] });
+    lab.settle();
+    expect(lab.store.snapshot().activeIds).toEqual(['a']);
+    expect(lab.store.snapshot().preparedIds).toContain('b');
+    lab.disconnect();
+  });
+
   it('holds the ceiling to what one handoff beyond it costs a device', () => {
     // The release grace keeps the outgoing player alive for a moment past the
     // ceiling, so the count a device actually sees is one more than this. The
