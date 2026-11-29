@@ -393,7 +393,8 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
     if (!track) return;
     // A settle skipped for a glide still on its way runs again once the glide
     // has had its time, so a glide cut short (the focus scrolled a card into
-    // view mid-step) cannot leave the row unsettled.
+    // view mid-step) cannot leave the row unsettled. Never under a finger: the
+    // row is the viewer's until it lifts, and the next rest or step settles it.
     let retry: number | undefined;
     const settle = () => {
       window.clearTimeout(retry);
@@ -401,7 +402,9 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
       if (glide) {
         const left = glide.until - performance.now();
         if (Math.abs(track.scrollLeft - glide.target) > 1 && left > 0) {
-          retry = window.setTimeout(settle, left + 50);
+          retry = window.setTimeout(() => {
+            if (!touchingRef.current) settle();
+          }, left + 50);
           return;
         }
         glideRef.current = null;
@@ -425,8 +428,14 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
       onTake();
     };
     const listen = (scrolled: () => void, touchEnded: () => void) => {
+      // The row is let go once no finger that went down on it is still down. A
+      // finger elsewhere on the page holds nothing here, and its own touchend,
+      // sent where it went down, never reaches the row.
       const onTouchEnd = (event: TouchEvent) => {
-        if (event.touches.length > 0) return;
+        const onRow = Array.from(event.touches).some(
+          (touch) => touch.target instanceof Node && track.contains(touch.target),
+        );
+        if (onRow) return;
         touchingRef.current = false;
         touchEnded();
       };

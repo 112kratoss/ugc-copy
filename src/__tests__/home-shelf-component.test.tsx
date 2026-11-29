@@ -451,6 +451,74 @@ describe('HomeShelf, once the row is wide enough to cycle', () => {
     }
   });
 
+  /** A touch event, with a finger still down on each of `targets`. */
+  function fingers(type: string, ...targets: EventTarget[]) {
+    return Object.assign(new Event(type, { bubbles: true }), {
+      touches: targets.map((target) => ({ target })),
+    });
+  }
+
+  it('lets the row go once no finger on it is left, whatever rests elsewhere on the page', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
+    try {
+      withScrollEnd(() => {
+        render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+        const track = layOutTrack();
+        reportShelfOnScreen();
+        const steps = () => (track.scrollTo as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
+        const card = track.querySelector('a')!;
+
+        // One finger goes down on a card, a second on the page beside the row.
+        act(() => { card.dispatchEvent(fingers('touchstart', card)); });
+        act(() => { document.body.dispatchEvent(fingers('touchstart', card, document.body)); });
+        act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS * 2); });
+        expect(steps()).toBe(0);
+
+        // The one on the row lifts first. The other's touchend will go where it
+        // went down, never to the row, so the row is let go now.
+        act(() => { card.dispatchEvent(fingers('touchend', document.body)); });
+        act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS); });
+        expect(steps()).toBe(1);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('without scrollend, never turns under a finger when a glide it waited for has had its time', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
+    try {
+      render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+      const track = layOutTrack();
+      reportShelfOnScreen();
+      const firstClip = () => track.querySelector('[data-clip-id]')?.getAttribute('data-clip-id');
+
+      // A step starts its glide, and the row comes to rest past the middle before
+      // it arrives: the settle waits for the glide, and will look again once it
+      // has had its time.
+      act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS); });
+      track.scrollLeft = 6 * STEP;
+      act(() => { track.dispatchEvent(new Event('scroll')); });
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(firstClip()).toBe('creation-a:0:0');
+
+      // A finger goes down on the row and rests there past that time: the row is
+      // the viewer's, and nothing turns under it.
+      act(() => { track.dispatchEvent(fingers('touchstart', track)); });
+      act(() => { vi.advanceTimersByTime(1500); });
+      expect(firstClip()).toBe('creation-a:0:0');
+      expect(track.scrollLeft).toBe(6 * STEP);
+
+      // It lifts: the pause after it is the rest, and the ring turns.
+      act(() => { track.dispatchEvent(fingers('touchend')); });
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(firstClip()).toBe('creation-b:0:0');
+      expect(track.scrollLeft).toBe(5 * STEP);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('never turns away the card holding the focus', () => {
     withScrollEnd(() => {
       render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
