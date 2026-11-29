@@ -15,7 +15,7 @@ test('the MCP server publishes its protected-resource metadata and challenges an
     resource: `${BASE}/api/mcp`,
     authorization_servers: [BASE],
     bearer_methods_supported: ['header'],
-    resource_name: 'Magicbooklet MCP server',
+    resource_name: 'Magic Booklet MCP server',
     resource_documentation: `${BASE}/developers/mcp`,
   };
 
@@ -37,7 +37,7 @@ test('the MCP server publishes its protected-resource metadata and challenges an
   });
   expect(unauthenticated.status()).toBe(401);
   expect(unauthenticated.headers()['www-authenticate']).toBe(
-    `Bearer resource_metadata="${BASE}/.well-known/oauth-protected-resource/api/mcp", error="invalid_token", error_description="Sign in to Magicbooklet to use this server."`,
+    `Bearer resource_metadata="${BASE}/.well-known/oauth-protected-resource/api/mcp", error="invalid_token", error_description="Sign in to Magic Booklet to use this server."`,
   );
   expect(unauthenticated.headers()['cache-control']).toBe('private, no-store');
   expect(await unauthenticated.json()).toEqual({ error: 'Unauthorized', code: 'UNAUTHORIZED' });
@@ -80,7 +80,7 @@ test('the posting-only server is a resource of its own: its document names its U
     resource: `${BASE}/api/mcp/posts`,
     authorization_servers: [BASE],
     bearer_methods_supported: ['header'],
-    resource_name: 'Magicbooklet posting server',
+    resource_name: 'Magic Booklet posting server',
     resource_documentation: `${BASE}/developers/mcp/posting`,
   });
 
@@ -91,7 +91,7 @@ test('the posting-only server is a resource of its own: its document names its U
   });
   expect(unauthenticated.status()).toBe(401);
   expect(unauthenticated.headers()['www-authenticate']).toBe(
-    `Bearer resource_metadata="${BASE}${path}", error="invalid_token", error_description="Sign in to Magicbooklet to use this server."`,
+    `Bearer resource_metadata="${BASE}${path}", error="invalid_token", error_description="Sign in to Magic Booklet to use this server."`,
   );
   expect(await unauthenticated.json()).toEqual({ error: 'Unauthorized', code: 'UNAUTHORIZED' });
 
