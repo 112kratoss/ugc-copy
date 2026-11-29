@@ -30,6 +30,8 @@ import { WelcomeCreditsPopup } from '@/components/welcome-credits-popup';
 import { PublicIdentitySheetHost } from '@/components/public-identity-sheet';
 import { SaverNoticeBar, SaverNoticeSync } from '@/components/saver-notice-bar';
 import { RecipeUnlockedNotice } from '@/components/recipe-unlocked-notice';
+import { menuArrivalAnimation, settledMenuParams } from '@/lib/menu-screen-arrival';
+import { noteRootScreenArrived } from '@/lib/root-screen-arrivals';
 import { nativeMenuTouchGuardProps } from '@/lib/native-menu-shield';
 import { SignOutOverlay } from '@/components/sign-out-overlay';
 import { AppErrorBoundary, AppErrorFallback, screenErrorLayout } from '@/components/app-error-boundary';
@@ -359,9 +361,24 @@ function RootLayoutNav() {
                 // picture closing into it to uncover it (components/media-zoom.tsx).
                 // And that screen back for good as the pop ends: the cue for the
                 // tile the reel closed into to draw itself again.
-                screenListeners={{ transitionStart: noteRootScreenTransitionStart, transitionEnd: noteRootScreenTransitionEnd }}
-                screenOptions={{
-                  animation: reducedMotion ? 'none' : 'default',
+                // A screen shown, as the native side reports it: what the ☰ menu
+                // waits for before it leaves over a screen it opened
+                // (lib/root-screen-arrivals.ts). That screen's param then comes
+                // off, so its Back animates (lib/menu-screen-arrival.ts).
+                screenListeners={({ navigation, route }) => ({
+                  transitionStart: noteRootScreenTransitionStart,
+                  transitionEnd: (event) => {
+                    noteRootScreenTransitionEnd(event);
+                    if (event.data?.closing !== false) return;
+                    noteRootScreenArrived(route.key);
+                    const settled = settledMenuParams(route.params);
+                    if (settled) navigation.setParams(settled);
+                  },
+                })}
+                screenOptions={({ route }) => ({
+                  // A ☰ row's screen arrives with no animation, under the menu,
+                  // which then leaves over it: Home never shows between the two.
+                  animation: reducedMotion ? 'none' : menuArrivalAnimation(route.params, 'default'),
                   gestureEnabled: true,
                   headerBackButtonDisplayMode: 'minimal',
                   headerShadowVisible: false,
@@ -369,7 +386,7 @@ function RootLayoutNav() {
                   headerTintColor: theme.colors.text,
                   headerTitleStyle: { fontWeight: '700' },
                   contentStyle: { backgroundColor: theme.colors.background },
-                }}
+                })}
               >
                 <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
                 {/* A fresh install is sent here from home at launch, where a

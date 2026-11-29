@@ -36,6 +36,7 @@ import { SHEET_DISMISS_DISTANCE, SHEET_DISMISS_VELOCITY } from '@/components/she
 import { BrandLockup, IconButton } from '@/components/ui';
 import { showMessageDialog } from '@/lib/dialog';
 import { useMenuHandoff } from '@/lib/menu-handoff';
+import { menuRowArrivesInPlace, menuRowHref } from '@/lib/menu-screen-arrival';
 import { useReducedMotion } from '@/lib/motion';
 import { CloseGlyph } from '@/lib/platform-glyphs';
 import { formatUsdCents } from '@/lib/home-view-model';
@@ -145,7 +146,11 @@ export function HomeSideMenu({
   }, [onClose, open]);
 
   const openScreen = (path: string) => {
-    handoff.handOff(path, () => router.push(path as never));
+    // A Stack screen arrives in place under the menu, which leaves once it is
+    // on screen (lib/menu-screen-arrival.ts).
+    handoff.handOff(path, () => router.push(menuRowHref(path) as never), {
+      awaitArrival: menuRowArrivesInPlace(path),
+    });
   };
   // A row whose screen is being built stays drawn as pressed until the drawer leaves.
   const held = (path: string, pressed: boolean) => pressed || handoff.chosen === path;

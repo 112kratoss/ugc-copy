@@ -1,6 +1,8 @@
 import { useNavigationContainerRef } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { rootScreenHasArrived, subscribeRootScreenArrivals } from './root-screen-arrivals';
+
 /**
  * How long a menu waits for a screen that never takes over: a tab press a
  * screen prevented, a link that sent the person back to the screen under the
@@ -9,16 +11,30 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
  */
 const HANDOFF_FALLBACK_MS = 400;
 
+/**
+ * How long a menu waits, once the route has moved, for the pushed screen to
+ * appear on screen. A screen that arrives in place shows in a frame or two
+ * (`lib/menu-screen-arrival.ts`); this only stops a menu waiting for an
+ * appearance that is never reported.
+ */
+const ARRIVAL_FALLBACK_MS = 500;
+
 type Handoff<Row extends string> = {
   row: Row;
   /** The focused route when the row was tapped. */
   from: string | undefined;
+  /** Whether the menu waits for the pushed screen to appear on screen, not only for its route. */
+  awaitArrival: boolean;
+  /** The route that took over, once one has. */
+  to?: string;
   /**
    * `waiting` until another route has taken over, then `leaving`: the menu
-   * leaves over it. A navigation that went nowhere, or one the fallback gave
-   * up on, leaves too, with nothing under it.
+   * leaves over it. A push that arrives in place is `arriving` in between,
+   * until the root Stack reports its screen shown (`lib/root-screen-arrivals.ts`).
+   * A navigation that went nowhere, or one a fallback gave up on, leaves too,
+   * with nothing under it.
    */
-  phase: 'waiting' | 'leaving';
+  phase: 'waiting' | 'arriving' | 'leaving';
 };
 
 export interface MenuHandoff<Row extends string> {
@@ -34,9 +50,11 @@ export interface MenuHandoff<Row extends string> {
    * Opens a row's screen and keeps the menu up until that screen has been
    * built. One per opening of the menu: a second tap, on any row, does
    * nothing. `navigate` returns `false` when it went nowhere (a prevented tab
-   * press), and the menu then leaves at once.
+   * press), and the menu then leaves at once. With `awaitArrival`, for a root
+   * Stack screen pushed with no animation, the menu stays until that screen
+   * is on screen, not only built.
    */
-  handOff: (row: Row, navigate: () => boolean | void) => void;
+  handOff: (row: Row, navigate: () => boolean | void, options?: { awaitArrival?: boolean }) => void;
   /** Takes the opening's one choice for a row that opens no screen (Sign out); false once it is taken. */
   claim: () => boolean;
 }
@@ -67,6 +85,13 @@ export interface MenuHandoff<Row extends string> {
  * exit together. A plain `setState` from that event would have waited for a
  * later task. A jump to a tab (`jumpTo`) changes the route at the tap, and the
  * menu leaves in the same render as the tab arrives.
+ *
+ * A route change is not yet a screen on screen. The ☰ menu's rows push their
+ * screens with no animation, under the menu (`lib/menu-screen-arrival.ts`),
+ * and leaving at the route change still uncovered Home: the native screen was
+ * drawn about 115 ms after the menu began to slide (Pixel 9a emulator,
+ * 2026-11-29). Such a hand-off (`awaitArrival`) waits on until the root Stack
+ * reports the screen shown, which it learns from the native side.
  *
  * `onClose` runs once the menu is leaving, so the owner's own state follows,
  * and runs as the menu unmounts if it goes while its hand-off still waits.
@@ -110,17 +135,31 @@ export function useMenuHandoff<Row extends string>({
   // Kept from the render that sees the new route, so a Back that returns to
   // the old one before the menu has closed cannot bring the menu back.
   if (handoff?.phase === 'waiting' && focusedRoute !== handoff.from) {
+    setHandoff({ ...handoff, to: focusedRoute, phase: handoff.awaitArrival ? 'arriving' : 'leaving' });
+  }
+
+  // The pushed screen on screen, read the same way as the route above, and
+  // only while a hand-off waits for it.
+  const arrivingTo = handoff?.phase === 'arriving' ? handoff.to : undefined;
+  const arriving = handoff?.phase === 'arriving';
+  const subscribeArrivals = useCallback(
+    (onChange: () => void) => (arriving ? subscribeRootScreenArrivals(onChange) : nothingToRemove),
+    [arriving],
+  );
+  const readArrived = useCallback(() => rootScreenHasArrived(arrivingTo), [arrivingTo]);
+  const arrived = useSyncExternalStore(subscribeArrivals, readArrived, readArrived);
+  if (handoff?.phase === 'arriving' && arrived) {
     setHandoff({ ...handoff, phase: 'leaving' });
   }
   const leaving = handoff?.phase === 'leaving';
 
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting && !arriving) return;
     const timer = setTimeout(() => {
       setHandoff((current) => (current === handoff ? { ...current, phase: 'leaving' } : current));
-    }, HANDOFF_FALLBACK_MS);
+    }, waiting ? HANDOFF_FALLBACK_MS : ARRIVAL_FALLBACK_MS);
     return () => clearTimeout(timer);
-  }, [handoff, waiting]);
+  }, [arriving, handoff, waiting]);
 
   useEffect(() => {
     if (!leaving || closedForRef.current === handoff) return;
@@ -159,14 +198,15 @@ export function useMenuHandoff<Row extends string>({
     return true;
   }, []);
 
-  const handOff = useCallback((row: Row, navigate: () => boolean | void) => {
+  const handOff = useCallback((row: Row, navigate: () => boolean | void, options?: { awaitArrival?: boolean }) => {
     if (!claim()) return;
+    const awaitArrival = options?.awaitArrival === true;
     // Read before navigating: a jump to a tab changes the route at once.
     const from = focusedRouteKey(navigation);
     // Set before navigating, so a navigation that throws still ends in the
     // fallback's exit rather than in a menu whose rows no longer answer.
-    setHandoff({ row, from, phase: 'waiting' });
-    if (navigate() === false) setHandoff({ row, from, phase: 'leaving' });
+    setHandoff({ row, from, awaitArrival, phase: 'waiting' });
+    if (navigate() === false) setHandoff({ row, from, awaitArrival, phase: 'leaving' });
   }, [claim, navigation]);
 
   return { chosen: handoff?.row ?? null, leaving, handOff, claim };

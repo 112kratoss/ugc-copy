@@ -4,7 +4,7 @@
 
 import React from 'react';
 import renderer from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type MockProps = { children?: React.ReactNode; style?: unknown } & Record<string, unknown>;
 
@@ -103,6 +103,7 @@ vi.mock('@/lib/safe-area', () => ({
 }));
 
 import { HomeSideMenu } from '../components/home-side-menu';
+import { noteRootScreenArrived, resetRootScreenArrivals } from '../lib/root-screen-arrivals';
 import { appTheme, themes } from '../lib/theme';
 
 function renderMenu(
@@ -187,7 +188,7 @@ describe('HomeSideMenu library row', () => {
     expect(texts(tree)).not.toContain('Your Recipes');
     const row = tree.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Unlocked recipes');
     renderer.act(() => row.props.onPress());
-    expect(routerState.push).toHaveBeenCalledWith('/unlocks');
+    expect(routerState.push).toHaveBeenCalledWith('/unlocks?openedFrom=menu');
   });
 });
 
@@ -199,6 +200,10 @@ describe('HomeSideMenu library row', () => {
  * emulator, 2026-11-03).
  */
 describe('HomeSideMenu hand-off', () => {
+  beforeEach(() => {
+    resetRootScreenArrivals();
+  });
+
   const pressable = (tree: renderer.ReactTestRenderer, label: string) => (
     tree.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === label)
   );
@@ -206,21 +211,26 @@ describe('HomeSideMenu hand-off', () => {
     tree.root.findAll((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Settings').length > 0
   );
 
-  it('pushes at the tap and stays, the row held, until the screen is built under it', () => {
+  it('pushes at the tap and stays, the row held, until the screen is on screen under it', () => {
     routerState.push.mockClear();
     const onClose = vi.fn();
     const tree = renderMenu(1250, { onClose });
 
     renderer.act(() => pressable(tree, 'Settings').props.onPress());
 
-    expect(routerState.push).toHaveBeenCalledWith('/settings');
+    expect(routerState.push).toHaveBeenCalledWith('/settings?openedFrom=menu');
     // Neither closed nor told to close before Settings exists.
     expect(onClose).not.toHaveBeenCalled();
     expect(drawerShown(tree)).toBe(true);
     expect(pressable(tree, 'Settings').props.style.opacity).toBe(appTheme.opacity.pressed);
     expect(pressable(tree, 'Help & Support').props.style.opacity).toBe(1);
 
+    // Built is not yet drawn: Settings' route has moved, its screen is not shown.
     renderer.act(() => container.land('settings-key'));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(drawerShown(tree)).toBe(true);
+
+    renderer.act(() => noteRootScreenArrived('settings-key'));
 
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(drawerShown(tree)).toBe(false);
@@ -235,6 +245,7 @@ describe('HomeSideMenu hand-off', () => {
 
     renderer.act(() => pressable(tree, 'Settings').props.onPress());
     renderer.act(() => container.land('settings-key'));
+    renderer.act(() => noteRootScreenArrived('settings-key'));
     expect(drawerShown(tree)).toBe(false);
 
     renderer.act(() => container.land('index-key'));
@@ -252,7 +263,7 @@ describe('HomeSideMenu hand-off', () => {
 
     renderer.act(() => pressable(tree, 'Help & Support').props.onPress());
 
-    expect(routerState.push).toHaveBeenCalledWith('/support');
+    expect(routerState.push).toHaveBeenCalledWith('/support?openedFrom=menu');
     expect(pressable(tree, 'Help & Support').props.style.opacity).toBe(appTheme.opacity.pressed);
   });
 
@@ -269,7 +280,7 @@ describe('HomeSideMenu hand-off', () => {
     });
 
     expect(routerState.push).toHaveBeenCalledTimes(1);
-    expect(routerState.push).toHaveBeenCalledWith('/settings');
+    expect(routerState.push).toHaveBeenCalledWith('/settings?openedFrom=menu');
   });
 
   it('holds the profile and credits cards the same way', () => {
@@ -351,6 +362,6 @@ describe('HomeSideMenu unread updates dot', () => {
     routerState.push.mockClear();
     const tree = renderMenu(1250, { supportUpdatesUnseen: true });
     renderer.act(() => helpRow(tree).props.onPress());
-    expect(routerState.push).toHaveBeenCalledWith('/support');
+    expect(routerState.push).toHaveBeenCalledWith('/support?openedFrom=menu');
   });
 });
