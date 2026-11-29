@@ -189,7 +189,9 @@ describe('the row', () => {
 describe("the shelf's clip in Home's election", () => {
   // The member row: the boat (a clip), the serum (a still), Post, the dance (a clip), Invite.
   const items = endpoint.responseVariants.member.response.items;
-  const row = (scrollX: number) => ({ scrollX, viewportWidth: 390, cardWidth: 149, gap: 12, leading: 18 });
+  const row = (scrollX: number) => ({
+    scrollX, viewportWidth: 390, cardWidth: 149, gap: 12, leading: 18, copyDrawn: false,
+  });
 
   it('plays under an id of its own, never the feed card of the same post', () => {
     expect(homeShelfPlaybackId(creations[0])).toBe('home-shelf:post-1');
@@ -226,6 +228,29 @@ describe("the shelf's clip in Home's election", () => {
     // The serum and the dance: a rest past the end is the end, where the dance is in view.
     const stillThenDance = items.filter((item) => item.id === 'post-2' || item.id === 'post-3');
     expect(selectHomeShelfPlaybackCandidate(stillThenDance, row(5000))?.id).toBe('home-shelf:post-3');
+  });
+
+  it('elects nothing once the cycle has carried the row into the copy', () => {
+    // A lineup with its clips at the end, which is where holding the row to one
+    // set strands this election: still, Post, Invite, then the boat and the
+    // dance at 501..650 and 662..811 of a 954-wide set.
+    const creation = (id: string) => items.find((item) => item.kind === 'creation' && item.id === id)!;
+    const actions = items.filter((item) => item.kind === 'action');
+    const clipsLast = [creation('post-2'), actions[0], actions[1], creation('post-1'), creation('post-3')];
+
+    // One whole set on, which the cycle reaches every lap: the row is showing
+    // the copy, whose cards carry no clip of their own, so nothing plays.
+    expect(selectHomeShelfPlaybackCandidate(clipsLast, { ...row(966), copyDrawn: true })).toBeNull();
+
+    // Drawn once, that same rest is a row that has lost cards, pulled back to
+    // its end — which is the clamp this election has always had, and where the
+    // dance really is in view. Reading the cycle's two sets that way instead
+    // left the dance playing 300pt off the left edge.
+    expect(selectHomeShelfPlaybackCandidate(clipsLast, row(966))?.id).toBe('home-shelf:post-3');
+
+    // And with the copy drawn the row still elects normally inside the first set.
+    expect(selectHomeShelfPlaybackCandidate(clipsLast, { ...row(501), copyDrawn: true })?.id)
+      .toBe('home-shelf:post-1');
   });
 
   it("counts the shelf in view while 55% of it is on screen, as the feed counts a card", () => {

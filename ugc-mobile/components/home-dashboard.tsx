@@ -45,6 +45,7 @@ import {
 } from '@/lib/home-feed-view-model';
 import { isLaunchRefreshOut, keepRestoredPage } from '@/lib/launch-feed-refresh';
 import { applyShowcaseFeedLaneChange } from '@/lib/showcase-feed-lane-refresh';
+import { createHomeShelfInView } from '@/lib/home-shelf-auto-advance';
 import { takeOffHomeShelf } from '@/lib/home-shelf-cache';
 import { homeShelfGuestReturnTo, isHomeShelfInView, readHomeShelfItems } from '@/lib/home-shelf-view-model';
 import { createHomeFeedPlaybackController } from '@/lib/home-feed-playback';
@@ -136,6 +137,7 @@ import { buildShareUrl } from '@/lib/viewer-actions';
 import { useShowcaseSaveMutation } from '@/lib/use-showcase-save-mutation';
 import { useActiveGenerationCount } from '@/lib/use-active-generations';
 import { newPostsProbeCategory, newestFeedPostIn, useNewPostsProbe } from '@/lib/use-new-posts-probe';
+import { homeLaneSwapRestoreOffset, homeLaneSwapScrollOffset } from '@/lib/home-lane-swap-scroll';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
 import { useWelcomePromise } from '@/lib/welcome-promise';
 
@@ -171,7 +173,7 @@ export function HomeDashboard() {
   const queryClient = useQueryClient();
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height: windowHeight } = useWindowDimensions();
   const topInset = resolvedTopInset(insets.top);
   // Under the top bar's row: where the "New posts" pill floats, and where
   // Android's refresh circle and the refresh book come to rest.
@@ -186,6 +188,11 @@ export function HomeDashboard() {
   // lane; at the end of the feed it came back scrolled past what was left,
   // drawn empty (Android).
   const keepScrollWithinContent = useScrollWithinContent(feedRef, isFocused);
+  // Swapping lanes mounts a new list, which starts at the top. These two carry
+  // the reader's place across that remount (`lib/home-lane-swap-scroll.ts`):
+  // where the filter row sits in the content, and where the next lane opens.
+  const chipsTopRef = useRef(0);
+  const laneRestoreRef = useRef<number | null>(null);
   const horizontalPadding = isCompact ? 15 : 18;
   const contentWidth = pageWidth - horizontalPadding * 2;
 
@@ -223,6 +230,10 @@ export function HomeDashboard() {
   const feedViewableRef = useRef<ShowcaseFeedItem[]>([]);
   const shelfCandidateRef = useRef<ShowcaseFeedItem | null>(null);
   const shelfInViewRef = useRef(true);
+  // The same answer, for the shelf's own auto-advance: a store, so the row
+  // alone re-renders when the shelf comes and goes and this dashboard does not
+  // (`lib/home-shelf-auto-advance.ts`).
+  const [shelfInView] = useState(createHomeShelfInView);
   // The controller picks the prepared players in card order, so it needs the
   // cards as the list shows them, after every page and refetch, and the
   // shelf's candidate ahead of them: the shelf sits above the feed. So while
@@ -246,11 +257,12 @@ export function HomeDashboard() {
     shelfRef.current?.measureInWindow((_x, top, _width, height) => {
       if (!(height > 0)) return;
       const inView = isHomeShelfInView(top, height, Dimensions.get('window').height);
+      shelfInView.set(inView);
       if (inView === shelfInViewRef.current) return;
       shelfInViewRef.current = inView;
       dispatchPlaybackCandidates();
     });
-  }, [dispatchPlaybackCandidates]);
+  }, [dispatchPlaybackCandidates, shelfInView]);
   // Back in front (a reel closed, the app came back): the shelf may have moved unseen.
   useEffect(() => {
     if (isFocused && foreground) measureShelf();
@@ -544,6 +556,22 @@ export function HomeDashboard() {
   }, [cards]);
   const hasItems = cards.length > 0;
   const isFirstLoad = feedQuery.isLoading && !hasItems;
+  // A lane reports its size several times as its first page lands, and each
+  // report is a chance to put the reader back where the swap left them. The
+  // rule holds out for a content tall enough to stand at, so the restore is
+  // not spent on the skeleton (`lib/home-lane-swap-scroll.ts`).
+  const onFeedContentSizeChange = useCallback((width: number, height: number) => {
+    keepScrollWithinContent(width, height);
+    const restore = homeLaneSwapRestoreOffset({
+      target: laneRestoreRef.current,
+      contentHeight: height,
+      viewportHeight: feedRef.current?.getWindowSize?.().height ?? 0,
+      laneSettled: !isFirstLoad,
+    });
+    if (restore === null) return;
+    laneRestoreRef.current = null;
+    feedRef.current?.scrollToOffset({ offset: restore, animated: false });
+  }, [isFirstLoad, keepScrollWithinContent]);
   // Reported from the commit that first holds real posts, a frame or so before
   // they are drawn. FlashList's onLoad cannot stand in: it fires once, and on a
   // cold start that is for the empty list it draws while the page loads.
@@ -758,7 +786,34 @@ export function HomeDashboard() {
     lastLoadMoreAtRef.current = 0;
     cancelAskAgain();
     feedViewableRef.current = [];
-    playbackController.dispatch({ type: 'reset' });
+    // The lane's cards leave the election with them. The shelf's clip does
+    // not: it sits above the filters and is nothing to do with which lane is
+    // being read. While the shelf holds the election it is already the only
+    // candidate, so a reset would publish an empty election, stop its clip,
+    // and the re-election a frame later would start the same clip again from
+    // its first second — which is what a swap used to do to it.
+    if (shelfInViewRef.current && shelfCandidateRef.current) {
+      dispatchPlaybackCandidates();
+    } else {
+      playbackController.dispatch({ type: 'reset' });
+    }
+    // Where the next lane opens: where the reader stands, never deeper than
+    // the filter row, so the row does not move under the finger that pressed
+    // it. The list is not remounted, so this takes effect in this frame and
+    // the swap shows no intermediate position.
+    const target = homeLaneSwapScrollOffset({
+      offset: feedRef.current?.getAbsoluteLastScrollOffset?.() ?? 0,
+      // The row's own `y` inside the header, which is also the offset that
+      // brings it to rest just under the top scrim. Adding `topInset` would
+      // be the offset that takes it to the very top of the window, where the
+      // scrim is solid and would cover the row the reader is using.
+      chipsTop: chipsTopRef.current,
+    });
+    feedRef.current?.scrollToOffset({ offset: target, animated: false });
+    // A lane with nothing cached draws its skeleton, and a list cannot hold an
+    // offset its content has no room for. The skeleton is given the room
+    // (`minHeight` below), and this is the second chance either way.
+    laneRestoreRef.current = target || null;
     setActiveChipId(chipId);
   };
 
@@ -1220,10 +1275,17 @@ export function HomeDashboard() {
       <BookPullArea pull={pull}>
       <FlashList
         keyboardShouldPersistTaps="never"
-        // A lane is a new feed, not a mutation of the visible one. Remounting
-        // gives it a true native origin; reusing the list preserves iOS's old
-        // content offset and can place the first media card above the screen.
-        key={`home-feed-${activeChipId}`}
+        // Deliberately not keyed by the lane. Remounting the list gave each
+        // lane a true native origin (c9ed4a46a), but it threw away the header
+        // with it: the shelf above the filters is a way into the creators, not
+        // feed content, and it was rebuilt — scrolled back to its first card,
+        // its cycle restarted — every time a filter was pressed. Worse, the
+        // new list painted at the top with an empty feed before anything could
+        // put the reader back, which is the flicker a swap used to show.
+        //
+        // What that remount was for is done here instead, and said out loud:
+        // `selectChip` puts the list at the offset the next lane opens at
+        // rather than leaving it on the last one's (`lib/home-lane-swap-scroll.ts`).
         ref={attachFeed}
         data={cards}
         keyExtractor={(card) => card.id}
@@ -1231,7 +1293,7 @@ export function HomeDashboard() {
         getItemType={(card) => card.previewKind}
         drawDistance={SHOWCASE_DRAW_DISTANCE}
         maintainVisibleContentPosition={{ disabled: activeChip.filters.sort !== 'recent' }}
-        onContentSizeChange={keepScrollWithinContent}
+        onContentSizeChange={onFeedContentSizeChange}
         onStartReached={requestPreviousPage}
         onStartReachedThreshold={0.25}
         onEndReached={requestNextPage}
@@ -1241,7 +1303,13 @@ export function HomeDashboard() {
         onEndReachedThreshold={HOME_LANE_NEXT_PAGE_RUNWAY_SCREENS}
         refreshControl={pull.refreshControl}
         showsVerticalScrollIndicator={false}
-        onScrollBeginDrag={() => playbackController.dispatch({ type: 'dragBegin' })}
+        onScrollBeginDrag={() => {
+          // The reader has taken the list: wherever a pending swap meant to
+          // put them is no longer where they want to be, and a lane's first
+          // page landing a moment later must not pull them back to it.
+          laneRestoreRef.current = null;
+          playbackController.dispatch({ type: 'dragBegin' });
+        }}
         onScrollEndDrag={(event) => {
           measureShelf();
           playbackController.dispatch({ type: 'dragEnd', velocityY: event.nativeEvent.velocity?.y });
@@ -1287,6 +1355,7 @@ export function HomeDashboard() {
                 contentWidth={contentWidth}
                 activeRenders={activeGenerationCount}
                 pendingId={remixingItemId}
+                shelfInView={shelfInView}
                 // One remix at a time: a second tap while the first is opening
                 // would stack a second creator over it. A guest signs in first
                 // and comes back to this remix's editor, as the web's card does,
@@ -1309,15 +1378,25 @@ export function HomeDashboard() {
                 (owner, 2026-11-09). */}
             <SetupReopen />
 
-            <FeedChips
-              activeChipId={activeChipId}
-              horizontalPadding={horizontalPadding}
-              onSelect={selectChip}
-            />
+            {/* The header is the top of the content, so this `y` is already a
+                content offset: the one that rests the row just under the top
+                scrim, which is as deep as a lane swap ever scrolls
+                (`lib/home-lane-swap-scroll.ts`). */}
+            <View onLayout={(event) => { chipsTopRef.current = event.nativeEvent.layout.y; }}>
+              <FeedChips
+                activeChipId={activeChipId}
+                horizontalPadding={horizontalPadding}
+                onSelect={selectChip}
+              />
+            </View>
           </View>
         )}
         ListEmptyComponent={isFirstLoad ? (
-          <View style={{ paddingHorizontal: horizontalPadding }}>
+          // A window's worth of room, so a lane still fetching its first page
+          // can still hold the offset the swap put the list at: without it the
+          // content collapses to the header, the list clamps to the top, and
+          // the filter row the reader just pressed slides away from them.
+          <View style={{ paddingHorizontal: horizontalPadding, minHeight: windowHeight }}>
             <HomeFeedSkeleton width={contentWidth} />
           </View>
         ) : (

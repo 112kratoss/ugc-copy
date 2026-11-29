@@ -9,6 +9,8 @@ type MockProps = { children?: React.ReactNode; style?: unknown } & Record<string
 const routerPush = vi.hoisted(() => vi.fn());
 // Reduce Motion and Settings → Playback → Autoplay previews, as a test sets them.
 const playbackSettings = vi.hoisted(() => ({ previewsAllowed: true }));
+// Home in front, the app up and full motion: the row may step itself.
+const autoAdvanceEnv = vi.hoisted(() => ({ focused: true, foreground: true, reducedMotion: false }));
 
 vi.mock('react-native', () => ({
   Platform: { OS: 'ios' },
@@ -57,7 +59,16 @@ vi.mock('@/components/ui', () => ({
 vi.mock('@/lib/motion', () => ({
   MotionView: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
   usePressMotion: () => ({ animatedStyle: {}, onPressIn: vi.fn(), onPressOut: vi.fn() }),
+  useReducedMotion: () => autoAdvanceEnv.reducedMotion,
 }));
+
+// What the row's auto-advance reads about the screen around it
+// (`lib/home-shelf-auto-advance.ts` holds the rule and has its own suite). The
+// react-native mock above carries neither AppState nor AccessibilityInfo, and
+// @react-navigation/native's own entry pulls in the navigation container,
+// which does not resolve here — as `home-dashboard.test.tsx` mocks it too.
+vi.mock('@react-navigation/native', () => ({ useIsFocused: () => autoAdvanceEnv.focused }));
+vi.mock('@/lib/app-foreground', () => ({ useAppForeground: () => autoAdvanceEnv.foreground }));
 
 vi.mock('@/lib/theme-context', async () => {
   const { themes } = await import('../lib/theme');

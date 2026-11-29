@@ -3,6 +3,7 @@ import type { ComponentPropsWithoutRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import HomeShelf, { HomeShelfPlaceholder } from '@/components/HomeShelf';
+import { HOME_SHELF_AUTO_ADVANCE_MS } from '@/lib/home-shelf-auto-advance';
 import type { HomeShelfCreation, HomeShelfItem } from '@/lib/home-shelf';
 import { formatHomeShelfPrice, homeShelfActionCopy } from '@/lib/home-shelf-copy';
 import { forgetHomeShelfRemovalsForTests, removeFromHomeShelf } from '@/lib/home-shelf-removals';
@@ -257,5 +258,133 @@ describe('homeShelfActionCopy', () => {
       body: 'Add a recipe to a post, set a price, and keep 85% of each sale.',
       href: '/marketplace/sell',
     });
+  });
+});
+
+/**
+ * The cycle, which every other test here leaves unrendered.
+ *
+ * jsdom ships no `ResizeObserver`, so the row's own measuring effect returns
+ * early and `setCoversRow` is false for the whole file — which means the copy
+ * set, the fold and the arrows are never drawn, and a fault in any of them
+ * passes. One was: the mobile election read the row as one set while two were
+ * drawn and went on playing a card the cycle had carried off screen.
+ */
+describe('HomeShelf, once the row is wide enough to cycle', () => {
+  const CARD = 150;
+  const GAP = 12;
+  const STEP = CARD + GAP;
+  /** The lineup plus the tools tile: what `cardCount` counts. */
+  const SET_WIDTH = STEP * (SHELF.length + 1);
+
+  /** Lays the track out as a browser would and tells the row its size. */
+  function layOutTrack() {
+    const track = document.querySelector<HTMLElement>('.home-shelf-track')!;
+    Object.defineProperty(track, 'clientWidth', { value: 400, configurable: true });
+    // Both sets, which is what the back arrow's jump needs room inside of.
+    Object.defineProperty(track, 'scrollWidth', { value: SET_WIDTH * 2, configurable: true });
+    [...track.children].forEach((child, index) => {
+      Object.defineProperty(child, 'offsetLeft', { value: index * STEP, configurable: true });
+      Object.defineProperty(child, 'offsetWidth', { value: CARD, configurable: true });
+    });
+    track.scrollTo = vi.fn() as unknown as typeof track.scrollTo;
+    track.scrollBy = vi.fn() as unknown as typeof track.scrollBy;
+    act(() => { resize?.(); });
+    return track;
+  }
+
+  let resize: (() => void) | undefined;
+
+  beforeEach(() => {
+    resize = undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    });
+  });
+
+  it('draws the cards a second time, hidden, and carrying no clip of their own', () => {
+    render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+    const track = layOutTrack();
+
+    // One set per card plus the tools tile, drawn twice.
+    expect(track.children).toHaveLength((SHELF.length + 1) * 2);
+    const copies = [...track.children].filter((child) => child.getAttribute('aria-hidden') === 'true');
+    expect(copies).toHaveLength(SHELF.length + 1);
+    // The copies are what the fold lands on; a clip of their own would be a
+    // second player for one card, so they carry none.
+    for (const copy of copies) {
+      expect(copy.querySelector('[data-clip-id]')).toBeNull();
+    }
+  });
+
+  /** Tells the observer watching the whole shelf that it is on screen. */
+  function reportShelfOnScreen() {
+    const section = document.querySelector('.home-shelf')!;
+    const watcher = observers.find((record) => record.elements.includes(section));
+    act(() => {
+      watcher?.callback([{ target: section, intersectionRatio: 1, isIntersecting: true }]);
+    });
+  }
+
+  it('holds the loop while the pointer is on an arrow, which is a control for moving the row', () => {
+    vi.useFakeTimers();
+    try {
+      render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+      const track = layOutTrack();
+      reportShelfOnScreen();
+
+      // The control: left alone, the row steps itself.
+      act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS); });
+      expect(track.scrollTo).toHaveBeenCalled();
+      (track.scrollTo as unknown as ReturnType<typeof vi.fn>).mockClear();
+
+      // A pointer on the back arrow — in the header, not the row — must hold
+      // the loop, or the step undoes the press within four seconds.
+      const back = screen.getByRole('button', { name: 'Scroll the shelf back' });
+      act(() => { back.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })); });
+      act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS * 2); });
+      expect(track.scrollTo).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('goes on holding the loop for an arrow that still has the focus after the mouse leaves', () => {
+    vi.useFakeTimers();
+    try {
+      render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+      const track = layOutTrack();
+      reportShelfOnScreen();
+      const back = screen.getByRole('button', { name: 'Scroll the shelf back' });
+
+      // Clicking with a mouse brings the pointer and the focus together.
+      act(() => { back.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })); });
+      act(() => { back.focus(); });
+      // The mouse goes; the arrow is still the focused control.
+      act(() => { back.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })); });
+
+      (track.scrollTo as unknown as ReturnType<typeof vi.fn>).mockClear();
+      act(() => { vi.advanceTimersByTime(HOME_SHELF_AUTO_ADVANCE_MS * 2); });
+      expect(track.scrollTo).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets the back arrow out of the start of the row, which is where every fold lands', () => {
+    render(<HomeShelf items={SHELF} offerFreeToTry={false} />);
+    const track = layOutTrack();
+    expect(track.scrollLeft).toBe(0);
+
+    const back = screen.getByRole('button', { name: 'Scroll the shelf back' });
+    expect(back).toBeEnabled();
+    act(() => { back.click(); });
+
+    // Taken a whole set forward first — the same picture — so the scroll that
+    // follows comes out of the copy instead of stopping dead at 0.
+    expect(track.scrollLeft).toBe(SET_WIDTH);
+    expect(track.scrollBy).toHaveBeenCalledWith(expect.objectContaining({ left: -(400 * 0.9) }));
   });
 });

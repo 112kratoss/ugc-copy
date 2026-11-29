@@ -10,6 +10,12 @@ import { OptimizedPreviewImage } from '@/components/OptimizedPreviewImage';
 import { useMediaLoadingPreferences } from '@/components/useMediaLoadingPreferences';
 import { CREATOR_TOOLS } from '@/lib/creator-tools';
 import { HOME_SHELF_MIN_CREATIONS, type HomeShelfAction, type HomeShelfCreation, type HomeShelfItem } from '@/lib/home-shelf';
+import {
+  HOME_SHELF_AUTO_ADVANCE_MS,
+  nextShelfScrollLeft,
+  normalisedShelfScrollLeft,
+  shelfAutoAdvanceRuns,
+} from '@/lib/home-shelf-auto-advance';
 import { useWelcomePromise } from '@/lib/welcome-promise';
 import {
   getHomeShelfRemovalsVersion,
@@ -25,13 +31,25 @@ import {
 
 /**
  * The "Make this" shelf at the top of the home column (`home-shelf.ts` says
- * what goes in it, `home-shelf-copy.ts` what it says). A row that holds still:
- * three cards and a sliver of the fourth on a laptop, two and a sliver on a
- * phone, scrolled by touch, trackpad or the arrows. The first clip card in
- * view plays a muted preview, on a phone as with a mouse, never under Reduce
- * Motion or Save-Data. One clip plays on the page at a time: as between the
- * feed's own cards, the one that starts last pauses the rest
- * (`useInlineMediaPlayback`).
+ * what goes in it, `home-shelf-copy.ts` what it says). Three cards and a sliver
+ * of the fourth on a laptop, two and a sliver on a phone, scrolled by touch,
+ * trackpad or the arrows.
+ *
+ * The row cycles: one card every four seconds, and after the last card the
+ * first again, still moving the same way (`home-shelf-auto-advance.ts`, owner
+ * 2026-11-28). It never rewinds — the cards are drawn twice and the row is
+ * folded back by one set's width where the two look identical, so the step
+ * past the last card simply carries on into the copy. The loop does not end:
+ * it yields while a pointer or the focus is inside the row, while the shelf is
+ * off screen and while the tab is in the background, and picks up again on its
+ * own each time. Under Reduce Motion it never steps at all.
+ *
+ * The first clip card in view plays a muted preview, on a phone as with a
+ * mouse, never under Reduce Motion or Save-Data. One clip plays on the page at
+ * a time: as between the feed's own cards, the one that starts last pauses the
+ * rest (`useInlineMediaPlayback`). A step hands the clip on the same way a drag
+ * does — the observer below picks the new first card in view once the step
+ * settles.
  */
 
 const ACTION_LOOK: Record<HomeShelfAction['id'], { icon: LucideIcon; accent: UiAccent }> = {
@@ -101,27 +119,67 @@ export function HomeShelfPlaceholder() {
 
 function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offerFreeToTry: boolean }) {
   const trackRef = useRef<HTMLUListElement | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
   const { prefersReducedMotion, saveData } = useMediaLoadingPreferences();
-  const [canScroll, setCanScroll] = useState({ back: false, forward: false });
   const [playingId, setPlayingId] = useState<string | null>(null);
   const clipsAllowed = !prefersReducedMotion && !saveData;
+  // The auto-advance gates (`home-shelf-auto-advance.ts` holds the rule).
+  // `onScreen` starts false and the observer below settles it on its first
+  // callback, so a shelf below the fold never steps before it is reached —
+  // except where there is no observer to settle it (jsdom, a very old
+  // browser), which starts true rather than leaving the row still for ever.
+  // Read here rather than in the effect: nothing draws from it, so the server
+  // and the client reaching different answers changes no markup.
+  const [onScreen, setOnScreen] = useState(() => typeof IntersectionObserver === 'undefined');
+  const [pageVisible, setPageVisible] = useState(true);
+  // Two holds, counted apart. One flag for both let a mouse take away what the
+  // keyboard was holding: clicking an arrow sets the pointer's hold and the
+  // focus's together, and moving the mouse off then cleared the lot while the
+  // arrow still had the focus, so the row started stepping under a control the
+  // reader was still on.
+  const [pointerInside, setPointerInside] = useState(false);
+  const [focusInside, setFocusInside] = useState(false);
+  const pointerWithin = pointerInside || focusInside;
 
-  const syncScrollEnds = useCallback(() => {
+  /**
+   * The row's geometry, measured from the laid-out cards rather than from the
+   * CSS, so it follows the breakpoint that widened them and the gap between
+   * them without this file repeating either number. Every card is the same
+   * width, so one set is exactly `cardCount` steps — which means the set can be
+   * measured before its copy is drawn, and the copy drawn only once the row is
+   * known to cycle.
+   */
+  const cardCount = items.length + 1;
+  const measureTrack = useCallback(() => {
     const track = trackRef.current;
-    if (!track) return;
-    // A pixel of slack: fractional widths leave the end a hair short of it.
-    const back = track.scrollLeft > 1;
-    const forward = track.scrollLeft + track.clientWidth < track.scrollWidth - 1;
-    // The same object while nothing changed, so a scroll does not re-render
-    // every card at the scroll event's rate.
-    setCanScroll((current) => (current.back === back && current.forward === forward ? current : { back, forward }));
-  }, []);
+    const first = track?.children[0] as HTMLElement | undefined;
+    if (!track || !first) return null;
+    const second = track.children[1] as HTMLElement | undefined;
+    const step = second ? second.offsetLeft - first.offsetLeft : first.offsetWidth;
+    return { step, setWidth: step * cardCount, clientWidth: track.clientWidth };
+  }, [cardCount]);
 
+  // Whether one set is at least as wide as the row shows, which is both what
+  // makes the cycle seamless and what says there is anything to step to.
+  const [setCoversRow, setSetCoversRow] = useState(false);
+  const syncMetrics = useCallback(() => {
+    const measured = measureTrack();
+    const covers = measured !== null && measured.setWidth > 0 && measured.setWidth >= measured.clientWidth;
+    // The same value while nothing has changed, so a resize does not re-render
+    // every card at the resize event's rate.
+    setSetCoversRow((current) => (current === covers ? current : covers));
+  }, [measureTrack]);
+
+  // Measured from the track itself rather than from the window, so a sidebar
+  // opening or the type ramp growing re-measures too. The observer calls back
+  // once as soon as it starts watching, which is the first measurement.
   useEffect(() => {
-    syncScrollEnds();
-    window.addEventListener('resize', syncScrollEnds);
-    return () => window.removeEventListener('resize', syncScrollEnds);
-  }, [syncScrollEnds]);
+    const track = trackRef.current;
+    if (!track || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => syncMetrics());
+    observer.observe(track);
+    return () => observer.disconnect();
+  }, [syncMetrics]);
 
   // The first clip card fully in view plays; scrolling hands the clip on. The
   // viewport is the root, so a shelf scrolled off the page plays nothing, and
@@ -147,17 +205,135 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
     return () => observer.disconnect();
   }, [clipsAllowed, items]);
 
+  // Whether the shelf is on screen. Half of it is enough: the row is wide and
+  // short, and a shelf half under the fold is still being looked at.
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (!section || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => setOnScreen(entries[entries.length - 1]?.isIntersecting ?? false),
+      { threshold: 0.5 },
+    );
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const sync = () => setPageVisible(document.visibilityState === 'visible');
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, []);
+
+  /**
+   * Fold the row back onto the first set, without animation. The copy draws the
+   * same cards in the same order, so this lands on an identical picture and
+   * nothing is seen to move — which is what lets the row go on forward for ever
+   * instead of rewinding. Assigning `scrollLeft` rather than `scrollTo` so it
+   * takes effect in this frame, before any step that follows it.
+   */
+  const foldToFirstSet = useCallback(() => {
+    const track = trackRef.current;
+    const measured = measureTrack();
+    if (!track || !measured) return null;
+    const folded = normalisedShelfScrollLeft({ scrollLeft: track.scrollLeft, setWidth: measured.setWidth });
+    if (folded !== track.scrollLeft) track.scrollLeft = folded;
+    return measured;
+  }, [measureTrack]);
+
+  // Fold as soon as the row settles — after a step of its own as much as after
+  // a viewer's fling into the copy — so it is never left sitting there. The
+  // fold itself settles again at a place that needs no fold, so this does not
+  // feed itself. Where `scrollend` is not supported the step below folds first
+  // instead, which corrects the row within one interval.
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track || !('onscrollend' in window)) return;
+    const onScrollEnd = () => foldToFirstSet();
+    track.addEventListener('scrollend', onScrollEnd);
+    return () => track.removeEventListener('scrollend', onScrollEnd);
+  }, [foldToFirstSet]);
+
+  /** One card forward, counted from the folded position. */
+  const autoAdvance = useCallback(() => {
+    const track = trackRef.current;
+    const measured = foldToFirstSet();
+    if (!track || !measured || measured.step <= 0) return;
+    track.scrollTo({
+      left: nextShelfScrollLeft({
+        scrollLeft: track.scrollLeft,
+        setWidth: measured.setWidth,
+        step: measured.step,
+      }),
+      behavior: 'smooth',
+    });
+  }, [foldToFirstSet]);
+
+  const autoAdvanceRuns = shelfAutoAdvanceRuns({
+    reducedMotion: prefersReducedMotion,
+    onScreen,
+    pageVisible,
+    pointerWithin,
+    setCoversRow,
+  });
+
+  // The clock is the effect's own, so every gate that lifts starts a fresh
+  // four seconds: a pointer leaving the row gives the next card its full turn
+  // rather than whatever was left of the last one.
+  useEffect(() => {
+    if (!autoAdvanceRuns) return;
+    const timer = window.setInterval(autoAdvance, HOME_SHELF_AUTO_ADVANCE_MS);
+    return () => window.clearInterval(timer);
+  }, [autoAdvance, autoAdvanceRuns]);
+
   const scrollByPage = (direction: 1 | -1) => {
     const track = trackRef.current;
     if (!track) return;
+    const page = track.clientWidth * 0.9;
+    // Back from the start of the row would do nothing — and the start is not a
+    // rare place to be, it is where every fold lands. So go the other way
+    // through the cycle: one set forward is the same picture (that is what
+    // makes the fold invisible), and the scroll back then comes out of the
+    // copy instead of stopping dead at 0.
+    const measured = direction === -1 ? measureTrack() : null;
+    // Only where a whole set fits ahead of the row. Two sets are drawn, so a
+    // row near the start has the room unless the viewport is a large part of
+    // a set; short of it the browser would clamp the jump and the press would
+    // land a fraction of a set from where the cycle says, on a picture that
+    // is not the one it left. There the arrow stops at the start, as it did.
+    const room = measured ? track.scrollWidth - track.clientWidth - track.scrollLeft : 0;
+    if (measured && measured.setWidth > 0 && track.scrollLeft < page && room >= measured.setWidth) {
+      track.scrollLeft += measured.setWidth;
+    }
     track.scrollBy({
-      left: direction * track.clientWidth * 0.9,
+      left: direction * page,
       behavior: prefersReducedMotion ? 'auto' : 'smooth',
     });
   };
 
+  // A pointer over the shelf, or the focus inside it, yields the loop for as
+  // long as the viewer is in it: a card must hold still to be read, aimed at
+  // and clicked, and a keyboard must be able to tab the row without it moving.
+  // On a touch screen the pointer events bracket the touch, so a finger holds
+  // the row for its drag and lets it go after. Leaving starts a fresh four
+  // seconds — the loop itself never ends.
+  //
+  // Held on the whole section, not the row: the arrows sit in the header
+  // beside it, so a row-only hold left the controls whose job is to move the
+  // row outside the one thing that stops it. A press of Back was stepped over
+  // within four seconds, and a press that landed mid-step had part of itself
+  // swallowed, because the step folds from the offset it reads while the
+  // press is still animating.
   return (
-    <section aria-labelledby="home-shelf-title" className="home-shelf mb-6">
+    <section
+      ref={sectionRef}
+      aria-labelledby="home-shelf-title"
+      className="home-shelf mb-6"
+      onPointerEnter={() => setPointerInside(true)}
+      onPointerLeave={() => setPointerInside(false)}
+      onFocus={() => setFocusInside(true)}
+      onBlur={() => setFocusInside(false)}
+    >
       <div className="mb-3 flex items-end justify-between gap-3">
         <div className="min-w-0">
           <Text as="h2" variant="cardTitle">
@@ -167,10 +343,15 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <div className="home-shelf-arrows items-center gap-2">
+            {/*
+              Neither arrow ever runs out: the row cycles, so there is no end to
+              arrive at. They are offered only where the row has somewhere to
+              go, which is the same condition the stepping runs under.
+            */}
             <button
               type="button"
               aria-label="Scroll the shelf back"
-              disabled={!canScroll.back}
+              disabled={!setCoversRow}
               onClick={() => scrollByPage(-1)}
               className="ui-icon-button ui-focus-ring disabled:opacity-35"
             >
@@ -179,7 +360,7 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
             <button
               type="button"
               aria-label="Scroll the shelf forward"
-              disabled={!canScroll.forward}
+              disabled={!setCoversRow}
               onClick={() => scrollByPage(1)}
               className="ui-icon-button ui-focus-ring disabled:opacity-35"
             >
@@ -196,7 +377,10 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
         </div>
       </div>
 
-      <ul ref={trackRef} className="home-shelf-track" onScroll={syncScrollEnds}>
+      <ul
+        ref={trackRef}
+        className="home-shelf-track"
+      >
         {items.map((item, index) => (
           <li key={`${item.kind}-${item.id}`} className="home-shelf-item">
             {item.kind === 'creation' ? (
@@ -218,6 +402,33 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
         <li className="home-shelf-item">
           <StartBlankTile />
         </li>
+
+        {/*
+          The same cards again, which is what the cycle steps into: once the row
+          has gone a whole set along it is taken back by that width unseen, and
+          it has never scrolled backwards. The copy is scenery — hidden from
+          assistive technology and skipped by Tab, since the real cards are
+          above — and it carries no clip, so no card here takes the page's one
+          playing slot and no clip is fetched twice. Drawn only once a set is
+          known to be wider than the row: a copy the row could see past would
+          show its own end.
+        */}
+        {setCoversRow ? (
+          <>
+            {items.map((item) => (
+              <li key={`copy-${item.kind}-${item.id}`} className="home-shelf-item" aria-hidden>
+                {item.kind === 'creation' ? (
+                  <CreationCard creation={item} offerFreeToTry={offerFreeToTry} eager={false} playing={false} copy />
+                ) : (
+                  <ActionCard action={item} copy />
+                )}
+              </li>
+            ))}
+            <li className="home-shelf-item" aria-hidden>
+              <StartBlankTile copy />
+            </li>
+          </>
+        ) : null}
       </ul>
     </section>
   );
@@ -228,11 +439,14 @@ function CreationCard({
   offerFreeToTry,
   eager,
   playing,
+  copy = false,
 }: {
   creation: HomeShelfCreation;
   offerFreeToTry: boolean;
   eager: boolean;
   playing: boolean;
+  /** One of the cycle's trailing copies: scenery, skipped by Tab, and never a clip. */
+  copy?: boolean;
 }) {
   const badge = homeShelfBadge(creation, offerFreeToTry);
   const price = formatHomeShelfPrice(creation.price);
@@ -242,7 +456,8 @@ function CreationCard({
     <Link
       href={creation.makeHref}
       prefetch={false}
-      data-clip-id={creation.clipUrl ? creation.id : undefined}
+      tabIndex={copy ? -1 : undefined}
+      data-clip-id={creation.clipUrl && !copy ? creation.id : undefined}
       className="home-shelf-card home-shelf-card--media ui-focus-ring group border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-raised)]"
     >
       <OptimizedPreviewImage
@@ -300,7 +515,7 @@ function CreationCard({
   );
 }
 
-function ActionCard({ action }: { action: HomeShelfAction }) {
+function ActionCard({ action, copy: isCopy = false }: { action: HomeShelfAction; copy?: boolean }) {
   const copy = homeShelfActionCopy(action);
   const look = ACTION_LOOK[action.id];
   const theme = getAccentClasses(look.accent);
@@ -310,6 +525,7 @@ function ActionCard({ action }: { action: HomeShelfAction }) {
     <Link
       href={copy.href}
       prefetch={false}
+      tabIndex={isCopy ? -1 : undefined}
       className={`home-shelf-card home-shelf-card--stack ui-focus-ring border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-1)] bg-gradient-to-br p-3 transition ${theme.surface} ${theme.border}`}
     >
       <span className={`flex h-9 w-9 items-center justify-center rounded-xl border ${theme.iconWrap}`}>
@@ -325,7 +541,7 @@ function ActionCard({ action }: { action: HomeShelfAction }) {
 }
 
 /** The row's last stop: the tools, for someone who would rather start from nothing. */
-function StartBlankTile() {
+function StartBlankTile({ copy = false }: { copy?: boolean }) {
   return (
     <div className="home-shelf-card home-shelf-card--stack border border-dashed border-[var(--ui-border-default)] p-3">
       <span className="flex flex-col gap-1">
@@ -338,6 +554,7 @@ function StartBlankTile() {
             key={href}
             href={href}
             prefetch={false}
+            tabIndex={copy ? -1 : undefined}
             className="ui-focus-ring flex min-h-9 items-center gap-2 rounded-xl border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-1)] px-2.5 text-xs font-bold text-[var(--ui-text-secondary)] transition hover:text-[var(--ui-text-primary)]"
           >
             <Icon className="h-4 w-4" aria-hidden />
