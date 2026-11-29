@@ -1643,19 +1643,20 @@ describe('Home screen', () => {
     reportViewable(tree, SHOWCASE_PLAYBACK_VIEWABILITY, [0]);
     expect(store.snapshot().activeIds).toEqual(['a']);
 
-    // The shelf heads the screen: its card takes the slot from the card half under it.
+    // The shelf's card joins it rather than taking its place: each surface has
+    // an allowance of its own, so both play at once.
     const shelfClip = { ...videoItem('post-1', 'delivery-shelf'), id: 'home-shelf:post-1' };
-    renderer.act(() => hostProps(header, 'home-shelf').onPlaybackCandidateChange(shelfClip));
-    expect(store.snapshot().activeIds).toEqual(['home-shelf:post-1']);
+    renderer.act(() => hostProps(header, 'home-shelf').onPlaybackCandidatesChange([shelfClip]));
+    expect(store.snapshot().activeIds.slice().sort()).toEqual(['a', 'home-shelf:post-1']);
 
-    // Scrolled until most of the shelf is off screen: the feed's card plays again.
+    // Scrolled until most of the shelf is off screen: the feed's card alone.
     shelfBox.top = -200;
     restScroll();
     expect(store.snapshot().activeIds).toEqual(['a']);
 
     // Back at the top, but the row rests on cards without a clip: the feed keeps it.
     shelfBox.top = 120;
-    renderer.act(() => hostProps(header, 'home-shelf').onPlaybackCandidateChange(null));
+    renderer.act(() => hostProps(header, 'home-shelf').onPlaybackCandidatesChange([]));
     restScroll();
     expect(store.snapshot().activeIds).toEqual(['a']);
 
@@ -1663,7 +1664,7 @@ describe('Home screen', () => {
     renderer.act(() => tree.unmount());
   });
 
-  it("keeps the feed's first video prepared under the shelf's clip, and the shelf's player once the slot goes back", () => {
+  it("spends the feed's read-ahead on the shelf's clip, and keeps the shelf's player once it has gone", () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     queryState.pages = [page(['a', 'b', 'c'].map((id) => videoItem(id, `delivery-video-${id}`)))];
     const { tree } = renderHome();
@@ -1676,11 +1677,12 @@ describe('Home screen', () => {
 
     reportViewable(tree, SHOWCASE_PLAYBACK_VIEWABILITY, [0]);
     const shelfClip = { ...videoItem('post-1', 'delivery-shelf'), id: 'home-shelf:post-1' };
-    renderer.act(() => hostProps(header, 'home-shelf').onPlaybackCandidateChange(shelfClip));
+    renderer.act(() => hostProps(header, 'home-shelf').onPlaybackCandidatesChange([shelfClip]));
     settleWindow();
-    // The shelf sits above the feed: its clip plays, and the video under it is ready to take over.
-    expect(store.snapshot().activeIds).toEqual(['home-shelf:post-1']);
-    expect(store.snapshot().preparedIds).toContain('a');
+    // Both play, so the read-ahead shrinks to what the decoder ceiling leaves:
+    // one neighbour, the video after the card the reader is on.
+    expect(store.snapshot().activeIds.slice().sort()).toEqual(['a', 'home-shelf:post-1']);
+    expect(store.snapshot().preparedIds).toEqual(['b']);
 
     shelfBox.top = -200;
     renderer.act(() => {
@@ -1701,7 +1703,7 @@ describe('Home screen', () => {
     const { tree } = renderHome();
     const store = activationStores.at(-1)!;
     const header = renderHeader(tree, { top: 120, height: 270 });
-    renderer.act(() => hostProps(header, 'home-shelf').onPlaybackCandidateChange({ ...videoItem('post-1', 'delivery-shelf'), id: 'home-shelf:post-1' }));
+    renderer.act(() => hostProps(header, 'home-shelf').onPlaybackCandidatesChange([{ ...videoItem('post-1', 'delivery-shelf'), id: 'home-shelf:post-1' }]));
     expect(store.snapshot().activeIds).toEqual(['home-shelf:post-1']);
 
     // The search screen covers Home as a post does: Home loses the focus, and
@@ -1727,8 +1729,8 @@ describe('Home screen', () => {
     const shelfBox = { top: 120, height: 270 };
     const header = renderHeader(tree, shelfBox);
     reportViewable(tree, SHOWCASE_PLAYBACK_VIEWABILITY, [0]);
-    renderer.act(() => hostProps(header, 'home-shelf').onPlaybackCandidateChange({ ...videoItem('post-1', 'delivery-shelf'), id: 'home-shelf:post-1' }));
-    expect(store.snapshot().activeIds).toEqual(['home-shelf:post-1']);
+    renderer.act(() => hostProps(header, 'home-shelf').onPlaybackCandidatesChange([{ ...videoItem('post-1', 'delivery-shelf'), id: 'home-shelf:post-1' }]));
+    expect(store.snapshot().activeIds.slice().sort()).toEqual(['a', 'home-shelf:post-1']);
 
     // Out of layout (as the tabs were under a reel on Android until 2026-11-28), a new viewability report measures nothing.
     navState.focused = false;
@@ -1736,12 +1738,12 @@ describe('Home screen', () => {
     shelfBox.height = 0;
     shelfBox.top = 0;
     reportViewable(tree, SHOWCASE_PLAYBACK_VIEWABILITY, [0]);
-    expect(store.snapshot().activeIds).toEqual(['home-shelf:post-1']);
+    expect(store.snapshot().activeIds.slice().sort()).toEqual(['a', 'home-shelf:post-1']);
     shelfBox.height = 270;
     shelfBox.top = 120;
     navState.focused = true;
     renderer.act(() => tree.update(<HomeDashboard />));
-    expect(store.snapshot().activeIds).toEqual(['home-shelf:post-1']);
+    expect(store.snapshot().activeIds.slice().sort()).toEqual(['a', 'home-shelf:post-1']);
 
     // Out of view while away, with no scroll to say so: coming back measures it.
     navState.focused = false;
@@ -1755,22 +1757,22 @@ describe('Home screen', () => {
     renderer.act(() => tree.unmount());
   });
 
-  it('measures the shelf before the election at rest, so a fling back to the top elects only the shelf', () => {
+  it('measures the shelf before the election at rest, so a fling back to the top elects its clip too', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     queryState.pages = [page(['a', 'b', 'c', 'd'].map((id) => videoItem(id, `delivery-video-${id}`)))];
     const { tree } = renderHome();
     const store = activationStores.at(-1)!;
     const shelfBox = { top: 120, height: 270 };
     const header = renderHeader(tree, shelfBox);
-    renderer.act(() => hostProps(header, 'home-shelf').onPlaybackCandidateChange({ ...videoItem('post-1', 'delivery-shelf'), id: 'home-shelf:post-1' }));
+    renderer.act(() => hostProps(header, 'home-shelf').onPlaybackCandidatesChange([{ ...videoItem('post-1', 'delivery-shelf'), id: 'home-shelf:post-1' }]));
 
     // Deep in the feed: the shelf is long gone and the fourth video plays.
     shelfBox.top = -2000;
     reportViewable(tree, SHOWCASE_PLAYBACK_VIEWABILITY, [3]);
     expect(store.snapshot().activeIds).toEqual(['d']);
-    const firstVideoElected = vi.fn();
-    const unsubscribe = store.subscribe('a', () => {
-      if (store.activationOf('a') === 'visible') firstVideoElected();
+    const shelfClipElected = vi.fn();
+    const unsubscribe = store.subscribe('home-shelf:post-1', () => {
+      if (store.activationOf('home-shelf:post-1') === 'visible') shelfClipElected();
     });
 
     // A fling back up: the first card comes into view while the shelf is still half off screen.
@@ -1781,12 +1783,16 @@ describe('Home screen', () => {
     });
     shelfBox.top = -150;
     reportViewable(tree, SHOWCASE_PLAYBACK_VIEWABILITY, [0]);
+    // Half off screen, the shelf is not in the election yet.
+    expect(shelfClipElected).not.toHaveBeenCalled();
     // It comes to rest at the top, the shelf whole on screen.
     shelfBox.top = 120;
     renderer.act(() => listProps(tree).onMomentumScrollEnd());
 
-    expect(store.snapshot().activeIds).toEqual(['home-shelf:post-1']);
-    expect(firstVideoElected).not.toHaveBeenCalled();
+    // The rest measures the shelf first, so its clip is in the election that
+    // rest runs — not left out of it until the next report.
+    expect(store.snapshot().activeIds.slice().sort()).toEqual(['a', 'home-shelf:post-1']);
+    expect(shelfClipElected).toHaveBeenCalledTimes(1);
     unsubscribe();
     renderer.act(() => header.unmount());
     renderer.act(() => tree.unmount());

@@ -15,7 +15,7 @@ import {
   homeShelfPosterCacheKey,
   isHomeShelfInView,
   readHomeShelfItems,
-  selectHomeShelfPlaybackCandidate,
+  selectHomeShelfPlaybackCandidates,
 } from '../lib/home-shelf-view-model';
 import type { HomeShelfAction, HomeShelfCreation, HomeShelfItem, HomeShelfPrice, HomeShelfResponse } from '../lib/types';
 
@@ -198,36 +198,49 @@ describe("the shelf's clip in Home's election", () => {
     expect(homeShelfPlaybackId(creations[0])).not.toBe(creations[0].post.id);
   });
 
-  it('puts up the first clip card mostly in view, as the feed item it plays under', () => {
-    const first = selectHomeShelfPlaybackCandidate(items, row(0));
-    expect(first).toMatchObject({ id: 'home-shelf:post-1', mediaKind: 'video', mediaUrl: creations[0].post.mediaUrl });
+  it('puts up the clip cards mostly in view, as the feed items they play under', () => {
+    // The boat and the serum are the two cards in view; only the boat has a clip.
+    const first = selectHomeShelfPlaybackCandidates(items, row(0));
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ id: 'home-shelf:post-1', mediaKind: 'video', mediaUrl: creations[0].post.mediaUrl });
 
     // Rested on the Post offer: the boat has gone, the dance is two cards on and in view.
-    expect(selectHomeShelfPlaybackCandidate(items, row(2 * 161))?.id).toBe('home-shelf:post-3');
+    expect(selectHomeShelfPlaybackCandidates(items, row(2 * 161))[0]?.id).toBe('home-shelf:post-3');
+  });
+
+  it('puts up both clip cards when the row shows two, in row order', () => {
+    // Two clips side by side, which is what the row shows at rest once the
+    // lineup has them adjacent: both are candidates, and Home's allowance
+    // (HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS) is what decides they both play.
+    const creation = (id: string) => items.find((item) => item.kind === 'creation' && item.id === id)!;
+    const bothClips = [creation('post-1'), creation('post-3'), creation('post-2')];
+
+    expect(selectHomeShelfPlaybackCandidates(bothClips, row(0)).map((candidate) => candidate.id))
+      .toEqual(['home-shelf:post-1', 'home-shelf:post-3']);
   });
 
   it('skips a clip card too little in view, and puts up nothing without one', () => {
     // The boat is 45% in view: under the feed's 55%, so the next clip card is looked for and is off screen.
     const almostGone = 18 + 149 * 0.55;
-    expect(selectHomeShelfPlaybackCandidate(items, { ...row(almostGone), viewportWidth: 300 })).toBeNull();
-    expect(selectHomeShelfPlaybackCandidate(items.filter((item) => item.kind !== 'creation' || !item.clipUrl), row(0))).toBeNull();
-    expect(selectHomeShelfPlaybackCandidate(items, { ...row(0), viewportWidth: 0 })).toBeNull();
+    expect(selectHomeShelfPlaybackCandidates(items, { ...row(almostGone), viewportWidth: 300 })).toEqual([]);
+    expect(selectHomeShelfPlaybackCandidates(items.filter((item) => item.kind !== 'creation' || !item.clipUrl), row(0))).toEqual([]);
+    expect(selectHomeShelfPlaybackCandidates(items, { ...row(0), viewportWidth: 0 })).toEqual([]);
   });
 
   it('passes over a clip that failed, for the next clip card in view', () => {
-    expect(selectHomeShelfPlaybackCandidate(items, row(0), ['home-shelf:post-1'])).toBeNull();
-    expect(selectHomeShelfPlaybackCandidate(items, row(2 * 161), ['home-shelf:post-1'])?.id).toBe('home-shelf:post-3');
-    expect(selectHomeShelfPlaybackCandidate(items, row(2 * 161), ['home-shelf:post-3'])).toBeNull();
+    expect(selectHomeShelfPlaybackCandidates(items, row(0), ['home-shelf:post-1'])).toEqual([]);
+    expect(selectHomeShelfPlaybackCandidates(items, row(2 * 161), ['home-shelf:post-1'])[0]?.id).toBe('home-shelf:post-3');
+    expect(selectHomeShelfPlaybackCandidates(items, row(2 * 161), ['home-shelf:post-3'])).toEqual([]);
   });
 
   it('reads a rest the row can no longer have as its end: a row that lost cards was pulled back', () => {
     // Rested on the dance, then the lineup shrank to the boat alone: the row
     // (the boat and the tools, narrower than the screen) can only be at 0.
     const boatOnly = items.filter((item) => item.id === 'post-1');
-    expect(selectHomeShelfPlaybackCandidate(boatOnly, row(3 * 161))?.id).toBe('home-shelf:post-1');
+    expect(selectHomeShelfPlaybackCandidates(boatOnly, row(3 * 161))[0]?.id).toBe('home-shelf:post-1');
     // The serum and the dance: a rest past the end is the end, where the dance is in view.
     const stillThenDance = items.filter((item) => item.id === 'post-2' || item.id === 'post-3');
-    expect(selectHomeShelfPlaybackCandidate(stillThenDance, row(5000))?.id).toBe('home-shelf:post-3');
+    expect(selectHomeShelfPlaybackCandidates(stillThenDance, row(5000))[0]?.id).toBe('home-shelf:post-3');
   });
 
   it('elects nothing once the cycle has carried the row into the copy', () => {
@@ -240,16 +253,16 @@ describe("the shelf's clip in Home's election", () => {
 
     // One whole set on, which the cycle reaches every lap: the row is showing
     // the copy, whose cards carry no clip of their own, so nothing plays.
-    expect(selectHomeShelfPlaybackCandidate(clipsLast, { ...row(966), copyDrawn: true })).toBeNull();
+    expect(selectHomeShelfPlaybackCandidates(clipsLast, { ...row(966), copyDrawn: true })).toEqual([]);
 
     // Drawn once, that same rest is a row that has lost cards, pulled back to
     // its end — which is the clamp this election has always had, and where the
     // dance really is in view. Reading the cycle's two sets that way instead
     // left the dance playing 300pt off the left edge.
-    expect(selectHomeShelfPlaybackCandidate(clipsLast, row(966))?.id).toBe('home-shelf:post-3');
+    expect(selectHomeShelfPlaybackCandidates(clipsLast, row(966))[0]?.id).toBe('home-shelf:post-3');
 
     // And with the copy drawn the row still elects normally inside the first set.
-    expect(selectHomeShelfPlaybackCandidate(clipsLast, { ...row(501), copyDrawn: true })?.id)
+    expect(selectHomeShelfPlaybackCandidates(clipsLast, { ...row(501), copyDrawn: true })[0]?.id)
       .toBe('home-shelf:post-1');
   });
 

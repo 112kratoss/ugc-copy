@@ -1,9 +1,12 @@
-import type { FeedVideoActivationStore } from './feed-video-activation';
+import type { FeedVideoActivationSnapshot, FeedVideoActivationStore } from './feed-video-activation';
 import {
   FEED_DECELERATION_PER_MS,
   FEED_FAST_COAST_PT_PER_MS,
   FEED_PREPARED_WINDOW_STEP_MS,
-  SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS,
+  HOME_MAX_LIVE_VIDEO_PLAYERS,
+  PLAYER_RELEASE_GRACE_MS,
+  SHOWCASE_PLAYBACK_ALLOWANCE,
+  type VideoPlaybackAllowance,
 } from './media-performance';
 import {
   isShowcaseVideoPreviewCandidate,
@@ -68,14 +71,24 @@ export function fastCoastHoldMs(releaseVelocity: number | undefined) {
  *   apart, starting after the election has been published. Mounting a prepared
  *   player and unmounting a released one are the native view changes that cost
  *   a frame, so none of them shares a commit with the election or with each
- *   other. Releases go before mounts, so live players never exceed one playing
- *   plus the autoplay policy's prepared limit (`SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS`
- *   on Wi-Fi, 0 on mobile data under "Wi-Fi only"), plus one waiting out its
+ *   other. Releases go before mounts, so live players never exceed the
+ *   decoder ceiling (`HOME_MAX_LIVE_VIDEO_PLAYERS`, playing and prepared
+ *   together, with the autoplay policy's prepared limit inside it: two on
+ *   Wi-Fi, 0 on mobile data under "Wi-Fi only"), plus one waiting out its
  *   release grace.
  *
- * The election itself touches only the winner and the video it takes over
- * from: the outgoing video stays prepared until the window moves, so the
- * election commit mounts and unmounts nothing.
+ * Home elects for two surfaces at once: the "Make this" shelf's clips and the
+ * feed's card each spend an allowance of their own (`VideoPlaybackAllowance`),
+ * so neither silences the other, and what they play comes off the prepared
+ * window's share of the ceiling.
+ *
+ * A handoff between two cards the window covers touches only the winner and
+ * the video it takes over from: the outgoing video stays prepared until the
+ * window moves, so that commit mounts and unmounts nothing. Two things an
+ * election does beyond that, both for the ceiling (`publishElection`): a
+ * winner with no player yet is built one per commit, the rest held a step
+ * (`admissibleActiveIds`), and an outgoing player the ceiling has no room for
+ * is released there, farthest from the reader first.
  *
  * The window only trades one near neighbour for another when the reader has
  * reached a card it was not built around. Scrolling up and down between two
@@ -94,6 +107,11 @@ export function fastCoastHoldMs(releaseVelocity: number | undefined) {
  */
 export function createHomeFeedPlaybackController(store: FeedVideoActivationStore) {
   let activation = INITIAL_SHOWCASE_ACTIVATION_STATE;
+  // How many clips each of Home's surfaces may play. The shelf's share follows
+  // the autoplay preference against the network, as the prepared limit does
+  // (`policyChanged`), so Home starts on the feed's own allowance and the first
+  // policy opens the shelf's share.
+  let allowance: VideoPlaybackAllowance = SHOWCASE_PLAYBACK_ALLOWANCE;
   let items: ShowcaseFeedItem[] = [];
   // The last report that had any viewable card, and the videos that report
   // would elect at rest — the winner, or the qualified card whose player is
@@ -108,6 +126,81 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
   let windowHoldUntil = 0;
   // The last two anchors the window was completed around, oldest first.
   let builtFor: string[] = [];
+
+  /**
+   * Whether the decoder ceiling leaves the read-ahead whole beside `playing`
+   * clips. One feed card playing does; the shelf's clips beside it do not, and
+   * a window the ceiling has cut short has not been built around anything: its
+   * anchors' neighbours are the players it could not hold. So such a window
+   * records no anchors and forgets the ones it had. Without that, the first
+   * feed card counted as built while two shelf clips played beside it and the
+   * window held nothing, and once the shelf had gone the window kept both
+   * spare shelf players rather than trade one for the next feed video, which
+   * then started cold however long the reader rested (it was prepared on main).
+   */
+  const readAheadWhole = (playing: number) =>
+    HOME_MAX_LIVE_VIDEO_PLAYERS - playing >= activation.preparedLimit;
+
+  // When each player this controller has dropped is out of its release grace
+  // (Date.now()). A dropped player is paused, not gone: it holds its decoder
+  // until its tile releases it, `PLAYER_RELEASE_GRACE_MS` after the commit that
+  // unmounts its layer — which lands some time after the publish, and latest
+  // exactly when the feed is flinging and frames are being missed. The two
+  // ways to be wrong are not alike: counted gone too early is a fifth decoder,
+  // counted too late is a clip that starts a tenth of a second later. So the
+  // grace is doubled here rather than trimmed to one step of headroom.
+  const RELEASE_HOLD_MS = PLAYER_RELEASE_GRACE_MS * 2;
+  let releasing: number[] = [];
+
+  function stillReleasing() {
+    const now = Date.now();
+    if (releasing.length) releasing = releasing.filter((until) => until > now);
+    return releasing.length;
+  }
+
+  /** Publishes to the store and notes every player the change drops. */
+  function publish(next: Partial<FeedVideoActivationSnapshot>) {
+    const before = store.snapshot();
+    store.publish(next);
+    const after = store.snapshot();
+    const kept = new Set([...after.activeIds, ...after.preparedIds]);
+    const until = Date.now() + RELEASE_HOLD_MS;
+    for (const id of new Set([...before.activeIds, ...before.preparedIds])) {
+      if (!kept.has(id)) releasing.push(until);
+    }
+  }
+
+  /**
+   * Whether a change that builds a player may land now: with `live` players
+   * wanted after it and `dropping` more leaving in the same commit, the device
+   * must hold four at most, counting the ones still in their grace. The ceiling
+   * bounds what is wanted; this bounds what exists. Without it two commits a
+   * frame apart, each building one player and dropping one, kept three live
+   * beside two still releasing: five decoders, which the Pixel refuses.
+   * Whatever is turned away is tried again a step later, and the grace is
+   * short, so the wait is a tenth of a second at most.
+   */
+  function mayBuild(live: number, dropping: number) {
+    return live + dropping + stillReleasing() <= HOME_MAX_LIVE_VIDEO_PLAYERS + 1;
+  }
+
+  /**
+   * The prepared players an election keeps beside `activeIds`: the outgoing
+   * winners and what was prepared already, nearest the reader first, as many
+   * as the ceiling has room for.
+   */
+  function keptPrepared(published: FeedVideoActivationSnapshot, activeIds: string[]) {
+    const outgoing = published.activeIds.filter((id) => !activeIds.includes(id));
+    const range = anchorIds.length ? anchorIds : viewableIds;
+    const kept = [...new Set([...published.preparedIds, ...outgoing])]
+      .filter((id) => !activeIds.includes(id));
+    // Each distance walks the whole feed, and this is the election's own
+    // commit: measured once per player, not once per comparison of the sort.
+    const gaps = new Map(kept.map((id) => [id, videoGap(items, id, range)]));
+    return kept
+      .sort((left, right) => gaps.get(left)! - gaps.get(right)!)
+      .slice(0, Math.max(0, HOME_MAX_LIVE_VIDEO_PLAYERS - activeIds.length));
+  }
 
   const readyWhileMoving = (item: ShowcaseFeedItem) => store.isReady(item.id);
 
@@ -125,7 +218,7 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
     activation = reduceShowcaseActivation(
       activation,
       { type: 'viewableItemsChanged', items: activation.candidates },
-      SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS,
+      allowance,
       readyWhileMoving,
     );
     publishElection();
@@ -139,6 +232,17 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
     }
 
     const previousPhase = activation.scroll;
+    // The shelf's share of the election is held here, beside the reducer's half
+    // of the same policy (both follow whether the feed may load ahead). A
+    // policy change does not re-elect on its own — a feed in motion keeps its
+    // winner to rest — but a share that has grown is a slot standing empty, and
+    // nothing else would fill it until the next report, so it elects again.
+    let allowanceChanged = false;
+    if (event.type === 'policyChanged') {
+      const shelf = Math.max(0, event.shelfActiveLimit ?? allowance.shelf);
+      allowanceChanged = shelf !== allowance.shelf;
+      if (allowanceChanged) allowance = { ...allowance, shelf };
+    }
     if (event.type === 'dragEnd') {
       const hold = fastCoastHoldMs(event.velocityY);
       // Whole milliseconds, so the step waiting it out fires after it, not a step later.
@@ -158,10 +262,10 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       activation = reduceShowcaseActivation(
         activation,
         { type: 'viewableItemsChanged', items: activation.candidates },
-        SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS,
+        allowance,
       );
     } else {
-      activation = reduceShowcaseActivation(activation, event, SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS, readyWhileMoving);
+      activation = reduceShowcaseActivation(activation, event, allowance, readyWhileMoving);
     }
 
     if (activation.scroll !== 'settling') clearSettleTimer();
@@ -178,32 +282,83 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       anchorIds = [];
       builtFor = [];
       clearStepTimer();
-      store.publish({ activeIds: [], preparedIds: [] });
+      publish({ activeIds: [], preparedIds: [] });
       return;
     }
 
-    publishElection();
+    if (allowanceChanged) reelect();
+    else publishElection();
   }
 
   function publishElection() {
     const candidateIds = activation.candidates.map((item) => item.id);
     if (candidateIds.length) {
       if (!sameStringList(candidateIds, viewableIds)) viewableIds = candidateIds;
-      const anchors = selectActiveShowcaseVideoIds(activation.candidates, SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS, activation.activeIds);
+      const anchors = selectActiveShowcaseVideoIds(activation.candidates, allowance, activation.activeIds);
       if (!sameStringList(anchors, anchorIds)) anchorIds = anchors;
     }
 
     const published = store.snapshot();
-    if (!sameStringList(activation.activeIds, published.activeIds)) {
+    let activeIds = admissibleActiveIds(published);
+    if (!readAheadWhole(activation.activeIds.length)) builtFor = [];
+    if (!sameStringList(activeIds, published.activeIds)) {
       // The video losing the slot keeps its player until the window moves:
       // the reader may come straight back, and unmounting it here would put a
       // native view change in the election's own commit.
-      const outgoing = published.activeIds.filter((id) => !activation.activeIds.includes(id));
-      const preparedIds = [...new Set([...published.preparedIds, ...outgoing])]
-        .filter((id) => !activation.activeIds.includes(id));
-      store.publish({ activeIds: activation.activeIds, preparedIds });
+      //
+      // Only while the ceiling has room for it, though. An election that hands
+      // slots between the surfaces can leave several behind at once — a fling
+      // back to the top puts two shelf clips and the feed's first card in the
+      // slots, and everything the window had built around the card deep in the
+      // feed is suddenly spare. What does not fit is released here rather than
+      // a step later: a release costs a commit a view change, and a decoder the
+      // device will not give costs a clip that never plays.
+      //
+      // What is kept is the nearest to the reader, not the first the window
+      // happened to mount. Keeping insertion order threw away the player of the
+      // card just scrolled off — the one the comment above says to keep — and
+      // the window then spent two more steps releasing a distant player and
+      // rebuilding the one just discarded.
+      let preparedIds = keptPrepared(published, activeIds);
+      // A winner with no player yet waits while too many are still releasing
+      // (`mayBuild`); the winners that have one go ahead without it, and the
+      // step below brings it back to try again.
+      const before = new Set([...published.activeIds, ...published.preparedIds]);
+      if (activeIds.some((id) => !before.has(id))) {
+        const after = new Set([...activeIds, ...preparedIds]);
+        const dropping = [...before].filter((id) => !after.has(id)).length;
+        if (!mayBuild(after.size, dropping)) {
+          activeIds = activeIds.filter((id) => before.has(id));
+          preparedIds = keptPrepared(published, activeIds);
+        }
+      }
+      if (!sameStringList(activeIds, published.activeIds)) publish({ activeIds, preparedIds });
     }
     scheduleWindowStep();
+  }
+
+  /**
+   * The winners this commit may actually publish: everything that already has
+   * a player, plus at most one that does not.
+   *
+   * A player is built while its tile renders, so every winner a publish adds at
+   * once is built before any player this same commit drops is released — and a
+   * released player holds its decoder through its grace. Two shelf clips taking
+   * the slots as the feed's two prepared players go is four decoders asked for
+   * where three were held, and five on the device: what the Pixel refuses.
+   *
+   * So the winners arrive one at a time, which is the rule the prepared window
+   * already follows for the same reason (`FEED_PREPARED_WINDOW_STEP_MS`). The
+   * rest are held back for a step, and the election itself is untouched: the
+   * ones waiting are still the winners, and the next step publishes the next.
+   * A tile drawing its player re-elects too (`connect`), so in practice the
+   * second clip usually arrives on that rather than on the timer.
+   */
+  function admissibleActiveIds(published: FeedVideoActivationSnapshot): string[] {
+    const live = new Set([...published.activeIds, ...published.preparedIds]);
+    const newcomers = activation.activeIds.filter((id) => !live.has(id));
+    if (newcomers.length <= 1) return activation.activeIds;
+    return activation.activeIds.filter((id) => live.has(id) || id === newcomers[0]);
   }
 
   function scheduleWindowStep() {
@@ -221,14 +376,24 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       scheduleWindowStep();
       return;
     }
-    const { activeIds, preparedIds } = store.snapshot();
+    const published = store.snapshot();
+    // A winner held back for this step goes now, before the window spends a
+    // slot on a neighbour: it is already the election's, and preparing around
+    // a set that is about to change only builds something to release again.
+    if (!sameStringList(admissibleActiveIds(published), published.activeIds)) {
+      publishElection();
+      return;
+    }
+    // Past that check every winner is published, so what the store holds is
+    // the election's whole answer and the ceiling below is taken off all of it.
+    const { activeIds, preparedIds } = published;
     // The autoplay policy's limit: 0 on mobile data under "Wi-Fi only", so
     // nothing is prepared ahead and what is prepared is released.
     const target = selectPreparedActivationIds(activation, items, { viewableIds, anchorIds, activeIds });
     const range = anchorIds.length ? anchorIds : viewableIds;
     const gap = (id: string) => videoGap(items, id, range);
     const release = (id: string) => {
-      store.publish({ preparedIds: preparedIds.filter((preparedId) => preparedId !== id) });
+      publish({ preparedIds: preparedIds.filter((preparedId) => preparedId !== id) });
       scheduleWindowStep();
     };
 
@@ -241,10 +406,14 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
 
     const missing = target.filter((id) => !preparedIds.includes(id));
     if (!missing.length) {
-      builtFor = [...builtFor.filter((id) => !anchorIds.includes(id)), ...anchorIds].slice(-2);
+      if (readAheadWhole(activeIds.length)) {
+        builtFor = [...builtFor.filter((id) => !anchorIds.includes(id)), ...anchorIds].slice(-2);
+      }
       return;
     }
-    const hasRoom = new Set([...activeIds, ...preparedIds]).size < SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS + activation.preparedLimit;
+    // The decoder ceiling, not the prepared limit: what plays has already
+    // taken its share, so a shelf playing two leaves no room to prepare into.
+    const hasRoom = new Set([...activeIds, ...preparedIds]).size < HOME_MAX_LIVE_VIDEO_PLAYERS;
     const reached = missing.find((id) => anchorIds.includes(id));
     const movedOn = anchorIds.some((id) => !builtFor.includes(id));
     if (!hasRoom && reached === undefined && !movedOn) return;
@@ -257,7 +426,11 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       if (spare !== undefined) release(spare);
       return;
     }
-    store.publish({ preparedIds: [...preparedIds, reached ?? missing[0]] });
+    // The window's own mounts wait out the grace too: two releases and a mount
+    // a step apart are a new player beside two still releasing.
+    if (mayBuild(new Set([...activeIds, ...preparedIds]).size + 1, 0)) {
+      publish({ preparedIds: [...preparedIds, reached ?? missing[0]] });
+    }
     scheduleWindowStep();
   }
 

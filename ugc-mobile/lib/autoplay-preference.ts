@@ -1,7 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useMemo, useSyncExternalStore } from 'react';
 
-import { SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS } from '@/lib/media-performance';
+import {
+  HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS,
+  SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS,
+} from '@/lib/media-performance';
 import { useNetworkKind } from '@/lib/playback-device';
 import type { PlaybackNetwork } from '@/lib/playback-metrics';
 
@@ -33,6 +36,8 @@ export interface AutoplayPolicy {
   previewsEnabled: boolean;
   /** How many neighbour videos a feed may hold a paused, loaded player for. */
   preparedLimit: number;
+  /** How many of Home's "Make this" shelf clips may play at once. */
+  shelfActiveLimit: number;
   /** Whether a feed hands the playing slot over only once the list rests. */
   electOnlyAtRest: boolean;
 }
@@ -51,6 +56,12 @@ function previewsEnabledFor(preference: AutoplayPreference) {
  *   rests, so a scroll past ten videos downloads none of them.
  * - `never` keeps every preview on its poster, so there is nothing to prepare.
  *
+ * Home's "Make this" shelf follows the same line. Off mobile data it plays
+ * every clip the row shows; on it, under Wi-Fi only, it plays one. The row is
+ * decoration a reader did not ask for, so a second clip there is the first
+ * thing that should stop spending someone's data — and the clip that does play
+ * is the one they are looking at.
+ *
  * Only a network expo-network calls cellular saves data. An unknown kind (a
  * binary without the module, a first read still out) counts as Wi-Fi, so
  * nothing changes where the kind cannot be read.
@@ -65,6 +76,7 @@ export function resolveAutoplayPolicy(preference: AutoplayPreference, networkKin
     networkKind,
     previewsEnabled,
     preparedLimit: loadsAhead ? SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS : 0,
+    shelfActiveLimit: previewsEnabled ? (loadsAhead ? HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS : 1) : 0,
     electOnlyAtRest: !loadsAhead,
   };
 }

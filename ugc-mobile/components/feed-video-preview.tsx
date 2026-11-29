@@ -26,6 +26,7 @@ import { recordMediaDiagnostic } from '@/lib/media-diagnostics';
 import {
   FEED_PREVIEW_BUFFERING_INDICATOR_DELAY_MS,
   FEED_PREVIEW_FORWARD_BUFFER_SECONDS,
+  PLAYER_RELEASE_GRACE_MS,
 } from '@/lib/media-performance';
 import { MEDIA_DISPLAY_DEADLINE_MS } from '@/lib/media-recovery';
 import { createReaderMoveFilter } from '@/lib/reader-video-moves';
@@ -55,11 +56,6 @@ const absoluteFill = {
  */
 const FEED_PREVIEW_TIME_UPDATE_INTERVAL_SECONDS = 0.25;
 
-// Fabric can apply a queued VideoView mount after React has already unmounted
-// the layer. Releasing the SharedObject in that same commit leaves Android
-// trying to attach a dead player. Keep the paused player alive long enough for
-// the native view transaction to detach before releasing it.
-const PLAYER_RELEASE_GRACE_MS = 100;
 
 /**
  * Asks a player the tile still holds the slot for to play again, after the app

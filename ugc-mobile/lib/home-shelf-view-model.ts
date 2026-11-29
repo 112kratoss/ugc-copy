@@ -1,4 +1,5 @@
 import { formatCreditCost } from './generation-action-label';
+import { HOME_SHELF_PLAYBACK_ID_PREFIX } from './media-performance';
 import { SHOWCASE_PLAYBACK_VIEWABILITY } from './showcase-feed-events';
 import type { ToolAccent } from './theme';
 import type {
@@ -134,20 +135,26 @@ function mostlyInView(start: number, length: number, viewStart: number, viewEnd:
 }
 
 /**
- * The id a shelf card plays under in Home's one-clip election
+ * The id a shelf card plays under in Home's election
  * (`lib/home-feed-playback.ts`). Never the feed card's own: the same post can
  * be on the shelf and in the feed, and the two tiles must not answer to one
- * activation.
+ * activation. Its prefix is also how the election tells the shelf's cards from
+ * the feed's, each spending its own allowance (`lib/media-performance.ts`).
  */
 export function homeShelfPlaybackId(creation: Pick<HomeShelfCreation, 'post'>): string {
-  return `home-shelf:${creation.post.id}`;
+  return `${HOME_SHELF_PLAYBACK_ID_PREFIX}${creation.post.id}`;
 }
 
 /**
- * What the shelf puts up for Home's one playing clip: the first card with a
- * clip that is mostly in the row's view, as a feed item under the shelf's own
- * id, or null. Cards whose clip failed (`failedIds`, by that id) are passed
- * over, so the slot goes on to a clip that plays. Every card, offers included,
+ * What the shelf puts up for Home's election: every card with a clip that is
+ * mostly in the row's view, in the row's own order, as feed items under the
+ * shelf's own ids. Two cards clear that at rest — a card is a little under half
+ * the row wide and the row snaps to a card's edge — and the election caps what
+ * plays at `HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS` anyway, so this reports what
+ * the row shows and leaves the budget to the budget.
+ *
+ * Cards whose clip failed (`failedIds`, by that id) are passed over, so a clip
+ * that plays takes the place of one that cannot. Every card, offers included,
  * sits `cardWidth + gap` after the one before it, the first at `leading`, and
  * the row ends in the Start from scratch tile. `scrollX` is where the row last
  * came to rest, held to where the row can still be: one that has since lost
@@ -160,7 +167,7 @@ export function homeShelfPlaybackId(creation: Pick<HomeShelfCreation, 'post'>): 
  * now off the left edge goes on playing. The copies carry no clip of their own,
  * so a view that has reached them elects nothing, which is what they show.
  */
-export function selectHomeShelfPlaybackCandidate(
+export function selectHomeShelfPlaybackCandidates(
   items: HomeShelfItem[],
   row: {
     scrollX: number;
@@ -173,20 +180,21 @@ export function selectHomeShelfPlaybackCandidate(
     copyDrawn: boolean;
   },
   failedIds: readonly string[] = [],
-): ShowcaseFeedItem | null {
-  if (!(row.cardWidth > 0) || !(row.viewportWidth > 0)) return null;
+): ShowcaseFeedItem[] {
+  if (!(row.cardWidth > 0) || !(row.viewportWidth > 0)) return [];
   const set = (items.length + 1) * row.cardWidth + items.length * row.gap;
   const contentWidth = row.leading * 2 + set + (row.copyDrawn ? row.gap + set : 0);
   const viewStart = Math.min(Math.max(row.scrollX, 0), Math.max(0, contentWidth - row.viewportWidth));
   const viewEnd = viewStart + row.viewportWidth;
+  const candidates: ShowcaseFeedItem[] = [];
   for (const [index, item] of items.entries()) {
     if (item.kind !== 'creation' || !item.clipUrl) continue;
     const id = homeShelfPlaybackId(item);
     if (failedIds.includes(id)) continue;
     const start = row.leading + index * (row.cardWidth + row.gap);
-    if (mostlyInView(start, row.cardWidth, viewStart, viewEnd)) return { ...item.post, id };
+    if (mostlyInView(start, row.cardWidth, viewStart, viewEnd)) candidates.push({ ...item.post, id });
   }
-  return null;
+  return candidates;
 }
 
 /** Whether a box at `top` (window points, `height` tall) is mostly on a screen `windowHeight` tall. */

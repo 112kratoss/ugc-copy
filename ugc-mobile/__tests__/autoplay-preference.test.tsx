@@ -54,7 +54,10 @@ import {
   type AutoplayPolicy,
   type AutoplayPreference,
 } from '../lib/autoplay-preference';
-import { SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS } from '../lib/media-performance';
+import {
+  HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS,
+  SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS,
+} from '../lib/media-performance';
 import { usePreviewPlaybackAllowed } from '../lib/use-preview-playback-allowed';
 
 const STORAGE_KEY = 'autoplay-preference-v1';
@@ -84,11 +87,22 @@ beforeEach(() => {
   resetAutoplayPreferenceForTests();
 });
 
-const TODAY = { previewsEnabled: true, preparedLimit: SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS, electOnlyAtRest: false };
-const NOTHING_AHEAD = { previewsEnabled: true, preparedLimit: 0, electOnlyAtRest: true };
-const POSTERS_ONLY = { previewsEnabled: false, preparedLimit: 0, electOnlyAtRest: true };
+const TODAY = {
+  previewsEnabled: true,
+  preparedLimit: SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS,
+  shelfActiveLimit: HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS,
+  electOnlyAtRest: false,
+};
+// Mobile data under Wi-Fi only: the feed loads nothing ahead, and the shelf
+// plays the one clip the reader is looking at rather than every clip in the row.
+const NOTHING_AHEAD = { previewsEnabled: true, preparedLimit: 0, shelfActiveLimit: 1, electOnlyAtRest: true };
+const POSTERS_ONLY = { previewsEnabled: false, preparedLimit: 0, shelfActiveLimit: 0, electOnlyAtRest: true };
 
-const TABLE: Array<[AutoplayPreference, PlaybackNetwork, Pick<AutoplayPolicy, 'previewsEnabled' | 'preparedLimit' | 'electOnlyAtRest'>]> = [
+const TABLE: Array<[
+  AutoplayPreference,
+  PlaybackNetwork,
+  Pick<AutoplayPolicy, 'previewsEnabled' | 'preparedLimit' | 'shelfActiveLimit' | 'electOnlyAtRest'>,
+]> = [
   ['always', 'wifi', TODAY],
   ['always', 'cellular', TODAY],
   ['always', 'none', TODAY],

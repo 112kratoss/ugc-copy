@@ -1,3 +1,4 @@
+import { videoPlaybackSurfaceOf, type VideoPlaybackAllowance } from '@/lib/media-performance';
 import { getShowcaseFeedStreamUrl, getShowcasePreviewMediaItems } from '@/lib/showcase-media';
 import type { ShowcaseFeedItem } from '@/lib/types';
 
@@ -50,25 +51,38 @@ export function isShowcaseCoverVideoStreaming(item: ShowcaseFeedItem, active: bo
  * qualified, and positional order only fills the slots left over. Because
  * viewability is thresholded, "still qualified" means "still substantially on
  * screen" rather than "not yet completely gone".
+ *
+ * Each surface spends its own allowance (`VideoPlaybackAllowance`), which is
+ * what lets Home's shelf and its feed play at the same time instead of one
+ * silencing the other: the shelf's cards come first in `items`, but they draw
+ * on a budget the feed's cards cannot touch, so order starves neither. A feed
+ * with no shelf over it passes `SHOWCASE_PLAYBACK_ALLOWANCE` and behaves
+ * exactly as it did when this took a single number.
  */
 export function selectActiveShowcaseVideoIds(
   items: ShowcaseFeedItem[],
-  limit = 3,
+  allowance: VideoPlaybackAllowance,
   currentActiveIds: string[] = [],
 ) {
-  if (limit <= 0) return [];
-
   const qualified: string[] = [];
   for (const item of items) {
     if (!isShowcaseVideoPreviewCandidate(item)) continue;
     qualified.push(item.id);
   }
 
-  const held = currentActiveIds.filter((id) => qualified.includes(id)).slice(0, limit);
-  if (held.length >= limit) return held;
+  // Spent per surface, held ids first: a clip that is playing keeps its slot,
+  // and only what is left of that surface's allowance is promoted into.
+  const left = { ...allowance };
+  const take = (id: string) => {
+    const surface = videoPlaybackSurfaceOf(id);
+    if (left[surface] <= 0) return false;
+    left[surface] -= 1;
+    return true;
+  };
 
-  const promoted = qualified.filter((id) => !held.includes(id));
-  return [...held, ...promoted.slice(0, limit - held.length)];
+  const held = currentActiveIds.filter((id) => qualified.includes(id)).filter(take);
+  const promoted = qualified.filter((id) => !held.includes(id)).filter(take);
+  return [...held, ...promoted];
 }
 
 /**

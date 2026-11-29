@@ -8,6 +8,10 @@ import {
 } from '../lib/showcase-display';
 import type { ShowcaseFeedItem } from '../lib/types';
 
+/** The feed's own allowance, as a bare number used to be. */
+const feedOnly = (feed: number) => ({ feed, shelf: 0 });
+
+
 function item(overrides: Partial<ShowcaseFeedItem>): ShowcaseFeedItem {
   return {
     id: 'post-1',
@@ -56,7 +60,7 @@ describe('showcase display helpers', () => {
       item({ id: 'fourth-video', category: 'video', mediaKind: 'video', mediaUrl: 'https://cdn.example.com/video-4.mp4' }),
     ];
 
-    expect(selectActiveShowcaseVideoIds(visibleItems, 3)).toEqual([
+    expect(selectActiveShowcaseVideoIds(visibleItems, feedOnly(3))).toEqual([
       'first-video',
       'second-video',
       'third-video',
@@ -70,7 +74,7 @@ describe('showcase display helpers', () => {
     ];
 
     // Position alone would promote the card sliding in at the top edge.
-    expect(selectActiveShowcaseVideoIds(visibleItems, 1, ['already-playing'])).toEqual(['already-playing']);
+    expect(selectActiveShowcaseVideoIds(visibleItems, feedOnly(1), ['already-playing'])).toEqual(['already-playing']);
   });
 
   it('promotes by position once the held video is no longer visible', () => {
@@ -78,7 +82,7 @@ describe('showcase display helpers', () => {
       item({ id: 'next-video', category: 'video', mediaKind: 'video', mediaUrl: 'https://cdn.example.com/video-1.mp4' }),
     ];
 
-    expect(selectActiveShowcaseVideoIds(visibleItems, 1, ['scrolled-away'])).toEqual(['next-video']);
+    expect(selectActiveShowcaseVideoIds(visibleItems, feedOnly(1), ['scrolled-away'])).toEqual(['next-video']);
   });
 
   it('fills the slots left over by held videos', () => {
@@ -89,7 +93,7 @@ describe('showcase display helpers', () => {
     ];
 
     // 'c' is held; 'a' fills the remaining slot, and nothing is duplicated.
-    expect(selectActiveShowcaseVideoIds(visibleItems, 2, ['c'])).toEqual(['c', 'a']);
+    expect(selectActiveShowcaseVideoIds(visibleItems, feedOnly(2), ['c'])).toEqual(['c', 'a']);
   });
 
   it('does not select an active video when no visible item can preview', () => {
@@ -97,7 +101,7 @@ describe('showcase display helpers', () => {
       selectActiveShowcaseVideoIds([
         item({ id: 'image-post', category: 'image', mediaKind: 'image', mediaUrl: 'https://cdn.example.com/image.png' }),
         item({ id: 'video-without-url', category: 'video', mediaKind: 'video', mediaUrl: null }),
-      ])
+      ], feedOnly(3))
     ).toEqual([]);
   });
 

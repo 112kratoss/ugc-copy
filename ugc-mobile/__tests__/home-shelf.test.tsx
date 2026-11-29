@@ -236,7 +236,7 @@ describe('the Make this shelf', () => {
 
 describe("the shelf's clips", () => {
   const items = () => shelf.responseVariants.member.response.items;
-  const inHome = (store: FeedVideoActivationStore, lineup: HomeShelfItem[], onPlaybackCandidateChange: () => void) => (
+  const inHome = (store: FeedVideoActivationStore, lineup: HomeShelfItem[], onPlaybackCandidatesChange: () => void) => (
     <FeedVideoActivationContext.Provider value={store}>
       <HomeShelf
         items={lineup}
@@ -247,13 +247,13 @@ describe("the shelf's clips", () => {
         activeRenders={0}
         pendingId={null}
         onMake={vi.fn()}
-        onPlaybackCandidateChange={onPlaybackCandidateChange}
+        onPlaybackCandidatesChange={onPlaybackCandidatesChange}
       />
     </FeedVideoActivationContext.Provider>
   );
-  const renderInHome = (store: FeedVideoActivationStore, onPlaybackCandidateChange = vi.fn()) => {
-    const tree = render(inHome(store, items(), onPlaybackCandidateChange));
-    return { tree, onPlaybackCandidateChange };
+  const renderInHome = (store: FeedVideoActivationStore, onPlaybackCandidatesChange = vi.fn()) => {
+    const tree = render(inHome(store, items(), onPlaybackCandidatesChange));
+    return { tree, onPlaybackCandidatesChange };
   };
   const playGlyphs = (tree: renderer.ReactTestRenderer) => tree.root
     .findAll((node) => String(node.type) === 'icon' && node.props.name === 'Play');
@@ -267,7 +267,7 @@ describe("the shelf's clips", () => {
       .find((item): item is HomeShelfCreation => item.kind === 'creation' && item.id === postId)?.clipUrl)!;
   const rowOf = (tree: renderer.ReactTestRenderer) => tree.root.find((node) => String(node.type) === 'scrollview');
 
-  it("plays a card's clip only while it holds Home's one playing slot, under its own id", () => {
+  it("plays a card's clip only while it holds one of the shelf's playing slots, under its own id", () => {
     const store = createFeedVideoActivationStore();
     const { tree } = renderInHome(store);
 
@@ -320,38 +320,38 @@ describe("the shelf's clips", () => {
   });
 
   it('puts up the first clip card in view, and the next once the row rests on it', () => {
-    const { tree, onPlaybackCandidateChange } = renderInHome(createFeedVideoActivationStore());
+    const { tree, onPlaybackCandidatesChange } = renderInHome(createFeedVideoActivationStore());
     // Nothing is in view before the row has a width.
-    expect(onPlaybackCandidateChange).toHaveBeenLastCalledWith(null);
+    expect(onPlaybackCandidatesChange).toHaveBeenLastCalledWith([]);
 
     renderer.act(() => rowOf(tree).props.onLayout({ nativeEvent: { layout: { width: 390 } } }));
-    expect(onPlaybackCandidateChange.mock.lastCall?.[0]).toMatchObject({ id: 'home-shelf:post-1', mediaKind: 'video' });
+    expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0]).toMatchObject({ id: 'home-shelf:post-1', mediaKind: 'video' });
 
     // Resting on the fourth card (the motion clip), three card steps along.
     renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(3 * STEP)));
-    expect(onPlaybackCandidateChange.mock.lastCall?.[0]).toMatchObject({ id: 'home-shelf:post-3' });
+    expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0]).toMatchObject({ id: 'home-shelf:post-3' });
 
-    const calls = onPlaybackCandidateChange.mock.calls.length;
+    const calls = onPlaybackCandidatesChange.mock.calls.length;
     renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(3 * STEP + 4)));
     // The same card: nothing new to tell.
-    expect(onPlaybackCandidateChange.mock.calls).toHaveLength(calls);
+    expect(onPlaybackCandidatesChange.mock.calls).toHaveLength(calls);
   });
 
   it("waits out a finger's lift: the snap and any coast come first", () => {
     vi.useFakeTimers();
     try {
-      const { tree, onPlaybackCandidateChange } = renderInHome(createFeedVideoActivationStore());
-      const lastCandidate = () => onPlaybackCandidateChange.mock.lastCall?.[0];
+      const { tree, onPlaybackCandidatesChange } = renderInHome(createFeedVideoActivationStore());
+      const lastCandidate = () => onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0];
       renderer.act(() => rowOf(tree).props.onLayout({ nativeEvent: { layout: { width: 390 } } }));
       expect(lastCandidate()).toMatchObject({ id: 'home-shelf:post-1' });
 
       // A fling: lifted at x 120, which shows no clip card, with momentum after it.
-      const calls = onPlaybackCandidateChange.mock.calls.length;
+      const calls = onPlaybackCandidatesChange.mock.calls.length;
       renderer.act(() => rowOf(tree).props.onScrollBeginDrag());
       renderer.act(() => rowOf(tree).props.onScrollEndDrag(restAt(120)));
       renderer.act(() => rowOf(tree).props.onMomentumScrollBegin());
       renderer.act(() => { vi.advanceTimersByTime(SHOWCASE_SETTLE_CONFIRM_MS); });
-      expect(onPlaybackCandidateChange.mock.calls).toHaveLength(calls);
+      expect(onPlaybackCandidatesChange.mock.calls).toHaveLength(calls);
       renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(3 * STEP)));
       expect(lastCandidate()).toMatchObject({ id: 'home-shelf:post-3' });
 
@@ -372,13 +372,13 @@ describe("the shelf's clips", () => {
   it('follows a scroll with no finger in it (TalkBack, a keyboard) once it stops', () => {
     vi.useFakeTimers();
     try {
-      const { tree, onPlaybackCandidateChange } = renderInHome(createFeedVideoActivationStore());
+      const { tree, onPlaybackCandidatesChange } = renderInHome(createFeedVideoActivationStore());
       renderer.act(() => rowOf(tree).props.onLayout({ nativeEvent: { layout: { width: 390 } } }));
       renderer.act(() => rowOf(tree).props.onScroll(restAt(2 * STEP)));
       renderer.act(() => rowOf(tree).props.onScroll(restAt(3 * STEP)));
-      expect(onPlaybackCandidateChange.mock.lastCall?.[0]).toMatchObject({ id: 'home-shelf:post-1' });
+      expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0]).toMatchObject({ id: 'home-shelf:post-1' });
       renderer.act(() => { vi.advanceTimersByTime(SHOWCASE_SETTLE_CONFIRM_MS); });
-      expect(onPlaybackCandidateChange.mock.lastCall?.[0]).toMatchObject({ id: 'home-shelf:post-3' });
+      expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0]).toMatchObject({ id: 'home-shelf:post-3' });
     } finally {
       vi.useRealTimers();
     }
@@ -386,22 +386,22 @@ describe("the shelf's clips", () => {
 
   it('passes over a clip that failed, until the lineup changes', () => {
     const store = createFeedVideoActivationStore();
-    const onPlaybackCandidateChange = vi.fn();
+    const onPlaybackCandidatesChange = vi.fn();
     const lineup = items();
-    const tree = render(inHome(store, lineup, onPlaybackCandidateChange));
+    const tree = render(inHome(store, lineup, onPlaybackCandidatesChange));
     renderer.act(() => rowOf(tree).props.onLayout({ nativeEvent: { layout: { width: 390 } } }));
-    expect(onPlaybackCandidateChange.mock.lastCall?.[0]).toMatchObject({ id: 'home-shelf:post-1' });
+    expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0]).toMatchObject({ id: 'home-shelf:post-1' });
 
     renderer.act(() => clipTile(tree, 'post-1').props.onPlaybackFailed());
     // No other clip card in view: the slot goes back to the feed.
-    expect(onPlaybackCandidateChange).toHaveBeenLastCalledWith(null);
+    expect(onPlaybackCandidatesChange).toHaveBeenLastCalledWith([]);
     renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(3 * STEP)));
-    expect(onPlaybackCandidateChange.mock.lastCall?.[0]).toMatchObject({ id: 'home-shelf:post-3' });
+    expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0]).toMatchObject({ id: 'home-shelf:post-3' });
     renderer.act(() => rowOf(tree).props.onMomentumScrollEnd(restAt(0)));
-    expect(onPlaybackCandidateChange).toHaveBeenLastCalledWith(null);
+    expect(onPlaybackCandidatesChange).toHaveBeenLastCalledWith([]);
 
     // A new answer from the server is a new lineup: its clips all get a try.
-    renderer.act(() => tree.update(inHome(store, [...lineup], onPlaybackCandidateChange)));
-    expect(onPlaybackCandidateChange.mock.lastCall?.[0]).toMatchObject({ id: 'home-shelf:post-1' });
+    renderer.act(() => tree.update(inHome(store, [...lineup], onPlaybackCandidatesChange)));
+    expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0]).toMatchObject({ id: 'home-shelf:post-1' });
   });
 });

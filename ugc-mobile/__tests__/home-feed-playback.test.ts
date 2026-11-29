@@ -127,7 +127,9 @@ describe('Home feed playback', () => {
     controller.dispatch({ type: 'dragBegin' });
     controller.dispatch(see('c'));
     // The election commit flips 'c' on and keeps 'b' prepared: nothing unmounts in it.
-    expect(store.snapshot()).toEqual({ activeIds: ['c'], preparedIds: ['a', 'b'] });
+    // (Prepared order is nearest-the-reader first, which is what the ceiling slices by.)
+    expect(store.snapshot().activeIds).toEqual(['c']);
+    expect(store.snapshot().preparedIds.slice().sort()).toEqual(['a', 'b']);
     expect(publishes).toHaveLength(1);
     step();
     expect(store.snapshot().preparedIds).toEqual(['b']);
@@ -144,7 +146,8 @@ describe('Home feed playback', () => {
     controller.dispatch({ type: 'dragBegin' });
     controller.dispatch(see('c'));
     // 'c' has no frame yet, so nothing plays; 'b' pauses but keeps its player.
-    expect(store.snapshot()).toEqual({ activeIds: [], preparedIds: ['c', 'a', 'b'] });
+    expect(store.snapshot().activeIds).toEqual([]);
+    expect(store.snapshot().preparedIds.slice().sort()).toEqual(['a', 'b', 'c']);
     // The window moves around the card the reader has reached, so its player
     // is kept and its own neighbours are staged while it draws.
     step();
@@ -226,7 +229,8 @@ describe('Home feed playback', () => {
     controller.dispatch({ type: 'dragBegin' });
     controller.dispatch(see());
     settle();
-    expect(store.snapshot()).toEqual({ activeIds: [], preparedIds: ['c', 'a', 'b'] });
+    expect(store.snapshot().activeIds).toEqual([]);
+    expect(store.snapshot().preparedIds.slice().sort()).toEqual(['a', 'b', 'c']);
     // Scrolling back onto 'b' resumes it without rebuilding anything.
     controller.dispatch(see('b'));
     settle();

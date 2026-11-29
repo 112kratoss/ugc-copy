@@ -1,6 +1,11 @@
 import type { ViewToken } from '@shopify/flash-list';
 
-import { SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS, SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS } from '@/lib/media-performance';
+import {
+  HOME_MAX_LIVE_VIDEO_PLAYERS,
+  SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS,
+  SHOWCASE_PLAYBACK_ALLOWANCE,
+  type VideoPlaybackAllowance,
+} from '@/lib/media-performance';
 import { selectActiveShowcaseVideoIds, selectPreparedShowcaseVideoIds } from '@/lib/showcase-display';
 import type { ShowcaseFeedItem } from '@/lib/types';
 
@@ -44,7 +49,12 @@ export type ShowcaseActivationEvent =
   | { type: 'momentumEnd' }
   | { type: 'settleTimeout' }
   | { type: 'viewableItemsChanged'; items: ShowcaseFeedItem[] }
-  | { type: 'policyChanged'; electOnlyAtRest: boolean; preparedLimit: number }
+  /**
+   * `shelfActiveLimit` is Home's alone, and the reducer does not keep it: the
+   * allowance is a parameter, so Home's controller reads it off this event and
+   * passes it in. Explore sends no policy at all.
+   */
+  | { type: 'policyChanged'; electOnlyAtRest: boolean; preparedLimit: number; shelfActiveLimit?: number }
   | { type: 'reset' };
 
 export const INITIAL_SHOWCASE_ACTIVATION_STATE: ShowcaseActivationState = {
@@ -99,7 +109,7 @@ export function getVisibleCardItems<Card extends { item: ShowcaseFeedItem }>(
 export function reduceShowcaseActivation(
   state: ShowcaseActivationState,
   event: ShowcaseActivationEvent,
-  limit: number = SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS,
+  allowance: VideoPlaybackAllowance = SHOWCASE_PLAYBACK_ALLOWANCE,
   readyWhileMoving?: (item: ShowcaseFeedItem) => boolean,
 ): ShowcaseActivationState {
   switch (event.type) {
@@ -126,12 +136,12 @@ export function reduceShowcaseActivation(
       // An idle report is not just the initial mount: layout shifts, refetches
       // and non-animated jumps all land here, and nothing else would re-fire
       // on a resting screen. Skipping them strands a stale winner.
-      if (state.scroll === 'idle') return elect(next, limit);
+      if (state.scroll === 'idle') return elect(next, allowance);
       if (!readyWhileMoving || state.electOnlyAtRest) return next;
       return electAmong(
         next,
         next.candidates.filter((item) => readyWhileMoving(item) || state.activeIds.includes(item.id)),
-        limit,
+        allowance,
       );
     }
 
@@ -147,7 +157,7 @@ export function reduceShowcaseActivation(
       // An unknown velocity is treated as a fling: waiting one confirm window
       // costs nothing, while electing into a fling is the bug being fixed.
       return restedUnderFinger
-        ? elect({ ...state, scroll: 'idle' }, limit)
+        ? elect({ ...state, scroll: 'idle' }, allowance)
         : { ...state, scroll: 'settling' };
     }
 
@@ -157,11 +167,11 @@ export function reduceShowcaseActivation(
     case 'momentumEnd':
       // A finger is already back down, so this is the previous fling expiring
       // underneath it. That finger's release owns the next election.
-      return state.scroll === 'dragging' ? state : elect({ ...state, scroll: 'idle' }, limit);
+      return state.scroll === 'dragging' ? state : elect({ ...state, scroll: 'idle' }, allowance);
 
     case 'settleTimeout':
       // Stale timer from a settle that momentum already resolved.
-      return state.scroll === 'settling' ? elect({ ...state, scroll: 'idle' }, limit) : state;
+      return state.scroll === 'settling' ? elect({ ...state, scroll: 'idle' }, allowance) : state;
 
     default:
       return state;
@@ -174,22 +184,29 @@ export function reduceShowcaseActivation(
  * 0 prepares nothing at all: not the neighbours, and not the card the reader is
  * reaching either, whose player would otherwise start loading before the feed
  * rests.
+ *
+ * What is playing comes off the limit first, because a decoder is a decoder
+ * whether its player is playing or paused (`HOME_MAX_LIVE_VIDEO_PLAYERS`). So
+ * Home's shelf, playing two clips of its own beside the feed's one, leaves
+ * nothing to prepare while it is on screen, one clip leaves one neighbour, and
+ * a feed with no shelf over it prepares the two it always has.
  */
 export function selectPreparedActivationIds(
   state: ShowcaseActivationState,
   items: ShowcaseFeedItem[],
   around: { viewableIds: string[]; anchorIds: string[]; activeIds: string[] },
 ): string[] {
-  if (state.preparedLimit <= 0) return [];
-  return selectPreparedShowcaseVideoIds(items, around, state.preparedLimit);
+  const limit = Math.min(state.preparedLimit, HOME_MAX_LIVE_VIDEO_PLAYERS - around.activeIds.length);
+  if (limit <= 0) return [];
+  return selectPreparedShowcaseVideoIds(items, around, limit);
 }
 
-function elect(state: ShowcaseActivationState, limit: number): ShowcaseActivationState {
-  return electAmong(state, state.candidates, limit);
+function elect(state: ShowcaseActivationState, allowance: VideoPlaybackAllowance): ShowcaseActivationState {
+  return electAmong(state, state.candidates, allowance);
 }
 
-function electAmong(state: ShowcaseActivationState, eligible: ShowcaseFeedItem[], limit: number): ShowcaseActivationState {
-  const activeIds = selectActiveShowcaseVideoIds(eligible, limit, state.activeIds);
+function electAmong(state: ShowcaseActivationState, eligible: ShowcaseFeedItem[], allowance: VideoPlaybackAllowance): ShowcaseActivationState {
+  const activeIds = selectActiveShowcaseVideoIds(eligible, allowance, state.activeIds);
   // Keep the previous array when the winner is unchanged, so the screen can
   // skip its setState on a pointer comparison.
   return sameStringList(activeIds, state.activeIds) ? state : { ...state, activeIds };
