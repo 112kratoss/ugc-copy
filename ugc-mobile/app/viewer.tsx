@@ -91,6 +91,7 @@ import {
   nextReelSlideStep,
   REEL_SLIDE_BUILD_STEP_MS,
   reelSlideBuild,
+  reelSlideDetailsParts,
   reelSlideBuildsForDrag,
   withReelSlideBuild,
   type ReelSlideBuild,
@@ -2742,7 +2743,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   // without (alternated runs, 2026-09-24).
   // A slide built as a shell draws its media page alone until the reel rests.
   const chromeBuilt = isReelSlideBuiltTo(build, 'chrome');
-  const detailsBuilt = isReelSlideBuiltTo(build, 'full');
+  const detailsBuilt = isReelSlideBuiltTo(build, 'details1');
   const renderChrome = () => (zoomLanded && !chromeHidden && chromeBuilt ? (
     <View pointerEvents="box-none" onLayout={onChromeLayout} style={{ position: 'absolute', inset: 0 }}>
       {/* Always the same wrapper, so a post that gains or loses its Details
@@ -2892,6 +2893,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
             slideActive={active}
             // The page on screen is where the zoom's close shrinks the reel out of.
             zoomTarget
+            detailsParts={reelSlideDetailsParts(build)}
             onScreen={active && currentHorizontalIndex === pageIndex}
             prepareVideo={prepareVideo && preparedMediaIndex === pageIndex}
             authReturnTo={authReturnTo}
@@ -3081,6 +3083,7 @@ function DoubleTapSaveHeart({
 
 function MediaSlidePage({
   active,
+  detailsParts,
   initialSection,
   slideActive,
   zoomTarget = false,
@@ -3105,6 +3108,8 @@ function MediaSlidePage({
   width,
 }: {
   active: boolean;
+  /** How many parts of a details page to draw (lib/reel-slide-build.ts); whole when left out. */
+  detailsParts?: number;
   initialSection?: PostDetailsSection;
   /** The reader is on this slide, overlays included -- see ActiveVideo's rewind. */
   slideActive: boolean;
@@ -3142,6 +3147,7 @@ function MediaSlidePage({
       {page.type === 'details' ? (
         <PostDetailsPage
           active={active}
+          parts={detailsParts}
           authReturnTo={authReturnTo}
           bottomInset={bottomInset}
           height={height}

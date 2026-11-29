@@ -15,10 +15,22 @@
  * long before the reader can bring that slide in. The details page is still
  * built in advance, never on demand (owner, 2026-09-25). The slide in view is
  * always whole, and one that has been in view keeps everything it built.
+ *
+ * The details page is built in three parts (`reelSlideDetailsParts`): built in
+ * one step at rest it was one 27–29 ms frame half a second after every landing
+ * on the S24 (lab A/B, 2026-11-30), as long as the frame it took out of the
+ * swipe, and in the first moments of the landed post's video.
  */
-export type ReelSlideBuild = 'shell' | 'chrome' | 'full';
+export type ReelSlideBuild = 'shell' | 'chrome' | 'details1' | 'details2' | 'full';
 
-const BUILD_ORDER: Record<ReelSlideBuild, number> = { shell: 0, chrome: 1, full: 2 };
+const BUILD_ORDER: Record<ReelSlideBuild, number> = { shell: 0, chrome: 1, details1: 2, details2: 3, full: 4 };
+const BUILD_STEPS = ['chrome', 'details1', 'details2', 'full'] as const;
+
+/** How many of the details page's parts a slide draws (`PostDetailsPage`'s `parts`); 0 is its placeholder. */
+export const REEL_DETAILS_PAGE_PARTS = 3;
+export function reelSlideDetailsParts(build: ReelSlideBuild) {
+  return Math.max(0, BUILD_ORDER[build] - BUILD_ORDER.chrome);
+}
 
 /** What each slide has built, by item id. */
 export type ReelSlideBuilds = ReadonlyMap<string, ReelSlideBuild>;
@@ -55,8 +67,9 @@ export function withReelSlideBuild(builds: ReelSlideBuilds, itemId: string, buil
 
 /**
  * The next step to build while the reel rests: every neighbour's chrome before
- * any details page, the neighbours in the order given (the slide after the one
- * in view first, so the usual swipe's target is ready soonest).
+ * any part of a details page, and each part on every neighbour before the next,
+ * the neighbours in the order given (the slide after the one in view first, so
+ * the usual swipe's target is ready soonest).
  */
 export function nextReelSlideStep({
   neighbourIds,
@@ -65,7 +78,7 @@ export function nextReelSlideStep({
   neighbourIds: readonly string[];
   builds: ReelSlideBuilds;
 }): { itemId: string; build: ReelSlideBuild } | null {
-  for (const level of ['chrome', 'full'] as const) {
+  for (const level of BUILD_STEPS) {
     for (const itemId of neighbourIds) {
       if (!isReelSlideBuiltTo(builds.get(itemId) ?? 'shell', level)) return { itemId, build: level };
     }

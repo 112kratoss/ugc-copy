@@ -84,6 +84,7 @@ export function PostDetailsPage({
   onRecreate,
   onSave,
   onShare,
+  parts = Number.POSITIVE_INFINITY,
   remixLoading,
   saveLoading,
   topInset,
@@ -117,6 +118,14 @@ export function PostDetailsPage({
   onRecreate: (item: ImmersivePreviewItem) => void;
   onSave: (item: ImmersivePreviewItem) => void;
   onShare: (item: ImmersivePreviewItem) => void;
+  /**
+   * How many of the page's parts to draw, top to bottom: the post's facts, then
+   * its actions with the prompt and story, then its recipe. The reel builds the
+   * page of a slide beside the one in view a part at a time while it rests
+   * (lib/reel-slide-build.ts), so no frame builds the whole page; every other
+   * host draws it whole.
+   */
+  parts?: number;
   remixLoading?: boolean;
   saveLoading: boolean;
   topInset: number;
@@ -124,6 +133,8 @@ export function PostDetailsPage({
 }) {
   const theme = useAppTheme();
   const details = item.details;
+  const actionsDrawn = parts >= 2;
+  const recipeDrawn = parts >= 3;
   const listingUnlock = details?.unlock ?? null;
   const { api, user } = useAuth();
   // A post that came with no listing may still hold a recipe this viewer has:
@@ -496,7 +507,7 @@ export function PostDetailsPage({
             </Text>
           ) : null}
         </View>
-        {resourcesLead ? resourcesCard : null}
+        {resourcesLead && recipeDrawn ? resourcesCard : null}
 
         {/* A creation's production facts are real information; a post's
             "0 saves · 0 remixes · Showcase" was not.
@@ -525,6 +536,7 @@ export function PostDetailsPage({
         {/* The one thing to do leads on its own line; the things to do with
             it share the next. Four pills in a flow wrap left the last one
             orphaned on a row of its own. */}
+        {actionsDrawn ? (
         <View style={{ gap: 10 }}>
           {primaryAction ? (
             <PrimaryButton
@@ -566,30 +578,35 @@ export function PostDetailsPage({
             ) : null}
           </View>
         </View>
+        ) : null}
 
-        {initialSection === 'story' && captionText ? (
+        {actionsDrawn && initialSection === 'story' && captionText ? (
           <DetailSection title="Story">
             <CopyableText text={captionText} onCopy={copyText} />
           </DetailSection>
         ) : null}
 
-        <DetailSection title="Prompt">
-          {details.prompt ? (
-            <ResourcePrompt text={details.prompt} onCopy={copyText} initiallyExpanded={initialSection === 'prompt'} />
-          ) : null}
-        </DetailSection>
+        {actionsDrawn ? (
+          <DetailSection title="Prompt">
+            {details.prompt ? (
+              <ResourcePrompt text={details.prompt} onCopy={copyText} initiallyExpanded={initialSection === 'prompt'} />
+            ) : null}
+          </DetailSection>
+        ) : null}
 
-        <DetailSection title="Story">
-          {initialSection !== 'story' && captionText ? (
-            <CopyableText text={captionText} onCopy={copyText} />
-          ) : null}
-        </DetailSection>
+        {actionsDrawn ? (
+          <DetailSection title="Story">
+            {initialSection !== 'story' && captionText ? (
+              <CopyableText text={captionText} onCopy={copyText} />
+            ) : null}
+          </DetailSection>
+        ) : null}
 
-        {active && user && item.sourceType === 'generation' && item.generationId ? (
+        {recipeDrawn && active && user && item.sourceType === 'generation' && item.generationId ? (
           <GenerationReferences key={`${user.id}:${item.generationId}`} generationId={item.generationId} />
         ) : null}
 
-        {resourcesLead ? null : resourcesCard}
+        {resourcesLead || !recipeDrawn ? null : resourcesCard}
       </ScrollView>
     </View>
   );

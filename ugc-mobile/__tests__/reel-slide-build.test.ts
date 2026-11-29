@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   keepReelSlideBuilds,
   nextReelSlideStep,
+  REEL_DETAILS_PAGE_PARTS,
   reelSlideBuild,
+  reelSlideDetailsParts,
   reelSlideBuildsForDrag,
   withReelSlideBuild,
   type ReelSlideBuild,
@@ -27,6 +29,16 @@ describe('what a reel slide draws', () => {
   });
 });
 
+describe('the details page in parts', () => {
+  it('draws no part before the chrome, one more part per step, and all of them whole', () => {
+    expect(reelSlideDetailsParts('shell')).toBe(0);
+    expect(reelSlideDetailsParts('chrome')).toBe(0);
+    expect(reelSlideDetailsParts('details1')).toBe(1);
+    expect(reelSlideDetailsParts('details2')).toBe(2);
+    expect(reelSlideDetailsParts('full')).toBe(REEL_DETAILS_PAGE_PARTS);
+  });
+});
+
 describe('raising a slide', () => {
   it('raises and never lowers', () => {
     const start = builds([['a', 'full']]);
@@ -38,7 +50,7 @@ describe('raising a slide', () => {
 });
 
 describe('the steps built at rest', () => {
-  it('builds every neighbour chrome before any details page, the next slide first', () => {
+  it('builds every neighbour chrome before any details part, each part on every neighbour before the next', () => {
     let current: ReadonlyMap<string, ReelSlideBuild> = builds([['active', 'full']]);
     const neighbourIds = ['next', 'previous'];
     const steps: string[] = [];
@@ -46,7 +58,12 @@ describe('the steps built at rest', () => {
       steps.push(`${step.itemId}:${step.build}`);
       current = withReelSlideBuild(current, step.itemId, step.build);
     }
-    expect(steps).toEqual(['next:chrome', 'previous:chrome', 'next:full', 'previous:full']);
+    expect(steps).toEqual([
+      'next:chrome', 'previous:chrome',
+      'next:details1', 'previous:details1',
+      'next:details2', 'previous:details2',
+      'next:full', 'previous:full',
+    ]);
   });
 
   it('has nothing to build once the neighbours are whole', () => {
