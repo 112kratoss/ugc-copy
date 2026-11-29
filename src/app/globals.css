@@ -1156,6 +1156,10 @@ button:disabled,
   scroll-padding-inline: 1rem;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
+  /* The ring (`home-shelf-ring.ts`) moves cards from the front to the end and
+     sets the offset itself, before the browser paints; the browser's own
+     scroll anchoring adjusting for the same change would move it twice. */
+  overflow-anchor: none;
 }
 
 .home-shelf-track::-webkit-scrollbar {

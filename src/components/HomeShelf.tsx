@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight, Coins, Gift, Play, Send, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 
 import { getAccentClasses, Text, type UiAccent } from '@/components/DesignSystem';
 import { HoverVideo } from '@/components/HoverVideo';
@@ -13,9 +14,15 @@ import { HOME_SHELF_MIN_CREATIONS, type HomeShelfAction, type HomeShelfCreation,
 import {
   HOME_SHELF_AUTO_ADVANCE_MS,
   nextShelfScrollLeft,
-  normalisedShelfScrollLeft,
   shelfAutoAdvanceRuns,
 } from '@/lib/home-shelf-auto-advance';
+import {
+  HOME_SHELF_RING_ROUNDS,
+  homeShelfRing,
+  homeShelfRingReadable,
+  homeShelfRingTurn,
+  homeShelfRingTurnBack,
+} from '@/lib/home-shelf-ring';
 import { useWelcomePromise } from '@/lib/welcome-promise';
 import {
   getHomeShelfRemovalsVersion,
@@ -37,19 +44,23 @@ import {
  *
  * The row cycles: one card every four seconds, and after the last card the
  * first again, still moving the same way (`home-shelf-auto-advance.ts`, owner
- * 2026-11-28). It never rewinds — the cards are drawn twice and the row is
- * folded back by one set's width where the two look identical, so the step
- * past the last card simply carries on into the copy. The loop does not end:
- * it yields while a pointer or the focus is inside the row, while the shelf is
- * off screen and while the tab is in the background, and picks up again on its
- * own each time. Under Reduce Motion it never steps at all.
+ * 2026-11-28). It never rewinds. It is drawn as a ring (`home-shelf-ring.ts`):
+ * the lineup twice, every card a real one, and the cards gone off the left
+ * edge drawn again at the end whenever the row settles past the middle of its
+ * track, while its offset goes back by as many steps before the browser
+ * paints. The loop does not end: it yields while a pointer or the focus is
+ * inside the row, while the shelf is off screen and while the tab is in the
+ * background, and picks up again on its own each time. Under Reduce Motion it
+ * never steps at all.
  *
  * The first clip card in view plays a muted preview, on a phone as with a
- * mouse, never under Reduce Motion or Save-Data. One clip plays on the page at
- * a time: as between the feed's own cards, the one that starts last pauses the
- * rest (`useInlineMediaPlayback`). A step hands the clip on the same way a drag
- * does — the observer below picks the new first card in view once the step
- * settles.
+ * mouse, never under Reduce Motion or Save-Data — whichever drawing of the
+ * lineup it belongs to, so a clip coming round again plays as soon as it is
+ * first in view, and goes on playing as the row carries it along. One clip
+ * plays on the page at a time: as between the feed's own cards, the one that
+ * starts last pauses the rest (`useInlineMediaPlayback`). A step hands the clip
+ * on the same way a drag does — the observer below picks the new first card in
+ * view once the step settles.
  */
 
 const ACTION_LOOK: Record<HomeShelfAction['id'], { icon: LucideIcon; accent: UiAccent }> = {
@@ -88,7 +99,23 @@ export default function HomeShelf({
 
   if (visibleItems.length === 0) return null;
 
-  return <HomeShelfRow items={visibleItems} offerFreeToTry={offerFreeToTry && welcomePromise} />;
+  // A new lineup (a card the viewer hid, a fresh answer) is a new row, at its
+  // start, with a ring of its own: the turns counted for the old lineup mean
+  // nothing for this one.
+  return (
+    <HomeShelfRow
+      key={visibleItems.map((item) => `${item.kind}-${item.id}`).join(' ')}
+      items={visibleItems}
+      offerFreeToTry={offerFreeToTry && welcomePromise}
+    />
+  );
+}
+
+/** The index of the card holding the focus, or -1 where none in the row does. */
+function focusedCardIndex(track: HTMLElement) {
+  const active = document.activeElement;
+  if (!active || !track.contains(active)) return -1;
+  return [...track.children].findIndex((child) => child.contains(active));
 }
 
 /**
@@ -145,9 +172,9 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
    * The row's geometry, measured from the laid-out cards rather than from the
    * CSS, so it follows the breakpoint that widened them and the gap between
    * them without this file repeating either number. Every card is the same
-   * width, so one set is exactly `cardCount` steps — which means the set can be
-   * measured before its copy is drawn, and the copy drawn only once the row is
-   * known to cycle.
+   * width, so one drawing of the lineup is exactly `cardCount` steps — which
+   * means it can be measured before the ring draws it a second time, and the
+   * second drawing added only once the row is known to cycle.
    */
   const cardCount = items.length + 1;
   const measureTrack = useCallback(() => {
@@ -155,19 +182,45 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
     const first = track?.children[0] as HTMLElement | undefined;
     if (!track || !first) return null;
     const second = track.children[1] as HTMLElement | undefined;
-    const step = second ? second.offsetLeft - first.offsetLeft : first.offsetWidth;
-    return { step, setWidth: step * cardCount, clientWidth: track.clientWidth };
+    // Read from the drawn boxes, which keep the fractions a laptop's card width
+    // has; `offsetLeft` and `offsetWidth` round to whole pixels, and a turn set
+    // back by a rounded step drew the row a pixel off (Chromium, 2026-11-29).
+    // The offsets stand in where nothing is drawn (jsdom).
+    const firstBox = first.getBoundingClientRect();
+    const boxStep = second ? second.getBoundingClientRect().left - firstBox.left : firstBox.width;
+    const step = boxStep > 0 ? boxStep : second ? second.offsetLeft - first.offsetLeft : first.offsetWidth;
+    const cardWidth = firstBox.width > 0 ? firstBox.width : first.offsetWidth;
+    // The track's own leading padding is where the first card starts in its
+    // scrolled content (it keeps room for the focus ring, and on a phone the
+    // gutter).
+    const leading = Number.parseFloat(window.getComputedStyle(track).paddingLeft) || 0;
+    return { step, setWidth: step * cardCount, clientWidth: track.clientWidth, cardWidth, leading };
   }, [cardCount]);
 
-  // Whether one set is at least as wide as the row shows, which is both what
-  // makes the cycle seamless and what says there is anything to step to.
+  // Whether one drawing is at least as wide as the row shows, which is both
+  // what lets the ring turn unseen and what says there is anything to step to.
+  // With it, the geometry the readable copies are worked out from.
   const [setCoversRow, setSetCoversRow] = useState(false);
+  // How many cards the ring has turned, and for how many drawings of the lineup.
+  const [turned, setTurned] = useState({ rounds: 1, cards: 0 });
+  const [geometry, setGeometry] = useState<{ step: number; cardWidth: number; leading: number; clientWidth: number } | null>(null);
   const syncMetrics = useCallback(() => {
     const measured = measureTrack();
     const covers = measured !== null && measured.setWidth > 0 && measured.setWidth >= measured.clientWidth;
     // The same value while nothing has changed, so a resize does not re-render
     // every card at the resize event's rate.
     setSetCoversRow((current) => (current === covers ? current : covers));
+    // A row that no longer cycles draws the lineup once and from its start: a
+    // ring turned before the window narrowed must not come back turned.
+    if (!covers) setTurned((current) => (current.rounds === 1 && current.cards === 0 ? current : { rounds: 1, cards: 0 }));
+    setGeometry((current) => {
+      if (!measured) return current;
+      const { step, cardWidth, leading, clientWidth } = measured;
+      return current && current.step === step && current.cardWidth === cardWidth
+        && current.leading === leading && current.clientWidth === clientWidth
+        ? current
+        : { step, cardWidth, leading, clientWidth };
+    });
   }, [measureTrack]);
 
   // Measured from the track itself rather than from the window, so a sidebar
@@ -181,9 +234,28 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
     return () => observer.disconnect();
   }, [syncMetrics]);
 
+  // The ring (`home-shelf-ring.ts`): the lineup once until the row is known to
+  // cycle, then three times, with however many cards have been turned.
+  const rounds = setCoversRow ? HOME_SHELF_RING_ROUNDS : 1;
+  const turns = turned.rounds === rounds ? turned.cards : 0;
+  const drawn = useMemo(() => homeShelfRing({ slots: cardCount, rounds, turns }).map((place) => ({
+    ...place,
+    item: place.slot < items.length ? items[place.slot] : null,
+    key: `${place.slot < items.length ? `${items[place.slot].kind}-${items[place.slot].id}` : 'start-blank'}:${place.round}:${place.laps}`,
+  })), [cardCount, items, rounds, turns]);
+  // Where the row last settled: which copy of each card is the one the
+  // keyboard and assistive technology reach (`homeShelfRingReadable`).
+  const [restLeft, setRestLeft] = useState(0);
+  const readable = useMemo(() => (
+    geometry
+      ? homeShelfRingReadable({ cards: drawn, scrollLeft: restLeft, ...geometry })
+      : drawn.map((card) => card.round === 0)
+  ), [drawn, geometry, restLeft]);
+
   // The first clip card fully in view plays; scrolling hands the clip on. The
   // viewport is the root, so a shelf scrolled off the page plays nothing, and
-  // the track's own overflow still clips what it measures.
+  // the track's own overflow still clips what it measures. Watched afresh after
+  // every turn, which adds cards at the end.
   useEffect(() => {
     const track = trackRef.current;
     if (!track || !clipsAllowed || typeof IntersectionObserver === 'undefined') return;
@@ -203,7 +275,7 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
 
     track.querySelectorAll('[data-clip-id]').forEach((card) => observer.observe(card));
     return () => observer.disconnect();
-  }, [clipsAllowed, items]);
+  }, [clipsAllowed, drawn]);
 
   // Whether the shelf is on screen. Half of it is enough: the row is wide and
   // short, and a shelf half under the fold is still being looked at.
@@ -225,49 +297,205 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
     return () => document.removeEventListener('visibilitychange', sync);
   }, []);
 
+  // A smooth scroll of the row's own — a step, an arrow press, the settle onto
+  // an edge after a turn from the end — and where it is going. A `scrollend`
+  // from an earlier instant scroll can arrive while it runs (Chromium sends it
+  // the frame after), and a turn then would set the offset and cut the scroll
+  // short: the back arrow at the start of the row did nothing that way. Until
+  // the row arrives, or a second and a half has gone, a settle is left alone.
+  const glideRef = useRef<{ target: number; until: number } | null>(null);
+  // Snapping suspended while a turn from the end of the track settles onto the
+  // next card's edge (`turnRing`); it comes back once the row is there.
+  const snapSuspendedRef = useRef(false);
+  // A finger on the row. One resting mid-drag sends no scroll events, so where
+  // `scrollend` is missing, a pause in them is no rest while it is down. Touch
+  // events, not pointer events: a touch screen cancels the pointer as soon as
+  // the pan starts, while the touch lasts until the finger lifts.
+  const touchingRef = useRef(false);
+
+  /** Snapping back on, if a turn had suspended it. */
+  const restoreSnap = useCallback((track: HTMLElement) => {
+    if (!snapSuspendedRef.current) return;
+    snapSuspendedRef.current = false;
+    track.style.scrollSnapType = '';
+  }, []);
+
+  const glideTo = useCallback((left: number) => {
+    const track = trackRef.current;
+    if (!track) return;
+    // Already there: a scroll that goes nowhere sends no `scrollend`, and a glide
+    // waiting for one would hold every settle, and the stepping, until it expired.
+    if (Math.abs(left - track.scrollLeft) <= 1) {
+      glideRef.current = null;
+      restoreSnap(track);
+      return;
+    }
+    glideRef.current = { target: left, until: performance.now() + 1500 };
+    track.scrollTo({ left, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+  }, [prefersReducedMotion, restoreSnap]);
+
   /**
-   * Fold the row back onto the first set, without animation. The copy draws the
-   * same cards in the same order, so this lands on an identical picture and
-   * nothing is seen to move — which is what lets the row go on forward for ever
-   * instead of rewinding. Assigning `scrollLeft` rather than `scrollTo` so it
-   * takes effect in this frame, before any step that follows it.
+   * Turn the ring if the row has settled past the middle of its track: the
+   * cards gone off its left edge are drawn again at its end, committed at once
+   * (`flushSync`), and the offset is set to show the same picture before the
+   * browser paints. Set, not moved by: a browser that re-snaps after the cards
+   * change (scroll snapping keeps the snapped card) may already be there, and a
+   * relative move would then go twice as far. Never the card holding the focus:
+   * taking it off the page moves the focus away without a blur.
+   *
+   * From the end of the track the same picture is not on a card's edge, and a
+   * snapping row set there jumps to the nearest edge. So snapping is suspended
+   * for that turn, the row is set to the same picture, and it then glides
+   * forward onto the next edge, where snapping comes back.
    */
-  const foldToFirstSet = useCallback(() => {
+  const turnRing = useCallback(() => {
     const track = trackRef.current;
     const measured = measureTrack();
-    if (!track || !measured) return null;
-    const folded = normalisedShelfScrollLeft({ scrollLeft: track.scrollLeft, setWidth: measured.setWidth });
-    if (folded !== track.scrollLeft) track.scrollLeft = folded;
+    if (!track || !measured || rounds < HOME_SHELF_RING_ROUNDS) return measured;
+    const turn = homeShelfRingTurn({
+      scrollLeft: track.scrollLeft,
+      clientWidth: measured.clientWidth,
+      cardCount: track.children.length,
+      cardWidth: measured.cardWidth,
+      step: measured.step,
+      leading: measured.leading,
+    });
+    const focused = focusedCardIndex(track);
+    const cards = focused >= 0 ? Math.min(turn.cards, focused) : turn.cards;
+    if (cards <= 0) return measured;
+    const scrollLeft = turn.scrollLeft + (turn.cards - cards) * measured.step;
+    const stops = scrollLeft / measured.step;
+    const offGrid = Math.abs(stops - Math.round(stops)) > 0.01;
+    if (offGrid) {
+      snapSuspendedRef.current = true;
+      track.style.scrollSnapType = 'none';
+    }
+    flushSync(() => {
+      setTurned((current) => ({
+        rounds: HOME_SHELF_RING_ROUNDS,
+        cards: (current.rounds === HOME_SHELF_RING_ROUNDS ? current.cards : 0) + cards,
+      }));
+      // The readable copies follow in the same commit, so the card on screen is
+      // never hidden for a frame.
+      setRestLeft(scrollLeft);
+    });
+    track.scrollLeft = scrollLeft;
+    if (offGrid) glideTo(Math.ceil(stops - 0.01) * measured.step);
     return measured;
-  }, [measureTrack]);
+  }, [glideTo, measureTrack, rounds]);
 
-  // Fold as soon as the row settles — after a step of its own as much as after
-  // a viewer's fling into the copy — so it is never left sitting there. The
-  // fold itself settles again at a place that needs no fold, so this does not
-  // feed itself. Where `scrollend` is not supported the step below folds first
-  // instead, which corrects the row within one interval.
+  // As soon as the row settles — after a step of its own as much as after a
+  // viewer's own scroll — the ring turns if it has gone past the middle, and the
+  // readable copies follow the new rest. Where `scrollend` is not supported, a
+  // pause in the scroll events with no pointer pressed stands in for it.
   useEffect(() => {
     const track = trackRef.current;
-    if (!track || !('onscrollend' in window)) return;
-    const onScrollEnd = () => foldToFirstSet();
-    track.addEventListener('scrollend', onScrollEnd);
-    return () => track.removeEventListener('scrollend', onScrollEnd);
-  }, [foldToFirstSet]);
+    if (!track) return;
+    // A settle skipped for a glide still on its way runs again once the glide
+    // has had its time, so a glide cut short (the focus scrolled a card into
+    // view mid-step) cannot leave the row unsettled. Never under a finger: the
+    // row is the viewer's until it lifts, and the next rest or step settles it.
+    let retry: number | undefined;
+    const settle = () => {
+      window.clearTimeout(retry);
+      const glide = glideRef.current;
+      if (glide) {
+        const left = glide.until - performance.now();
+        if (Math.abs(track.scrollLeft - glide.target) > 1 && left > 0) {
+          retry = window.setTimeout(() => {
+            if (!touchingRef.current) settle();
+          }, left + 50);
+          return;
+        }
+        glideRef.current = null;
+      }
+      restoreSnap(track);
+      turnRing();
+      setRestLeft(track.scrollLeft);
+      // A card can leave the page with the focus in it (a new lineup), which
+      // sends no blur; the hold the focus set must not outlive it. A window in
+      // the background keeps its focused element without holding the focus.
+      setFocusInside(document.hasFocus() && Boolean(sectionRef.current?.contains(document.activeElement)));
+    };
+    // The viewer has taken the row over: whatever glide was running is theirs
+    // now, and their own scroll snaps as it always does.
+    const onTake = () => {
+      glideRef.current = null;
+      restoreSnap(track);
+    };
+    const onTouchStart = () => {
+      touchingRef.current = true;
+      onTake();
+    };
+    const listen = (scrolled: () => void, touchEnded: () => void) => {
+      // The row is let go once no finger that went down on it is still down. A
+      // finger elsewhere on the page holds nothing here, and its own touchend,
+      // sent where it went down, never reaches the row.
+      const onTouchEnd = (event: TouchEvent) => {
+        const onRow = Array.from(event.touches).some(
+          (touch) => touch.target instanceof Node && track.contains(touch.target),
+        );
+        if (onRow) return;
+        touchingRef.current = false;
+        touchEnded();
+      };
+      track.addEventListener('pointerdown', onTake);
+      track.addEventListener('wheel', onTake, { passive: true });
+      track.addEventListener('touchstart', onTouchStart, { passive: true });
+      track.addEventListener('touchend', onTouchEnd);
+      track.addEventListener('touchcancel', onTouchEnd);
+      const scrollEvent = 'onscrollend' in window ? 'scrollend' : 'scroll';
+      track.addEventListener(scrollEvent, scrolled, { passive: true });
+      return () => {
+        track.removeEventListener('pointerdown', onTake);
+        track.removeEventListener('wheel', onTake);
+        track.removeEventListener('touchstart', onTouchStart);
+        track.removeEventListener('touchend', onTouchEnd);
+        track.removeEventListener('touchcancel', onTouchEnd);
+        track.removeEventListener(scrollEvent, scrolled);
+      };
+    };
+    if ('onscrollend' in window) {
+      const stop = listen(settle, () => {});
+      return () => {
+        window.clearTimeout(retry);
+        stop();
+      };
+    }
+    let timer: number | undefined;
+    const later = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (!touchingRef.current) settle();
+      }, 150);
+    };
+    const stop = listen(later, later);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(retry);
+      stop();
+    };
+  }, [restoreSnap, turnRing]);
 
-  /** One card forward, counted from the folded position. */
+  /** One card forward, after any turn the row was owed. */
   const autoAdvance = useCallback(() => {
     const track = trackRef.current;
-    const measured = foldToFirstSet();
-    if (!track || !measured || measured.step <= 0) return;
-    track.scrollTo({
-      left: nextShelfScrollLeft({
-        scrollLeft: track.scrollLeft,
-        setWidth: measured.setWidth,
-        step: measured.step,
-      }),
-      behavior: 'smooth',
-    });
-  }, [foldToFirstSet]);
+    // Never under a finger: a touch screen lets the pointer go as the pan starts,
+    // so the pointer's hold has already lifted from a finger resting mid-drag.
+    if (!track || touchingRef.current) return;
+    const glide = glideRef.current;
+    if (glide) {
+      // A turn from the end still settling onto its edge: that is this step.
+      if (performance.now() < glide.until) return;
+      // One that never arrived holds nothing any more.
+      glideRef.current = null;
+      restoreSnap(track);
+    }
+    const measured = turnRing();
+    if (!measured || measured.step <= 0) return;
+    if (glideRef.current) return;
+    glideTo(nextShelfScrollLeft({ scrollLeft: track.scrollLeft, step: measured.step }));
+  }, [glideTo, restoreSnap, turnRing]);
 
   const autoAdvanceRuns = shelfAutoAdvanceRuns({
     reducedMotion: prefersReducedMotion,
@@ -288,27 +516,49 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
 
   const scrollByPage = (direction: 1 | -1) => {
     const track = trackRef.current;
-    if (!track) return;
+    const measured = measureTrack();
+    if (!track || !measured || !(measured.step > 0)) return;
     const page = track.clientWidth * 0.9;
-    // Back from the start of the row would do nothing — and the start is not a
-    // rare place to be, it is where every fold lands. So go the other way
-    // through the cycle: one set forward is the same picture (that is what
-    // makes the fold invisible), and the scroll back then comes out of the
-    // copy instead of stopping dead at 0.
-    const measured = direction === -1 ? measureTrack() : null;
-    // Only where a whole set fits ahead of the row. Two sets are drawn, so a
-    // row near the start has the room unless the viewport is a large part of
-    // a set; short of it the browser would clamp the jump and the press would
-    // land a fraction of a set from where the cycle says, on a picture that
-    // is not the one it left. There the arrow stops at the start, as it did.
-    const room = measured ? track.scrollWidth - track.clientWidth - track.scrollLeft : 0;
-    if (measured && measured.setWidth > 0 && track.scrollLeft < page && room >= measured.setWidth) {
-      track.scrollLeft += measured.setWidth;
+    // Back from the start of the row would do nothing — and the start is where
+    // a fresh row begins. So the ring turns the other way first: cards off the
+    // far end are drawn again in front and the offset moves forward by as many
+    // steps, the same picture, with room behind it for the press.
+    if (direction === -1 && rounds === HOME_SHELF_RING_ROUNDS) {
+      const back = homeShelfRingTurnBack({
+        scrollLeft: track.scrollLeft,
+        clientWidth: measured.clientWidth,
+        cardCount: track.children.length,
+        cardWidth: measured.cardWidth,
+        step: measured.step,
+        leading: measured.leading,
+        room: page,
+      });
+      const focused = focusedCardIndex(track);
+      const cards = focused >= 0 ? Math.min(back.cards, track.children.length - 1 - focused) : back.cards;
+      if (cards > 0) {
+        const scrollLeft = track.scrollLeft + cards * measured.step;
+        // Pressed mid-step the row is between edges, and so is the same picture
+        // after the turn: snapping waits until the press's glide lands on one.
+        const stops = scrollLeft / measured.step;
+        if (Math.abs(stops - Math.round(stops)) > 0.01) {
+          snapSuspendedRef.current = true;
+          track.style.scrollSnapType = 'none';
+        }
+        flushSync(() => {
+          setTurned((current) => ({
+            rounds: HOME_SHELF_RING_ROUNDS,
+            cards: (current.rounds === HOME_SHELF_RING_ROUNDS ? current.cards : 0) - cards,
+          }));
+          setRestLeft(scrollLeft);
+        });
+        track.scrollLeft = scrollLeft;
+      }
     }
-    track.scrollBy({
-      left: direction * page,
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
-    });
+    // To a card's edge, where a snapping row lands anyway: a target the settle
+    // can recognise as reached.
+    const end = track.scrollWidth - track.clientWidth;
+    const target = Math.min(Math.max(Math.round((track.scrollLeft + direction * page) / measured.step) * measured.step, 0), end);
+    glideTo(target);
   };
 
   // A pointer over the shelf, or the focus inside it, yields the loop for as
@@ -322,8 +572,7 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
   // beside it, so a row-only hold left the controls whose job is to move the
   // row outside the one thing that stops it. A press of Back was stepped over
   // within four seconds, and a press that landed mid-step had part of itself
-  // swallowed, because the step folds from the offset it reads while the
-  // press is still animating.
+  // swallowed.
   return (
     <section
       ref={sectionRef}
@@ -381,54 +630,38 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
         ref={trackRef}
         className="home-shelf-track"
       >
-        {items.map((item, index) => (
-          <li key={`${item.kind}-${item.id}`} className="home-shelf-item">
-            {item.kind === 'creation' ? (
-              <CreationCard
-                creation={item}
-                offerFreeToTry={offerFreeToTry}
-                // The row opens the page, so the posters a laptop shows first
-                // are the page's largest paint: fetched at once, not lazily.
-                eager={index < 3}
-                // Checked here as well as in the observer: a preference that
-                // changes mid-visit stops a clip already chosen.
-                playing={clipsAllowed && playingId === item.id}
-              />
-            ) : (
-              <ActionCard action={item} />
-            )}
-          </li>
-        ))}
-        <li className="home-shelf-item">
-          <StartBlankTile />
-        </li>
-
         {/*
-          The same cards again, which is what the cycle steps into: once the row
-          has gone a whole set along it is taken back by that width unseen, and
-          it has never scrolled backwards. The copy is scenery — hidden from
-          assistive technology and skipped by Tab, since the real cards are
-          above — and it carries no clip, so no card here takes the page's one
-          playing slot and no clip is fetched twice. Drawn only once a set is
-          known to be wider than the row: a copy the row could see past would
-          show its own end.
+          Every card keeps its key for as long as it stays drawn, so a turn only
+          removes the cards that went off the left edge and adds them at the
+          end: a card on screen, and a clip playing in it, is never touched. The
+          copy of a card that is not the readable one is hidden from assistive
+          technology and skipped by Tab, so each card is reached once.
         */}
-        {setCoversRow ? (
-          <>
-            {items.map((item) => (
-              <li key={`copy-${item.kind}-${item.id}`} className="home-shelf-item" aria-hidden>
-                {item.kind === 'creation' ? (
-                  <CreationCard creation={item} offerFreeToTry={offerFreeToTry} eager={false} playing={false} copy />
-                ) : (
-                  <ActionCard action={item} copy />
-                )}
-              </li>
-            ))}
-            <li className="home-shelf-item" aria-hidden>
-              <StartBlankTile copy />
+        {drawn.map(({ item, key }, index) => {
+          const hidden = !readable[index];
+          return (
+            <li key={key} className="home-shelf-item" aria-hidden={hidden || undefined}>
+              {item === null ? (
+                <StartBlankTile hidden={hidden} />
+              ) : item.kind === 'creation' ? (
+                <CreationCard
+                  creation={item}
+                  clipId={key}
+                  offerFreeToTry={offerFreeToTry}
+                  // The row opens the page, so the posters a laptop shows first
+                  // are the page's largest paint: fetched at once, not lazily.
+                  eager={index < 3}
+                  // Checked here as well as in the observer: a preference that
+                  // changes mid-visit stops a clip already chosen.
+                  playing={clipsAllowed && playingId === key}
+                  hidden={hidden}
+                />
+              ) : (
+                <ActionCard action={item} hidden={hidden} />
+              )}
             </li>
-          </>
-        ) : null}
+          );
+        })}
       </ul>
     </section>
   );
@@ -436,17 +669,23 @@ function HomeShelfRow({ items, offerFreeToTry }: { items: HomeShelfItem[]; offer
 
 function CreationCard({
   creation,
+  clipId,
   offerFreeToTry,
   eager,
   playing,
-  copy = false,
+  hidden = false,
 }: {
   creation: HomeShelfCreation;
+  /**
+   * The id this card plays under: the drawn card's own, since the ring draws
+   * each creation twice and either may be the first clip card in view.
+   */
+  clipId: string;
   offerFreeToTry: boolean;
   eager: boolean;
   playing: boolean;
-  /** One of the cycle's trailing copies: scenery, skipped by Tab, and never a clip. */
-  copy?: boolean;
+  /** The other copy of a card the keyboard and assistive technology reach: skipped by Tab. */
+  hidden?: boolean;
 }) {
   const badge = homeShelfBadge(creation, offerFreeToTry);
   const price = formatHomeShelfPrice(creation.price);
@@ -456,8 +695,8 @@ function CreationCard({
     <Link
       href={creation.makeHref}
       prefetch={false}
-      tabIndex={copy ? -1 : undefined}
-      data-clip-id={creation.clipUrl && !copy ? creation.id : undefined}
+      tabIndex={hidden ? -1 : undefined}
+      data-clip-id={creation.clipUrl ? clipId : undefined}
       className="home-shelf-card home-shelf-card--media ui-focus-ring group border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-raised)]"
     >
       <OptimizedPreviewImage
@@ -515,7 +754,7 @@ function CreationCard({
   );
 }
 
-function ActionCard({ action, copy: isCopy = false }: { action: HomeShelfAction; copy?: boolean }) {
+function ActionCard({ action, hidden = false }: { action: HomeShelfAction; hidden?: boolean }) {
   const copy = homeShelfActionCopy(action);
   const look = ACTION_LOOK[action.id];
   const theme = getAccentClasses(look.accent);
@@ -525,7 +764,7 @@ function ActionCard({ action, copy: isCopy = false }: { action: HomeShelfAction;
     <Link
       href={copy.href}
       prefetch={false}
-      tabIndex={isCopy ? -1 : undefined}
+      tabIndex={hidden ? -1 : undefined}
       className={`home-shelf-card home-shelf-card--stack ui-focus-ring border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-1)] bg-gradient-to-br p-3 transition ${theme.surface} ${theme.border}`}
     >
       <span className={`flex h-9 w-9 items-center justify-center rounded-xl border ${theme.iconWrap}`}>
@@ -541,7 +780,7 @@ function ActionCard({ action, copy: isCopy = false }: { action: HomeShelfAction;
 }
 
 /** The row's last stop: the tools, for someone who would rather start from nothing. */
-function StartBlankTile({ copy = false }: { copy?: boolean }) {
+function StartBlankTile({ hidden = false }: { hidden?: boolean }) {
   return (
     <div className="home-shelf-card home-shelf-card--stack border border-dashed border-[var(--ui-border-default)] p-3">
       <span className="flex flex-col gap-1">
@@ -554,7 +793,7 @@ function StartBlankTile({ copy = false }: { copy?: boolean }) {
             key={href}
             href={href}
             prefetch={false}
-            tabIndex={copy ? -1 : undefined}
+            tabIndex={hidden ? -1 : undefined}
             className="ui-focus-ring flex min-h-9 items-center gap-2 rounded-xl border border-[var(--ui-border-subtle)] bg-[var(--ui-surface-1)] px-2.5 text-xs font-bold text-[var(--ui-text-secondary)] transition hover:text-[var(--ui-text-primary)]"
           >
             <Icon className="h-4 w-4" aria-hidden />
