@@ -389,6 +389,26 @@ describe('what a finished run uploads and records', () => {
         columns: null,
       }]);
       expect(calls.removals).toEqual([]);
+      // The positive control for the next test: the row does take the size.
+      const { data } = await client.from('generations').select('preview_width, preview_height').eq('id', 'gen-1').maybeSingle();
+      expect(data).toMatchObject({ preview_width: 480, preview_height: 854 });
+    });
+
+    it('leaves alone a row whose poster has been replaced since, and the size measured for it', async () => {
+      const repairedPoster = 'generated_videos/user-1/generated_p1.preview.dddd000011112222.webp';
+      const { client } = createClient({
+        row: {
+          ...settledRow({ output_url: VIDEO_OUTPUT, preview_url: repairedPoster }),
+          preview_width: 360,
+          preview_height: 640,
+        } as NamingRow,
+      });
+
+      await expect(persistGeneratedOutput(client, client, videoGeneration, 'https://tempfile.example.com/p1.mp4'))
+        .resolves.toBe('succeeded');
+
+      const { data } = await client.from('generations').select('preview_url, preview_width, preview_height').eq('id', 'gen-1').maybeSingle();
+      expect(data).toMatchObject({ preview_url: repairedPoster, preview_width: 360, preview_height: 640 });
     });
 
     it('an image run records the size beside its display rendition', async () => {
