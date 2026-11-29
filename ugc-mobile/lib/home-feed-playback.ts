@@ -1,4 +1,4 @@
-import type { FeedVideoActivationStore } from './feed-video-activation';
+import type { FeedVideoActivationSnapshot, FeedVideoActivationStore } from './feed-video-activation';
 import {
   FEED_DECELERATION_PER_MS,
   FEED_FAST_COAST_PT_PER_MS,
@@ -213,26 +213,58 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
     }
 
     const published = store.snapshot();
-    if (!sameStringList(activation.activeIds, published.activeIds)) {
+    const activeIds = admissibleActiveIds(published);
+    if (!sameStringList(activeIds, published.activeIds)) {
       // The video losing the slot keeps its player until the window moves:
       // the reader may come straight back, and unmounting it here would put a
       // native view change in the election's own commit.
       //
       // Only while the ceiling has room for it, though. An election that hands
-      // slots between the surfaces can both mount a player and leave several
-      // behind — the shelf scrolling away as the reader moves down the feed
-      // gave three outgoing players and one new one, four at once, which is
-      // where the Pixel refuses. So what does not fit is released here after
-      // all: a release costs a commit a view change, and a decoder the device
-      // will not give costs a clip that never plays. The window's own steps
-      // take it from there.
-      const outgoing = published.activeIds.filter((id) => !activation.activeIds.includes(id));
+      // slots between the surfaces can leave several behind at once — a fling
+      // back to the top puts two shelf clips and the feed's first card in the
+      // slots, and everything the window had built around the card deep in the
+      // feed is suddenly spare. What does not fit is released here rather than
+      // a step later: a release costs a commit a view change, and a decoder the
+      // device will not give costs a clip that never plays.
+      //
+      // What is kept is the nearest to the reader, not the first the window
+      // happened to mount. Keeping insertion order threw away the player of the
+      // card just scrolled off — the one the comment above says to keep — and
+      // the window then spent two more steps releasing a distant player and
+      // rebuilding the one just discarded.
+      const outgoing = published.activeIds.filter((id) => !activeIds.includes(id));
+      const range = anchorIds.length ? anchorIds : viewableIds;
       const preparedIds = [...new Set([...published.preparedIds, ...outgoing])]
-        .filter((id) => !activation.activeIds.includes(id))
-        .slice(0, Math.max(0, HOME_MAX_LIVE_VIDEO_PLAYERS - activation.activeIds.length));
-      store.publish({ activeIds: activation.activeIds, preparedIds });
+        .filter((id) => !activeIds.includes(id))
+        .sort((left, right) => videoGap(items, left, range) - videoGap(items, right, range))
+        .slice(0, Math.max(0, HOME_MAX_LIVE_VIDEO_PLAYERS - activeIds.length));
+      store.publish({ activeIds, preparedIds });
     }
     scheduleWindowStep();
+  }
+
+  /**
+   * The winners this commit may actually publish: everything that already has
+   * a player, plus at most one that does not.
+   *
+   * A player is built while its tile renders, so every winner a publish adds at
+   * once is built before any player this same commit drops is released — and a
+   * released player holds its decoder through its grace. Two shelf clips taking
+   * the slots as the feed's two prepared players go is four decoders asked for
+   * where three were held, and five on the device: what the Pixel refuses.
+   *
+   * So the winners arrive one at a time, which is the rule the prepared window
+   * already follows for the same reason (`FEED_PREPARED_WINDOW_STEP_MS`). The
+   * rest are held back for a step, and the election itself is untouched: the
+   * ones waiting are still the winners, and the next step publishes the next.
+   * A tile drawing its player re-elects too (`connect`), so in practice the
+   * second clip usually arrives on that rather than on the timer.
+   */
+  function admissibleActiveIds(published: FeedVideoActivationSnapshot): string[] {
+    const live = new Set([...published.activeIds, ...published.preparedIds]);
+    const newcomers = activation.activeIds.filter((id) => !live.has(id));
+    if (newcomers.length <= 1) return activation.activeIds;
+    return activation.activeIds.filter((id) => live.has(id) || id === newcomers[0]);
   }
 
   function scheduleWindowStep() {
@@ -250,10 +282,24 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       scheduleWindowStep();
       return;
     }
-    const { activeIds, preparedIds } = store.snapshot();
+    const published = store.snapshot();
+    // A winner held back for this step goes now, before the window spends a
+    // slot on a neighbour: it is already the election's, and preparing around
+    // a set that is about to change only builds something to release again.
+    if (!sameStringList(admissibleActiveIds(published), published.activeIds)) {
+      publishElection();
+      return;
+    }
+    const { activeIds, preparedIds } = published;
     // The autoplay policy's limit: 0 on mobile data under "Wi-Fi only", so
-    // nothing is prepared ahead and what is prepared is released.
-    const target = selectPreparedActivationIds(activation, items, { viewableIds, anchorIds, activeIds });
+    // nothing is prepared ahead and what is prepared is released. The ceiling
+    // comes off the election's winners, not the ones published so far, so a
+    // winner still waiting its turn is never prepared and then played.
+    const target = selectPreparedActivationIds(activation, items, {
+      viewableIds,
+      anchorIds,
+      activeIds: activation.activeIds,
+    });
     const range = anchorIds.length ? anchorIds : viewableIds;
     const gap = (id: string) => videoGap(items, id, range);
     const release = (id: string) => {

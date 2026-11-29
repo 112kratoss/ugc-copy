@@ -59,6 +59,21 @@ const shelfCard = (postId: string) => ({
 const live = (snapshot: FeedVideoActivationSnapshot) =>
   new Set([...snapshot.activeIds, ...snapshot.preparedIds]);
 
+/** The ids that gained a player between two published states: one commit's worth of building. */
+const built = (before: FeedVideoActivationSnapshot, after: FeedVideoActivationSnapshot) =>
+  [...live(after)].filter((id) => !live(before).has(id));
+
+/** The ids that lost one. Each holds its decoder through `PLAYER_RELEASE_GRACE_MS`. */
+const dropped = (before: FeedVideoActivationSnapshot, after: FeedVideoActivationSnapshot) =>
+  [...live(before)].filter((id) => !live(after).has(id));
+
+/**
+ * What the device holds at a commit: everything live after it, plus everything
+ * it just dropped, which is still holding a decoder while its grace runs out.
+ */
+const decodersAt = (before: FeedVideoActivationSnapshot, after: FeedVideoActivationSnapshot) =>
+  live(after).size + dropped(before, after).length;
+
 const onSurface = (ids: string[], surface: 'feed' | 'shelf') =>
   ids.filter((id) => videoPlaybackSurfaceOf(id) === surface);
 
@@ -178,15 +193,48 @@ describe("Home's playback budget", () => {
         lab.ready(items.map((item) => item.id));
         lab.settle();
       }
-      for (const snapshot of lab.publishes) {
+      const states = [{ activeIds: [], preparedIds: [] }, ...lab.publishes];
+      for (const [index, snapshot] of lab.publishes.entries()) {
         expect(live(snapshot).size).toBeLessThanOrEqual(HOME_MAX_LIVE_VIDEO_PLAYERS);
         expect(onSurface(snapshot.activeIds, 'feed').length)
           .toBeLessThanOrEqual(SHOWCASE_MAX_ACTIVE_VIDEO_PREVIEWS);
         expect(onSurface(snapshot.activeIds, 'shelf').length)
           .toBeLessThanOrEqual(HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS);
+        // One player built per commit, because every player a commit builds is
+        // built before any player the same commit drops has been released.
+        expect(built(states[index], snapshot).length).toBeLessThanOrEqual(1);
+        // And the count a device actually sees: the grace carries the dropped ones.
+        expect(decodersAt(states[index], snapshot)).toBeLessThanOrEqual(HOME_MAX_LIVE_VIDEO_PLAYERS + 1);
       }
       lab.disconnect();
     }
+  });
+
+  it('keeps the player nearest the reader when a fling to the top takes the slots', () => {
+    // The trace the review found: deep in the feed, then a fling back to the
+    // top where both shelf clips and the feed's first card take the slots.
+    const lab = setup();
+    lab.controller.dispatch({ type: 'itemsChanged', items: [...shelf, ...feed] });
+    lab.controller.dispatch({ type: 'viewableItemsChanged', items: [feed[1]] });
+    lab.ready(['b']);
+    lab.settle();
+    expect(lab.store.snapshot().activeIds).toEqual(['b']);
+    expect(lab.store.snapshot().preparedIds.slice().sort()).toEqual(['a', 'c']);
+
+    lab.publishes.length = 0;
+    lab.controller.dispatch({ type: 'viewableItemsChanged', items: [...shelf, feed[0]] });
+    lab.ready([...shelf.map((card) => card.id), 'a']);
+    lab.settle();
+
+    // 'a' is one of the winners, so its drawn player is carried into the slot
+    // rather than released and rebuilt — which is what keeping the prepared
+    // set in the order the window happened to mount it used to do.
+    expect(lab.store.snapshot().activeIds).toContain('a');
+    const rebuilt = lab.publishes.filter((snapshot, index) =>
+      built(index === 0 ? { activeIds: ['b'], preparedIds: ['c', 'a'] } : lab.publishes[index - 1], snapshot)
+        .includes('a'));
+    expect(rebuilt).toEqual([]);
+    lab.disconnect();
   });
 
   it('holds the ceiling to what one handoff beyond it costs a device', () => {
