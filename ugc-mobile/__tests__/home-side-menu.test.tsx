@@ -2,9 +2,12 @@
 (global as typeof globalThis & { __DEV__: boolean }).__DEV__ = true;
 (global as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+import fs from 'node:fs';
+import path from 'node:path';
+
 import React from 'react';
 import renderer from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type MockProps = { children?: React.ReactNode; style?: unknown } & Record<string, unknown>;
 
@@ -103,6 +106,7 @@ vi.mock('@/lib/safe-area', () => ({
 }));
 
 import { HomeSideMenu } from '../components/home-side-menu';
+import { noteRootScreenArrived, resetRootScreenArrivals } from '../lib/root-screen-arrivals';
 import { appTheme, themes } from '../lib/theme';
 
 function renderMenu(
@@ -187,7 +191,7 @@ describe('HomeSideMenu library row', () => {
     expect(texts(tree)).not.toContain('Your Recipes');
     const row = tree.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Unlocked recipes');
     renderer.act(() => row.props.onPress());
-    expect(routerState.push).toHaveBeenCalledWith('/unlocks');
+    expect(routerState.push).toHaveBeenCalledWith('/unlocks?openedFrom=menu');
   });
 });
 
@@ -199,6 +203,10 @@ describe('HomeSideMenu library row', () => {
  * emulator, 2026-11-03).
  */
 describe('HomeSideMenu hand-off', () => {
+  beforeEach(() => {
+    resetRootScreenArrivals();
+  });
+
   const pressable = (tree: renderer.ReactTestRenderer, label: string) => (
     tree.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === label)
   );
@@ -206,21 +214,26 @@ describe('HomeSideMenu hand-off', () => {
     tree.root.findAll((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Settings').length > 0
   );
 
-  it('pushes at the tap and stays, the row held, until the screen is built under it', () => {
+  it('pushes at the tap and stays, the row held, until the screen is on screen under it', () => {
     routerState.push.mockClear();
     const onClose = vi.fn();
     const tree = renderMenu(1250, { onClose });
 
     renderer.act(() => pressable(tree, 'Settings').props.onPress());
 
-    expect(routerState.push).toHaveBeenCalledWith('/settings');
+    expect(routerState.push).toHaveBeenCalledWith('/settings?openedFrom=menu');
     // Neither closed nor told to close before Settings exists.
     expect(onClose).not.toHaveBeenCalled();
     expect(drawerShown(tree)).toBe(true);
     expect(pressable(tree, 'Settings').props.style.opacity).toBe(appTheme.opacity.pressed);
     expect(pressable(tree, 'Help & Support').props.style.opacity).toBe(1);
 
+    // Built is not yet drawn: Settings' route has moved, its screen is not shown.
     renderer.act(() => container.land('settings-key'));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(drawerShown(tree)).toBe(true);
+
+    renderer.act(() => noteRootScreenArrived('settings-key'));
 
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(drawerShown(tree)).toBe(false);
@@ -235,6 +248,7 @@ describe('HomeSideMenu hand-off', () => {
 
     renderer.act(() => pressable(tree, 'Settings').props.onPress());
     renderer.act(() => container.land('settings-key'));
+    renderer.act(() => noteRootScreenArrived('settings-key'));
     expect(drawerShown(tree)).toBe(false);
 
     renderer.act(() => container.land('index-key'));
@@ -252,7 +266,7 @@ describe('HomeSideMenu hand-off', () => {
 
     renderer.act(() => pressable(tree, 'Help & Support').props.onPress());
 
-    expect(routerState.push).toHaveBeenCalledWith('/support');
+    expect(routerState.push).toHaveBeenCalledWith('/support?openedFrom=menu');
     expect(pressable(tree, 'Help & Support').props.style.opacity).toBe(appTheme.opacity.pressed);
   });
 
@@ -269,7 +283,7 @@ describe('HomeSideMenu hand-off', () => {
     });
 
     expect(routerState.push).toHaveBeenCalledTimes(1);
-    expect(routerState.push).toHaveBeenCalledWith('/settings');
+    expect(routerState.push).toHaveBeenCalledWith('/settings?openedFrom=menu');
   });
 
   it('holds the profile and credits cards the same way', () => {
@@ -351,6 +365,50 @@ describe('HomeSideMenu unread updates dot', () => {
     routerState.push.mockClear();
     const tree = renderMenu(1250, { supportUpdatesUnseen: true });
     renderer.act(() => helpRow(tree).props.onPress());
-    expect(routerState.push).toHaveBeenCalledWith('/support');
+    expect(routerState.push).toHaveBeenCalledWith('/support?openedFrom=menu');
+  });
+});
+
+/**
+ * Review of #974: a new row opening a root Stack screen, left off
+ * `MENU_SCREENS_ARRIVING_IN_PLACE`, would push it with the default animation
+ * and bring Home back between the menu and the screen. Every row is pressed
+ * here, and each root Stack screen one opens must arrive in place.
+ */
+describe('HomeSideMenu rows and the screens that arrive in place', () => {
+  const appDir = path.join(__dirname, '..', 'app');
+  /** A root Stack screen, other than Sign in's full-screen modal: what must arrive in place. */
+  const isRootStackScreen = (route: string) => {
+    const name = route.replace(/^\//, '');
+    return name !== 'auth'
+      && fs.existsSync(path.join(appDir, `${name}.tsx`))
+      && !fs.existsSync(path.join(appDir, '(tabs)', `${name}.tsx`));
+  };
+
+  it('pushes every root Stack screen a row opens with the arrival param', () => {
+    const labels = renderMenu(1250).root
+      .findAll((node) => String(node.type) === 'pressable' && typeof node.props.accessibilityLabel === 'string')
+      .map((node) => node.props.accessibilityLabel as string)
+      .filter((label) => label !== 'Close menu' && label !== 'Sign out');
+    expect(labels.length).toBeGreaterThanOrEqual(7);
+
+    const pushed: string[] = [];
+    for (const label of labels) {
+      resetRootScreenArrivals();
+      routerState.push.mockClear();
+      const tree = renderMenu(1250);
+      const row = tree.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === label);
+      renderer.act(() => row.props.onPress());
+      for (const [href] of routerState.push.mock.calls as [string][]) pushed.push(href);
+    }
+
+    const stackScreens = pushed.filter((href) => isRootStackScreen(href.split('?')[0]));
+    // A positive control: the rows do open root Stack screens.
+    expect(stackScreens.map((href) => href.split('?')[0])).toEqual(
+      expect.arrayContaining(['/settings', '/seller-dashboard', '/support']),
+    );
+    for (const href of stackScreens) expect(href, href).toMatch(/\?openedFrom=menu$/);
+    // And the tabs go as they are.
+    expect(pushed).toEqual(expect.arrayContaining(['/profile', '/pricing']));
   });
 });

@@ -122,6 +122,7 @@ vi.mock('@/lib/safe-area', () => ({
 }));
 
 import { HomeSideMenu } from '../components/home-side-menu';
+import { noteRootScreenArrived, resetRootScreenArrivals } from '../lib/root-screen-arrivals';
 
 function menuElement({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   return (
@@ -144,6 +145,7 @@ function animatedView(tree: renderer.ReactTestRenderer, match: (props: Record<st
 beforeEach(() => {
   container.routeKey = 'index-key';
   container.listeners.clear();
+  resetRootScreenArrivals();
   motion.springs = [];
 });
 
@@ -177,6 +179,8 @@ describe('HomeSideMenu motion', () => {
         .props.onPress();
     });
     renderer.act(() => container.land('settings-key'));
+    // Settings on screen under the drawer (lib/root-screen-arrivals.ts).
+    renderer.act(() => noteRootScreenArrived('settings-key'));
 
     // The slide out has begun, and the owner has been told to close.
     expect(motion.springs[motion.springs.length - 1]?.toValue).toBe(0);

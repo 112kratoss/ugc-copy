@@ -37,6 +37,7 @@ const container = vi.hoisted(() => {
 vi.mock('expo-router', () => ({ useNavigationContainerRef: () => container.ref }));
 
 import { useMenuHandoff, type MenuHandoff } from '../lib/menu-handoff';
+import { noteRootScreenArrived, resetRootScreenArrivals } from '../lib/root-screen-arrivals';
 
 type Options = { visible: boolean; onClose: () => void };
 
@@ -149,5 +150,86 @@ describe('useMenuHandoff callbacks', () => {
     expect(menu.latest().leaving).toBe(true);
     expect(menu.latest().handOff).toBe(handOff);
     expect(menu.latest().claim).toBe(claim);
+  });
+});
+
+/**
+ * The owner's recording and the Pixel 9a emulator, 2026-11-29: a ☰ row's
+ * screen pushed with no animation was drawn about 115 ms after its route had
+ * moved, and a menu that left at the route change slid off over Home first. A
+ * hand-off that awaits arrival leaves once the root Stack reports the screen
+ * shown (`lib/root-screen-arrivals.ts`).
+ */
+describe('useMenuHandoff awaiting the screen on screen', () => {
+  beforeEach(() => {
+    resetRootScreenArrivals();
+    vi.useRealTimers();
+  });
+
+  it('stays through the route change and leaves when the screen is shown', () => {
+    const onClose = vi.fn();
+    const menu = renderHandoff({ visible: true, onClose });
+
+    renderer.act(() => menu.latest().handOff('/settings', pushSettings, { awaitArrival: true }));
+    renderer.act(() => container.land('settings-key'));
+    expect(menu.latest().leaving).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+    // Nothing is listened to on the navigation container once the route has moved.
+    expect(container.listeners.size).toBe(0);
+
+    renderer.act(() => noteRootScreenArrived('settings-key'));
+    expect(menu.latest().leaving).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores another screen shown meanwhile', () => {
+    const menu = renderHandoff({ visible: true, onClose: vi.fn() });
+
+    renderer.act(() => menu.latest().handOff('/settings', pushSettings, { awaitArrival: true }));
+    renderer.act(() => container.land('settings-key'));
+    renderer.act(() => noteRootScreenArrived('some-other-key'));
+
+    expect(menu.latest().leaving).toBe(false);
+  });
+
+  it('leaves at once when the screen was reported before the route was read', () => {
+    const menu = renderHandoff({ visible: true, onClose: vi.fn() });
+
+    renderer.act(() => menu.latest().handOff('/settings', pushSettings, { awaitArrival: true }));
+    renderer.act(() => {
+      noteRootScreenArrived('settings-key');
+      container.land('settings-key');
+    });
+
+    expect(menu.latest().leaving).toBe(true);
+  });
+
+  it('leaves after a while when no appearance is ever reported', () => {
+    vi.useFakeTimers();
+    const onClose = vi.fn();
+    const menu = renderHandoff({ visible: true, onClose });
+
+    renderer.act(() => menu.latest().handOff('/settings', pushSettings, { awaitArrival: true }));
+    renderer.act(() => container.land('settings-key'));
+    renderer.act(() => {
+      vi.advanceTimersByTime(499);
+    });
+    expect(menu.latest().leaving).toBe(false);
+
+    renderer.act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(menu.latest().leaving).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it('still leaves at the route change without awaitArrival', () => {
+    const menu = renderHandoff({ visible: true, onClose: vi.fn() });
+
+    renderer.act(() => menu.latest().handOff('/profile', pushSettings));
+    renderer.act(() => container.land('profile-key'));
+
+    expect(menu.latest().leaving).toBe(true);
   });
 });
