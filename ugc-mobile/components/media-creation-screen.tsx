@@ -3285,6 +3285,8 @@ function IdentityCreationScreen({
     <RemixSourceRow
       source={remixSource}
       sourcePost={remixSourcePost}
+      // A remix opens on its original's own tool, so the route's tool says what the source is.
+      sourceMedia={initialTool === 'video' || initialTool === 'motion' ? 'video' : 'image'}
       original={offersOriginal ? { using: originalUsed, busy: isUploading, onUse: () => void addRemixOriginalAsReference() } : null}
     />
   ) : null;

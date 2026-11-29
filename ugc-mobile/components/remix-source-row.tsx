@@ -1,17 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
-import { Check } from 'lucide-react-native';
+import { router } from 'expo-router';
+import { Check, Expand, Play } from 'lucide-react-native';
 import { useState } from 'react';
-import { Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 
 import { StableMediaImage } from '@/components/media-preview';
 import { SkeletonBone } from '@/components/skeleton';
 import { AppText, SecondaryButton } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
+import { verticalHitSlop } from '@/lib/hit-target';
 import { ONE_TIME_POST_READ } from '@/lib/one-time-post-read';
 import { remixingNotice } from '@/lib/remix-credit/remix-credit';
+import { remixSourcePostHref, remixSourcePostId } from '@/lib/remix-source-link';
 import { showcasePostRemixSourceContext } from '@/lib/remix-start';
 import { createShowcasePostQueryKey } from '@/lib/showcase-feed-query';
-import { appTheme } from '@/lib/theme';
+import { appTheme, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 
 /**
@@ -49,12 +52,12 @@ export type RemixOriginalAction = {
 const ROW_STYLE = { flexDirection: 'row', alignItems: 'center', gap: 10 } as const;
 const POSTER_SIZE = 40;
 const POSTER_RADIUS = appTheme.radii.sm;
-
-/**
- * A post id as a link carries one. Any app or page can open the app's link, and
- * the id goes into the read's path, where '..' would still climb a level.
- */
-const POST_ID = /^[\w-]+$/;
+// The glyph in the poster's corner that says a press opens the original, as the web's notice
+// draws it (`StudioRemixOriginalThumb`): Play for a clip, Expand for a picture.
+const POSTER_BADGE_SIZE = 16;
+const POSTER_BADGE_INSET = 2;
+// The poster and its two lines are the press, not the row: Use as reference keeps its own.
+const OPENS_POST_HIT_SLOP = verticalHitSlop(POSTER_SIZE);
 
 /**
  * The row above a remix's prompt: the source's poster, title and creator.
@@ -71,11 +74,14 @@ export function RemixSourceRow({
   source,
   original,
   sourcePost,
+  sourceMedia = 'image',
 }: {
   source: RemixSourceSeed;
   original?: RemixOriginalAction | null;
   /** The source bundle's word on whose post this is (`remixSourcePostOf`), once it has been read. */
   sourcePost?: { creatorUsername: string; title: string | null } | null;
+  /** What the source post is, for the poster's glyph: a clip (video, motion) or a picture. */
+  sourceMedia?: 'image' | 'video';
 }) {
   const theme = useAppTheme();
   const { fontScale } = useWindowDimensions();
@@ -83,9 +89,9 @@ export function RemixSourceRow({
   // The poster the image gave up on (its retries are StableMediaImage's): its failure plate takes a
   // whole preview's frame, so the row goes on without a picture instead.
   const [failedPoster, setFailedPoster] = useState<string | null>(null);
-  const postId = source.postId?.trim() || undefined;
+  const postId = remixSourcePostId(source.postId) ?? undefined;
   const brought = Boolean(source.title?.trim() && source.creatorLabel?.trim());
-  const reads = Boolean(postId && POST_ID.test(postId)) && !brought;
+  const reads = Boolean(postId) && !brought;
   const read = useQuery({
     queryKey: createShowcasePostQueryKey(postId, user?.id),
     queryFn: () => api.getShowcasePost(postId!),
@@ -121,24 +127,68 @@ export function RemixSourceRow({
   // guest's included, which tells no one, so a label that only looks like someone else's never
   // names them. Until the bundle is read the row stays as it was.
   const naming = sourcePost ? remixingNotice({ username: sourcePost.creatorUsername, title: sourcePost.title ?? title }) : null;
-  return (
-    <View accessibilityLabel="Remix source post" style={ROW_STYLE}>
-      {thumbnailUrl && thumbnailUrl !== failedPoster ? (
-        <StableMediaImage
-          url={thumbnailUrl}
-          cacheKey={`remix-source:${thumbnailUrl}`}
-          onError={() => setFailedPoster(thumbnailUrl)}
-          style={{ width: POSTER_SIZE, height: POSTER_SIZE, borderRadius: POSTER_RADIUS }}
-        />
+  const heading = naming?.label ?? (title || 'Source creation');
+  const line = naming?.line ?? (creatorLabel ? `By ${creatorLabel}` : 'Make your own version');
+  // The source post opens where every post link in the app opens it (the reel, for media), as
+  // the web's notice opens the original in its preview. A remix of a creator's own unposted
+  // creation has no post, and its row stays text.
+  const postHref = remixSourcePostHref(postId);
+  const showsPoster = Boolean(thumbnailUrl && thumbnailUrl !== failedPoster);
+  const BadgeGlyph = sourceMedia === 'video' ? Play : Expand;
+  const content = (
+    <>
+      {showsPoster ? (
+        <View>
+          <StableMediaImage
+            url={thumbnailUrl!}
+            cacheKey={`remix-source:${thumbnailUrl}`}
+            onError={() => setFailedPoster(thumbnailUrl!)}
+            style={{ width: POSTER_SIZE, height: POSTER_SIZE, borderRadius: POSTER_RADIUS }}
+          />
+          {postHref ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                right: POSTER_BADGE_INSET,
+                bottom: POSTER_BADGE_INSET,
+                width: POSTER_BADGE_SIZE,
+                height: POSTER_BADGE_SIZE,
+                borderRadius: POSTER_BADGE_SIZE / 2,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: mediaColors.mediaChip,
+              }}
+            >
+              <BadgeGlyph size={appTheme.icon.xs} color={mediaColors.onMedia} fill={sourceMedia === 'video' ? mediaColors.onMedia : 'none'} />
+            </View>
+          ) : null}
+        </View>
       ) : null}
       <View style={{ flex: 1, gap: 2 }}>
         <Text numberOfLines={naming ? 2 : 1} style={{ color: theme.colors.text, ...appTheme.type.bodySm, fontWeight: '700' }}>
-          {naming?.label ?? (title || 'Source creation')}
+          {heading}
         </Text>
         <Text numberOfLines={naming ? 2 : 1} style={{ color: theme.colors.muted, ...appTheme.type.caption }}>
-          {naming?.line ?? (creatorLabel ? `By ${creatorLabel}` : 'Make your own version')}
+          {line}
         </Text>
       </View>
+    </>
+  );
+  return (
+    <View accessibilityLabel="Remix source post" style={ROW_STYLE}>
+      {postHref ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${heading}. ${line}`}
+          accessibilityHint="Opens the original post"
+          hitSlop={OPENS_POST_HIT_SLOP}
+          onPress={() => router.push(postHref as never)}
+          style={({ pressed }) => ({ ...ROW_STYLE, flex: 1, opacity: pressed ? appTheme.opacity.pressed : 1 })}
+        >
+          {content}
+        </Pressable>
+      ) : content}
       {original ? <OriginalAsReference action={original} /> : null}
     </View>
   );
