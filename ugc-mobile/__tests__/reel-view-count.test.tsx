@@ -151,46 +151,38 @@ function renderRail(item: ImmersivePreviewItem, handlers: { onUnlockRemix?: () =
   return tree;
 }
 
-/** The rail from top to bottom: each button by its label, the views as `views`. */
+/** The rail from top to bottom, each button by its label. */
 function railOrder(tree: renderer.ReactTestRenderer) {
   return tree.root
-    .findAll((node) => (String(node.type) === 'pressable' && typeof node.props.accessibilityLabel === 'string')
-      || (String(node.type) === 'view' && node.props.testID === 'reel-view-count'))
-    .map((node) => (String(node.type) === 'view' ? 'views' : node.props.accessibilityLabel as string));
+    .findAll((node) => String(node.type) === 'pressable' && typeof node.props.accessibilityLabel === 'string')
+    .map((node) => node.props.accessibilityLabel as string);
 }
 
-// Post view counts (step 3): the reel draws a post's views under its saves and
-// comments, as information, never a button.
+/**
+ * The rail carries no view count. It did from #929 until the rail was slimmed:
+ * at 466pt it stood over 53% of an iPhone 17 Pro's height, and the count was
+ * 56pt of that for something no one can act on. The web's phone rail had
+ * already given it up the same way (`ShowcaseReelViewer`, "Not in a phone's
+ * row, which has no room for another tile"), and the details page shows it on
+ * both — `post-details-page.test.tsx` holds that end.
+ *
+ * The count's own rules (nothing at 0, nothing off a public post) stay the
+ * shared module's, proven in `view-count.test.ts`.
+ */
 describe("the reel rail's views", () => {
   const open = { remixAccess: 'open' as const, availableActions: ['save', 'comment', 'share', 'recreate', 'view-details'] };
 
-  it('draws the views under Save and Comment, before Share, with the whole number spoken', () => {
+  it('draws no count, however many views the post has', () => {
+    for (const labels of [viewCountLabels(1234), viewCountLabels(7), viewCountLabels(0), null]) {
+      const tree = renderRail(reelItem({ ...open, commentCount: 2, commentLabel: '2', viewLabels: labels }));
+      expect(tree.root.findAll((node) => node.props?.testID === 'reel-view-count')).toHaveLength(0);
+      expect(tree.root.findAll((node) => String(node.type) === 'eye-icon')).toHaveLength(0);
+    }
+  });
+
+  it('runs Save, Comment, Share, Details with nothing between them', () => {
     const tree = renderRail(reelItem({ ...open, commentCount: 2, commentLabel: '2', viewLabels: viewCountLabels(1234) }));
-    expect(railOrder(tree).slice(0, 4)).toEqual(['Save', '2 comments', 'views', 'Share']);
-
-    const count = tree.root.findAll((node) => String(node.type) === 'view' && node.props.testID === 'reel-view-count')[0];
-    expect(count.props).toMatchObject({ accessible: true, accessibilityRole: 'text', accessibilityLabel: '1,234 views' });
-    expect(count.props.onPress).toBeUndefined();
-    // A tap on it reaches the post under it, as one between the buttons does (review of #929).
-    expect(count.props.pointerEvents).toBe('none');
-    // No button holds it.
-    expect(tree.root.findAll((node) => String(node.type) === 'pressable').some((button) => button.findAll((node) => node === count).length > 0)).toBe(false);
-    expect(count.findAll((node) => String(node.type) === 'eye-icon')).toHaveLength(1);
-    expect(count.findAll((node) => String(node.type) === 'text').map((node) => node.props.children)).toEqual(['1.2K']);
+    expect(railOrder(tree).slice(0, 4)).toEqual(['Save', '2 comments', 'Share', 'Details']);
   });
 
-  it('draws nothing where there are no views to show', () => {
-    expect(railOrder(renderRail(reelItem({ ...open, viewLabels: null })))).not.toContain('views');
-    expect(railOrder(renderRail(reelItem({ ...open, viewLabels: viewCountLabels(0) })))).not.toContain('views');
-  });
-
-  it('keeps its place under Save on a post that takes no comments', () => {
-    const tree = renderRail(reelItem({
-      ...open,
-      canComment: false,
-      availableActions: ['save', 'share', 'recreate', 'view-details'],
-      viewLabels: viewCountLabels(7),
-    }));
-    expect(railOrder(tree).slice(0, 3)).toEqual(['Save', 'views', 'Share']);
-  });
 });
