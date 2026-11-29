@@ -5,14 +5,19 @@ import {
   nextReelSlideStep,
   REEL_DETAILS_PAGE_PARTS,
   reelSlideBuild,
+  reelSlideBuildsDrawn,
   reelSlideDetailsParts,
+  reelSlideIdsBeside,
+  reelSlideIdsForDrag,
+  reelSlideRestBuilds,
   reelSlidesStaged,
-  reelSlideBuildsForDrag,
   withReelSlideBuild,
+  withReelSlidesBuilt,
   type ReelSlideBuild,
 } from '@/lib/reel-slide-build';
 
 const builds = (entries: [string, ReelSlideBuild][] = []) => new Map<string, ReelSlideBuild>(entries);
+const rows = (...ids: string[]) => ids.map((id) => (id.startsWith('notes') ? { id, noteSet: { key: id } } : { id }));
 
 describe('what a reel slide draws', () => {
   it('draws the slide in view whole, whatever it built before', () => {
@@ -47,13 +52,68 @@ describe('where slides are staged', () => {
   });
 });
 
-describe('raising a slide', () => {
+describe('raising slides', () => {
   it('raises and never lowers', () => {
     const start = builds([['a', 'full']]);
     expect(withReelSlideBuild(start, 'a', 'chrome')).toBe(start);
     expect(withReelSlideBuild(start, 'a', 'full')).toBe(start);
     expect(withReelSlideBuild(start, 'b', 'chrome').get('b')).toBe('chrome');
     expect(start.has('b')).toBe(false);
+  });
+
+  it('raises several at once, and keeps the same map when none changes', () => {
+    const start = builds([['a', 'full'], ['b', 'chrome']]);
+    const next = withReelSlidesBuilt(start, ['a', 'b', 'c'], 'chrome');
+    expect([...next]).toEqual([['a', 'full'], ['b', 'chrome'], ['c', 'chrome']]);
+    expect(withReelSlidesBuilt(start, ['a', 'b'], 'chrome')).toBe(start);
+  });
+});
+
+describe('the slides beside a row', () => {
+  it('lists the one after first, and leaves out pages of notes and the ends', () => {
+    expect(reelSlideIdsBeside(rows('a', 'b', 'c'), 1)).toEqual(['c', 'a']);
+    expect(reelSlideIdsBeside(rows('a', 'b', 'c'), 0)).toEqual(['b']);
+    expect(reelSlideIdsBeside(rows('a', 'notes-1', 'c'), 2)).toEqual([]);
+    // One past the last post is the closing slide.
+    expect(reelSlideIdsBeside(rows('a', 'b'), 2)).toEqual(['b']);
+  });
+});
+
+describe('what a drag can bring in', () => {
+  it('is the slides beside the post in view, at rest', () => {
+    expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd'), 1, 1)).toEqual(['c', 'a', 'b']);
+    expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd'), 1, null)).toEqual(['c', 'a', 'b']);
+  });
+
+  // Review of #979: a second swipe begun while the first still settled found
+  // the reel still settled on the post before (Android never sent the first
+  // one's momentum end), so the slide after the page in view came in bare.
+  it('reaches past the settled post when a drag starts while the last swipe still settles', () => {
+    expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd'), 0, 1)).toEqual(['b', 'c', 'a']);
+    expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd'), 0, 2)).toEqual(['b', 'c', 'd']);
+  });
+
+  it('leaves out pages of notes and the closing slide', () => {
+    expect(reelSlideIdsForDrag(rows('a', 'notes-1', 'c'), 0, 1)).toEqual(['c', 'a']);
+    expect(reelSlideIdsForDrag(rows('a', 'b'), 1, 2)).toEqual(['a', 'b']);
+  });
+});
+
+describe('what the slides draw as the reel opens', () => {
+  it('draws the neighbours whole until the reel has opened, under the landed picture', () => {
+    const drawn = reelSlideBuildsDrawn({ builds: builds(), activeItemId: 'a', neighbourIds: ['b', 'c'], opened: false });
+    expect([...drawn]).toEqual([['a', 'full'], ['b', 'full'], ['c', 'full']]);
+  });
+
+  it('draws only the slide in view whole once it has opened, and keeps what was drawn before', () => {
+    const drawn = reelSlideBuildsDrawn({ builds: builds([['b', 'full']]), activeItemId: 'a', neighbourIds: ['b', 'c'], opened: true });
+    expect([...drawn]).toEqual([['b', 'full'], ['a', 'full']]);
+  });
+
+  it('keeps the same map when nothing more is drawn', () => {
+    const start = builds([['a', 'full'], ['b', 'full']]);
+    expect(reelSlideBuildsDrawn({ builds: start, activeItemId: 'a', neighbourIds: ['b'], opened: false })).toBe(start);
+    expect(reelSlideBuildsDrawn({ builds: start, activeItemId: 'a', neighbourIds: ['b', 'c'], opened: true })).toBe(start);
   });
 });
 
@@ -86,16 +146,25 @@ describe('the steps built at rest', () => {
   });
 });
 
-describe('a drag that begins before the reel finished resting', () => {
-  it('raises every neighbour to its chrome at once, details pages untouched', () => {
-    const next = reelSlideBuildsForDrag({ neighbourIds: ['b', 'c'], builds: builds([['c', 'full']]) });
-    expect(next.get('b')).toBe('chrome');
-    expect(next.get('c')).toBe('full');
+describe('a step at rest', () => {
+  it('forgets the slides no longer beside the one in view, and builds the next part', () => {
+    // A swipe forward from b to c: a is two back now.
+    const start = builds([['a', 'full'], ['b', 'full'], ['c', 'full']]);
+    const next = reelSlideRestBuilds({ builds: start, activeItemId: 'c', neighbourIds: ['d', 'b'] });
+    expect([...next]).toEqual([['b', 'full'], ['c', 'full'], ['d', 'chrome']]);
   });
 
-  it('changes nothing when every neighbour has its chrome', () => {
-    const start = builds([['b', 'chrome'], ['c', 'full']]);
-    expect(reelSlideBuildsForDrag({ neighbourIds: ['b', 'c'], builds: start })).toBe(start);
+  // Review of #979: with nothing left to build, a slide that had left the
+  // window kept its record, and came back whole in the middle of a swipe.
+  it('forgets them at a rest with nothing left to build, too', () => {
+    const start = builds([['a', 'full'], ['b', 'full'], ['c', 'full'], ['e', 'full']]);
+    const next = reelSlideRestBuilds({ builds: start, activeItemId: 'b', neighbourIds: ['c', 'a'] });
+    expect([...next]).toEqual([['a', 'full'], ['b', 'full'], ['c', 'full']]);
+  });
+
+  it('keeps the same map when there is nothing to do', () => {
+    const start = builds([['a', 'full'], ['b', 'full'], ['c', 'full']]);
+    expect(reelSlideRestBuilds({ builds: start, activeItemId: 'b', neighbourIds: ['c', 'a'] })).toBe(start);
   });
 });
 

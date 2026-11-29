@@ -11,10 +11,14 @@
  *
  * So a slide that enters the window is built as a shell (its media page and
  * poster), and its chrome (rail, caption, progress bar, double-tap heart) and
- * then its details page are added one step at a time once the reel is at rest,
- * long before the reader can bring that slide in. The details page is still
- * built in advance, never on demand (owner, 2026-09-25). The slide in view is
- * always whole, and one that has been in view keeps everything it built.
+ * then its details page are added one step at a time once the reel is at rest.
+ * That is usually long before the reader can bring the slide in; a swipe begun
+ * sooner gives the slides it can bring in their chrome as it starts
+ * (`reelSlideIdsForDrag`). The details page is still built in advance, never on
+ * demand (owner, 2026-09-25): the slide in view is always whole, and a details
+ * page is reached only sideways from it. A slide keeps what it built while it
+ * stays beside the one in view; one further off is drawn as a shell again at
+ * the next rest, so it leaves the window cheaply on the swipe after.
  *
  * The details page is built in three parts (`reelSlideDetailsParts`): built in
  * one step at rest it was one 27–29 ms frame half a second after every landing
@@ -73,6 +77,59 @@ export function withReelSlideBuild(builds: ReelSlideBuilds, itemId: string, buil
   return next;
 }
 
+/** The builds with each of `itemIds` raised to at least `build`; `builds` itself when nothing changes. */
+export function withReelSlidesBuilt(builds: ReelSlideBuilds, itemIds: readonly string[], build: ReelSlideBuild): ReelSlideBuilds {
+  return itemIds.reduce((next, itemId) => withReelSlideBuild(next, itemId, build), builds);
+}
+
+/** A row of the reel, as far as staging goes: a page of notes is never staged. */
+export interface ReelSlideRow {
+  id: string;
+  noteSet?: unknown;
+}
+
+/** The staged slides either side of the row at `index`, the one after it first. */
+export function reelSlideIdsBeside(items: readonly ReelSlideRow[], index: number): string[] {
+  return [items[index + 1], items[index - 1]].flatMap((item) => (item && !item.noteSet ? [item.id] : []));
+}
+
+/**
+ * The slides a drag can bring in, given their chrome as it begins: those beside
+ * the post the reel settled on, and the page in view with those beside it. The
+ * two differ when a drag starts while the last swipe still settles: Android
+ * sends no momentum end between the two (ReactScrollView drops its post-touch
+ * check on the new touch, or keeps it running through the new swipe), so the
+ * reel is still settled on the post before, and the slide after the page in
+ * view mounted as a shell.
+ */
+export function reelSlideIdsForDrag(items: readonly ReelSlideRow[], settledIndex: number, pageInView: number | null): string[] {
+  const page = pageInView ?? settledIndex;
+  const inView = items[page] && !items[page].noteSet ? [items[page].id] : [];
+  return [...new Set([...reelSlideIdsBeside(items, settledIndex), ...inView, ...reelSlideIdsBeside(items, page)])];
+}
+
+/**
+ * What the slides draw, from what they have built: the slide in view whole,
+ * and until the reel has opened, its neighbours whole too. A tile's zoom
+ * uncovers the reel once those are drawn (`reportNeighbourDrawn`), so they are
+ * built unseen under the landed picture, as they were before staging; built
+ * in steps once it had opened, they would land in its video's first second.
+ */
+export function reelSlideBuildsDrawn({
+  builds,
+  activeItemId,
+  neighbourIds,
+  opened,
+}: {
+  builds: ReelSlideBuilds;
+  activeItemId: string | null;
+  neighbourIds: readonly string[];
+  opened: boolean;
+}): ReelSlideBuilds {
+  const withActive = activeItemId ? withReelSlideBuild(builds, activeItemId, 'full') : builds;
+  return opened ? withActive : withReelSlidesBuilt(withActive, neighbourIds, 'full');
+}
+
 /**
  * The next step to build while the reel rests: every neighbour's chrome before
  * any part of a details page, and each part on every neighbour before the next,
@@ -95,20 +152,22 @@ export function nextReelSlideStep({
 }
 
 /**
- * As a drag begins on a reel that has not finished resting: every neighbour is
- * raised to at least its chrome at once, so the slide the finger brings in has
- * its rail and caption on its first frame. That build lands as the swipe
- * starts, as every build did before; it is the rare case of a second swipe
- * started within a few hundred milliseconds of a landing.
+ * The builds after one step at rest: the slides no longer beside the one in
+ * view are forgotten, so they draw as shells, and the next part is built.
+ * Returns `builds` itself when there is nothing left to do.
  */
-export function reelSlideBuildsForDrag({
-  neighbourIds,
+export function reelSlideRestBuilds({
   builds,
+  activeItemId,
+  neighbourIds,
 }: {
-  neighbourIds: readonly string[];
   builds: ReelSlideBuilds;
+  activeItemId: string | null;
+  neighbourIds: readonly string[];
 }): ReelSlideBuilds {
-  return neighbourIds.reduce((next, itemId) => withReelSlideBuild(next, itemId, 'chrome'), builds);
+  const kept = keepReelSlideBuilds(builds, activeItemId ? [activeItemId, ...neighbourIds] : neighbourIds);
+  const step = nextReelSlideStep({ neighbourIds, builds: kept });
+  return step ? withReelSlideBuild(kept, step.itemId, step.build) : kept;
 }
 
 /** Forgets slides that left the reel's window, so the map stays the size of the window. */
