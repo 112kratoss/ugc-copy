@@ -14,9 +14,12 @@ function functionBody(source: string, header: RegExp): string {
 }
 
 describe('one-tap templates migration (20261130190651)', () => {
-  it('locks generations before anything else, so a settlement during the release cannot deadlock with it', () => {
+  it('runs as one transaction that locks generations before anything else', () => {
     const statements = sql.replace(/--[^\n]*\n/g, '').trim();
-    expect(statements.startsWith('LOCK TABLE public.generations IN ACCESS EXCLUSIVE MODE;')).toBe(true);
+    // The CLI opens no transaction for a file: a LOCK outside one fails the replay (25P01).
+    expect(statements).toMatch(/^BEGIN;\s+LOCK TABLE public\.generations IN ACCESS EXCLUSIVE MODE;/);
+    expect(statements.endsWith('COMMIT;')).toBe(true);
+    expect(statements.match(/\bCOMMIT;/g)).toHaveLength(1);
   });
 
   it('keeps both tables the server\'s alone', () => {

@@ -12,9 +12,11 @@
 -- Both tables are the server's alone: clients read presets through the API,
 -- which never sends a version's model, settings, prompt or slot mapping.
 
--- Settlement updates generations and then reads its linked tables; take
--- generations first so a settlement during the release cannot deadlock with
--- this migration.
+-- One transaction, which the CLI does not open for a file by itself. Settlement
+-- updates generations and then reads its linked tables; take generations first
+-- so a settlement during the release cannot deadlock with this migration.
+BEGIN;
+
 LOCK TABLE public.generations IN ACCESS EXCLUSIVE MODE;
 
 CREATE TABLE public.generation_presets (
@@ -289,3 +291,5 @@ REVOKE ALL ON FUNCTION public.start_generation(uuid, integer, text, text, text, 
 REVOKE ALL ON FUNCTION public.start_generation(uuid, integer, text, text, text, integer, text, uuid, jsonb, text, uuid) FROM anon;
 REVOKE ALL ON FUNCTION public.start_generation(uuid, integer, text, text, text, integer, text, uuid, jsonb, text, uuid) FROM authenticated;
 GRANT EXECUTE ON FUNCTION public.start_generation(uuid, integer, text, text, text, integer, text, uuid, jsonb, text, uuid) TO service_role;
+
+COMMIT;
