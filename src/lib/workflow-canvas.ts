@@ -131,11 +131,33 @@ export function isSeedance2VideoModel(modelId: VideoModelId): boolean {
 export function getWorkflowVideoStepInputSides(
   data: Pick<VideoGenerateNodeData, 'model' | 'mode' | 'isMultiShot'>,
 ): VideoInputSides {
-  return videoInputSides(
-    getVideoInputAffordances(null, data.model, { mode: data.mode, isMultiShot: data.isMultiShot }),
-    { isMultiShot: data.isMultiShot },
-  );
+  return videoInputSides(getWorkflowVideoStepAffordances(data), { isMultiShot: data.isMultiShot });
 }
+
+/**
+ * What a video step's model takes, from the tables the video creator reads before its catalog
+ * arrives (`getVideoInputAffordances` with no descriptor, which
+ * generation-model-affordances.test.ts holds to every model's published slots and constraints).
+ */
+function getWorkflowVideoStepAffordances(data: Pick<VideoGenerateNodeData, 'model' | 'mode' | 'isMultiShot'>) {
+  return getVideoInputAffordances(null, data.model, { mode: data.mode, isMultiShot: data.isMultiShot });
+}
+
+/**
+ * The output lengths the quote and the start hold one kind of run to, below the model's own
+ * duration range: Wan 2.7's reference endpoint stops at 10 s, Wan 3.0 keeps a reference run to
+ * 15 s so the clip and its references fit in 30, and Gemini Omni 1.2 Flash a start and end
+ * frame run to 10 s. Mirrors `WAN_REFERENCE_MAX_DURATION_SECONDS` and
+ * `WAN_3_REFERENCE_MAX_DURATION_SECONDS` (generation-model-runtime.ts) and
+ * `GEMINI_OMNI_1_2_FRAME_PAIR_MAX_DURATION_SECONDS` (models.ts), server modules the canvas
+ * cannot import; workflow-canvas.test.ts holds them equal.
+ */
+export const WORKFLOW_VIDEO_RUN_DURATION_CAPS: Readonly<Partial<Record<VideoModelId, { references?: number; framePair?: number }>>> = {
+  'wan-2.7': { references: 10 },
+  'wan-3.0': { references: 15 },
+  'wan-3.0-prime': { references: 15 },
+  'gemini-omni-1.2-flash': { framePair: 10 },
+};
 
 /** A video step's sides in words, as its inspector heads its limits with them. */
 export function describeWorkflowVideoStepSides(modelName: string, sides: VideoInputSides): string {
@@ -2051,6 +2073,10 @@ type WorkflowCapabilityIssueCode =
   | 'unsupported-multi-shot'
   | 'end-frame-not-supported'
   | 'end-frame-needs-start'
+  | 'start-frame-required'
+  | 'reference-image-required'
+  | 'too-many-references'
+  | 'duration-too-long-for-run'
   | 'unknown-element-handles'
   | 'missing-shot-prompts';
 
@@ -2628,6 +2654,14 @@ export function inspectWorkflowNodeCapabilities(
         : 'Add an optional @handle on any connected image source when you want the prompt to address it directly.',
     ];
 
+    // Ideogram Character has no text-only run; its quote asks for a character picture first.
+    if ('requiresReference' in model && model.requiresReference && totalReferenceImageCount === 0) {
+      issues.push({
+        code: 'reference-image-required',
+        message: `${model.displayName} needs at least one character reference image. Connect a picture to its references.`,
+      });
+    }
+
     if (totalReferenceImageCount > model.maxImages) {
       issues.push({
         code: 'too-many-reference-images',
@@ -2697,7 +2731,8 @@ export function inspectWorkflowNodeCapabilities(
     const sendsReferenceMedia = !isKlingVideoModel && referenceMediaSupport.videos + referenceMediaSupport.audios > 0;
     const sendsClipsOrTracks = sendsReferenceMedia && referenceVideoCount + referenceAudioCount > 0;
     // Frames or references, as the video creator offers them (getWorkflowVideoStepInputSides).
-    const sides = getWorkflowVideoStepInputSides(data);
+    const affordances = getWorkflowVideoStepAffordances(data);
+    const sides = videoInputSides(affordances, { isMultiShot: data.isMultiShot });
     const keepsStartBesideReferences = Boolean(sides.references?.keepsStart);
     // What the start sends as references, which it will not send beside frames.
     const sendsReferences = totalReferenceImageCount > 0 || sendsClipsOrTracks;
@@ -2714,7 +2749,7 @@ export function inspectWorkflowNodeCapabilities(
     referenceImageLimit = data.isMultiShot ? 0 : videoElementSupport.maxElements;
     // Per model, as the connection rules count them: Seedance 2.5 takes ten clips, Wan five.
     referenceVideoLimit = referenceMediaSupport.videos > 0 ? referenceMediaSupport.videos : referenceVideoLimit;
-    referenceVideoDurationLimitSeconds = isSeedance2Family ? 15 : referenceVideoDurationLimitSeconds;
+    referenceVideoDurationLimitSeconds = affordances.referenceVideos.maxDurationSeconds ?? referenceVideoDurationLimitSeconds;
     unsupportedFeatureNotes = [
       // Every other model's sides head its inspector (describeWorkflowVideoStepSides).
       isKlingVideoModel
@@ -2844,21 +2879,74 @@ export function inspectWorkflowNodeCapabilities(
       });
     }
 
-    if (isSeedance2Family) {
-      const referenceVideoDurations = getIncomingEdges(graph, node.id)
+    // Kie caps the combined length of the reference clips it is sent, per model: 30 s on
+    // Seedance 2.5 and the Gemini Omni models' one clip, 15 s on the rest of the Seedance 2
+    // family, MiniMax H3 and Wan 3.0 (the creator's table, held to referenceAssetCapSeconds).
+    // Until 2026-12-01 the canvas said so for the Seedance 2 family alone, at 15 s for 2.5 too.
+    const referenceVideoSecondsCap = affordances.referenceVideos.maxDurationSeconds;
+    if (sendsReferenceMedia && referenceVideoSecondsCap !== null) {
+      const referenceVideoSeconds = getIncomingEdges(graph, node.id)
         .filter((edge) => edge.targetHandle === 'reference-video')
         .map((edge) => getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, edge.source)))
-        .filter((duration): duration is number => typeof duration === 'number' && duration > 0);
-
-      // Kie caps combined reference footage at 30 s on Seedance 2.5 and 15 s on the rest
-      // of the family (mirrors referenceAssetCapSeconds in generation-model-catalog).
-      const referenceVideoSecondsCap = data.model === 'seedance-2-5' ? 30 : 15;
-      if (referenceVideoDurations.length > 0 && referenceVideoDurations.reduce((total, duration) => total + duration, 0) > referenceVideoSecondsCap) {
+        .filter((duration): duration is number => typeof duration === 'number' && duration > 0)
+        .reduce((total, duration) => total + duration, 0);
+      if (referenceVideoSeconds > referenceVideoSecondsCap) {
         issues.push({
           code: 'reference-video-too-long',
           message: `${model.displayName} reference videos must stay within the ${referenceVideoSecondsCap}-second combined limit.`,
         });
       }
+    }
+
+    // Hailuo 2.3 animates a start image, and Vidu Q4 has no run from text alone: a start frame,
+    // or on Vidu's references side a picture (VIDEO_MODELS_NEEDING_AN_IMAGE, as the start says).
+    const picturesStandInForStart = (sides.references?.pictures ?? 0) > 0;
+    if (
+      !data.isMultiShot
+      && sides.frames?.startRequired
+      && startFrameCount === 0
+      && !(picturesStandInForStart && totalReferenceImageCount > 0)
+    ) {
+      issues.push({
+        code: 'start-frame-required',
+        message: picturesStandInForStart
+          ? `${model.displayName} needs a start frame or a reference picture.`
+          : `${model.displayName} needs a start image to animate.`,
+      });
+    }
+
+    // The count a model's references share (Wan 2.7's five in all, the Gemini Omni models'
+    // seven slots with a clip taking two), as the quote counts what the run sends. Wan 2.7's
+    // start frame travels apart, as `first_frame`, and is not one of them.
+    const referencesBudget = sides.references?.budget;
+    if (!data.isMultiShot && referencesBudget && sendsReferences) {
+      const slotsUsed = totalReferenceImageCount * referencesBudget.weights.pictures
+        + (sendsReferenceMedia
+          ? referenceVideoCount * referencesBudget.weights.clips + referenceAudioCount * referencesBudget.weights.tracks
+          : 0);
+      if (slotsUsed > referencesBudget.max) {
+        issues.push({
+          code: 'too-many-references',
+          message: referencesBudget.weights.clips > 1
+            ? `${model.displayName} takes ${referencesBudget.max} reference slots, a video taking ${referencesBudget.weights.clips}; this step fills ${slotsUsed}. Remove a reference to run it.`
+            : `${model.displayName} takes up to ${referencesBudget.max} references in all; this step has ${slotsUsed}. Remove a reference to run it.`,
+        });
+      }
+    }
+
+    // Output lengths the quote holds one kind of run to, below the model's own range.
+    const runDurationCaps = WORKFLOW_VIDEO_RUN_DURATION_CAPS[data.model];
+    if (!data.isMultiShot && runDurationCaps?.references !== undefined && sendsReferences && data.duration > runDurationCaps.references) {
+      issues.push({
+        code: 'duration-too-long-for-run',
+        message: `${model.displayName} reference runs may be at most ${runDurationCaps.references} seconds. Shorten the step, or run it from frames.`,
+      });
+    }
+    if (!data.isMultiShot && runDurationCaps?.framePair !== undefined && endFrameCount > 0 && data.duration > runDurationCaps.framePair) {
+      issues.push({
+        code: 'duration-too-long-for-run',
+        message: `${model.displayName} keeps a start and end frame run to ${runDurationCaps.framePair} seconds; drop the end frame for a longer clip.`,
+      });
     }
 
     if (connectedImageReferences.some((reference) => !reference.url)) {

@@ -22,9 +22,13 @@ import {
   validateWorkflowConnectionForGraph,
   validateWorkflowConnection,
   validateWorkflowTemplateAuthoringGraph,
+  WORKFLOW_VIDEO_RUN_DURATION_CAPS,
   type ImageInputNodeData,
   type VideoGenerateNodeData,
+  type WorkflowCanvasEdge,
 } from '@/lib/workflow-canvas';
+import { WAN_3_REFERENCE_MAX_DURATION_SECONDS, WAN_REFERENCE_MAX_DURATION_SECONDS } from '@/lib/generation-model-runtime';
+import { GEMINI_OMNI_1_2_FRAME_PAIR_MAX_DURATION_SECONDS } from '@/lib/models';
 
 function createImageReferenceGraph(count: number, model: 'nano-banana-2' | 'nano-banana-pro' | 'gpt-image-2' = 'nano-banana-2') {
   const imageNode = createWorkflowNode('image-generate', { x: 240, y: 0 });
@@ -1779,7 +1783,7 @@ describe('a video step takes the frames its model takes, one side at a time', ()
   };
 
   /** A video step with each given kind already connected from an uploaded source. */
-  function stepWith(model: string, kinds: Kind[], settings: Partial<VideoGenerateNodeData> = {}) {
+  function stepWith(model: string, kinds: Kind[], settings: Partial<VideoGenerateNodeData> = {}, clipSeconds = 4) {
     const step = createWorkflowNode('video-generate', { x: 480, y: 0 });
     step.data = normalizeNodeData('video-generate', { ...step.data, model, ...settings } as never);
     const sources = kinds.map((kind, index) => {
@@ -1787,7 +1791,7 @@ describe('a video step takes the frames its model takes, one side at a time', ()
       const url = `https://example.com/${kind}-${index}`;
       source.data = {
         ...source.data,
-        ...(SOURCE[kind].type === 'image-input' ? { imageUrl: url } : SOURCE[kind].type === 'video-input' ? { videoUrl: url, durationSeconds: 4 } : { audioUrl: url }),
+        ...(SOURCE[kind].type === 'image-input' ? { imageUrl: url } : SOURCE[kind].type === 'video-input' ? { videoUrl: url, durationSeconds: clipSeconds } : { audioUrl: url }),
       } as never;
       return source;
     });
@@ -1816,8 +1820,8 @@ describe('a video step takes the frames its model takes, one side at a time', ()
     });
   }
 
-  function issueCodes(model: string, held: Kind[], settings: Partial<VideoGenerateNodeData> = {}) {
-    const { graph, step } = stepWith(model, held, settings);
+  function issueCodes(model: string, held: Kind[], settings: Partial<VideoGenerateNodeData> = {}, clipSeconds = 4) {
+    const { graph, step } = stepWith(model, held, settings, clipSeconds);
     return inspectWorkflowNodeCapabilities(graph, step).issues.map((issue) => issue.code);
   }
 
@@ -1948,5 +1952,81 @@ describe('a video step takes the frames its model takes, one side at a time', ()
     expect(drop('kling-o3', [], 'start-frame', { isMultiShot: true })).toMatchObject({ valid: true });
     expect(drop('kling-3.0-video', ['start-frame'], 'end-frame', { isMultiShot: true }))
       .toMatchObject({ valid: false, message: expect.stringMatching(/multi-shot/) });
+  });
+
+  describe('says before the run what the start would refuse', () => {
+    it('asks Hailuo 2.3 for its start image, and Vidu Q4 for a start frame or a picture', () => {
+      expect(issueCodes('hailuo-2.3', [], { resolution: '768P' })).toContain('start-frame-required');
+      expect(issueCodes('hailuo-2.3', ['start-frame'], { resolution: '768P' })).not.toContain('start-frame-required');
+      const vidu = stepWith('vidu-q4', []);
+      expect(inspectWorkflowNodeCapabilities(vidu.graph, vidu.step).issues).toContainEqual(expect.objectContaining({
+        code: 'start-frame-required',
+        message: expect.stringMatching(/needs a start frame or a reference picture/),
+      }));
+      expect(issueCodes('vidu-q4', ['image-reference'])).not.toContain('start-frame-required');
+      expect(issueCodes('vidu-q4', ['start-frame'])).not.toContain('start-frame-required');
+      // A model with a text run needs neither.
+      expect(issueCodes('seedance-2', [])).not.toContain('start-frame-required');
+    });
+
+    it('counts the references a model shares out, as the quote counts them', () => {
+      // Wan 2.7: five in all, its start frame apart.
+      expect(issueCodes('wan-2.7', ['image-reference', 'image-reference', 'image-reference', 'reference-video', 'reference-audio']))
+        .not.toContain('too-many-references');
+      expect(issueCodes('wan-2.7', ['start-frame', 'image-reference', 'image-reference', 'image-reference', 'reference-video', 'reference-audio']))
+        .not.toContain('too-many-references');
+      expect(issueCodes('wan-2.7', ['image-reference', 'image-reference', 'image-reference', 'reference-video', 'reference-video', 'reference-audio']))
+        .toContain('too-many-references');
+      // Gemini Omni 1.1 Flash: seven slots, a clip taking two.
+      const five = Array<Kind>(5).fill('image-reference');
+      expect(issueCodes('gemini-omni-1.1-flash', [...five, 'reference-video'], { resolution: '720p' })).not.toContain('too-many-references');
+      expect(issueCodes('gemini-omni-1.1-flash', [...five, 'image-reference', 'reference-video'], { resolution: '720p' }))
+        .toContain('too-many-references');
+    });
+
+    it('holds the reference clips to each model\'s combined length, Seedance 2.5\'s 30 s included', () => {
+      expect(issueCodes('minimax-h3', ['reference-video', 'reference-video'], {}, 8)).toContain('reference-video-too-long');
+      expect(issueCodes('minimax-h3', ['reference-video', 'reference-video'], {}, 7)).not.toContain('reference-video-too-long');
+      expect(issueCodes('wan-3.0', ['reference-video', 'reference-video'], {}, 8)).toContain('reference-video-too-long');
+      expect(issueCodes('seedance-2', ['reference-video', 'reference-video'], {}, 8)).toContain('reference-video-too-long');
+      // Until 2026-12-01 the canvas held Seedance 2.5 to 15 s; Kie takes 30.
+      expect(issueCodes('seedance-2-5', ['reference-video', 'reference-video'], {}, 10)).not.toContain('reference-video-too-long');
+      expect(issueCodes('seedance-2-5', ['reference-video', 'reference-video'], {}, 16)).toContain('reference-video-too-long');
+    });
+
+    it('holds a reference run or a frame pair to the length the quote allows it', () => {
+      expect(issueCodes('wan-2.7', ['image-reference'], { duration: 15 })).toContain('duration-too-long-for-run');
+      expect(issueCodes('wan-2.7', ['image-reference'], { duration: 10 })).not.toContain('duration-too-long-for-run');
+      expect(issueCodes('wan-2.7', ['start-frame'], { duration: 15 })).not.toContain('duration-too-long-for-run');
+      expect(issueCodes('wan-3.0', ['reference-video'], { duration: 20 })).toContain('duration-too-long-for-run');
+      expect(issueCodes('wan-3.0', ['start-frame'], { duration: 20 })).not.toContain('duration-too-long-for-run');
+      expect(issueCodes('gemini-omni-1.2-flash', ['start-frame', 'end-frame'], { duration: 12 })).toContain('duration-too-long-for-run');
+      expect(issueCodes('gemini-omni-1.2-flash', ['start-frame', 'end-frame'], { duration: 10 })).not.toContain('duration-too-long-for-run');
+      expect(issueCodes('gemini-omni-1.2-flash', ['start-frame'], { duration: 15 })).not.toContain('duration-too-long-for-run');
+    });
+
+    it('asks an Ideogram Character step for its character picture, as its quote does', () => {
+      const imageStep = createWorkflowNode('image-generate', { x: 480, y: 0 });
+      imageStep.data = normalizeNodeData('image-generate', { ...imageStep.data, model: 'ideogram-character' } as never);
+      const picture = createWorkflowNode('image-input', { x: 0, y: 0 });
+      picture.data = { ...picture.data, imageUrl: 'https://example.com/character.jpg' } as never;
+      const codes = (edges: WorkflowCanvasEdge[]) => {
+        const graph = normalizeWorkflowGraph({ nodes: [imageStep, picture], edges });
+        return inspectWorkflowNodeCapabilities(graph, graph.nodes.find((node) => node.id === imageStep.id)!)
+          .issues.map((issue) => issue.code);
+      };
+      expect(codes([])).toContain('reference-image-required');
+      expect(codes([{ id: 'ref', source: picture.id, target: imageStep.id, sourceHandle: 'image', targetHandle: 'image-reference' }]))
+        .not.toContain('reference-image-required');
+    });
+
+    it('keeps those lengths equal to the quote\'s and the start\'s own', () => {
+      expect(WORKFLOW_VIDEO_RUN_DURATION_CAPS).toEqual({
+        'wan-2.7': { references: WAN_REFERENCE_MAX_DURATION_SECONDS },
+        'wan-3.0': { references: WAN_3_REFERENCE_MAX_DURATION_SECONDS },
+        'wan-3.0-prime': { references: WAN_3_REFERENCE_MAX_DURATION_SECONDS },
+        'gemini-omni-1.2-flash': { framePair: GEMINI_OMNI_1_2_FRAME_PAIR_MAX_DURATION_SECONDS },
+      });
+    });
   });
 });

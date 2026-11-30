@@ -1,6 +1,6 @@
 # Workflow canvas: every tool the app offers (audit and plan, 2026-11-30)
 
-Status: audit done, plan proposed to the owner 2026-11-30. Step 1 (frames follow each model) is built in the PR that adds this file; steps 2 to 8 are not started.
+Status: audit done, plan proposed to the owner 2026-11-30. Step 1 (frames follow each model) is PR #987, which adds this file; step 2 (the run check reads the start's rules) is the PR stacked on it (2026-12-01); steps 3 to 8 are not started, and steps 4 to 6 wait for the owner's answers in §5.
 
 Owner's goal (2026-11-30): "the canvas should be available for many things, like all the tools that's possible should also be included in it". Two tracks were split that day: the canvas becomes the power tool (this plan), and one-tap templates are built as code presets on the generation path by a sibling session ("Templates as code-based presets"). The canvas stays the lab where a preset's recipe is tried first. Nothing here touches the presets' tables, screens or the `/templates` pages.
 
@@ -92,7 +92,7 @@ The ffmpeg operations go in one server module (`src/lib/media-edit.ts`, pure arg
 Each is its own PR on top of #985 until #985 merges, with tests, the local gate, a browser check of what a person sees, a single fresh-context review sized by `AGENTS.md`, and the owner's word before merging.
 
 1. **Frames follow each model** (small, clearly correct; first). `getWorkflowVideoStepInputSides` reads the video creator's own rule (`videoInputSides` over `getVideoInputAffordances` with no descriptor, whose table `generation-model-affordances.test.ts` holds to every model's published slots), with a parity test drawing every model's Start and End against `getVideoInputLimits`; the video step draws Start and End by it, the connection rules and the run check read it; Seedance 2's frames side (frames or references, as the create page); Wan 2.7 and Grok 1.5 keep a start frame beside references; PR #985's "drawn exactly where accepted" test extended to every model.
-2. **Run check reads the start's rules** (small). §3.2's limits, said on the step before Run, from the published descriptor's slots and constraints where the canvas has it and the code tables otherwise, with tests per rule.
+2. **Run check reads the start's rules** (small). §3.2's limits, said on the step before Run, with tests per rule. Built from the code tables (the run check has no descriptor): the creator's fallback affordances for a required start frame, the shared reference count and the clips' combined length (their parity with the published descriptors is now tested), and `WORKFLOW_VIDEO_RUN_DURATION_CAPS` for the output lengths of a Wan reference run and a Gemini 1.2 Flash frame pair (held equal to the server's constants); Ideogram Character's picture too. Not checkable before the run: Wan 2.7's 10 s voice, as an audio input carries no length (the runner measures it).
 3. **Audio prices on the canvas** (small). Voiceover and SFX priced before they run, from the same tables the start charges by.
 4. **Utility steps 1: take a frame, trim** (large: shown to the owner first). `src/lib/media-edit.ts`, the two node kinds, the inline run path, storage, tracing, caps, E2E.
 5. **Utility steps 2: join, add an audio track** (large).
