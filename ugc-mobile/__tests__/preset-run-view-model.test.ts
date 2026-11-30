@@ -147,6 +147,11 @@ describe('a one-tap template in the app', () => {
     expect(thrown(409, { code: 'submission_pending', error: 'Sending.' })).toEqual({ kind: 'unconfirmed' });
     // A deadline that passed before the request left: nothing began.
     expect(thrown(0, { timedOut: true, sent: false }, false)).toEqual({ kind: 'unsent' });
+    // A Check again refused before the server looks its key up keeps the start (#988's recheck).
+    expect(presetStartFailureOutcome({ status: errors.changed.status, details: errors.changed.body, code: null, message: null, sent: true, replay: true }))
+      .toEqual({ kind: 'unconfirmed', message: 'This template was just updated. Check it again, then generate.' });
+    expect(presetStartFailureOutcome({ status: 409, details: { code: 'IDEMPOTENCY_KEY_REUSED', error: 'Key reused.' }, code: null, message: null, sent: true, replay: true }))
+      .toEqual({ kind: 'unconfirmed' });
     // A refusal with no body read is taken from the error's own code and words.
     expect(presetStartFailureOutcome({ status: 429, details: null, code: 'RATE_LIMITED', message: 'Slow down.', sent: true }))
       .toEqual({ kind: 'refused', message: 'Slow down.' });

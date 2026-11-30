@@ -23,6 +23,7 @@ import {
 import {
   isPresetSlug,
   PRESET_CONSENT_LINE,
+  PRESET_NEW_RUN_WORDS,
   PRESET_SOUND_LINE,
   PRESET_UNCONFIRMED_WORDS,
   PRESET_UNSENT_WORDS,
@@ -145,7 +146,20 @@ function BoxCard({
   );
 }
 
-export function PresetScreen({ preset }: { preset: PresetSummary }) {
+export function PresetScreen({
+  preset,
+  requestedVersion = null,
+  notice = null,
+  onTemplateChanged,
+}: {
+  preset: PresetSummary;
+  /** The version the address asked for (`?version=`), which sign-in brings the person back to. */
+  requestedVersion?: number | null;
+  /** Said once on a screen a new version mounted: why the files were cleared. */
+  notice?: string | null;
+  /** The start found the template changed: the next version's screen says so (`notice`). */
+  onTemplateChanged?: (message: string) => void;
+}) {
   const theme = useAppTheme();
   const { api, user, identityUserId } = useAuth();
   const queryClient = useQueryClient();
@@ -158,6 +172,8 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
   const [run, setRun] = useState<PresetRunPhase>({ phase: 'idle' });
   // The start this phone sent and has no answer to, also kept on the phone (`preset-attempts.ts`).
   const [pending, setPending] = useState<PendingPresetAttempt | null>(null);
+  // What the server said to the last Check again, when it said nothing of the first attempt.
+  const [checkNote, setCheckNote] = useState<string | null>(null);
   // The screen's life: once it is gone nothing follows a run or polls for it (#990's review).
   const life = useRef<AbortController | null>(null);
   const pollAbort = useRef<AbortController | null>(null);
@@ -283,9 +299,13 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
     if (!stopped()) setRun(unseen);
   }, [api, identityUserId, queryClient]);
 
-  /** Sends a start, or asks again with the one kept, and acts on the answer by the shared rule. */
-  const send = useCallback(async (attempt: PendingPresetAttempt) => {
+  /**
+   * Sends a start, or asks again with the one kept (`replay`), and acts on the answer by the shared
+   * rule: a Check again refused before the server looks its key up keeps the start.
+   */
+  const send = useCallback(async (attempt: PendingPresetAttempt, { replay }: { replay: boolean }) => {
     setRun({ phase: 'starting' });
+    setCheckNote(null);
     const settle = () => {
       void clearPendingPresetAttempt(attempt.identityUserId, attempt.slug).catch(() => undefined);
       setPending(null);
@@ -300,9 +320,11 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
         code: error instanceof ApiError ? error.code ?? null : null,
         message: error instanceof Error ? error.message : null,
         sent: !(error instanceof ApiError && (error.details as { sent?: unknown } | null | undefined)?.sent === false),
+        replay,
       });
       if (outcome.kind === 'unconfirmed') {
         // Kept: Check again asks with the same key and request, and is never charged twice.
+        setCheckNote(outcome.message ?? null);
         setRun({ phase: 'idle' });
         return;
       }
@@ -323,13 +345,19 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
           }
           setBoxes(next);
           const key = presetQuoteRequest(preset, next)?.key ?? null;
+          const newPrice = outcome.credits;
           setRepriceKey(key);
-          setQuote(key && outcome.credits !== null ? { key, credits: outcome.credits, error: null } : null);
-          setRun({ phase: 'repriced', message: presetPriceChangedWords(outcome.credits) });
+          setQuote(key && newPrice !== null ? { key, credits: newPrice, error: null } : null);
+          setRun({ phase: 'repriced', message: presetPriceChangedWords(newPrice) });
+          // The template's own price is read again, so a flat template keeps the new one whatever
+          // files come next, and when the screen is opened again.
+          void queryClient.invalidateQueries({ queryKey: ['preset', preset.slug] });
           return;
         }
         case 'reload':
-          // The new version mounts a screen of its own (`PresetOrTemplateScreen`), with its own boxes and price.
+          // The new version mounts a screen of its own (`PresetOrTemplateScreen`), with its own
+          // boxes and price, which says why the files went.
+          onTemplateChanged?.(outcome.message);
           void queryClient.invalidateQueries({ queryKey: ['preset', preset.slug] });
           setRun({ phase: 'failed', message: outcome.message });
           return;
@@ -364,11 +392,11 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
       predictionId: started.predictionId,
     });
     void follow(started.statusPath, started.predictionId, started.generationId);
-  }, [api, boxes, follow, identityUserId, preset, queryClient]);
+  }, [api, boxes, follow, identityUserId, onTemplateChanged, preset, queryClient]);
 
   const checkAgain = useCallback(() => {
     if (pending) {
-      void send(pending);
+      void send(pending, { replay: true });
       return;
     }
     if (run.phase === 'background') {
@@ -413,13 +441,23 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
     };
     setPending(attempt);
     await savePendingPresetAttempt(attempt).catch(() => undefined);
-    await send(attempt);
+    await send(attempt, { replay: false });
   }, [api, boxes, generate.enabled, generate.held, generate.startPrice, identityUserId, preset.boxes, preset.slug, preset.version, send]);
+
+  /** Gives up the kept start, as the creators let a person: the next press is a new run, charged again. */
+  const startOver = useCallback(() => {
+    if (pending) void clearPendingPresetAttempt(pending.identityUserId, pending.slug).catch(() => undefined);
+    setPending(null);
+    setCheckNote(null);
+    setRun({ phase: 'idle' });
+  }, [pending]);
 
   const signedIn = Boolean(user);
   const aspect = preset.aspectRatio?.split(':').map(Number);
   const demoHeight = aspect && aspect.length === 2 && aspect[0] > 0 ? Math.min(420, Math.round(260 * (aspect[1] / aspect[0]))) : 320;
-  const returnTo = `/templates/${preset.slug}${preset.staged ? `?version=${preset.version}` : ''}`;
+  // The version the address asked for: a signed-out tester is drawn the live one until signed in.
+  const returnVersion = requestedVersion ?? (preset.staged ? preset.version : null);
+  const returnTo = `/templates/${preset.slug}${returnVersion !== null ? `?version=${returnVersion}` : ''}`;
 
   return (
     <ScrollView
@@ -428,6 +466,7 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ padding: appTheme.spacing.screen, gap: appTheme.spacing.section, paddingBottom: 48 }}
     >
+      {notice ? <StatusBlock tone="info" title="The template was updated" body={notice} /> : null}
       <View style={{ gap: 8 }}>
         <Kicker>{preset.staged ? 'Staged for testing' : 'One tap'}</Kicker>
         <AppText variant="pageTitle" heading>{preset.name}</AppText>
@@ -495,8 +534,14 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
 
       {pending && !busy ? (
         <View style={{ gap: 10 }}>
-          <StatusBlock tone="warning" title="Did it start?" body={PRESET_UNCONFIRMED_WORDS} />
+          <StatusBlock
+            tone="warning"
+            title="Did it start?"
+            body={checkNote ? `${checkNote} ${PRESET_UNCONFIRMED_WORDS}` : PRESET_UNCONFIRMED_WORDS}
+          />
           <SecondaryButton label="Open Studio" onPress={() => router.push('/(tabs)/studio')} />
+          <AppText variant="caption" color="muted">{PRESET_NEW_RUN_WORDS}</AppText>
+          <SecondaryButton label="Start a new run" onPress={startOver} />
         </View>
       ) : null}
       {run.phase === 'running' ? (
@@ -561,6 +606,8 @@ export function PresetOrTemplateScreen({
   const { api, user, identityUserId } = useAuth();
   const queryClient = useQueryClient();
   const candidate = isPresetSlug(slug);
+  // Why the files went, for the screen a new version mounts (#990's recheck).
+  const [notice, setNotice] = useState<string | null>(null);
   // A card from the live list is a template for sure: no canvas read is asked beside it.
   const listed = candidate && readPresetList(queryClient.getQueryData(['presets', 'mobile'])).some((preset) => preset.slug === slug);
   useEffect(() => {
@@ -592,7 +639,15 @@ export function PresetOrTemplateScreen({
   }
   // A new version (after PRESET_CHANGED) mounts a screen of its own: its boxes, rules and price.
   return presetQuery.data
-    ? <PresetScreen key={`${presetQuery.data.slug}:${presetQuery.data.version}`} preset={presetQuery.data} />
+    ? (
+      <PresetScreen
+        key={`${presetQuery.data.slug}:${presetQuery.data.version}`}
+        preset={presetQuery.data}
+        requestedVersion={version}
+        notice={notice}
+        onTemplateChanged={setNotice}
+      />
+    )
     : renderTemplate();
 }
 

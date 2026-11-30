@@ -157,9 +157,11 @@ export function presetStartFailureOutcome(failure: {
   code: string | null;
   message: string | null;
   sent: boolean;
+  /** A Check again: the kept start sent once more (`presetStartOutcome`'s `replay`). */
+  replay?: boolean;
 }): PresetStartOutcome {
   const body = failure.details && typeof failure.details === 'object' && !Array.isArray(failure.details)
     ? failure.details
     : { code: failure.code ?? undefined, error: failure.message ?? undefined };
-  return presetStartOutcome(failure.status, body, { sent: failure.sent });
+  return presetStartOutcome(failure.status, body, { sent: failure.sent, replay: failure.replay === true });
 }
