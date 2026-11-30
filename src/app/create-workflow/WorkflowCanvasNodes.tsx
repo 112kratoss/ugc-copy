@@ -730,7 +730,9 @@ export function getVideoGenerateNodeSummaryWithCapabilities(
     if (capabilityValidation.isMultiShot) {
       summary.push(`Frames: start${capabilityValidation.endFrameCount > 0 ? '/end' : ''}`);
     } else if (usesReferences) {
-      // Each kind the step takes or was given, counted against its limit, as the motion step does.
+      // Each kind the step takes or was given, counted against its limit, as the motion step does
+      // and the inspector's limits read them: a clip left from a model that took one counts
+      // against 0 on a model that takes none, never against itself.
       const {
         referenceImageCount: images,
         referenceImageLimit: imageLimit,
@@ -739,8 +741,8 @@ export function getVideoGenerateNodeSummaryWithCapabilities(
         referenceAudioCount: audios,
       } = capabilityValidation;
       const counts: string[] = [];
-      if ((imageLimit ?? 0) > 0 || images > 0) counts.push(`Image refs ${images}/${imageLimit ?? images}`);
-      if ((videoLimit ?? 0) > 0 || videos > 0) counts.push(`Video refs ${videos}/${videoLimit ?? videos}`);
+      if ((imageLimit ?? 0) > 0 || images > 0) counts.push(`Image refs ${images}/${imageLimit ?? 0}`);
+      if ((videoLimit ?? 0) > 0 || videos > 0) counts.push(`Video refs ${videos}/${videoLimit ?? 0}`);
       if (audios > 0) counts.push(`Audio refs ${audios}`);
       if (counts.length > 0) pushOnce(counts.join(' • '));
       if (capabilityValidation.connectedElementCount > 0) {

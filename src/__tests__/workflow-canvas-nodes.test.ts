@@ -270,6 +270,14 @@ describe('a video step summary with references', () => {
       .toBe('Video refs 1/3');
   });
 
+  it('counts a clip left from another model against 0 on a model that takes none, as the inspector does', () => {
+    // Hailuo 2.3 takes no clip, so its check has no clip limit; the card read "1/1" for a clip it would refuse.
+    expect(getVideoGenerateNodeSummaryWithCapabilities(
+      step('hailuo-2.3', { resolution: '768P' }),
+      capabilities({ images: 1, videos: 1, audios: 0, imageLimit: 0, videoLimit: null }),
+    ).at(-1)).toBe('Image refs 1/0 • Video refs 1/0');
+  });
+
   it('names a legacy count once, where the step and its check both know it', () => {
     const legacy = { ...step('seedance-2'), elements: [{ id: 'element-1' }, { id: 'element-2' }] } as unknown as VideoGenerateNodeData;
     const lines = getVideoGenerateNodeSummaryWithCapabilities(legacy, capabilities({ images: 0, videos: 0, audios: 0, legacy: 2 }));
