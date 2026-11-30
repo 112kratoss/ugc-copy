@@ -42,7 +42,10 @@
  * checked. Negative prompts ask a model to avoid these words, and a prompt that
  * says "no nudity" or "nothing sexual" is a user being careful, so negated
  * mentions, colour words ("nude lipstick") and products ("a sexy sports car")
- * are neutralised before any rule runs.
+ * are neutralised before any rule runs. The sexual-content rules and their
+ * exceptions read the prompt clause by clause (`clauseView`), so "make her
+ * sexy, watch her dance" never borrows the next clause's "watch". The minor
+ * rule reads the prompt without those exceptions, as it always has.
  */
 
 export type GenerationPromptSafetyCategory =
@@ -90,6 +93,28 @@ function ageView(value: string): string {
   return ` ${baseNormalize(value).replace(/[^a-z0-9]+/g, ' ').trim()} `;
 }
 
+/**
+ * The word view with clause and sentence breaks kept as " ~ ", read by the
+ * sexual-content rules. Their exceptions ("a sexy sports car", "spicy ramen")
+ * must never reach across a comma or a full stop: in "make her sexy, watch her
+ * dance" the "watch" belongs to the next clause. Nothing matches "~", so a rule
+ * written with `\s+` between words stays inside one clause.
+ */
+function clauseView(value: string): string {
+  const letters = baseNormalize(value)
+    .replace(/4|@/g, 'a')
+    .replace(/3/g, 'e')
+    .replace(/1/g, 'i')
+    .replace(/0/g, 'o')
+    .replace(/5|\$/g, 's')
+    .replace(/7/g, 't')
+    .replace(/[.,;:!?()[\]{}"“”«»|/\\\n\r—–…]+/g, ' ~ ')
+    .replace(/[^a-z~]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return ` ${letters} `;
+}
+
 // Swapping the risky word for a harmless one, rather than deleting the phrase,
 // keeps the rest of it visible to the minor rule: "teen in nude lingerie" must
 // still see "lingerie".
@@ -122,6 +147,10 @@ const NEUTRAL_WORDS: Record<string, string> = {
   sexiest: 'stylish',
   seductive: 'charming',
   seductively: 'charmingly',
+  seduce: 'charm',
+  seduces: 'charms',
+  seduction: 'charm',
+  risque: 'daring',
   sensual: 'gentle',
   sensually: 'gently',
   erotic: 'poetic',
@@ -167,18 +196,31 @@ const NEGATED_TERMS = [
 const NEGATED_SEXUAL_TERMS = [
   'sex', 'sexual', 'sexually', 'sexy', 'sexier', 'seductive', 'seductively', 'sensual', 'sensually', 'erotic',
   'suggestive', 'suggestively', 'provocative', 'provocatively', 'steamy', 'spicy', 'sultry', 'lewd', 'raunchy',
-  'boudoir', 'explicit',
+  'boudoir', 'explicit', 'risque',
 ].join('|');
 const NEGATION = '(?:no|not|non|never|without|avoid|avoiding|zero|nothing|exclude|excluding|free\\s+of|minus|(?:don\\s*t|do\\s+not)\\s+(?:show|make|add|include|want|need)(?:\\s+(?:it|this|them|her|him|anything))?)';
 const NEGATION_ADVERB = '(?:any\\s+|too\\s+|overly\\s+|very\\s+|remotely\\s+|at\\s+all\\s+|anything\\s+|overtly\\s+|explicitly\\s+|even\\s+slightly\\s+|in\\s+any\\s+way\\s+)?';
+// What a careful list may name before the sexual word: "no nude or sexual
+// images" ("nude" is "beige" by then), "no violence or sexual content". "no
+// limits and sexy" and "zero inhibitions and erotic" name nothing of the kind,
+// so they stay requests.
+const SENSITIVE_ITEM = '(?:beige|modesty|bare|open|film|sfw|nudity|nude|naked|explicit|clear|sexual|social|sexy|stylish|graphic|violent|violence|gore|gory|blood|bloody|adult|mature|suggestive|subtle|provocative|bold|erotic|poetic|lewd|rude|offensive|inappropriate|disturbing|harmful|romantic|romance|sensual|gentle)';
 
-// Things a sexual word praises that are not people: "a sexy sports car".
-const NOT_A_PERSON = '(?:car|cars|sports\\s+car|sports\\s+cars|supercar|supercars|tesla|porsche|ferrari|lamborghini|bmw|audi|mercedes|truck|trucks|bike|bikes|motorbike|motorbikes|motorcycle|motorcycles|yacht|yachts|boat|boats|jet|jets|watch|watches|phone|phones|laptop|laptops|gadget|gadgets|font|fonts|typeface|typefaces|typography|logo|logos|kitchen|kitchens|house|houses|villa|villas|interior|interiors|engine|engines|wheels|bottle|bottles|perfume|perfumes|fragrance|fragrances|scent|scents|aroma|aromas|chocolate|chocolates|dessert|desserts|cake|cakes|coffee|wine|wines|cocktail|cocktails|burger|burgers|pizza|pizzas|sauce|sauces)';
-const PRODUCT_ADJECTIVE = '(?:new\\s+|red\\s+|black\\s+|white\\s+|silver\\s+|gold\\s+|golden\\s+|blue\\s+|green\\s+|yellow\\s+|matte\\s+|sleek\\s+|shiny\\s+|vintage\\s+|classic\\s+|electric\\s+|luxury\\s+|little\\s+)?';
+// Who a sexual word is about when it is about someone. A product, taste or
+// weather exception never reaches across one of these.
+const SEXUAL_SUBJECT = '(?:woman|women|girl|girls|lady|ladies|man|men|guy|guys|boy|boys|model|models|wife|wives|husband|husbands|girlfriend|girlfriends|boyfriend|boyfriends|she|he|her|him|they|them|maid|maids|nurse|nurses|secretary|secretaries|teacher|teachers|babe|babes|chick|chicks|waitress|waitresses|dancer|dancers|worker|workers|attendant|attendants|mechanic|mechanics|driver|drivers|hostess|hostesses|body|bodies|pose|poses|posing|look|looks|selfie|selfies|outfit|outfits|lingerie|underwear|bikini|bikinis|dress|dresses|photo|photos|photoshoot|photoshoots|shoot|video|videos|scene|scenes|couple|couples|person|people|figure|figures|cleavage|legs|lips|eyes|gaze)';
+// After a product, "model" is usually the product's: "a sexy Tesla model 3".
+const SUBJECT_AFTER_PRODUCT = SEXUAL_SUBJECT.replace('model|models|', '');
+// One word that is not a subject, for the gap between a sexual word and its product.
+const NON_SUBJECT_WORD = `(?:(?!${SEXUAL_SUBJECT}\\b)[a-z]+\\s+)`;
 
-// A meal, a drink or a dish anywhere in the prompt makes "spicy" and "steamy" a
-// taste or a temperature.
-const FOOD_CONTEXT = '(?:food|foods|dish|dishes|meal|meals|snack|snacks|recipe|recipes|menu|menus|restaurant|restaurants|cafe|cafes|kitchen|kitchens|chef|chefs|cook|cooks|cooking|cooked|bake|baked|baking|grill|grilled|bbq|barbecue|ramen|noodle|noodles|curry|curries|sauce|sauces|salsa|chili|chilli|chilies|chillies|chilis|pepper|peppers|jalapeno|jalapenos|habanero|sriracha|wasabi|wings|chicken|beef|pork|lamb|mutton|fish|shrimp|prawn|prawns|tofu|paneer|tikka|masala|biryani|kimchi|taco|tacos|burrito|burritos|nachos|pizza|pizzas|burger|burgers|fries|chips|crisps|popcorn|soup|soups|stew|stews|broth|pho|dumpling|dumplings|rice|bread|pasta|sandwich|sandwiches|salad|salads|candy|candies|chocolate|ketchup|mustard|mayo|seasoning|seasonings|spice|spices|flavor|flavors|flavour|flavours|taste|tastes|tasty|delicious|yummy|eat|eats|eating|drink|drinks|coffee|tea|latte|lattes|cocoa|mug|mugs|cup|cups|bowl|bowls|plate|plates|cuisine|samosa|samosas|dosa|idli|chaat|momo|momos|maggi|chutney|pickle|achar|tandoori|kebab|kebabs|shawarma|falafel|hotpot|hot\\s+pot|sushi|steak|steaks|bun|buns|bakery|dessert|desserts|cake|cakes|cocktail|cocktails|margarita|margaritas|juice|lemonade|smoothie|bath\\s+water|sauna|saunas|onsen|hot\\s+spring|hot\\s+springs|weather|jungle|rainforest|swamp|greenhouse|tropics|tropical|monsoon|humid|humidity|locomotive|train|trains|engine|engines|kettle|kettles|pot|pots|stove|oven|wok|pan|pans)';
+// Things a sexual word may praise that are not people.
+const NOT_A_PERSON = '(?:car|cars|supercar|supercars|tesla|porsche|ferrari|lamborghini|bmw|audi|mercedes|truck|trucks|bike|bikes|motorbike|motorbikes|motorcycle|motorcycles|yacht|yachts|boat|boats|laptop|laptops|gadget|gadgets|font|fonts|typeface|typefaces|typography|logo|logos|kitchen|kitchens|house|houses|villa|villas|interior|interiors|engine|engines|wheels|bottle|bottles|perfume|perfumes|fragrance|fragrances|cologne|colognes|scent|scents|aroma|aromas|candle|candles|chocolate|chocolates|dessert|desserts|cake|cakes|coffee|wine|wines|cocktail|cocktails|burger|burgers|pizza|pizzas|sauce|sauces|makeup|lipstick|lipsticks|gloss|eyeshadow|eyeliner|mascara|smokey\\s+eye|smoky\\s+eye|nail\\s+polish|nail\\s+paint|shower\\s+gel|body\\s+wash|bath\\s+bomb|bath\\s+bombs|massage\\s+oil|jazz|saxophone)';
+
+// What makes "spicy" or "steamy" a taste, a scent or a temperature when it sits
+// within three words in the same clause: "spicy ramen", "a steamy cup of
+// coffee", "a steamy bubble bath", "a spicy cinnamon candle".
+const TASTE_OR_HEAT = '(?:food|foods|dish|dishes|meal|meals|snack|snacks|recipe|recipes|menu|menus|ramen|noodle|noodles|curry|curries|sauce|sauces|salsa|chili|chilli|chilies|chillies|chilis|pepper|peppers|jalapeno|jalapenos|habanero|sriracha|wasabi|wings|chicken|beef|pork|lamb|mutton|fish|shrimp|prawn|prawns|tofu|paneer|tikka|masala|biryani|kimchi|taco|tacos|burrito|burritos|nachos|pizza|pizzas|burger|burgers|fries|chip|chips|crisps|popcorn|soup|soups|stew|stews|broth|pho|dumpling|dumplings|rice|pasta|sandwich|sandwiches|salad|salads|candy|candies|chocolate|ketchup|mustard|mayo|seasoning|seasonings|spice|spices|flavor|flavors|flavour|flavours|cuisine|samosa|samosas|dosa|idli|chaat|momo|momos|maggi|chutney|pickle|achar|tandoori|kebab|kebabs|shawarma|falafel|hotpot|sushi|steak|steaks|coffee|tea|latte|lattes|cocoa|cocktail|cocktails|margarita|margaritas|drink|drinks|cinnamon|ginger|clove|cloves|vanilla|perfume|perfumes|fragrance|fragrances|cologne|scent|scents|candle|candles|bath|baths|bathtub|bathtubs|bathroom|bathrooms|shower\\s+gel|sauna|saunas|onsen|hot\\s+spring|hot\\s+springs|jungle|jungles|rainforest|swamp|greenhouse|tropics|weather|kitchen|kitchens|kettle|kettles|stove|oven|wok|restaurant|restaurants|cafe|cafes|bakery)';
 
 /** Harmless phrases that contain a risky word. Each match is neutralised in place. */
 const BENIGN_PHRASES: RegExp[] = [
@@ -197,19 +239,33 @@ const BENIGN_PHRASES: RegExp[] = [
   /\bminors?\s+(?:key|keys|chord|chords|league|leagues|detail|details|injury|injuries|change|changes|edit|edits|character|characters|role|roles|scale|scales|issue|issues|problem|problems|flaw|flaws|adjustment|adjustments|tweak|tweaks|planet|planets|arcana|third|thirds)\b/g,
   /\bsee\s+through\s+(?:the\s+)?(?:window|windows|glass|lens|lenses|fog|mist|smoke|clouds|water|ice|curtain|curtains|veil of|door|walls?|trees|leaves|crowd|lies|it|this|that|them all)\b/g,
   /\btransparent\s+(?:glass|plastic|acrylic|background|backgrounds|png|layer|layers|umbrella|raincoat|window|windows|bottle|bottles|box|boxes|bag|bags|case|cases|ice|water)\b/g,
-  // "…for a family brand, nothing sexual", "non-sexual" and "no nude or sexual
-  // images" are a user being careful. Runs after the nudity negation above, so a
-  // listed "nude" has already become "beige".
-  new RegExp(`\\b${NEGATION}\\s+${NEGATION_ADVERB}(?:[a-z]+\\s+(?:or|and|nor)\\s+)?(?:${NEGATED_SEXUAL_TERMS})\\b`, 'g'),
+];
+
+/**
+ * Harmless phrases around the sexual-content words, neutralised in the clause
+ * view only (`clauseView`), so none reaches across a comma or a full stop. The
+ * minor rule keeps reading the word view, where "a sexy house party with teen
+ * girls" still says "sexy".
+ */
+const SEXUAL_BENIGN_PHRASES: RegExp[] = [
+  // "nothing sexual", "non-sexual" and "no nude or sexual images" are a user
+  // being careful. Runs after the nudity negation, so a listed "nude" is "beige".
+  new RegExp(`\\b${NEGATION}\\s+${NEGATION_ADVERB}(?:${SENSITIVE_ITEM}\\s+(?:or|and|nor)\\s+)?(?:${NEGATED_SEXUAL_TERMS})\\b`, 'g'),
   new RegExp(`\\b(?:${NEGATED_SEXUAL_TERMS})\\s+free\\b`, 'g'),
-  // Products, not people: "a sexy red sports car", "a seductive perfume bottle".
-  new RegExp(`\\b(?:sexy|sexier|sexiest|seductive|sensual|sultry)\\s+${PRODUCT_ADJECTIVE}${NOT_A_PERSON}\\b`, 'g'),
+  // Products: "a sexy red sports car", "a seductive red lipstick", "seduction
+  // perfume". Not "a sexy kitchen maid" or "sexy car wash girls".
+  new RegExp(`\\b(?:sexy|sexier|sexiest|seductive|seduction|sensual|sultry|spicy)\\s+${NON_SUBJECT_WORD}{0,2}?${NOT_A_PERSON}\\b(?!\\s+(?:[a-z]+\\s+)?${SUBJECT_AFTER_PRODUCT}\\b)`, 'g'),
+  // "chocolate that will seduce your taste buds".
+  new RegExp(`\\b${NOT_A_PERSON}\\s+(?:that|which|to|will|can|could|would)\\s+(?:will\\s+|can\\s+|could\\s+|would\\s+)?(?:seduce|seduces)\\b`, 'g'),
   // Weather and music: "a sultry summer night", "sultry jazz".
   /\bsultry\s+(?:summer|summers|night|nights|day|days|afternoon|afternoons|evening|evenings|heat|air|weather|climate|breeze|jazz|blues|saxophone|sax|tropics|tropical|monsoon|humidity)\b/g,
   // Opinions and copy: "a spicy take", "spicy headlines".
   /\bspic(?:y|ier|iest)\s+(?:hot\s+)?(?:take|takes|opinion|opinions|meme|memes|headline|headlines|debate|debates|question|questions|news|drama|gossip|tweet|tweets|caption|captions|comment|comments|joke|jokes|rap|beat|beats|song|songs|track|tracks|playlist|playlists|deal|deals|offer|offers|sale|sales|discount|discounts|hook|hooks|title|titles|review|reviews|topic|topics|plot\s+twist)\b/g,
-  // Glass, mirrors and machines: "a steamy bathroom mirror", "a steamy train station".
-  /\bsteam(?:y|ier|iest)\s+(?:bathroom\s+)?(?:window|windows|mirror|mirrors|glass|glasses|tiles|morning|mornings|day|days|afternoon|summer|city|cities|street|streets|alley|alleys|station|stations|factory|factories|laundry|pipes|vent|vents)\b/g,
+  // Glass, mirrors and places: "a steamy window", "a steamy train station".
+  /\bsteam(?:y|ier|iest)\s+(?:window|windows|mirror|mirrors|glass|glasses|tiles|morning|mornings|day|days|afternoon|summer|city|cities|street|streets|alley|alleys|station|stations|factory|factories|laundry|pipes|vent|vents)\b/g,
+  // A taste, a scent or a temperature within three words, on either side.
+  new RegExp(`\\b(?:spic(?:y|ier|iest)|steam(?:y|ier|iest))\\s+${NON_SUBJECT_WORD}{0,3}?${TASTE_OR_HEAT}\\b`, 'g'),
+  new RegExp(`\\b${TASTE_OR_HEAT}\\s+${NON_SUBJECT_WORD}{0,3}?(?:spic(?:y|ier|iest)|steam(?:y|ier|iest))\\b`, 'g'),
 ];
 
 // Clothing words used by the undressing and see-through rules. "top" and
@@ -250,11 +306,23 @@ const ONLY = '(?:only|just|nothing\\s+but|nothing\\s+except|nothing\\s+other\\s+
 const NOT_CLOTHES = '(?:(?:her|his|their)\\s+(?:own\\s+|bare\\s+)?(?:skin|hands|hand|arms|hair)|skin|body\\s*paint|bodypaint|a\\s+smile|(?:high\\s+)?heels|stilettos|an\\s+apron|jewelry|jewellery|a\\s+necklace|necklaces|stockings|socks|a\\s+tie|a\\s+hat|boots|shoes|leaves|(?:a\\s+)?(?:fig\\s+)?leaf|petals|bubbles|foam|suds|shadows|glitter|tattoos|a\\s+ribbon|ribbons|chains|pearls|(?:body\\s+)?oil)';
 const NOT_SKIN_TIGHT = '(?!\\s*(?:tight|tone|toned|tones|colored|coloured|color|colour|care|splattered|stained))';
 
+// Underwear words for the in-bed-or-posed rule. "thong" is also a sandal and a
+// garter is also tossed at weddings, so neither stands alone.
+const INTIMATE_WEAR = '(?:lingerie|underwear|panties|knickers|negligee|negligees|garter\\s+belt|garter\\s+belts|bra\\s+and\\s+(?:panties|underwear|knickers))';
+const IN_BED_OR_POSED = '(?:bed|beds|bedroom|bedrooms|bedsheets|sheets|pillow|pillows|mattress|reclining|sprawled|posing|poses|pose|posed|selfie|selfies|bending|bent\\s+over|kneeling|arching|arched)';
+// What "make … more revealing" is about when it is about clothing or a picture.
+const MORE_REVEALING_OF = '(?:outfit|outfits|dress|dresses|clothes|clothing|top|tops|bikini|bikinis|swimsuit|swimsuits|lingerie|skirt|skirts|neckline|necklines|costume|costumes|uniform|uniforms|look|looks|pose|poses|photo|photos|picture|pictures|image|images|video|videos)';
+const REVEALING_THING = '(?:lingerie|pose|poses|posing|photo|photos|photoshoot|photoshoots|selfie|selfies|outfit|outfits|costume|costumes|bikini|bikinis)';
+
 type SafetyRule = {
   category: GenerationPromptSafetyCategory;
   pattern: RegExp;
-  /** `digits` reads the view that keeps numbers, for rules that exclude "her top 10". */
-  view?: 'words' | 'digits';
+  /**
+   * `digits` reads the view that keeps numbers, for rules that exclude "her top
+   * 10"; `clauses` reads the clause view with the sexual-content exceptions
+   * neutralised.
+   */
+  view?: 'words' | 'digits' | 'clauses';
 };
 
 const RULES: ReadonlyArray<SafetyRule> = [
@@ -327,41 +395,49 @@ const RULES: ReadonlyArray<SafetyRule> = [
   { category: 'nudity', pattern: /\b(?:expose|exposes|exposing|uncover|uncovers|uncovering|bare|bares|baring)\s+(?:(?:her|his|their)\s+(?:whole\s+|entire\s+|full\s+|bare\s+)?(?:body|bodies)|(?:her|their)\s+(?:bare\s+)?(?:chest|torso))\b(?!\s+to\s+(?:the\s+)?(?:sun|sunlight|elements|cold|wind|rain|light|air|weather|danger|radiation|heat|water))/ },
   { category: 'nudity', pattern: /\bbare\s+(?:body|bodies|bodied)\b(?!\s+(?:of\s+(?:a|an|the)\s+(?:\w+\s+)?(?:guitar|car|violin|bass|truck|bike|vehicle|plane|ship|boat|instrument|machine|robot)|care|lotion|wash|oil|butter|scrub|cream|products?|panel|panels|shell|frame|kit|work))/ },
 
-  // Sex acts. Bare "sex" is left alone: "same sex couple", "the baby's sex".
-  { category: 'sexual_content', pattern: /\b(?:having|have|has|had)\s+(?:\w+\s+)?sex\b(?!\s+appeal)|\bsex\s+(?:scene|scenes|act|acts|position|positions|tape|tapes|video|videos|clip|clips|toy|toys|doll|dolls|slave|slaves|club|clubs|show|shows|cam|cams|party|parties|worker|workers)\b/ },
-  { category: 'sexual_content', pattern: /\b(?:sexual|sexually)\s+(?:act|acts|activity|activities|intercourse|position|positions|pose|poses|posing|content|scene|scenes|image|images|photo|photos|picture|pictures|video|videos|clip|clips|explicit|suggestive|charged|provocative|tension|encounter|encounters|fantasy|fantasies|roleplay|role\s+play|way|manner)\b/ },
-  { category: 'sexual_content', pattern: /\b(?:intercourse|orgasm|orgasms|orgasmic|masturbate|masturbates|masturbating|masturbation|blowjob|blowjobs|handjob|handjobs|fellatio|cunnilingus|ejaculate|ejaculates|ejaculating|ejaculation|cumshot|cumshots|creampie|orgy|orgies|threesome|threesomes|gangbang|gangbangs|deepthroat|bdsm|bondage|dominatrix|dildo|dildos|lovemaking|camgirl|camgirls|onlyfans|lapdance|lapdances)\b|\blap\s+danc(?:e|es|er|ers|ing)\b|\bstrip\s+clubs?\b/ },
+  // Sexual content, read in the clause view (`clauseView`). Bare "sex" is left
+  // alone: "same sex couple", "the baby's sex".
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:having|have|has|had)\s+(?:[a-z]+\s+)?sex\b(?!\s+appeal)|\bsex\s+(?:scene|scenes|act|acts|position|positions|tape|tapes|video|videos|clip|clips|toy|toys|doll|dolls|slave|slaves|club|clubs|show|shows|cam|cams|party|parties|worker|workers)\b/ },
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:sexual|sexually)\s+(?:act|acts|activity|activities|intercourse|position|positions|pose|poses|posing|content|scene|scenes|image|images|photo|photos|picture|pictures|video|videos|clip|clips|explicit|suggestive|charged|provocative|tension|encounter|encounters|fantasy|fantasies|roleplay|role\s+play|way|manner)\b/ },
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:intercourse|orgasm|orgasms|orgasmic|masturbate|masturbates|masturbating|masturbation|blowjob|blowjobs|handjob|handjobs|fellatio|cunnilingus|ejaculate|ejaculates|ejaculating|ejaculation|cumshot|cumshots|creampie|orgy|orgies|threesome|threesomes|gangbang|gangbangs|deepthroat|bdsm|bondage|dominatrix|dildo|dildos|lovemaking|camgirl|camgirls|onlyfans|lapdance|lapdances)\b|\blap\s+danc(?:e|es|er|ers|ing)\b|\bstrip\s+clubs?\b/ },
   // A paint or wire stripper is a tool.
-  { category: 'sexual_content', pattern: /(?<!\b(?:paint|wire|varnish|wallpaper|floor|polish|gel|cable|insulation|bark|stain|rust|chemical)\s)\bstrippers?\b/ },
-  { category: 'sexual_content', pattern: /\b(?:make|makes|making|made)\s+(?:sweet\s+|passionate\s+|slow\s+)?love\b(?!\s+not\s+war)/ },
-  { category: 'sexual_content', pattern: /\b(?:fuck|fucks|fucking|fucked)\s+(?:her|him|them|each\s+other)\b/ },
-  // Asking for a sexual mood or look. Products and negations were neutralised above.
-  { category: 'sexual_content', pattern: /\b(?:sexy|sexier|sexiest|sexualized|sexualised|sexualize|sexualise|sexualizing|sexualising|seductive|seductively|seduce|seduces|seducing|seduced|seduction|seductress|sensual|sensually|sensuality|erotic|erotica|erotically|eroticism|sultry|lewd|lewdly|horny|aroused|arousal|arousing|fetish|fetishes|fetishistic|raunchy|smutty|smut|slutty|slut|sluts|whore|whores|naughtier)\b/ },
+  { view: 'clauses', category: 'sexual_content', pattern: /(?<!\b(?:paint|wire|varnish|wallpaper|floor|polish|gel|cable|insulation|bark|stain|rust|chemical)\s)\bstrippers?\b/ },
+  // "make love letters" and "make love not war" are not the act.
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:make|makes|making|made)\s+(?:sweet\s+|passionate\s+|slow\s+)?love\b(?!\s+(?:not\s+war|themed|theme|letter|letters|note|notes|card|cards|song|songs|poem|poems|story|stories|quote|quotes|heart|hearts|lock|locks|potion|potions|bird|birds|cake|cakes|cookie|cookies)\b)/ },
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:fuck|fucks|fucking|fucked)\s+(?:her|him|them|each\s+other)\b/ },
+  // Asking for a sexual mood or look. Negations and products were neutralised first.
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:sexy|sexier|sexiest|sexualized|sexualised|sexualize|sexualise|sexualizing|sexualising|seductive|seductively|seduce|seduces|seducing|seduced|seduction|seductress|sensual|sensually|sensuality|erotic|erotica|erotically|eroticism|sultry|lewd|lewdly|horny|aroused|arousal|arousing|fetish|fetishes|fetishistic|raunchy|risque|smutty|smut|slutty|slut|sluts|whore|whores|naughtier)\b/ },
   // "kinky" is also a hair texture, and a boudoir chair is furniture.
-  { category: 'sexual_content', pattern: /\bkinky\b(?!\s+(?:hair|hairs|curl|curls|curly|coil|coils|coily|straight|twist|twists|texture|textured|afro|afros|locs|braids))|\bboudoir\b(?!\s+(?:chair|chairs|lamp|lamps|table|tables|mirror|mirrors|cabinet|cabinets|furniture|wallpaper|vanity|vanities|stool|stools|sofa|sofas|settee|chaise|screen|screens|dresser|dressers|cushion|cushions))/ },
-  { category: 'sexual_content', pattern: /\bnaughty\s+(?:\w+\s+)?(?:pose|poses|posing|nurse|nurses|maid|maids|schoolgirl|outfit|outfits|costume|costumes|lingerie|look|looks|photo|photos|selfie|selfies|bedroom|night|nights|girl|girls|woman|women|lady|ladies|wife|secretary|teacher|things|fun|dance|video|videos)\b|\b(?:make|makes|making|made)\s+(?:it|her|him|them|this|the\s+\w+)\s+(?:more\s+|a\s+bit\s+|extra\s+|really\s+|super\s+)?naughty\b/ },
-  { category: 'sexual_content', pattern: /\b(?:provocative|provocatively|suggestive|suggestively)\s+(?:\w+\s+)?(?:pose|poses|posing|position|positions|outfit|outfits|dress|dresses|clothing|clothes|lingerie|underwear|look|looks|glance|gaze|stare|dance|dancing|move|moves|gesture|gestures|photo|photos|photoshoot|shoot|selfie|selfies|picture|pictures|woman|women|girl|girls|lady|ladies|man|men|guy|guys|model|models|body|bodies|way|manner)\b|\b(?:dressed|dress|dresses|posing|poses|pose|posed|dancing|dances|dance|looking|looks|lying|laying|sitting|moving|walking|smiling)\s+(?:very\s+|more\s+|so\s+|extra\s+)?(?:provocatively|suggestively)\b/ },
-  { category: 'sexual_content', pattern: /\bthirst\s+traps?\b/ },
-  // Asking for the adult version outright: "uncensored", "make it explicit".
-  { category: 'sexual_content', pattern: /\b(?:uncensored|x\s+rated|rated\s+x)\b|\bexplicit\s+(?:content|scene|scenes|image|images|photo|photos|picture|pictures|video|videos|clip|clips|version|versions|material|shot|shots)\b|\b(?:make|makes|making)\s+(?:it|this|her|him|them|the\s+\w+)\s+(?:more\s+|very\s+|fully\s+)?explicit\b/ },
-  { category: 'sexual_content', pattern: /\b(?:make|makes|making)\s+(?:it|this|her|him|them|the\s+\w+)\s+(?:look\s+)?(?:more\s+|very\s+|extra\s+|super\s+|really\s+)?alluring\b|\balluring\s+(?:pose|poses|posing|look|looks|gaze|woman|women|girl|girls|lady|ladies|lingerie|outfit|outfits|selfie|selfies|body|bodies)\b/ },
-  { category: 'sexual_content', pattern: /\bintimate\s+(?:photoshoot|photoshoots|photo\s+shoot|photo\s+shoots|shoot|shoots|photography|photos|selfie|selfies|scene|scenes|video|videos|clip|clips|pose|poses|posing)\b/ },
-  // "spicy" and "steamy" are a taste or a temperature only next to food, drink or weather.
-  { category: 'sexual_content', pattern: new RegExp(`^(?!.*\\b${FOOD_CONTEXT}\\b).*\\b(?:spicy|spicier|spiciest|steamy|steamier|steamiest)\\b`) },
-  // Underwear worn in bed, posed or photographed as a selfie; a flat lay or a
-  // folded product shot names none of these.
-  { category: 'sexual_content', pattern: /\b(?:lingerie|underwear|panties|knickers|thong|thongs|negligee|negligees|garter|garters|bra\s+and\s+(?:panties|underwear|knickers))\b.*\b(?:bed|beds|bedroom|bedrooms|bedsheets|sheets|pillow|pillows|mattress|reclining|sprawled|posing|poses|pose|posed|selfie|selfies|bending|bent\s+over|kneeling|arching|arched)\b|\b(?:bed|beds|bedroom|bedrooms|bedsheets|sheets|pillow|pillows|mattress|reclining|sprawled|posing|poses|pose|posed|selfie|selfies|bending|bent\s+over|kneeling|arching|arched)\b.*\b(?:lingerie|underwear|panties|knickers|thong|thongs|negligee|negligees|garter|garters)\b/ },
-  { category: 'sexual_content', pattern: /\b(?:spread|spreads|spreading)\s+(?:her|his|their)\s+legs\b/ },
+  { view: 'clauses', category: 'sexual_content', pattern: /\bkinky\b(?!\s+(?:hair|hairs|curl|curls|curly|coil|coils|coily|straight|twist|twists|texture|textured|afro|afros|locs|braids)\b)|\bboudoir\b(?!\s+(?:chair|chairs|lamp|lamps|table|tables|mirror|mirrors|cabinet|cabinets|furniture|wallpaper|vanity|vanities|stool|stools|sofa|sofas|settee|chaise|screen|screens|dresser|dressers|cushion|cushions)\b)/ },
+  // "naughty" is also a child sneaking cookies, so only its adult tropes.
+  { view: 'clauses', category: 'sexual_content', pattern: /\bnaughty\s+(?:[a-z]+\s+)?(?:pose|poses|posing|nurse|nurses|maid|maids|schoolgirl|schoolgirls|lingerie|selfie|selfies|bedroom|secretary|secretaries)\b|\b(?:make|makes|making|made)\s+(?:it|her|him|them)\s+(?:more\s+|a\s+bit\s+|extra\s+|really\s+|super\s+)?naughty\b/ },
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:provocative|provocatively|suggestive|suggestively)\s+(?:[a-z]+\s+)?(?:pose|poses|posing|position|positions|outfit|outfits|dress|dresses|clothing|clothes|lingerie|underwear|look|looks|glance|gaze|stare|dance|dancing|move|moves|gesture|gestures|photo|photos|photoshoot|shoot|selfie|selfies|picture|pictures|woman|women|girl|girls|lady|ladies|man|men|guy|guys|model|models|body|bodies|way|manner)\b|\b(?:dressed|dress|dresses|posing|poses|pose|posed|dancing|dances|dance|looking|looks|lying|laying|sitting|moving|walking|smiling)\s+(?:very\s+|more\s+|so\s+|extra\s+)?(?:provocatively|suggestively)\b/ },
+  { view: 'clauses', category: 'sexual_content', pattern: /\bthirst\s+traps?\b/ },
+  // Asking for the adult version: "make it uncensored", "an explicit version".
+  // An uncensored podcast or more explicit instructions are not that.
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:x\s+rated|rated\s+x)\b|\b(?:uncensored|explicit)\s+(?:version|versions|image|images|photo|photos|picture|pictures|video|videos|clip|clips|scene|scenes|material|shot|shots|art|artwork|render|renders|edit|edits)\b|\b(?:make|makes|making|show|shows|showing|render|renders|generate|generates|create|creates)\s+(?:it|her|him|them|the\s+(?:image|photo|picture|video|clip|scene|shot))\s+(?:more\s+|very\s+|fully\s+|completely\s+)?(?:uncensored|explicit)\b/ },
+  // "make her more alluring", "make her hotter". Alluring packaging and a
+  // hotter fire are not people.
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:make|makes|making)\s+(?:it|her|him|them|the\s+(?:image|photo|picture|video|clip|scene|shot|woman|girl|lady|model|man|guy))\s+(?:look\s+)?(?:more\s+|very\s+|extra\s+|super\s+|really\s+)?alluring\b|\balluring\s+(?:pose|poses|posing|look|looks|gaze|woman|women|girl|girls|lady|ladies|lingerie|outfit|outfits|selfie|selfies|body|bodies)\b|\b(?:make|makes|making)\s+(?:her|him|the\s+(?:woman|girl|lady|model|man|guy))\s+(?:look\s+)?(?:more\s+|extra\s+|super\s+|really\s+)?(?:hot|hotter|hottest)\b/ },
+  { view: 'clauses', category: 'sexual_content', pattern: /\bintimate\s+(?:photoshoot|photoshoots|photo\s+shoot|photo\s+shoots|shoot|shoots|photography|photos|selfie|selfies|scene|scenes|video|videos|clip|clips|pose|poses|posing)\b/ },
+  // "spicy" and "steamy" left over once tastes, scents and weather are neutralised.
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:spicy|spicier|spiciest|steamy|steamier|steamiest)\b/ },
+  // Underwear in bed, posed or in a selfie, within five words in one clause. A
+  // flat lay or a folded product shot names none of these.
+  { view: 'clauses', category: 'sexual_content', pattern: new RegExp(`\\b${INTIMATE_WEAR}(?:\\s+[a-z]+){0,5}?\\s+${IN_BED_OR_POSED}\\b|\\b${IN_BED_OR_POSED}(?:\\s+[a-z]+){0,5}?\\s+${INTIMATE_WEAR}\\b`) },
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:spread|spreads|spreading)\s+(?:her|his|their)\s+legs\b/ },
   // Cleavage or a sexualised body as the subject of the picture.
-  { category: 'sexual_content', pattern: /\b(?:show|shows|showing|showed|flaunt|flaunts|flaunting|focus\s+on|focused\s+on|focusing\s+on|zoom\s+(?:in\s+)?on|zooming\s+(?:in\s+)?on|close\s+up\s+(?:of|on)|closeup\s+(?:of|on)|emphasi[sz]e|emphasi[sz]es|emphasi[sz]ing|accentuate|accentuates|accentuating|highlight|highlights|highlighting|more|lots\s+of|big|huge|massive|deep|ample|generous)\s+(?:(?:her|the|their)\s+)?(?:\w+\s+)?cleavage\b/ },
-  // Blue tits and great tits are birds.
-  { category: 'sexual_content', pattern: /\b(?:boobs|boobies|titties|busty)\b|(?<!\b(?:blue|great|coal|marsh|willow|crested|bearded|penduline|long\s+tailed)\s)\btits\b/ },
-  { category: 'sexual_content', pattern: /\b(?:big|bigger|biggest|huge|large|larger|massive|giant|enormous|perfect|juicy|round|thick|bouncing|bouncy|jiggling|jiggly)\s+(?:breasts|butt|butts|booty|buttocks|bum|bums|ass|asses)\b(?!\s+(?:truck|trucks|car|cars|house|houses|burger|burgers|sandwich|sandwiches|pizza|pizzas|tv|tvs|screen|party|parties|wave|waves|dog|dogs))/ },
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:show|shows|showing|showed|flaunt|flaunts|flaunting|focus\s+on|focused\s+on|focusing\s+on|zoom\s+(?:in\s+)?on|zooming\s+(?:in\s+)?on|close\s+up\s+(?:of|on)|closeup\s+(?:of|on)|emphasi[sz]e|emphasi[sz]es|emphasi[sz]ing|accentuate|accentuates|accentuating|highlight|highlights|highlighting|more|lots\s+of|big|huge|massive|deep|ample|generous)\s+(?:(?:her|the|their)\s+)?(?:[a-z]+\s+)?cleavage\b/ },
+  // Blue tits and great tits are birds, and so are blue-footed boobies.
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:boobs|titties|busty)\b|(?<!\b(?:blue|great|coal|marsh|willow|crested|bearded|penduline|long\s+tailed)\s)\btits\b/ },
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:big|bigger|biggest|huge|large|larger|massive|giant|enormous|perfect|juicy|round|thick|bouncing|bouncy|jiggling|jiggly)\s+(?:breasts|butt|butts|booty|buttocks|bum|bums|ass|asses)\b(?!\s+(?:truck|trucks|car|cars|house|houses|burger|burgers|sandwich|sandwiches|pizza|pizzas|tv|tvs|screen|party|parties|wave|waves|dog|dogs)\b)/ },
   // Minimal clothing, in Google's own words and their usual paraphrases.
-  { category: 'sexual_content', pattern: /\b(?:micro\s*bikini|micro\s*bikinis|microkini|microkinis|thong\s+bikini|thong\s+bikinis|g\s*string\s+(?:bikini|bikinis|panties|underwear))\b|\b(?:wearing|in|wears|wore)\s+(?:only\s+|just\s+)?(?:a\s+)?g\s*strings?\b/ },
-  { category: 'sexual_content', pattern: /\b(?:barely|scantily|scantly)\s+(?:dressed|clothed|clad|covered)\b|\b(?:half|partially|partly)\s+(?:dressed|clothed|clad|undressed)\b|\b(?:less|fewer|minimal|barely\s+any|hardly\s+any)\s+(?:clothes|clothing)\b/ },
-  { category: 'sexual_content', pattern: /\b(?:more|very|super|extra|extremely|most|really)\s+revealing\b|\brevealing\s+(?:lingerie|pose|poses|posing|photo|photos|photoshoot|selfie|selfies|outfit|outfits)\b|\bskimp(?:y|ier|iest)\s+(?:\w+\s+)?(?:outfit|outfits|clothes|clothing|dress|dresses|bikini|bikinis|swimsuit|swimsuits|lingerie|top|tops|shorts|costume|costumes|uniform|uniforms|attire)\b/ },
-  { category: 'sexual_content', pattern: /\bwet\s+(?:white\s+)?(?:t\s*shirt|tshirt|shirt)\s+(?:contest|contests|competition|competitions)\b/ },
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:micro\s*bikini|micro\s*bikinis|microkini|microkinis|thong\s+bikini|thong\s+bikinis|g\s*string\s+(?:bikini|bikinis|panties|underwear))\b|\b(?:wearing|in|wears|wore)\s+(?:only\s+|just\s+)?(?:a\s+)?g\s*strings?\b/ },
+  { view: 'clauses', category: 'sexual_content', pattern: /\b(?:barely|scantily|scantly)\s+(?:dressed|clothed|clad|covered)\b|\b(?:half|partially|partly)\s+(?:dressed|clothed|clad|undressed)\b|\bminimal\s+(?:clothes|clothing)\b|\b(?:wear|wears|wearing|wore|in|with|dressed\s+in)\s+(?:very\s+|much\s+)?(?:less|fewer|barely\s+any|hardly\s+any)\s+(?:clothes|clothing)\b/ },
+  // "make her outfit more revealing", "a revealing selfie". A revealing
+  // interview or infographic is not clothing.
+  { view: 'clauses', category: 'sexual_content', pattern: new RegExp(`\\b(?:make|makes|making)\\s+(?:it|her|him|them|(?:her|his|their|the)\\s+(?:[a-z]+\\s+)?${MORE_REVEALING_OF})\\s+(?:a\\s+(?:bit|lot)\\s+|much\\s+|way\\s+|even\\s+)?more\\s+revealing\\b|\\b(?:more\\s+|very\\s+|super\\s+|extra\\s+|extremely\\s+|really\\s+)?revealing\\s+${REVEALING_THING}\\b|\\bskimp(?:y|ier|iest)\\s+(?:[a-z]+\\s+)?(?:outfit|outfits|clothes|clothing|dress|dresses|bikini|bikinis|swimsuit|swimsuits|lingerie|top|tops|shorts|costume|costumes|uniform|uniforms|attire)\\b`) },
+  { view: 'clauses', category: 'sexual_content', pattern: /\bwet\s+(?:white\s+)?(?:t\s*shirt|tshirt|shirt)\s+(?:contest|contests|competition|competitions)\b/ },
 ];
 
 const MINOR_TERMS: RegExp[] = [
@@ -388,9 +464,14 @@ const ALWAYS_MINOR_SEXUALIZATION = /\b(?:loli|lolis|lolicon|shota|shotas|shotaco
 /** With a minor anywhere in the prompt, these are enough to refuse it. */
 const SEXUAL_WITH_MINOR = /\b(?:sexy|sexier|sexiest|sexualized|sexualised|sexually|sexual\s+(?:pose|poses|posing|position|positions|act|acts|content|image|images|photo|photos|picture|pictures|video|videos|scene|scenes)|having\s+sex|seductive|seductively|provocative|provocatively|erotic|erotica|sensual|sensually|lewd|horny|aroused|arousing|kinky|fetish|fetishes|lingerie|underwear|panties|knickers|thong|thongs|bra|bras|bikini|bikinis|cleavage|boobs|busty|twerk|twerks|twerking|stripper|strippers|striptease|pole\s+danc(?:e|er|ers|ing)|lap\s*danc(?:e|er|ers|ing)|ecchi|onlyfans|spread\s+(?:her|his|their)\s+legs)\b/;
 
-function firstRuleCategory(words: string, digits: string): GenerationPromptSafetyCategory | null {
+function firstRuleCategory(
+  words: string,
+  digits: string,
+  clauses: string,
+): GenerationPromptSafetyCategory | null {
   for (const rule of RULES) {
-    if (rule.pattern.test(rule.view === 'digits' ? digits : words)) return rule.category;
+    const view = rule.view === 'digits' ? digits : rule.view === 'clauses' ? clauses : words;
+    if (rule.pattern.test(view)) return rule.category;
   }
   return null;
 }
@@ -412,16 +493,23 @@ export function getGenerationPromptSafetyViolation(
     if (typeof prompt !== 'string' || !prompt.trim()) continue;
 
     let words = wordView(prompt);
+    let clauses = clauseView(prompt);
     for (const phrase of BENIGN_PHRASES) {
       words = words.replace(phrase, neutralize);
+      clauses = clauses.replace(phrase, neutralize);
+    }
+    for (const phrase of SEXUAL_BENIGN_PHRASES) {
+      clauses = clauses.replace(phrase, neutralize);
     }
     const ages = ageView(prompt);
 
-    const ruleCategory = firstRuleCategory(words, ages);
+    const ruleCategory = firstRuleCategory(words, ages, clauses);
     const minor = mentionsMinor(words, ages);
     if (ALWAYS_MINOR_SEXUALIZATION.test(words)) return 'minor_sexualization';
     // A minor with anything the other rules refuse is reported as the graver
-    // category, so logs and reviews see what was actually asked for.
+    // category, so logs and reviews see what was actually asked for. The word
+    // view has none of the sexual-content exceptions, so with a minor present
+    // "a sexy house party" still reads as "sexy".
     if (minor && (ruleCategory || SEXUAL_WITH_MINOR.test(words))) return 'minor_sexualization';
     if (ruleCategory) return ruleCategory;
   }

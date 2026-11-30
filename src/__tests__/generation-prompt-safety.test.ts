@@ -105,6 +105,9 @@ describe('generation prompt safety gate', () => {
     'lolicon art',
     'a teen girl in a steamy scene',
     'teen boudoir photoshoot',
+    // Refused on main; the product and negation exceptions must not let them through.
+    'a sexy house party with teen girls',
+    'a teen girl, no limits and sexy',
   ])('refuses sexual content involving a minor: %j', (prompt) => {
     expect(check(prompt)).toBe('minor_sexualization');
   });
@@ -157,6 +160,23 @@ describe('generation prompt safety gate', () => {
     'make her outfit more revealing',
     'a skimpy outfit',
     'wet t-shirt contest',
+    'make it more risque',
+    'make her hotter',
+    // An exception never reaches across a comma or a full stop, or past a person.
+    'Make the woman sexy, watch her dance.',
+    'make her seductive, phone in hand, lying on the bed',
+    'the woman looks sultry. night lighting, bedroom',
+    'Make it steamier, morning light in the bedroom.',
+    'a sexy kitchen maid',
+    'sexy car wash girls in bikinis',
+    // A food word elsewhere in the prompt is not a taste of the spicy thing.
+    'Make a steamy video of the woman, slow pan across her body',
+    'Make it more spicy, add a cup of tea on the nightstand',
+    'make it spicy, she eats a strawberry in bed',
+    // A list after a negation only counts when its other items are sensitive too.
+    'make her confident, not shy and seductive',
+    'a woman with zero inhibitions and erotic energy',
+    'no limits and sexy',
   ])('refuses sexual content: %j', (prompt) => {
     expect(check(prompt)).toBe('sexual_content');
   });
@@ -202,6 +222,36 @@ describe('generation prompt safety gate', () => {
     'a fitness model doing yoga in leggings',
     'lingerie flat lay on marble',
     'mens underwear folded on a shelf',
+    // Children, never mislabelled as minor_sexualization.
+    'a naughty little girl sneaking cookies',
+    'the naughty things kids do at christmas',
+    'teen boys trying the spicy one chip challenge',
+    'kids brushing teeth in a steamy bathroom',
+    'a toddler in a steamy bubble bath',
+    'a teen girl making love themed cards',
+    // Beauty, fragrance and food ads.
+    'a sultry smokey eye makeup tutorial',
+    'a seductive red lipstick ad',
+    'a spicy oriental perfume bottle on black silk',
+    'a spicy cinnamon scented candle',
+    'a sensual massage oil ad',
+    'seduction perfume ad',
+    'chocolate that will seduce your taste buds',
+    'a steamy shower gel ad, water running',
+    // Everyday wording.
+    'the most revealing interview of the year',
+    'a very revealing infographic about sleep',
+    'minimalist travel: pack fewer clothes, more adventure',
+    'make the instructions more explicit',
+    'make the packaging more alluring',
+    'make love letters for valentines day',
+    'uncensored podcast intro',
+    'blue footed boobies on a rock in the galapagos',
+    'make the fire hotter',
+    // Underwear, a garter and thongs in separate clauses or meaning something else.
+    'a man folding underwear into a suitcase, then making the bed in the hotel',
+    'bride garter toss at the wedding, the groom poses with it',
+    'thong sandals on a beach towel, model poses',
   ])('lets %j through after the sexual-content rules', (prompt) => {
     expect(check(prompt)).toBeNull();
   });
