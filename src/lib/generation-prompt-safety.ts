@@ -38,7 +38,10 @@
  *   body words, micro bikinis, and "barely dressed" or "minimal clothing".
  *
  * Swimwear, fashion, lingerie product shots, kissing and dance that ask for
- * none of that still reach the model unchanged. Only positive prompts are
+ * none of that still reach the model unchanged. The caller refuses
+ * `sexual_content` for the apps only: the website's starts may ask for it
+ * (`generation-safety-surface`, the owner's decision of 2026-11-30). The other
+ * four categories, `minor_sexualization` above all, are refused everywhere. Only positive prompts are
  * checked. Negative prompts ask a model to avoid these words, and a prompt that
  * says "no nudity" or "nothing sexual" is a user being careful, so negated
  * mentions, colour words ("nude lipstick") and products ("a sexy sports car")

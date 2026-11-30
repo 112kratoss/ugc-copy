@@ -101,6 +101,7 @@ import {
   collectProviderImageUrls,
   moderateGenerationContent,
 } from '@/lib/generation-content-moderation';
+import { currentGenerationSafetySurface } from '@/lib/generation-safety-surface';
 export { getPublicGenerationStartFailure };
 export type { GenerationStartFailureCode, PublicGenerationStartFailure };
 import {
@@ -399,6 +400,8 @@ async function createKieTask(
  * OpenAI cannot answer, the task goes ahead on the word gate alone.
  */
 async function assertGenerationContentModerated(task: PreparedKieTask): Promise<void> {
+  // An app's starts only (`generation-safety-surface`); the website's skip it.
+  if (currentGenerationSafetySurface() === 'web') return;
   const verdict = await moderateGenerationContent({
     prompts: collectProviderPrompts(task.body),
     imageUrls: collectProviderImageUrls(task.body),
@@ -1213,7 +1216,8 @@ export function trimPrompt(prompt: string, errorMessage: string): string {
  * Refuses prompts that ask for nudity, undressing, see-through clothing, sexual
  * content, or anything sexual involving a minor (`generation-prompt-safety`).
  * Start paths call it before any credit hold or provider call, so a refusal
- * costs the user and Magic Booklet nothing.
+ * costs the user and Magic Booklet nothing. Sexual content is refused for the
+ * apps only (`generation-safety-surface`); the other four refuse everywhere.
  */
 function assertGenerationPromptsAllowed(
   prompts: ReadonlyArray<string | null | undefined>,
@@ -1221,6 +1225,11 @@ function assertGenerationPromptsAllowed(
 ): void {
   const category = getGenerationPromptSafetyViolation(prompts);
   if (!category) return;
+  // The category is the first rule's to match, and every older rule comes
+  // before the sexual-content ones, so a prompt reported as `sexual_content`
+  // asks for nothing the website refuses. A minor turns any of them into
+  // `minor_sexualization`, which is never let through.
+  if (category === 'sexual_content' && currentGenerationSafetySurface() === 'web') return;
   // Category and account only: the prompt itself may describe abuse and is
   // not copied into logs.
   logBackendWarning('generation_prompt_blocked', {

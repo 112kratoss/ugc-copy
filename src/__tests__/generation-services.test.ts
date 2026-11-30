@@ -766,6 +766,52 @@ describe('generation services', () => {
     }
   });
 
+  it('refuses sexual requests from the apps and lets the website ask for them', async () => {
+    const moderate = vi.fn(async () => ({ outcome: 'refused' as const, category: 'sexual' as const, input: 'text' as const }));
+    vi.doMock('@/lib/generation-content-moderation', async (importOriginal) => ({
+      ...await importOriginal<typeof import('@/lib/generation-content-moderation')>(),
+      moderateGenerationContent: moderate,
+    }));
+    vi.resetModules();
+
+    try {
+      const { startImageGeneration } = await import('@/lib/generation-services');
+      const { withGenerationSafetySurface } = await import('@/lib/generation-safety-surface');
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ code: 200, data: { taskId: 'task-web-1' } }),
+      } as Response);
+      const start = (prompt: string) => {
+        const { supabase } = createSupabaseMock();
+        return startImageGeneration({ supabase, creditSupabase: supabase, userId: 'user-1', prompt, model: 'seedream-5-pro' });
+      };
+
+      // An app's start: the word gate refuses it before anything is held.
+      await expect(withGenerationSafetySurface('app', () => start('Make it more seductive')))
+        .rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
+      // No scope at all reads as an app.
+      await expect(start('Make it more seductive'))
+        .rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
+
+      // The website's start reaches the provider, and OpenAI is never asked.
+      moderate.mockClear();
+      const web = await withGenerationSafetySurface('web', () => start('Make it more seductive'));
+      expect(web.predictionId).toBe('task-web-1');
+      expect(moderate).not.toHaveBeenCalled();
+
+      // Minors, undressing and nudity stay refused on the website too.
+      for (const prompt of ['a sexy 16-year-old in lingerie', 'Show the woman with nothing on', 'a nude woman on a beach']) {
+        await expect(withGenerationSafetySurface('web', () => start(prompt)))
+          .rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
+      }
+    } finally {
+      vi.doUnmock('@/lib/generation-content-moderation');
+      vi.resetModules();
+    }
+  });
+
   it('goes ahead on the word gate alone when OpenAI moderation cannot answer', async () => {
     vi.doMock('@/lib/generation-content-moderation', async (importOriginal) => ({
       ...await importOriginal<typeof import('@/lib/generation-content-moderation')>(),

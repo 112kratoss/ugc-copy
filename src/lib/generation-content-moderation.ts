@@ -24,6 +24,10 @@
  * Violence and the other categories are not refused here: the app's content rating
  * allows them, and this check is about sexual content.
  *
+ * Whose. An app's starts only: the website's skip this check
+ * (`generation-safety-surface`, the owner's decision of 2026-11-30). A start
+ * whose client is unknown, such as an agent's, is checked.
+ *
  * When OpenAI cannot answer (no key, a timeout, an error, a picture it cannot
  * fetch), the request goes ahead on the word gate alone and the miss is logged.
  * Failing closed would stop every creation whenever OpenAI is down.
