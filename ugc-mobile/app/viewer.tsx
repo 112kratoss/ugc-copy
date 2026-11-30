@@ -97,6 +97,7 @@ import {
   reelSlidesStaged,
   withoutReelSlideBuild,
   withReelSlidesBuilt,
+  type ReelScrollEvent,
   type ReelSlideBuild,
   type ReelSlideBuilds,
 } from '@/lib/reel-slide-build';
@@ -981,8 +982,8 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     setSlideBuilds((current) => reelSlideBuildsDrawn({ builds: current, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened }));
   }, [activeItemId, slideNeighbourIds, slidesStaged, zoom.opened]);
   // Whether the reel and its sideways lists are still (lib/reel-slide-build.ts):
-  // a finger on the reel, its momentum, and a sideways page on the move (a
-  // swipe, its snap after the let-go, Back from Details) each hold the steps.
+  // a finger on the reel or on a slide's pages or a page of notes, and their
+  // momentum (a snap after the let-go, Back from Details) each hold the steps.
   // Android sends a momentum end once the last release has settled
   // (ReactScrollView's post-touch check). `reelRestTick` counts the rests that
   // left something to build, so each of those looks again.
@@ -992,9 +993,9 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   const markReelRest = useCallback(() => {
     if (reelRestWorkRef.current) setReelRestTick((tick) => tick + 1);
   }, []);
-  const onSidewaysMotion = useCallback((moving: boolean) => {
-    reelMotion.sideways(moving);
-    if (!moving) markReelRest();
+  const onSidewaysScroll = useCallback((event: ReelScrollEvent) => {
+    reelMotion.sideways(event);
+    if (event === 'momentumEnded' && reelMotion.still()) markReelRest();
   }, [markReelRest, reelMotion]);
   // A slide that leaves the window forgets what it built, so it comes back a
   // shell: a quick back-and-forth brought one back whole mid-swipe from a
@@ -1981,7 +1982,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         maxToRenderPerBatch={IMMERSIVE_VERTICAL_LIST_TUNING.maxToRenderPerBatch}
         onScrollBeginDrag={(event) => {
           if (!slidesStaged) return;
-          reelMotion.dragBegan();
+          reelMotion.reel('dragBegan');
           // The slides this drag can bring in get their chrome now, when the
           // reel has not yet built them at rest, or the drag starts while the
           // last swipe still settles (reelSlideIdsForDrag).
@@ -1991,15 +1992,15 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           }
         }}
         onScrollEndDrag={() => {
-          reelMotion.dragEnded();
+          reelMotion.reel('dragEnded');
         }}
         onMomentumScrollBegin={() => {
-          reelMotion.momentumBegan();
+          reelMotion.reel('momentumBegan');
         }}
         onMomentumScrollEnd={(event) => {
-          reelMotion.momentumEnded();
+          reelMotion.reel('momentumEnded');
           // iOS builds every slide whole and has no rest to mark (lib/reel-slide-build.ts).
-          if (slidesStaged) markReelRest();
+          if (slidesStaged && reelMotion.still()) markReelRest();
           const nextIndex = Math.round(event.nativeEvent.contentOffset.y / height);
           // Under a post a link opened: the list is at rest, so its For you
           // page is asked for now, whichever page the swipe came to rest on.
@@ -2120,7 +2121,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
             onCreatorOpen={slideHandlers.onCreatorOpen}
             onActionsOpen={slideHandlers.onActionsOpen}
             onHorizontalScrollToggle={setIsHorizontalScrolling}
-            onSidewaysMotion={slidesStaged ? onSidewaysMotion : undefined}
+            onSidewaysScroll={slidesStaged ? onSidewaysScroll : undefined}
             onLayoutAsNeighbour={index === activeIndex ? undefined : zoom.reportNeighbourDrawn}
             onChromeLayout={index === activeIndex ? zoom.reportChromeDrawn : undefined}
           />
@@ -2156,7 +2157,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
             mediaPageKey={index === activeIndex ? position?.mediaPageKey : undefined}
             onPageChange={slideHandlers.onPageChange}
             onHorizontalScrollToggle={setIsHorizontalScrolling}
-            onSidewaysMotion={slidesStaged ? onSidewaysMotion : undefined}
+            onSidewaysScroll={slidesStaged ? onSidewaysScroll : undefined}
             onLeaveWindow={slidesStaged ? forgetSlideBuild : undefined}
             onActiveChromeShift={setActiveChromeShift}
             onLeavesMedia={barBack ? setLeavingMediaItemId : undefined}
@@ -2552,7 +2553,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   topInset,
   width,
   onHorizontalScrollToggle,
-  onSidewaysMotion,
+  onSidewaysScroll,
   onLeaveWindow,
   onActiveChromeShift,
   onLeavesMedia,
@@ -2606,10 +2607,10 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   width: number;
   onHorizontalScrollToggle?: (scrolling: boolean) => void;
   /**
-   * The pages on the move, from a sideways drag or an animated scroll from code
-   * (Back from Details) until the page has settled (Android: the reel builds nothing meanwhile).
+   * The pages' drag and momentum (a snap, Back from Details scrolling them from
+   * code), as they begin and end (Android: the reel builds nothing meanwhile).
    */
-  onSidewaysMotion?: (moving: boolean) => void;
+  onSidewaysScroll?: (event: ReelScrollEvent) => void;
   /** The slide has left the reel's window (Android: it forgets what it built). */
   onLeaveWindow?: (itemId: string) => void;
 }) {
@@ -2912,18 +2913,21 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
         onScroll={onHorizontalScroll}
         onScrollBeginDrag={() => {
           onHorizontalScrollToggle?.(true);
-          onSidewaysMotion?.(true);
+          onSidewaysScroll?.('dragBegan');
         }}
-        onScrollEndDrag={() => onHorizontalScrollToggle?.(false)}
+        onScrollEndDrag={() => {
+          onHorizontalScrollToggle?.(false);
+          onSidewaysScroll?.('dragEnded');
+        }}
         // Back from Details scrolls from code: Android animates the page for 250 ms,
         // with a momentum begin as it starts and an end when it stops.
-        onMomentumScrollBegin={() => onSidewaysMotion?.(true)}
+        onMomentumScrollBegin={() => onSidewaysScroll?.('momentumBegan')}
         scrollEventThrottle={16}
         onMomentumScrollEnd={(event) => {
           const page = Math.round(event.nativeEvent.contentOffset.x / width);
           updateCurrentHorizontalIndex(Math.max(0, Math.min(pages.length - 1, page)));
           onHorizontalScrollToggle?.(false);
-          onSidewaysMotion?.(false);
+          onSidewaysScroll?.('momentumEnded');
         }}
         onScrollToIndexFailed={({ index }) => {
           requestAnimationFrame(() => {

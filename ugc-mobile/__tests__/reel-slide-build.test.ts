@@ -130,12 +130,12 @@ describe('when the reel is still', () => {
   it('is still once a released swipe has settled', () => {
     const motion = createReelMotion();
     expect(motion.still()).toBe(true);
-    motion.dragBegan();
+    motion.reel('dragBegan');
     expect([motion.moving(), motion.still()]).toEqual([true, false]);
-    motion.dragEnded();
-    motion.momentumBegan();
+    motion.reel('dragEnded');
+    motion.reel('momentumBegan');
     expect(motion.still()).toBe(false);
-    motion.momentumEnded();
+    motion.reel('momentumEnded');
     expect([motion.moving(), motion.still()]).toEqual([false, true]);
   });
 
@@ -144,21 +144,23 @@ describe('when the reel is still', () => {
   // the finger then held still it sends its momentum end mid-drag.
   it('is not still at a momentum end that comes with the finger still down', () => {
     const motion = createReelMotion();
-    motion.dragBegan();
-    motion.momentumEnded();
+    motion.reel('dragBegan');
+    motion.reel('momentumEnded');
     expect([motion.moving(), motion.still()]).toEqual([true, false]);
-    motion.dragEnded();
-    motion.momentumBegan();
-    motion.momentumEnded();
+    // Let go, a momentum end always follows: the reel is on the move until it does.
+    motion.reel('dragEnded');
+    expect(motion.still()).toBe(false);
+    motion.reel('momentumBegan');
+    motion.reel('momentumEnded');
     expect(motion.still()).toBe(true);
   });
 
   it('stays on the move after a let-go that brings no momentum begin, until the momentum end', () => {
     const motion = createReelMotion();
-    motion.dragBegan();
-    motion.dragEnded();
+    motion.reel('dragBegan');
+    motion.reel('dragEnded');
     expect(motion.still()).toBe(false);
-    motion.momentumEnded();
+    motion.reel('momentumEnded');
     expect(motion.still()).toBe(true);
   });
 
@@ -166,18 +168,33 @@ describe('when the reel is still', () => {
   // 250 ms on Android, and a step landed in that slide.
   it('is not still while a sideways list moves, a scroll from code included', () => {
     const motion = createReelMotion();
-    motion.sideways(true);
+    motion.sideways('momentumBegan');
     expect([motion.moving(), motion.still()]).toEqual([false, false]);
-    motion.sideways(false);
+    motion.sideways('momentumEnded');
+    expect(motion.still()).toBe(true);
+  });
+
+  // Review of #981: a drag that takes a slide's pages mid-snap cuts the snap
+  // short, and Android sends its momentum end with the finger down; a drag
+  // begun in the post-touch check's last frames can get one the same way.
+  it('is not still while a finger is on a sideways list, at a momentum end mid-drag too', () => {
+    const motion = createReelMotion();
+    motion.sideways('dragBegan');
+    motion.sideways('momentumEnded');
+    expect(motion.still()).toBe(false);
+    motion.sideways('dragEnded');
+    expect(motion.still()).toBe(false);
+    motion.sideways('momentumBegan');
+    motion.sideways('momentumEnded');
     expect(motion.still()).toBe(true);
   });
 
   it('forgets a sideways swipe the system cut short once the reel is dragged', () => {
     const motion = createReelMotion();
-    motion.sideways(true);
-    motion.dragBegan();
-    motion.dragEnded();
-    motion.momentumEnded();
+    motion.sideways('dragBegan');
+    motion.reel('dragBegan');
+    motion.reel('dragEnded');
+    motion.reel('momentumEnded');
     expect(motion.still()).toBe(true);
   });
 });

@@ -44,10 +44,10 @@ describe('the reel builds a slide entering its window in steps', () => {
   // finger still down, so the let-go is waited for too.
   it('tells the reel when its list is dragged, let go, and its momentum begins and ends', () => {
     expect(viewer).toContain('const [reelMotion] = useState(createReelMotion);');
-    expect(viewer).toMatch(/onScrollBeginDrag=\{\(event\) => \{\s+if \(!slidesStaged\) return;\s+reelMotion\.dragBegan\(\);/);
-    expect(viewer).toMatch(/onScrollEndDrag=\{\(\) => \{\s+reelMotion\.dragEnded\(\);\s+\}\}/);
-    expect(viewer).toMatch(/onMomentumScrollBegin=\{\(\) => \{\s+reelMotion\.momentumBegan\(\);\s+\}\}/);
-    expect(viewer).toMatch(/onMomentumScrollEnd=\{\(event\) => \{\s+reelMotion\.momentumEnded\(\);\s+\/\/ iOS builds every slide whole[^\n]*\n\s+if \(slidesStaged\) markReelRest\(\);/);
+    expect(viewer).toMatch(/onScrollBeginDrag=\{\(event\) => \{\s+if \(!slidesStaged\) return;\s+reelMotion\.reel\('dragBegan'\);/);
+    expect(viewer).toMatch(/onScrollEndDrag=\{\(\) => \{\s+reelMotion\.reel\('dragEnded'\);\s+\}\}/);
+    expect(viewer).toMatch(/onMomentumScrollBegin=\{\(\) => \{\s+reelMotion\.reel\('momentumBegan'\);\s+\}\}/);
+    expect(viewer).toMatch(/onMomentumScrollEnd=\{\(event\) => \{\s+reelMotion\.reel\('momentumEnded'\);\s+\/\/ iOS builds every slide whole[^\n]*\n\s+if \(slidesStaged && reelMotion\.still\(\)\) markReelRest\(\);/);
     expect(viewer).not.toContain('reelMomentumRef');
     expect(viewer).not.toContain('reelMovingRef');
     expect(viewer).not.toContain('reelSidewaysRef');
@@ -58,21 +58,23 @@ describe('the reel builds a slide entering its window in steps', () => {
   it('looks again at a rest only when something is left to build', () => {
     expect(viewer).toContain('reelRestWorkRef.current = rested !== builds;');
     expect(viewer).toMatch(/const markReelRest = useCallback\(\(\) => \{\s+if \(reelRestWorkRef\.current\) setReelRestTick\(\(tick\) => tick \+ 1\);\s+\}, \[\]\);/);
-    expect(viewer).toMatch(/reelMotion\.sideways\(moving\);\s+if \(!moving\) markReelRest\(\);/);
+    expect(viewer).toMatch(/reelMotion\.sideways\(event\);\s+if \(event === 'momentumEnded' && reelMotion\.still\(\)\) markReelRest\(\);/);
   });
 
   // Review of #979: released, a sideways swipe still snaps after `isHorizontalScrolling`
   // has turned off. Re-review: a page of notes let go of the reel at its let-go too.
-  it('holds the builds from a sideways drag until its page has settled, on a slide and on a page of notes', () => {
-    expect(viewer.match(/onSidewaysMotion=\{slidesStaged \? onSidewaysMotion : undefined\}/g)).toHaveLength(2);
-    expect(viewer).toMatch(/onScrollBeginDrag=\{\(\) => \{\s+onHorizontalScrollToggle\?\.\(true\);\s+onSidewaysMotion\?\.\(true\);\s+\}\}/);
-    expect(viewer).toMatch(/onHorizontalScrollToggle\?\.\(false\);\s+onSidewaysMotion\?\.\(false\);\s+\}\}/);
+  // Review of #981: a page taken mid-snap sends its momentum end with the finger down.
+  it("tells the reel when a slide's pages or a page of notes are dragged, let go, and their momentum begins and ends", () => {
+    expect(viewer.match(/onSidewaysScroll=\{slidesStaged \? onSidewaysScroll : undefined\}/g)).toHaveLength(2);
+    expect(viewer).toMatch(/onScrollBeginDrag=\{\(\) => \{\s+onHorizontalScrollToggle\?\.\(true\);\s+onSidewaysScroll\?\.\('dragBegan'\);\s+\}\}/);
+    expect(viewer).toMatch(/onScrollEndDrag=\{\(\) => \{\s+onHorizontalScrollToggle\?\.\(false\);\s+onSidewaysScroll\?\.\('dragEnded'\);\s+\}\}/);
+    expect(viewer).toMatch(/onHorizontalScrollToggle\?\.\(false\);\s+onSidewaysScroll\?\.\('momentumEnded'\);\s+\}\}/);
   });
 
   // Re-review of #979: Back from Details scrolls the pages from code, 250 ms on
   // Android, and a step left waiting under Details landed in that slide.
   it('holds the builds while the pages scroll from code', () => {
-    expect(viewer).toContain('onMomentumScrollBegin={() => onSidewaysMotion?.(true)}');
+    expect(viewer).toContain("onMomentumScrollBegin={() => onSidewaysScroll?.('momentumBegan')}");
   });
 
   // Review of #979: a second swipe begun while the first still settled brought the

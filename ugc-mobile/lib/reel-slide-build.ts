@@ -128,29 +128,51 @@ export function withoutReelSlideBuild(builds: ReelSlideBuilds, itemId: string): 
   return next;
 }
 
+/** What a list of the reel reports: its drag and its momentum, each as it begins and ends. */
+export type ReelScrollEvent = 'dragBegan' | 'dragEnded' | 'momentumBegan' | 'momentumEnded';
+
+interface ReelListMotion {
+  dragging: boolean;
+  momentum: boolean;
+}
+
+const LIST_AT_REST: ReelListMotion = { dragging: false, momentum: false };
+
+function nextListMotion(list: ReelListMotion, event: ReelScrollEvent): ReelListMotion {
+  switch (event) {
+    case 'dragBegan':
+      return { dragging: true, momentum: true };
+    // Android follows every let-go with a momentum end (its post-touch check, or the snap's animator), and a
+    // release in that check's gap gets no momentum begin of its own: the list is on the move until that end.
+    case 'dragEnded':
+      return { dragging: false, momentum: true };
+    case 'momentumBegan':
+      return { ...list, momentum: true };
+    case 'momentumEnded':
+      return { ...list, momentum: false };
+  }
+}
+
 /**
  * Whether the reel is still enough for a step, from what its lists report
  * (Android; React Native 0.83's ReactScrollView and ReactHorizontalScrollView,
  * checked on the Pixel 9a, 2026-11-30):
  * - a release is followed by a momentum begin, and by a momentum end once the
  *   list has been still for three checks about 20 ms apart;
- * - a scroll from code that animates (Back from Details) sends a momentum begin
- *   as it starts and an end when it finishes or is cut short;
+ * - a scroll from code that animates (Back from Details, a page's snap) sends a
+ *   momentum begin as it starts and an end when it finishes or is cut short;
  * - a drag that starts while that check still runs does not stop it: if the
  *   finger then holds still for three checks, the check sends its momentum end
- *   with the finger still down.
- * So the reel rests only with no finger on it, no momentum and no sideways list
- * on the move (a slide's pages, a page of notes).
+ *   with the finger still down. A drag that takes a page mid-snap cuts the
+ *   snap short, so its end comes with the finger down too.
+ * So the reel rests only with no finger and no momentum on its own list or on a
+ * sideways one (a slide's pages, a page of notes).
  */
 export interface ReelMotion {
-  /** The reel's own list: a drag began. */
-  dragBegan(): void;
-  /** The reel's own list: the finger let go. */
-  dragEnded(): void;
-  momentumBegan(): void;
-  momentumEnded(): void;
-  /** A sideways list: a drag or momentum began (true), its momentum ended (false). */
-  sideways(moving: boolean): void;
+  /** The reel's own list. */
+  reel(event: ReelScrollEvent): void;
+  /** A sideways list: a slide's pages, a page of notes. */
+  sideways(event: ReelScrollEvent): void;
   /** The reel's own list has a finger on it or momentum. */
   moving(): boolean;
   /** Nothing moves: the reel's list nor a sideways one. */
@@ -158,34 +180,22 @@ export interface ReelMotion {
 }
 
 export function createReelMotion(): ReelMotion {
-  let dragging = false;
-  // From a drag until a momentum end: a release in the post-touch check's gap gets no momentum begin of its own.
-  let momentum = false;
-  let sideways = false;
+  let reel = LIST_AT_REST;
+  let sideways = LIST_AT_REST;
   return {
-    dragBegan() {
-      dragging = true;
-      momentum = true;
+    reel(event) {
+      reel = nextListMotion(reel, event);
       // A sideways swipe the system cut short never says it settled.
-      sideways = false;
+      if (event === 'dragBegan') sideways = LIST_AT_REST;
     },
-    dragEnded() {
-      dragging = false;
-    },
-    momentumBegan() {
-      momentum = true;
-    },
-    momentumEnded() {
-      momentum = false;
-    },
-    sideways(moving) {
-      sideways = moving;
+    sideways(event) {
+      sideways = nextListMotion(sideways, event);
     },
     moving() {
-      return dragging || momentum;
+      return reel.dragging || reel.momentum;
     },
     still() {
-      return !dragging && !momentum && !sideways;
+      return !reel.dragging && !reel.momentum && !sideways.dragging && !sideways.momentum;
     },
   };
 }

@@ -688,7 +688,7 @@ describe("a drag's start in a reel with posts either side", () => {
 // ReactScrollView sends them (checked on the Pixel 9a).
 describe('the steps a reel builds while it is still, on Android', () => {
   const PAGE = 844;
-  type SlideProps = { build: string; onLeaveWindow?: (itemId: string) => void };
+  type SlideProps = { build: string; onLeaveWindow?: (itemId: string) => void; onSidewaysScroll?: (event: string) => void };
   type ListProps = {
     data: ImmersivePreviewItem[];
     renderItem: (info: { item: ImmersivePreviewItem; index: number }) => React.ReactElement<SlideProps>;
@@ -750,6 +750,31 @@ describe('the steps a reel builds while it is still, on Android', () => {
     send(tree, 'onMomentumScrollEnd', at(1));
     await wait(450);
     expect(slide(tree, 'post-c').build).not.toBe('chrome');
+  }, 10000);
+
+  // Back from Details scrolls a slide's pages from code, and a page taken
+  // mid-snap sends its momentum end with the finger down (review of #981):
+  // either way the steps wait until that list is let go and still.
+  it('builds nothing while a sideways list moves, nor while a finger holds one', async () => {
+    seedLane('viewer-1', lanePosts());
+    const tree = await renderReel('post-b');
+    const pages = (event: string) => act(() => {
+      slide(tree, 'post-b').onSidewaysScroll?.(event);
+    });
+
+    pages('dragBegan');
+    pages('momentumEnded');
+    await wait(450);
+    expect(slide(tree, 'post-c').build).toBe('shell');
+
+    pages('dragEnded');
+    pages('momentumBegan');
+    await wait(450);
+    expect(slide(tree, 'post-c').build).toBe('shell');
+
+    pages('momentumEnded');
+    await wait(450);
+    expect(slide(tree, 'post-c').build).not.toBe('shell');
   }, 10000);
 
   // A drag begun before the last swipe's settle had passed the half-page mark

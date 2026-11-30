@@ -174,15 +174,14 @@ describe('a page of notes in the reel', () => {
   // Review of #979: on Android the reel builds its neighbours a step at a time
   // while it is still, and the row let it build at the let-go, while the card
   // still snapped. Android sends the row's momentum end once the card is still.
-  it('tells the reel the row is on the move from its drag until its card has settled', () => {
-    const onSidewaysMotion = vi.fn();
-    const { tree } = render({ onSidewaysMotion });
+  it('tells the reel when the row is dragged, let go, and its momentum begins and ends', () => {
+    const onSidewaysScroll = vi.fn();
+    const { tree } = render({ onSidewaysScroll });
     send(tree, 'onScrollBeginDrag');
     send(tree, 'onScrollEndDrag', scrolledTo(200));
     send(tree, 'onMomentumScrollBegin');
-    expect(onSidewaysMotion.mock.calls).toEqual([[true], [true]]);
     send(tree, 'onMomentumScrollEnd', scrolledTo(332));
-    expect(onSidewaysMotion.mock.calls).toEqual([[true], [true], [false]]);
+    expect(onSidewaysScroll.mock.calls).toEqual([['dragBegan'], ['dragEnded'], ['momentumBegan'], ['momentumEnded']]);
   });
 
   it('saves, comments on and shares the note its card belongs to', () => {
