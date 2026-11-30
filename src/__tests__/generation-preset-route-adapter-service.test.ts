@@ -8,6 +8,7 @@ import {
   postPresetQuoteRouteResponse,
 } from '@/lib/generation-preset-route-adapter-service';
 import { startPresetRunForRoute } from '@/lib/generation-preset-run-route-service';
+import { hashGenerationStartIdempotencyKey } from '@/lib/generation-start-idempotency';
 import { currentGenerationPresetVersionId } from '@/lib/generation-preset-scope';
 import type { UnifiedGenerationRouteInput } from '@/lib/unified-generation-route-service';
 import type { PresetSummary } from '../../ugc-mobile/lib/preset-policy/preset-policy';
@@ -136,9 +137,41 @@ describe('the preset read routes', () => {
 });
 
 describe('the preset run route', () => {
-  function operationInput(body: unknown, userId: string | null = 'user-1'): UnifiedGenerationRouteInput {
+  type Rows = {
+    generation?: Record<string, unknown> | null;
+    version?: Record<string, unknown> | null;
+    preset?: Record<string, unknown> | null;
+    queued?: Record<string, unknown> | null;
+  };
+  /** The service client the replay reads: one row per table, and every filter it was asked. */
+  function adminClient(rows: Rows = {}) {
+    const filters: Array<[string, string, unknown]> = [];
+    const answers: Record<string, unknown> = {
+      generations: rows.generation ?? null,
+      generation_preset_versions: rows.version ?? null,
+      generation_presets: rows.preset ?? null,
+      generation_queued_submissions: rows.queued ?? null,
+      profiles: { credits: 332 },
+    };
     return {
-      createAdminSupabase: vi.fn(() => ({}) as never),
+      filters,
+      from(table: string) {
+        const chain = {
+          select: () => chain,
+          eq: (column: string, value: unknown) => {
+            filters.push([table, column, value]);
+            return chain;
+          },
+          maybeSingle: async () => ({ data: answers[table] ?? null, error: null }),
+        };
+        return chain;
+      },
+    };
+  }
+
+  function operationInput(body: unknown, userId: string | null = 'user-1', admin = adminClient()): UnifiedGenerationRouteInput {
+    return {
+      createAdminSupabase: vi.fn(() => admin as never),
       createUserSupabase: vi.fn(() => ({ auth: { getUser: async () => ({ data: { user: userId ? { id: userId } : null }, error: null }) } }) as never),
       kieApiKey: 'kie-key',
       readRequestBody: async () => body,
@@ -198,6 +231,69 @@ describe('the preset run route', () => {
       ok: false,
       status: 409,
       body: { ...longer.body, inputs: [{ box: 'clip', durationSeconds: 13.1 }] },
+    });
+  });
+
+  // #988's recheck: a Check again was answered by the template and catalog as they are now, so a
+  // release between a lost answer and the check refused the key, and the page charged a second run.
+  describe('a start under a key that already started a run', () => {
+    const started = {
+      generation: { id: 'gen-1', prediction_id: 'kie-task-1', status: 'processing', cost: 168, preset_version_id: 'version-3' },
+      version: { version: 3, model_kind: 'video', preset_id: 'preset-1' },
+      preset: { slug: 'cosplay-transition' },
+    };
+
+    it('answers that run before the template, the catalog or the start are asked anything', async () => {
+      const admin = adminClient(started);
+      const preparePresetStart = vi.fn(async () => prepared);
+      const postUnifiedGenerationForRoute = vi.fn();
+      const result = await startPresetRunForRoute(operationInput({ version: 3, inputs: [] }, 'user-1', admin), 'cosplay-transition', {
+        preparePresetStart,
+        postUnifiedGenerationForRoute: postUnifiedGenerationForRoute as never,
+      });
+      expect(result).toEqual({
+        ok: true,
+        body: {
+          success: true,
+          predictionId: 'kie-task-1',
+          generationId: 'gen-1',
+          status: 'processing',
+          remainingCredits: 332,
+          cost: 168,
+          idempotentReplay: true,
+          preset: { slug: 'cosplay-transition', version: 3 },
+          statusPath: '/api/generate-video',
+        },
+      });
+      expect(preparePresetStart).not.toHaveBeenCalled();
+      expect(postUnifiedGenerationForRoute).not.toHaveBeenCalled();
+      expect(admin.filters).toContainEqual(['generations', 'client_request_key_hash', hashGenerationStartIdempotencyKey('user-1', '6f1c1e9a-7a0e-4b1f-9d8a-2b9c3f4e5a6b')]);
+      expect(admin.filters).toContainEqual(['generations', 'user_id', 'user-1']);
+    });
+
+    it('answers a queued run by its own id, and one still being sent as still starting', async () => {
+      const queued = adminClient({
+        ...started,
+        generation: { ...started.generation, prediction_id: null, status: 'pending' },
+        queued: { generation_id: 'gen-1', user_id: 'user-1', model: 'gemini-omni-video', queued_at: '2026-12-01T00:00:00.000Z' },
+      });
+      expect(await startPresetRunForRoute(operationInput({ version: 3, inputs: [] }, 'user-1', queued), 'cosplay-transition'))
+        .toMatchObject({ ok: true, body: { predictionId: 'gen-1', status: 'waiting', queued: true } });
+
+      const sending = adminClient({ ...started, generation: { ...started.generation, prediction_id: null, status: 'pending' } });
+      expect(await startPresetRunForRoute(operationInput({ version: 3, inputs: [] }, 'user-1', sending), 'cosplay-transition'))
+        .toMatchObject({ ok: false, status: 409, body: { code: 'GENERATION_START_IN_PROGRESS' } });
+    });
+
+    it('starts as a first when the key holds no template\'s run', async () => {
+      const preparePresetStart = vi.fn(async () => prepared);
+      const postUnifiedGenerationForRoute = vi.fn(async () => ({ ok: true as const, body: { success: true } }));
+      const creatorsRun = adminClient({ generation: { ...started.generation, preset_version_id: null } });
+      await startPresetRunForRoute(operationInput({ version: 3, inputs: [] }, 'user-1', creatorsRun), 'cosplay-transition', {
+        preparePresetStart,
+        postUnifiedGenerationForRoute: postUnifiedGenerationForRoute as never,
+      });
+      expect(preparePresetStart).toHaveBeenCalledTimes(1);
     });
   });
 

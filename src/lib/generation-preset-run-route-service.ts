@@ -9,8 +9,13 @@ import { withGenerationPresetVersion } from '@/lib/generation-preset-scope';
 import {
   preparePresetStart,
   presetPlatformForRequest,
+  replayPresetStart,
   type PresetServiceDependencies,
 } from '@/lib/generation-preset-service';
+import {
+  GenerationStartIdempotencyError,
+  getGenerationStartIdempotencyKey,
+} from '@/lib/generation-start-idempotency';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import {
   postUnifiedGenerationForRoute,
@@ -37,6 +42,7 @@ import {
 
 type PresetRunRouteDependencies = {
   preparePresetStart?: typeof preparePresetStart;
+  replayPresetStart?: typeof replayPresetStart;
   postUnifiedGenerationForRoute?: typeof postUnifiedGenerationForRoute;
   service?: PresetServiceDependencies;
 };
@@ -88,6 +94,23 @@ export async function startPresetRunForRoute(
   }
 
   try {
+    // A run this account already started under this key answers first, before the template, the
+    // catalog or the rate limit is read again: whatever changed since, a Check again finds it.
+    // A missing or malformed key is the start's own refusal, below.
+    let startKey: string | null = null;
+    try {
+      startKey = getGenerationStartIdempotencyKey(input.request, isRecord(body) ? body : {});
+    } catch {
+      startKey = null;
+    }
+    if (startKey) {
+      const replayed = await (dependencies.replayPresetStart ?? replayPresetStart)(input.createAdminSupabase() as SupabaseClient, {
+        userId: user.id,
+        idempotencyKey: startKey,
+      });
+      if (replayed) return { ok: true, body: replayed };
+    }
+
     const prepared = await (dependencies.preparePresetStart ?? preparePresetStart)({
       client: input.createAdminSupabase() as SupabaseClient,
       slug,
@@ -120,6 +143,9 @@ export async function startPresetRunForRoute(
     }
     if (error instanceof CatalogError) {
       return refused(error.status, { code: error.code, error: error.message, fieldErrors: error.fieldErrors });
+    }
+    if (error instanceof GenerationStartIdempotencyError) {
+      return refused(error.status, { code: error.code, error: error.message });
     }
     logBackendError('generation_preset_start_failed', { slug, error });
     return refused(500, { code: 'GENERATION_START_FAILED', error: 'Failed to start generation.' });

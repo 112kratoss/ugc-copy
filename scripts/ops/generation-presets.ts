@@ -499,6 +499,16 @@ export async function runGenerationPresetsCli(
       patch.sort_order = sort;
     }
     if (Object.keys(patch).length === 0) throw new Error('Nothing to set.');
+    // A live template offered on a platform it was not offered on is held to that platform's
+    // catalog first, as publish and enable hold it (#988's recheck).
+    if (preset.live_version_id && ((web === true && !preset.available_web) || (mobile === true && !preset.available_mobile))) {
+      const check = await storedVersionIssues(client, { ...preset, ...patch } as PresetRow, preset.live_version_id);
+      if (check.issues.length > 0) {
+        print(output, { operation: 'set', slug: preset.slug, patch, revision: check.revision, issues: check.issues, status: 'invalid' });
+        process.exitCode = 1;
+        return;
+      }
+    }
     print(output, { operation: 'set', slug: preset.slug, patch, status: apply ? 'applied' : 'dry-run', preset: apply ? await updatePreset(client, preset, patch) : preset });
     return;
   }
