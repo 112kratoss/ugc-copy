@@ -102,7 +102,9 @@ const HANDLE_PATTERN = /^@[a-z0-9_]+$/;
 const MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const SETTING_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const SLOT_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
-const BOX_KINDS = new Set(['image', 'video', 'audio']);
+// The kinds of box both clients draw. A track's box (`audio`) is in the shared reader for later
+// clients, and a manifest may not ask for one until they draw it.
+const BOX_KINDS = new Set(['image', 'video']);
 const MODEL_KINDS = new Set(['image', 'video', 'motion']);
 
 type Issues = string[];
@@ -153,7 +155,7 @@ function readBoxes(value: unknown, issues: Issues): PresetManifestBox[] {
     }
     if (keys.has(raw.key)) issues.push(`${field}.key "${raw.key}" is used twice.`);
     keys.add(raw.key);
-    if (!BOX_KINDS.has(raw.kind as string)) issues.push(`${field}.kind must be image, video or audio.`);
+    if (!BOX_KINDS.has(raw.kind as string)) issues.push(`${field}.kind must be image or video.`);
     if (typeof raw.slot !== 'string' || !SLOT_KEY_PATTERN.test(raw.slot)) issues.push(`${field}.slot must name a catalog input slot.`);
     let handle: string | null = null;
     if (raw.handle !== undefined && raw.handle !== null) {

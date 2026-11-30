@@ -105,11 +105,19 @@ describe('a preset manifest', () => {
       expect.stringContaining('slug'),
       expect.stringContaining('handle must look like @name'),
       expect.stringContaining('"photo" is used twice'),
-      expect.stringContaining('kind must be image, video or audio'),
+      expect.stringContaining('kind must be image or video'),
       expect.stringContaining('rules.lengthFromBox'),
       expect.stringContaining('settings.resolution'),
       expect.stringContaining('tagline'),
     ]));
+  });
+
+  it('refuses a box for a track until both clients draw one', () => {
+    const parsed = parsePresetManifest({
+      ...example,
+      boxes: [...(example.boxes as Record<string, unknown>[]), { key: 'music', kind: 'audio', slot: 'audioReferences', label: 'Music' }],
+    });
+    expect(parsed.issues).toEqual(['boxes[2].kind must be image or video.']);
   });
 
   it('reads a stored version back, and nothing from a row that does not hold together', () => {
