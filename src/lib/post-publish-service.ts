@@ -579,9 +579,11 @@ export async function publishPreparedPost({
   // asked (owner, 2026-11-30; `post-content-moderation`): the apps' feeds show
   // every post, uploads made elsewhere included.
   let isNsfw = submission.isNsfw === true;
-  if (!isNsfw && requestedVisibility !== 'private') {
+  if (requestedVisibility !== 'private') {
     const contentCheck = await resolvedDependencies.checkPostContent({
       adminSupabase,
+      // Marked mature by its creator: its words, for minors alone.
+      minorsOnly: isNsfw,
       texts: [submission.title, submission.description, submission.body],
       context: { postId, userId: ownerUserId },
       media: persistedMediaItems.flatMap((item): PostModerationMedia[] => {
@@ -591,7 +593,7 @@ export async function publishPreparedPost({
         }
         if (item.mediaKind === 'video') {
           const storagePath = item.renditionStoragePath ?? item.storagePath;
-          return storagePath ? [{ storagePath, kind: 'video', durationSeconds: item.durationSeconds ?? null }] : [];
+          return storagePath ? [{ storagePath, kind: 'video' }] : [];
         }
         return [];
       }),
@@ -603,7 +605,7 @@ export async function publishPreparedPost({
       await cleanupUploadedMedia();
       return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
     }
-    isNsfw = postNeedsCover(contentCheck);
+    if (!isNsfw) isNsfw = postNeedsCover(contentCheck);
   }
   let post: PostResourceBundleMutationResult;
   try {

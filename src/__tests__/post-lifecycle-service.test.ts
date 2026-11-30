@@ -317,7 +317,7 @@ describe('restoreOwnerPostForRoute', () => {
       expect(client.updateCalls).toEqual([]);
     });
 
-    it('restores a clean post as it was, and asks nothing of a mature or private one', async () => {
+    it('restores a clean post as it was, and reads a mature one for minors alone', async () => {
       const clean = createClient({ postResult: restored, postReadResult: archived });
       await restoreOwnerPostForRoute({
         adminSupabase: clean.client, ownerUserId: 'user-1', postId: 'post-1',
@@ -326,9 +326,11 @@ describe('restoreOwnerPostForRoute', () => {
       expect(clean.updateCalls[0].values).toEqual({ archived_at: null, archived_by_user_id: null });
 
       const mature = createClient({ postResult: restored, postReadResult: { data: { ...archived.data, is_nsfw: true }, error: null } });
-      const checkContent = vi.fn();
+      const checkContent = vi.fn(async () => ({ sexual: false, minors: false, checked: false, configured: true }));
       await restoreOwnerPostForRoute({ adminSupabase: mature.client, ownerUserId: 'user-1', postId: 'post-1', checkContent });
-      expect(checkContent).not.toHaveBeenCalled();
+      // Read for minors alone; covered already, so an unread one is not made private.
+      expect(checkContent).toHaveBeenCalledWith(expect.objectContaining({ minorsOnly: true, media: [] }));
+      expect(mature.updateCalls[0].values).toEqual({ archived_at: null, archived_by_user_id: null });
     });
   });
 

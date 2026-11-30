@@ -1,4 +1,4 @@
-import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
+import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import { postMediaStorageBucket } from '@/lib/post-media-storage';
 import 'server-only';
 import { secureNsfwPostMedia } from '@/lib/nsfw-media-security';
@@ -1094,8 +1094,10 @@ export async function publishGenerationToShowcaseForRoute({
   // was asked (owner, 2026-11-30; `post-content-moderation`): the apps' feeds
   // show every post, and the website's generation is open.
   const outputKind = detectedCategory ?? normalizeGenerationShowcaseCategory(generation.category);
-  const contentCheck = shouldExposePost && !requestedNsfw
+  const contentCheck = shouldExposePost
     ? await resolvedDependencies.checkPostContent({
+      // Marked mature by its creator: its words, for minors alone.
+      minorsOnly: requestedNsfw,
       adminSupabase,
       texts: [resolvedTitle, sanitizedPublicContent.description, sanitizedPublicContent.body, generation.prompt],
       context: { generationId, userId },
@@ -1105,8 +1107,13 @@ export async function publishGenerationToShowcaseForRoute({
     })
     : null;
   if (contentCheck?.minors) {
-    // Never live, mature or not: the moderators read the log.
+    // Never live, mature or not: the moderators read the log, and a post of this
+    // creation already on show is hidden, not left as it was.
     logBackendError('post_content_moderation_minors', { generationId, userId });
+    const livePost = existingRating.data;
+    if (livePost?.id && livePost.visibility !== 'private' && !livePost.archived_at) {
+      await hidePostRatedAboutMinors(adminSupabase, livePost.id, { generationId, userId });
+    }
     return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
   }
   const isNsfw = requestedNsfw || (contentCheck !== null && postNeedsCover(contentCheck));

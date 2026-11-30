@@ -2,11 +2,12 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { logBackendWarning } from '@/lib/backend-logger';
+import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 import { moderateGenerationContent } from '@/lib/generation-content-moderation';
+import { applyPostModerationAction } from '@/lib/moderation-ops';
 import { postMediaStorageBucket } from '@/lib/post-media-storage';
 import { getCanonicalStoredMediaLocation } from '@/lib/storage-ownership';
-import { createVideoModerationFrames, VIDEO_MODERATION_SEEK_SECONDS } from '@/lib/video-poster';
+import { createVideoModerationGrid } from '@/lib/video-poster';
 
 /**
  * Whether a post going public is sexual, so it is published mature whatever its
@@ -20,14 +21,17 @@ import { createVideoModerationFrames, VIDEO_MODERATION_SEEK_SECONDS } from '@/li
  * website, or made elsewhere and uploaded, would show in the apps uncovered.
  *
  * OpenAI's moderation model (`generation-content-moderation`) reads the post's
- * text (with the prompt of the creation it shows) and pictures and, for every
- * clip, frames spread across its length: Google's evidence video opened clean and
- * was topless at its third second. The callers (`showcase-publish-service`,
+ * text (with the prompt of the creation it shows), its pictures and, for every
+ * clip, one picture of nine frames spread across its measured length
+ * (`createVideoModerationGrid`): Google's evidence video opened clean and was
+ * topless at its third second. The callers (`showcase-publish-service`,
  * `post-publish-service`, `post-update-service`, `post-lifecycle-service`,
  * `media-template-service`):
  *
  * - publish a post rated sexual as mature;
- * - refuse one rated sexual about a minor, which never goes live;
+ * - refuse one rated sexual about a minor, which never goes live, and hide one
+ *   already live (`hidePostRatedAboutMinors`). A post its creator marked mature
+ *   is still read for that, from its words: OpenAI rates minors in text only;
  * - publish one that could not be checked (a file it could not read, OpenAI
  *   down or out of quota) as mature too: covering a post refuses nothing, and a
  *   creator must not be able to get one through uncovered by making it
@@ -42,8 +46,6 @@ export type PostModerationMedia = {
    */
   storagePath: string;
   kind: 'image' | 'video';
-  /** A clip's length, when known, to spread its frames across all of it. */
-  durationSeconds?: number | null;
 };
 
 export type PostContentVerdict = {
@@ -58,34 +60,19 @@ export type PostContentVerdict = {
 
 export type PostContentModerationDependencies = {
   moderate: typeof moderateGenerationContent;
-  createFrames: typeof createVideoModerationFrames;
+  createGrid: typeof createVideoModerationGrid;
 };
 
 /** Answered for a post rated sexual about a minor; the moderators read the log. */
 export const POST_CONTENT_REFUSED_MESSAGE = 'This post can’t be published on Magic Booklet.';
 
 const SIGNED_URL_SECONDS = 300;
-/** A post holds five files at most; every one is read. */
+/** A post holds five files at most; every one is read. A sixth counts as unread. */
 const MAX_MODERATED_FILES = 5;
-/** Frames across all of a post's clips, which with its pictures stays under OpenAI's 32. */
-const FRAME_BUDGET = 24;
-const MAX_FRAMES_PER_CLIP = 8;
-const MIN_FRAMES_PER_CLIP = 3;
 
 /** Whether a post that could not be checked is covered: only with a key configured. */
 export function postNeedsCover(verdict: PostContentVerdict): boolean {
   return verdict.sexual || (verdict.configured && !verdict.checked);
-}
-
-/** Where to read a clip: evenly across its length, or the default seconds when it is unknown. */
-export function videoModerationSeekSeconds(durationSeconds: number | null | undefined, frames: number): number[] {
-  const count = Math.max(1, Math.min(MAX_FRAMES_PER_CLIP, frames));
-  if (typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) && durationSeconds > 0) {
-    return Array.from({ length: count }, (_, index) => Math.round(((index + 0.5) * durationSeconds / count) * 100) / 100);
-  }
-  const defaults: readonly number[] = VIDEO_MODERATION_SEEK_SECONDS;
-  if (count >= defaults.length) return [...defaults];
-  return Array.from({ length: count }, (_, index) => defaults[Math.floor((index * defaults.length) / count)]);
 }
 
 /** The bucket and object of a stored post or creation file. */
@@ -104,18 +91,17 @@ async function signedImageUrl(adminSupabase: SupabaseClient, storagePath: string
   return error || !data?.signedUrl ? null : data.signedUrl;
 }
 
-async function videoFrameUrls(
+async function videoGridUrl(
   adminSupabase: SupabaseClient,
-  media: PostModerationMedia,
-  frames: number,
-  createFrames: typeof createVideoModerationFrames,
-): Promise<string[] | null> {
-  const location = storageLocation(media.storagePath);
+  storagePath: string,
+  createGrid: typeof createVideoModerationGrid,
+): Promise<string | null> {
+  const location = storageLocation(storagePath);
   if (!location) return null;
   const { data, error } = await adminSupabase.storage.from(location.bucket).download(location.filePath);
   if (error || !data) return null;
-  const images = await createFrames(data, videoModerationSeekSeconds(media.durationSeconds, frames));
-  return images.length > 0 ? images.map((frame) => `data:image/jpeg;base64,${frame.toString('base64')}`) : null;
+  const grid = await createGrid(data);
+  return grid ? `data:image/jpeg;base64,${grid.toString('base64')}` : null;
 }
 
 export async function checkPostContent(
@@ -125,6 +111,11 @@ export async function checkPostContent(
     media: ReadonlyArray<PostModerationMedia>;
     /** Ids for the logs: never the post's words. */
     context?: Record<string, string | null | undefined>;
+    /**
+     * For a post its creator marked mature: its words alone, for minors alone.
+     * Covering is already decided; only a minor still refuses it.
+     */
+    minorsOnly?: boolean;
   },
   dependencies: Partial<PostContentModerationDependencies> = {},
 ): Promise<PostContentVerdict> {
@@ -133,24 +124,24 @@ export async function checkPostContent(
     return { sexual: false, minors: false, checked: false, configured: false };
   }
   const moderate = dependencies.moderate ?? moderateGenerationContent;
-  const createFrames = dependencies.createFrames ?? createVideoModerationFrames;
+  const createGrid = dependencies.createGrid ?? createVideoModerationGrid;
   const texts = params.texts.filter((text): text is string => typeof text === 'string' && text.trim().length > 0);
+
+  if (params.minorsOnly) {
+    if (texts.length === 0) return { sexual: false, minors: false, checked: true, configured: true };
+    const verdict = await moderate({ prompts: texts, imageUrls: [], mode: 'minors_only' });
+    if (verdict.outcome === 'refused') return { sexual: true, minors: true, checked: true, configured: true };
+    return { sexual: false, minors: false, checked: verdict.outcome === 'allowed', configured: true };
+  }
+
   const files = params.media.slice(0, MAX_MODERATED_FILES);
   let unreadable = params.media.length - files.length;
-
   const imageUrls: string[] = [];
-  for (const item of files.filter((entry) => entry.kind === 'image')) {
-    const url = await signedImageUrl(params.adminSupabase, item.storagePath).catch(() => null);
+  for (const item of files) {
+    const url = item.kind === 'image'
+      ? await signedImageUrl(params.adminSupabase, item.storagePath).catch(() => null)
+      : await videoGridUrl(params.adminSupabase, item.storagePath, createGrid).catch(() => null);
     if (url) imageUrls.push(url);
-    else unreadable += 1;
-  }
-  const clips = files.filter((entry) => entry.kind === 'video');
-  const framesPerClip = clips.length > 0
-    ? Math.max(MIN_FRAMES_PER_CLIP, Math.min(MAX_FRAMES_PER_CLIP, Math.floor(FRAME_BUDGET / clips.length)))
-    : 0;
-  for (const clip of clips) {
-    const urls = await videoFrameUrls(params.adminSupabase, clip, framesPerClip, createFrames).catch(() => null);
-    if (urls) imageUrls.push(...urls);
     else unreadable += 1;
   }
 
@@ -167,4 +158,37 @@ export async function checkPostContent(
     });
   }
   return { sexual: false, minors: false, checked, configured: true };
+}
+
+/**
+ * Hides a live post the check rated sexual about a minor, as a moderator's
+ * `hide` would (`applyPostModerationAction`): it leaves every feed at once, its
+ * audit row is the moderators' record, and they decide whether to take it down
+ * or restore it. Needs `ADMIN_REVIEWER_USER_ID`, the account such actions are
+ * filed under; without it, or if the action fails, the error log is the record.
+ */
+export async function hidePostRatedAboutMinors(
+  adminSupabase: SupabaseClient,
+  postId: string,
+  context: Record<string, string | null | undefined> = {},
+  apply: typeof applyPostModerationAction = applyPostModerationAction,
+): Promise<boolean> {
+  const reviewerId = process.env.ADMIN_REVIEWER_USER_ID?.trim();
+  if (!reviewerId) {
+    logBackendError('post_content_moderation_minors_not_hidden', { ...context, postId, reason: 'ADMIN_REVIEWER_USER_ID is not set' });
+    return false;
+  }
+  try {
+    await apply(adminSupabase, {
+      postId,
+      reviewerId,
+      action: 'hide',
+      reason: 'Automatic: the content check rated this post sexual content involving a minor (post-content-moderation).',
+      idempotencyKey: `content-check-minors:${postId}:${new Date().toISOString().slice(0, 13)}`,
+    });
+    return true;
+  } catch (error) {
+    logBackendError('post_content_moderation_minors_not_hidden', { ...context, postId, error });
+    return false;
+  }
 }

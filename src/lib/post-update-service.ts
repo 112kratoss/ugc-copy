@@ -1,4 +1,4 @@
-import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE, type PostModerationMedia } from '@/lib/post-content-moderation';
+import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE, type PostModerationMedia } from '@/lib/post-content-moderation';
 import { postMediaStorageBucket, removePostMediaObjects } from '@/lib/post-media-storage';
 import 'server-only';
 import { secureNsfwPostMedia } from '@/lib/nsfw-media-security';
@@ -744,7 +744,6 @@ function postModerationMedia(items: ReadonlyArray<{
   displayStoragePath?: string | null;
   previewStoragePath?: string | null;
   renditionStoragePath?: string | null;
-  durationSeconds?: number | null;
 }>): PostModerationMedia[] {
   return items.flatMap((item): PostModerationMedia[] => {
     if (item.mediaKind === 'image') {
@@ -753,7 +752,7 @@ function postModerationMedia(items: ReadonlyArray<{
     }
     if (item.mediaKind === 'video') {
       const storagePath = item.renditionStoragePath ?? item.storagePath;
-      return storagePath ? [{ storagePath, kind: 'video', durationSeconds: item.durationSeconds ?? null }] : [];
+      return storagePath ? [{ storagePath, kind: 'video' }] : [];
     }
     return [];
   });
@@ -1833,8 +1832,10 @@ export async function updateOwnerPostForRoute({
     const startsShowing = normalizeVisibility(post.visibility) === 'private' && nextVisibility !== 'private';
     const uncovering = post.is_nsfw === true && !nextIsNsfw;
     const wordsChanged = ['title', 'description', 'body'].some((key) => Object.prototype.hasOwnProperty.call(body, key));
-    if (nextVisibility !== 'private' && !nextIsNsfw && (startsShowing || uncovering || wordsChanged)) {
-      const readsMedia = startsShowing || uncovering;
+    if (nextVisibility !== 'private' && (startsShowing || uncovering || wordsChanged)) {
+      // A post staying mature is read from its words, for minors alone.
+      const minorsOnly = nextIsNsfw;
+      const readsMedia = !minorsOnly && (startsShowing || uncovering);
       const storedMedia: PostModerationMedia[] = !readsMedia
         ? []
         : post.output_url
@@ -1848,20 +1849,24 @@ export async function updateOwnerPostForRoute({
             displayStoragePath: row.display_storage_path,
             previewStoragePath: row.preview_storage_path,
             renditionStoragePath: row.rendition_storage_path,
-            durationSeconds: row.duration_seconds,
           })));
       const contentCheck = await resolvedDependencies.checkPostContent({
         adminSupabase,
         texts: [nextTitle, nextDescription, nextBody, post.prompt],
         media: storedMedia,
         context: { postId, userId: ownerUserId },
+        minorsOnly,
       });
       if (contentCheck.minors) {
-        // Never live, mature or not: the moderators read the log.
+        // Never live, mature or not: the moderators read the log, and a post
+        // already on show is hidden rather than left as it was.
         logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
+        if (normalizeVisibility(post.visibility) !== 'private' && !post.archived_at) {
+          await hidePostRatedAboutMinors(adminSupabase, postId, { userId: ownerUserId });
+        }
         return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
       }
-      if (postNeedsCover(contentCheck)) {
+      if (!minorsOnly && postNeedsCover(contentCheck)) {
         nextIsNsfw = true;
         updatePayload.is_nsfw = true;
       }

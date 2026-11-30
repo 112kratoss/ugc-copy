@@ -534,16 +534,19 @@ describe('publishGenerationToShowcaseForRoute', () => {
       expect(minors.publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
     });
 
-    it('asks nothing of a post its creator already marked mature', async () => {
-      const adminClient = createAdminClientMock(madeAsGuest, null, { linkedGuestIds: ['guest-1'] });
-      const checkPostContent = vi.fn();
+    it('reads a post its creator marked mature for minors alone, and publishes it mature', async () => {
+      const checkPostContent = vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true }));
+      const dependencies = { ...publishDependencies(), checkPostContent };
       await publishGenerationToShowcaseForRoute({
-        adminSupabase: adminClient.client,
+        adminSupabase: createAdminClientMock(madeAsGuest, null, { linkedGuestIds: ['guest-1'] }).client,
         body: { generationId: 'gen-guest', visibility: 'public', isNsfw: true },
         userId: 'user-1',
-        dependencies: { ...publishDependencies(), checkPostContent },
+        dependencies,
       });
-      expect(checkPostContent).not.toHaveBeenCalled();
+      expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({ minorsOnly: true }));
+      expect(dependencies.publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        post: expect.objectContaining({ is_nsfw: true }),
+      }));
     });
 
     it("publishes it for the account the guest was linked to, as the account's own post", async () => {

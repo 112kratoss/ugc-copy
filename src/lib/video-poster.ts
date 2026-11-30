@@ -87,20 +87,27 @@ export async function createVideoPosterBufferFromFile(inputPath: string, sourceL
 }
 
 /**
- * Frames of a clip at the given seconds, for the post content check
- * (`post-content-moderation`, which spreads them across the clip's length): a
- * clip can open clean and turn sexual later, as Google Play's evidence video did
- * at its third second. Each is a JPEG at most 512 px on its longer side. A seek
- * past the clip's end gives no frame and is skipped; the first-frame fallback
- * of the poster is not needed here. The defaults reach 20 s, the longest clip
- * the catalog makes, for a clip whose length is not known.
+ * One picture of a clip for the post content check (`post-content-moderation`):
+ * nine frames spread evenly across the clip's length, as measured from the file
+ * itself (never the length a client reports), tiled 3 × 3. A clip can open
+ * clean and turn sexual later, as Google Play's evidence video did at its third
+ * second; OpenAI rated the grid of that video exactly as the frame alone (0.78),
+ * and one picture per clip is one request, not nine. Null when no frame decodes.
  */
-export const VIDEO_MODERATION_SEEK_SECONDS = [0.5, 1.5, 2.5, 3.5, 5, 7, 9, 12, 15, 20] as const;
+export const VIDEO_MODERATION_GRID_FRAMES = 9;
+const MODERATION_TILE = 341;
+/** Where to read a clip of unknown length: the opening 20 s, the catalog's longest. */
+const VIDEO_MODERATION_DEFAULT_SECONDS = [0.5, 2, 4, 6, 8, 10, 13, 16, 19] as const;
 
-export async function createVideoModerationFrames(
-  body: Blob,
-  seekSeconds: readonly number[] = VIDEO_MODERATION_SEEK_SECONDS,
-): Promise<Buffer[]> {
+/** Evenly across a known length; the default seconds when it is unknown. */
+export function moderationSeekSeconds(durationSeconds: number | null, frames = VIDEO_MODERATION_GRID_FRAMES): number[] {
+  if (typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) && durationSeconds > 0) {
+    return Array.from({ length: frames }, (_, index) => Math.round(((index + 0.5) * durationSeconds / frames) * 100) / 100);
+  }
+  return VIDEO_MODERATION_DEFAULT_SECONDS.slice(0, frames);
+}
+
+export async function createVideoModerationGrid(body: Blob): Promise<Buffer | null> {
   // The input is sealed once written, as the poster's is; each frame is written
   // to a workspace of its own, sized for one frame.
   const workspace = await createMediaScratchWorkspace(body.size);
@@ -111,19 +118,51 @@ export async function createVideoModerationFrames(
       createWriteStream(inputPath, { flags: 'wx' }),
     );
     await workspace.seal();
-    const frames: Buffer[] = [];
-    for (const seconds of seekSeconds) {
+    const durationSeconds = await probeVideoDurationSeconds(inputPath, workspace.readerLeaseFd).catch(() => null);
+    const tiles: Buffer[] = [];
+    for (const seconds of moderationSeekSeconds(durationSeconds)) {
       try {
-        frames.push(await createVideoModerationFrameFromFile(inputPath, formatSeekTime(seconds), workspace.readerLeaseFd));
+        tiles.push(await createVideoModerationFrameFromFile(inputPath, formatSeekTime(seconds), workspace.readerLeaseFd));
       } catch (error) {
         if (error instanceof MediaOutputLimitError) throw error;
         // Past the end of a short clip, or an undecodable frame: the others still count.
       }
     }
-    return frames;
+    if (tiles.length === 0) return null;
+    return await sharp({
+      create: { width: MODERATION_TILE * 3, height: MODERATION_TILE * 3, channels: 3, background: '#000000' },
+    })
+      .composite(tiles.map((input, index) => ({
+        input,
+        left: (index % 3) * MODERATION_TILE,
+        top: Math.floor(index / 3) * MODERATION_TILE,
+      })))
+      .jpeg({ quality: 82 })
+      .toBuffer();
   } finally {
     await workspace.cleanup();
   }
+}
+
+/** The clip's length from ffmpeg's own reading of the file; null when it says none. */
+async function probeVideoDurationSeconds(inputPath: string, sourceLeaseFd: number): Promise<number | null> {
+  const ffmpegPath = getFfmpegPath();
+  const stderr = await new Promise<string>((resolve, reject) => {
+    const child = spawn(ffmpegPath, ['-hide_banner', ...LOCAL_VIDEO_INPUT_OPTIONS, '-i', inputPath], {
+      stdio: ['ignore', 'ignore', 'pipe', sourceLeaseFd],
+      timeout: VIDEO_POSTER_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
+    });
+    const chunks: Buffer[] = [];
+    child.stderr!.on('data', (chunk: Buffer) => { chunks.push(chunk); });
+    child.on('error', reject);
+    // ffmpeg with no output file exits 1 after describing the input, which is all this reads.
+    child.on('close', () => resolve(Buffer.concat(chunks).toString('utf8')));
+  });
+  const match = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
+  if (!match) return null;
+  const seconds = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
 async function createVideoModerationFrameFromFile(inputPath: string, seekTime: string, sourceLeaseFd: number): Promise<Buffer> {
@@ -137,7 +176,7 @@ async function createVideoModerationFrameFromFile(inputPath: string, seekTime: s
     const frame = await readFile(framePath);
     return await sharp(frame)
       .rotate()
-      .resize({ width: 512, height: 512, fit: 'inside', withoutEnlargement: true })
+      .resize({ width: MODERATION_TILE, height: MODERATION_TILE, fit: 'contain', background: '#000000' })
       .jpeg({ quality: 80 })
       .toBuffer();
   } finally {

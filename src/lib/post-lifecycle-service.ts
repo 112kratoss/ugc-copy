@@ -243,9 +243,13 @@ async function restoredPostNeedsCover(
     .eq('user_id', ownerUserId)
     .maybeSingle();
   const post = data as RestoreCheckRow | null;
-  if (!post || post.visibility === 'private' || post.is_nsfw === true) return false;
+  if (!post || post.visibility === 'private') return false;
+  // A mature post comes back covered already: its words are read for minors alone.
+  const minorsOnly = post.is_nsfw === true;
   let media: PostModerationMedia[] = [];
-  if (post.output_url) {
+  if (minorsOnly) {
+    media = [];
+  } else if (post.output_url) {
     media = [{ storagePath: post.output_url, kind: post.category === 'image' ? 'image' : 'video' }];
   } else {
     const rows = await adminSupabase
@@ -259,7 +263,7 @@ async function restoredPostNeedsCover(
       }
       if (row.media_kind === 'video') {
         const storagePath = row.rendition_storage_path ?? row.storage_path;
-        return storagePath ? [{ storagePath, kind: 'video', durationSeconds: row.duration_seconds }] : [];
+        return storagePath ? [{ storagePath, kind: 'video' }] : [];
       }
       return [];
     });
@@ -269,12 +273,13 @@ async function restoredPostNeedsCover(
     texts: [post.title, post.description, post.body, post.prompt],
     media,
     context: { postId, userId: ownerUserId },
+    minorsOnly,
   });
   if (verdict.minors) {
     logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
     return 'refuse';
   }
-  return postNeedsCover(verdict);
+  return !minorsOnly && postNeedsCover(verdict);
 }
 
 export async function restoreOwnerPostForRoute({

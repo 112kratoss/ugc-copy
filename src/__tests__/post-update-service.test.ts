@@ -841,8 +841,9 @@ describe('updateOwnerPostForRoute', () => {
       expect(updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
     });
 
-    it('asks nothing of a post that stays mature or private', async () => {
-      expect((await save({ title: 'Lighting notes, revised' }, true)).checkPostContent).not.toHaveBeenCalled();
+    it('reads a retitled mature post for minors alone, and nothing of a private one', async () => {
+      const mature = await save({ title: 'Lighting notes, revised' }, true);
+      expect(mature.checkPostContent).toHaveBeenCalledWith(expect.objectContaining({ minorsOnly: true, media: [] }));
       expect((await save({ visibility: 'private', isNsfw: false }, true, { ...textPost, visibility: 'private' })).checkPostContent)
         .not.toHaveBeenCalled();
     });

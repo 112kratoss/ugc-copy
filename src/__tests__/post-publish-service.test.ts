@@ -658,6 +658,32 @@ describe('publishPreparedPost', () => {
     }));
   });
 
+  it('reads a public post its creator marked mature for minors alone', async () => {
+    const prepared = await prepareRecipeSubmission({ visibility: 'public', cardText: 'A calm studio portrait.' });
+    const checkPostContent = vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true }));
+    const createPostWithResourceBundleAtomically = vi.fn(async () => ({
+      postId: 'post-mature', visibility: 'public' as const, bundleId: 'bundle-1', bundleStatus: 'draft' as const,
+    }));
+    await publishPreparedPost({
+      adminSupabase: adminSupabaseDouble(),
+      ownerUserId: 'user-1',
+      postId: 'post-mature',
+      submission: { ...prepared.submission, isNsfw: true },
+      dependencies: {
+        getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+        createPostWithResourceBundleAtomically,
+        insertPostMediaItems: vi.fn(async () => undefined),
+        insertPostSourceTools: vi.fn(async () => undefined),
+        createPostMediaPreview: vi.fn(async () => null),
+        checkPostContent,
+      },
+    });
+    expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({ minorsOnly: true }));
+    expect(createPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+      post: expect.objectContaining({ is_nsfw: true }),
+    }));
+  });
+
   it('refuses a public post OpenAI rates sexual about a minor, before it is created', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const prepared = await prepareRecipeSubmission({ visibility: 'public', cardText: 'A calm studio portrait.' });

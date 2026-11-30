@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
-import { checkPostContent, postNeedsCover, videoModerationSeekSeconds } from '@/lib/post-content-moderation';
+import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover } from '@/lib/post-content-moderation';
 
 function storageMock(options: { signFails?: boolean; downloadFails?: boolean } = {}) {
   const signed: string[] = [];
@@ -48,9 +48,9 @@ describe('checkPostContent', () => {
     }
   });
 
-  it('sends the text, each picture by a signed link and each clip as frames, and marks a sexual post', async () => {
+  it('sends the text, each picture by a signed link and each clip as one grid of frames, and marks a sexual post', async () => {
     const storage = storageMock();
-    const createFrames = vi.fn(async () => [Buffer.from('frame-a'), Buffer.from('frame-b')]);
+    const createGrid = vi.fn(async () => Buffer.from('grid'));
     const moderate = vi.fn(async () => ({ outcome: 'refused' as const, category: 'sexual' as const, input: 'image' as const }));
 
     await expect(checkPostContent({
@@ -60,14 +60,13 @@ describe('checkPostContent', () => {
         { storagePath: `generated_images/${USER}/photo.jpg`, kind: 'image' },
         { storagePath: `generated_videos/${USER}/clip.mp4`, kind: 'video' },
       ],
-    }, { moderate, createFrames })).resolves.toEqual({ sexual: true, minors: false, checked: true, configured: true });
+    }, { moderate, createGrid })).resolves.toEqual({ sexual: true, minors: false, checked: true, configured: true });
 
     expect(moderate).toHaveBeenCalledWith({
       prompts: ['Steamy night', 'a caption'],
       imageUrls: [
         `https://signed.example.com/generated_images/${USER}/photo.jpg?token=t`,
-        `data:image/jpeg;base64,${Buffer.from('frame-a').toString('base64')}`,
-        `data:image/jpeg;base64,${Buffer.from('frame-b').toString('base64')}`,
+        `data:image/jpeg;base64,${Buffer.from('grid').toString('base64')}`,
       ],
       mode: 'full',
     });
@@ -86,7 +85,7 @@ describe('checkPostContent', () => {
       adminSupabase: storageMock({ downloadFails: true }).client,
       texts: ['a title'],
       media: [{ storagePath: `generated_videos/${USER}/clip.mp4`, kind: 'video' }],
-    }, { moderate: allowed, createFrames: vi.fn() })).resolves.toEqual({ sexual: false, minors: false, checked: false, configured: true });
+    }, { moderate: allowed, createGrid: vi.fn() })).resolves.toEqual({ sexual: false, minors: false, checked: false, configured: true });
 
     const unchecked = vi.fn(async () => ({
       outcome: 'unchecked' as const, reason: 'aborted', textUnchecked: true, checkedImages: 0, uncheckedImages: 0,
@@ -123,23 +122,53 @@ describe('checkPostContent', () => {
     ]);
   });
 
-  it('reads every clip of a post, frames spread across each one\'s length', async () => {
+  it('reads every clip of a post, one grid each, and counts a sixth file as unread', async () => {
     const storage = storageMock();
-    const createFrames = vi.fn(async (_blob: Blob, seconds?: readonly number[]) => (seconds ?? []).map((s) => Buffer.from(`f${s}`)));
+    const createGrid = vi.fn(async () => Buffer.from('grid'));
     const allowed = vi.fn(async () => ({ outcome: 'allowed' as const }));
+    const clips = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => ({ storagePath: `private-posts/post-1/${name}.mp4`, kind: 'video' as const }));
+    await expect(checkPostContent({ adminSupabase: storage.client, texts: [], media: clips }, { moderate: allowed, createGrid }))
+      .resolves.toEqual({ sexual: false, minors: false, checked: false, configured: true });
+    expect(createGrid).toHaveBeenCalledTimes(5);
+    expect(allowed).toHaveBeenCalledWith(expect.objectContaining({ imageUrls: expect.arrayContaining([expect.stringMatching(/^data:image\/jpeg;base64,/)]) }));
+  });
+
+  it('reads a mature post\'s words alone, for minors alone', async () => {
+    const storage = storageMock();
+    const moderate = vi.fn(async () => ({ outcome: 'allowed' as const }));
     await checkPostContent({
       adminSupabase: storage.client,
-      texts: [],
-      media: [
-        { storagePath: 'private-posts/post-1/a.mp4', kind: 'video', durationSeconds: 20 },
-        { storagePath: 'private-posts/post-1/b.mp4', kind: 'video', durationSeconds: 8 },
-        { storagePath: 'private-posts/post-1/c.mp4', kind: 'video' },
-      ],
-    }, { moderate: allowed, createFrames });
-    expect(storage.downloaded).toHaveLength(3);
-    expect(createFrames.mock.calls[0][1]).toEqual([1.25, 3.75, 6.25, 8.75, 11.25, 13.75, 16.25, 18.75]);
-    expect(createFrames.mock.calls[1][1]).toEqual([0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5]);
-    expect(createFrames.mock.calls[2][1]).toHaveLength(8);
+      texts: ['a title'],
+      media: [{ storagePath: 'private-posts/post-1/a.mp4', kind: 'video' }],
+      minorsOnly: true,
+    }, { moderate });
+    expect(moderate).toHaveBeenCalledWith({ prompts: ['a title'], imageUrls: [], mode: 'minors_only' });
+    expect(storage.downloaded).toEqual([]);
+
+    const minors = vi.fn(async () => ({ outcome: 'refused' as const, category: 'sexual/minors' as const, input: 'text' as const }));
+    await expect(checkPostContent({ adminSupabase: storage.client, texts: ['…'], media: [], minorsOnly: true }, { moderate: minors }))
+      .resolves.toMatchObject({ minors: true });
+  });
+
+  it('hides a live post rated about a minor under the moderators\' account, and says when it cannot', async () => {
+    const previous = process.env.ADMIN_REVIEWER_USER_ID;
+    try {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      delete process.env.ADMIN_REVIEWER_USER_ID;
+      const apply = vi.fn();
+      await expect(hidePostRatedAboutMinors(storageMock().client, 'post-1', {}, apply as never)).resolves.toBe(false);
+      expect(apply).not.toHaveBeenCalled();
+
+      process.env.ADMIN_REVIEWER_USER_ID = '11111111-1111-4111-8111-111111111111';
+      const applied = vi.fn(async () => ({}));
+      await expect(hidePostRatedAboutMinors(storageMock().client, 'post-1', {}, applied as never)).resolves.toBe(true);
+      expect(applied).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        postId: 'post-1', reviewerId: '11111111-1111-4111-8111-111111111111', action: 'hide',
+      }));
+    } finally {
+      if (previous === undefined) delete process.env.ADMIN_REVIEWER_USER_ID;
+      else process.env.ADMIN_REVIEWER_USER_ID = previous;
+    }
   });
 
   it('covers what it could not check only where a key is configured', () => {
@@ -149,9 +178,4 @@ describe('checkPostContent', () => {
     expect(postNeedsCover({ sexual: false, minors: false, checked: false, configured: false })).toBe(false);
   });
 
-  it('spreads a clip\'s frames evenly, and uses the default seconds when its length is unknown', () => {
-    expect(videoModerationSeekSeconds(9, 3)).toEqual([1.5, 4.5, 7.5]);
-    expect(videoModerationSeekSeconds(null, 3)).toEqual([0.5, 3.5, 9]);
-    expect(videoModerationSeekSeconds(undefined, 20)).toEqual([0.5, 1.5, 2.5, 3.5, 7, 9, 12, 15]);
-  });
 });
