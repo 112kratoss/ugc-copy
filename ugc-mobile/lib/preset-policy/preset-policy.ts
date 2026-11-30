@@ -373,3 +373,100 @@ export function readPresetQuote(value: unknown): PresetQuoteResponse | null {
   if (typeof costCredits !== 'number' || !Number.isSafeInteger(costCredits) || costCredits < 0) return null;
   return { version, costCredits };
 }
+
+/** Answers that say the start under this key is, or may be, under way. */
+const PRESET_START_UNDER_WAY_CODES: ReadonlySet<string> = new Set([
+  'submission_pending',
+  'GENERATION_START_IN_PROGRESS',
+  'GENERATION_ADAPTER_UNAVAILABLE',
+]);
+
+/**
+ * Refusals made before anything is held, so a new press is a new run: the creators' own
+ * (`isAmbiguousWebStartFailure` on the web, `generation-attempts.ts` in the app) and a template's.
+ */
+const PRESET_START_REFUSED_CODES: ReadonlySet<string> = new Set([
+  'insufficient_credits',
+  'invalid_input_media',
+  'service_misconfigured',
+  'provider_busy',
+  'provider_unavailable',
+  'provider_rejected',
+  'prompt_blocked',
+  'INVALID_GENERATION_REQUEST',
+  'INVALID_MODEL_SETTINGS',
+  'MODEL_UNAVAILABLE',
+  'RATE_LIMITED',
+  'GENERATION_SERVICE_UNAVAILABLE',
+  'UNAUTHORIZED',
+  PRESET_NOT_FOUND_CODE,
+]);
+
+/** Said while a start's outcome is unknown: the page keeps its key and body, and asks again with them. */
+export const PRESET_UNCONFIRMED_WORDS = 'We could not confirm that your run started. Check again: the same run is never charged twice.';
+
+/** Said when the start never left the device: nothing began. */
+export const PRESET_UNSENT_WORDS = 'Could not reach Magic Booklet. Nothing was charged. Try again.';
+
+export type PresetStartOutcome =
+  /** No answer says whether the run began: keep the key and the exact body, and ask again with them. */
+  | { kind: 'unconfirmed' }
+  /** The request never left: nothing began, nothing was charged. */
+  | { kind: 'unsent' }
+  /** The balance is short of the run: nothing was held. */
+  | { kind: 'short' }
+  /**
+   * The price moved, with nothing held (`PRESET_PRICE_REFUSAL_CODES`): the page re-prices the same
+   * files, with the answer's figure and measured lengths where it gives them, and starts only on
+   * the next press.
+   */
+  | { kind: 'price'; credits: number | null; lengths: Array<{ box: string; durationSeconds: number }> }
+  /** The template changed under the page: it is read again. */
+  | { kind: 'reload'; message: string }
+  /** The server refused boxes, each with its problem. */
+  | { kind: 'boxes'; message: string; problems: Record<string, string> }
+  /** Any other refusal made before anything was held. */
+  | { kind: 'refused'; message: string };
+
+/**
+ * What a start's answer means for the page, by the creators' rule: a refusal is final only when
+ * its code says the server refused before it held anything; no answer, an answer saying the start
+ * is under way, and a 5xx or 409 without such a code may have started the run, so the page keeps
+ * its key and body and asks again with them rather than make a new one (a new key would start,
+ * and charge, a second run). `status` 0 is no answer; `sent: false` says the request never left.
+ * A 2xx the page cannot read is no answer either: asking again under the same key returns the run.
+ */
+export function presetStartOutcome(status: number, body: unknown, { sent = true }: { sent?: boolean } = {}): PresetStartOutcome {
+  if (status === 0) return sent ? { kind: 'unconfirmed' } : { kind: 'unsent' };
+  if (status >= 200 && status < 300) return { kind: 'unconfirmed' };
+  const record = isRecord(body) ? body : {};
+  const code = typeof record.code === 'string' ? record.code : '';
+  const error = typeof record.error === 'string' && record.error.trim() ? record.error : null;
+  if (status === 402 || code === 'insufficient_credits') return { kind: 'short' };
+  if (PRESET_PRICE_REFUSAL_CODES.has(code)) {
+    const credits = typeof record.costCredits === 'number' && Number.isSafeInteger(record.costCredits) && record.costCredits >= 0
+      ? record.costCredits
+      : null;
+    const lengths = (Array.isArray(record.inputs) ? record.inputs : []).flatMap((input: unknown) => (
+      isRecord(input) && isPresetBoxKey(input.box) && typeof input.durationSeconds === 'number' && input.durationSeconds > 0
+        ? [{ box: input.box, durationSeconds: input.durationSeconds }]
+        : []
+    ));
+    return { kind: 'price', credits, lengths };
+  }
+  if (code === PRESET_CHANGED_CODE) return { kind: 'reload', message: PRESET_REFUSAL_WORDS[code] };
+  if (code === INVALID_PRESET_INPUTS_CODE) {
+    const problems: Record<string, string> = {};
+    for (const [field, problem] of Object.entries(isRecord(record.fieldErrors) ? record.fieldErrors : {})) {
+      const box = field.replace(/^inputs\./, '');
+      if (field.startsWith('inputs.') && isPresetBoxKey(box) && typeof problem === 'string') problems[box] = problem;
+    }
+    return { kind: 'boxes', message: PRESET_REFUSAL_WORDS[code], problems };
+  }
+  if (PRESET_START_UNDER_WAY_CODES.has(code)) return { kind: 'unconfirmed' };
+  if (PRESET_START_REFUSED_CODES.has(code) || code.startsWith('IDEMPOTENCY_KEY_')) {
+    return { kind: 'refused', message: PRESET_REFUSAL_WORDS[code] ?? error ?? 'The run could not start.' };
+  }
+  if (status >= 500 || status === 409) return { kind: 'unconfirmed' };
+  return { kind: 'refused', message: error ?? 'The run could not start.' };
+}
