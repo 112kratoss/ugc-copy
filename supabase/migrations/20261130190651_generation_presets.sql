@@ -14,15 +14,24 @@
 
 -- One transaction, which the CLI does not open for a file by itself. Settlement
 -- updates generations and then reads its linked tables; take generations first
--- so a settlement during the release cannot deadlock with this migration.
+-- so a settlement during the release cannot deadlock with this migration. The
+-- lock waits at most five seconds: behind a long transaction on generations the
+-- release fails and runs again, rather than every read and write of generations
+-- queueing behind this file. Once held, nothing below reads the table's rows.
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 
 LOCK TABLE public.generations IN ACCESS EXCLUSIVE MODE;
 
 CREATE TABLE public.generation_presets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   slug text NOT NULL UNIQUE
-    CHECK (char_length(slug) BETWEEN 3 AND 64 AND slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
+    CHECK (
+      char_length(slug) BETWEEN 3 AND 64
+      AND slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'
+      -- Never an id's shape: /templates/<id> opens a canvas template.
+      AND slug !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    ),
   status text NOT NULL DEFAULT 'draft'
     CHECK (status IN ('draft', 'live', 'disabled')),
   live_version_id uuid,
@@ -98,26 +107,23 @@ GRANT SELECT, INSERT ON TABLE public.generation_preset_versions TO service_role;
 REVOKE DELETE, TRUNCATE ON TABLE public.generation_presets FROM service_role;
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.generation_preset_versions FROM service_role;
 
--- The preset version a generation ran, when it was a preset's run.
+-- The preset version a generation ran, when it was a preset's run. A key
+-- declared with the column it adds, which has no default, is valid at once:
+-- every existing row holds null, so Postgres checks no row and scans nothing.
+--
+-- No index on it, on purpose. The key's own check from this side runs only when
+-- a version is deleted or its id changes, and the service role does neither
+-- (no UPDATE or DELETE on versions); nothing reads generations by version yet.
+-- Building one here would scan all of generations under the lock above; the
+-- first query that needs it brings it, built at a quiet hour.
 ALTER TABLE public.generations
-  ADD COLUMN preset_version_id uuid;
-
-ALTER TABLE public.generations
-  ADD CONSTRAINT generations_preset_version_fk
-  FOREIGN KEY (preset_version_id)
-  REFERENCES public.generation_preset_versions (id)
-  ON DELETE RESTRICT
-  NOT VALID;
-
-ALTER TABLE public.generations
-  VALIDATE CONSTRAINT generations_preset_version_fk;
-
-CREATE INDEX generations_preset_version_id_idx
-  ON public.generations (preset_version_id)
-  WHERE preset_version_id IS NOT NULL;
+  ADD COLUMN preset_version_id uuid
+    CONSTRAINT generations_preset_version_fk
+    REFERENCES public.generation_preset_versions (id)
+    ON DELETE RESTRICT;
 
 -- A preset's demo media, meant for everyone: a public bucket that only the
--- service role writes, one folder per version (`<slug>/v<version>/`).
+-- service role writes, one folder per version (`<slug>/<version id>/`).
 INSERT INTO storage.buckets (
   id,
   name,

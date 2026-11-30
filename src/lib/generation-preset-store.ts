@@ -164,21 +164,19 @@ export async function listLivePresetVersions(
 
 export type PresetCatalogReview = {
   reviewedCount: number;
-  disabled: Array<{ slug: string; model: string }>;
+  disabled: Array<{ slug: string; reason: string }>;
 };
 
 /**
- * After a catalog release is published or rolled back: a live template whose
- * model the release no longer lists is disabled, with the reason, so no page
- * offers a run every start would refuse. `availableModels` holds the
- * release's `kind:modelId` pairs. A model that is still listed but no longer
- * offered on a platform needs nothing here: the reads leave the template out
- * there.
+ * After a catalog release is published or rolled back: each live template is
+ * held to the release (`presetReleaseProblem`: its model left it, or its
+ * version no longer validates where it is offered), and one that fails is
+ * disabled with the reason, so no page offers a run every start would refuse.
+ * A live version that no longer reads back is disabled too: no read serves it.
  */
 export async function reviewLivePresetsForCatalog(
   client: SupabaseClient,
-  availableModels: ReadonlySet<string>,
-  revision: string,
+  problemFor: (version: PresetVersionRecord, preset: PresetRow) => string | null,
 ): Promise<PresetCatalogReview> {
   const { data, error } = await client
     .from('generation_presets')
@@ -192,22 +190,23 @@ export async function reviewLivePresetsForCatalog(
 
   const { data: versionData, error: versionError } = await client
     .from('generation_preset_versions')
-    .select('id, model_kind, model_id')
+    .select(PRESET_VERSION_COLUMNS)
     .in('id', presets.map((preset) => preset.live_version_id as string));
   if (versionError) throw versionError;
-  const models = new Map(((versionData ?? []) as Array<{ id: string; model_kind: string; model_id: string }>)
-    .map((row) => [row.id, `${row.model_kind}:${row.model_id}`]));
+  const rows = new Map(((versionData ?? []) as Array<Record<string, unknown>>).map((row) => [row.id as string, row]));
 
   for (const preset of presets) {
-    const model = models.get(preset.live_version_id as string);
-    if (!model || availableModels.has(model)) continue;
+    const row = rows.get(preset.live_version_id as string);
+    const version = row ? readPresetVersionRow(row, preset.slug) : null;
+    const reason = version ? problemFor(version, preset) : 'The live version no longer reads back.';
+    if (!reason) continue;
     const { error: disableError } = await client
       .from('generation_presets')
-      .update({ status: 'disabled', disabled_reason: `Model ${model} left catalog release ${revision}.` })
+      .update({ status: 'disabled', disabled_reason: reason.slice(0, 500) })
       .eq('id', preset.id)
       .eq('status', 'live');
     if (disableError) throw disableError;
-    outcome.disabled.push({ slug: preset.slug, model });
+    outcome.disabled.push({ slug: preset.slug, reason });
   }
   return outcome;
 }

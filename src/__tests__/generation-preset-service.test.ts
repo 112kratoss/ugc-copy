@@ -265,10 +265,15 @@ describe('the preset routes\' service', () => {
 });
 
 describe('after a catalog release', () => {
-  it('disables a live template whose model the release no longer lists, and says why', async () => {
+  it('disables a live template the release fails, with the check\'s reason, and reads each live version whole', async () => {
     const { client, tables } = createClient(SEED);
-    const review = await reviewLivePresetsForCatalog(client, new Set(['video:gemini-omni-video']), 'rev-2');
-    expect(review).toEqual({ reviewedCount: 2, disabled: [{ slug: 'dance-swap', model: 'video:seedance-2' }] });
+    const seen: string[] = [];
+    const review = await reviewLivePresetsForCatalog(client, (version, preset) => {
+      seen.push(`${preset.slug}:${version.modelKind}:${version.modelId}:${version.prompt.length > 0}`);
+      return version.modelId === 'seedance-2' ? 'Model video:seedance-2 left catalog release rev-2.' : null;
+    });
+    expect(seen.sort()).toEqual(['dance-swap:video:seedance-2:true', 'example-transition:video:gemini-omni-video:true']);
+    expect(review).toEqual({ reviewedCount: 2, disabled: [{ slug: 'dance-swap', reason: 'Model video:seedance-2 left catalog release rev-2.' }] });
     expect(tables.generation_presets.find((row) => row.slug === 'dance-swap')).toMatchObject({
       status: 'disabled',
       disabled_reason: 'Model video:seedance-2 left catalog release rev-2.',

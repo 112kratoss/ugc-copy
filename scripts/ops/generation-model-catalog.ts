@@ -1,5 +1,7 @@
 import { measureModelCatalogRelease } from '../../src/lib/model-catalog-release-policy';
 import { reviewLivePresetsForCatalog } from '../../src/lib/generation-preset-store';
+import { presetReleaseProblem } from '../../src/lib/generation-preset-validation';
+import { presetReleaseCheck } from './generation-preset-release-catalog';
 import { referenceMediaSlotMinSeconds, referenceMediaSlotNoun } from '../../src/lib/provider-input-limits';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -1770,12 +1772,12 @@ async function runPostReleaseTemplateReview(client: SupabaseClient): Promise<Jso
  */
 async function runPostReleasePresetReview(client: SupabaseClient): Promise<JsonObject> {
   try {
-    const active = await loadActiveCatalog(client);
-    const review = await reviewLivePresetsForCatalog(
-      client,
-      new Set(active.entries.map((entry) => `${entry.kind}:${entry.modelId}`)),
-      active.revision,
-    );
+    const release = presetReleaseCheck(await loadActiveCatalog(client));
+    const review = await reviewLivePresetsForCatalog(client, (version, preset) => presetReleaseProblem(
+      version,
+      { web: preset.available_web, mobile: preset.available_mobile },
+      release,
+    ));
     return {
       status: review.disabled.length ? 'attention' : 'clean',
       reviewedCount: review.reviewedCount,

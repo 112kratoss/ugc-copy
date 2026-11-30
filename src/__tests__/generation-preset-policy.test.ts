@@ -6,7 +6,10 @@ import {
   PRESET_CHANGED_CODE,
   PRESET_CONSENT_LINE,
   PRESET_NOT_FOUND_CODE,
+  PRESET_PRICE_REFUSAL_CODES,
   PRESET_REFUSAL_WORDS,
+  presetPriceChangedWords,
+  presetStartOutcome,
   presetBoxAction,
   presetBoxesReady,
   presetClipProblem,
@@ -17,6 +20,7 @@ import {
   presetShownPrice,
   presetStartBody,
   presetStartPrice,
+  isPresetSlug,
   readPresetList,
   readPresetQuote,
   readPresetStartResponse,
@@ -125,10 +129,50 @@ describe('one-tap templates: the shared rules both clients read', () => {
   it('reads a quote, and has words for every refusal a preset route answers', () => {
     expect(readPresetQuote(endpoints.quotePreset.response)).toEqual({ version: 3, costCredits: 168 });
     expect(readPresetQuote({ version: 3, costCredits: 1.5 })).toBeNull();
+    // Every refusal the start can answer has words, or is a price refusal the page answers by asking again.
     for (const error of Object.values(endpoints.startPresetRun.errors)) {
-      expect(PRESET_REFUSAL_WORDS[error.body.code]).toEqual(expect.any(String));
+      const answered = PRESET_REFUSAL_WORDS[error.body.code] !== undefined || PRESET_PRICE_REFUSAL_CODES.has(error.body.code);
+      expect(answered).toBe(true);
     }
     expect([PRESET_NOT_FOUND_CODE, PRESET_CHANGED_CODE, INVALID_PRESET_INPUTS_CODE].sort())
       .toEqual(Object.keys(PRESET_REFUSAL_WORDS).sort());
+    expect([...PRESET_PRICE_REFUSAL_CODES].sort()).toEqual(['CATALOG_CHANGED', 'REFERENCE_DURATION_CHANGED', 'cost_changed']);
+    expect(presetPriceChangedWords(299)).toBe('The price is now 299 credits. Generate again to go on.');
+    expect(presetPriceChangedWords(null)).toBe('The price of this run changed. Getting the new price…');
+  });
+
+  it('takes a slug of words, never an id, which opens a canvas template at the same address', () => {
+    expect(isPresetSlug('cosplay-transition')).toBe(true);
+    expect(isPresetSlug('8a60820c-8d43-4e10-9260-a8331added9f')).toBe(false);
+    expect(isPresetSlug('Not-A-Slug')).toBe(false);
+    expect(isPresetSlug('ab')).toBe(false);
+  });
+
+  it('reads a start\'s answer by the creators\' rule: final only when the server refused before holding anything', () => {
+    const errors = endpoints.startPresetRun.errors;
+    // No answer, an unreadable success, an answer saying the start is under way, a fault with no refusal code.
+    expect(presetStartOutcome(0, null)).toEqual({ kind: 'unconfirmed' });
+    expect(presetStartOutcome(0, null, { sent: false })).toEqual({ kind: 'unsent' });
+    expect(presetStartOutcome(200, '<html>')).toEqual({ kind: 'unconfirmed' });
+    expect(presetStartOutcome(409, { code: 'submission_pending', error: 'Still sending.' })).toEqual({ kind: 'unconfirmed' });
+    expect(presetStartOutcome(409, { code: 'GENERATION_START_IN_PROGRESS' })).toEqual({ kind: 'unconfirmed' });
+    expect(presetStartOutcome(500, { code: 'GENERATION_START_FAILED', error: 'Failed to start generation.' })).toEqual({ kind: 'unconfirmed' });
+    expect(presetStartOutcome(504, null)).toEqual({ kind: 'unconfirmed' });
+    expect(presetStartOutcome(409, {})).toEqual({ kind: 'unconfirmed' });
+    // Refused before anything was held.
+    expect(presetStartOutcome(402, { code: 'insufficient_credits', error: 'Insufficient credits.' })).toEqual({ kind: 'short' });
+    expect(presetStartOutcome(409, { code: 'cost_changed', error: 'The price of this run changed.' })).toEqual({ kind: 'price', credits: null, lengths: [] });
+    expect(presetStartOutcome(errors.referenceDurationChanged.status, errors.referenceDurationChanged.body))
+      .toEqual({ kind: 'price', credits: 299, lengths: [{ box: 'clip', durationSeconds: 13.1 }] });
+    expect(presetStartOutcome(errors.changed.status, errors.changed.body)).toEqual({ kind: 'reload', message: PRESET_REFUSAL_WORDS.PRESET_CHANGED });
+    expect(presetStartOutcome(errors.invalidInputs.status, errors.invalidInputs.body)).toEqual({
+      kind: 'boxes',
+      message: PRESET_REFUSAL_WORDS.INVALID_PRESET_INPUTS,
+      problems: { clip: 'Use a clip of 30 seconds or less.' },
+    });
+    expect(presetStartOutcome(errors.notFound.status, errors.notFound.body)).toEqual({ kind: 'refused', message: 'This template is not available.' });
+    expect(presetStartOutcome(422, { code: 'prompt_blocked', error: 'This photo cannot be used.' })).toEqual({ kind: 'refused', message: 'This photo cannot be used.' });
+    expect(presetStartOutcome(409, { code: 'IDEMPOTENCY_KEY_CONFLICT', error: 'Key reused.' })).toEqual({ kind: 'refused', message: 'Key reused.' });
+    expect(presetStartOutcome(429, { code: 'RATE_LIMITED', error: 'Slow down.' })).toEqual({ kind: 'refused', message: 'Slow down.' });
   });
 });

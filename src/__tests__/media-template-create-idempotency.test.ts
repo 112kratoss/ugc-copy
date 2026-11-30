@@ -46,7 +46,7 @@ function templateRow(overrides: Partial<MediaTemplateRow> = {}): MediaTemplateRo
   };
 }
 
-function createClient(initialTemplate: MediaTemplateRow | null = null) {
+function createClient(initialTemplate: MediaTemplateRow | null = null, { presetSlugs = [] }: { presetSlugs?: string[] } = {}) {
   let storedTemplate = initialTemplate;
   let insertAttempts = 0;
   const pendingInserts: Array<{
@@ -71,6 +71,9 @@ function createClient(initialTemplate: MediaTemplateRow | null = null) {
       }
       if (table === 'profiles' || table === 'template_versions') {
         return { data: single ? null : [], error: null };
+      }
+      if (table === 'generation_presets') {
+        return { data: presetSlugs.includes(filters.get('slug') as string) ? [{ id: 'preset-1' }] : [], error: null };
       }
       if (table !== 'templates') return { data: single ? null : [], error: null };
 
@@ -311,6 +314,14 @@ describe('template slugs', () => {
       expect(database.storedTemplate?.slug).toBe(`${name.toLowerCase()}-2`);
     },
   );
+
+  it('never gives a draft the address of a one-tap template, which that address opens first', async () => {
+    const database = createClient(templateRow(), { presetSlugs: ['cosplay-transition'] });
+
+    await updateMediaTemplate(database.client, userId, templateId, { name: 'Cosplay transition' });
+
+    expect(database.storedTemplate?.slug).toBe('cosplay-transition-2');
+  });
 
   it('moves a draft off a reserved slug it was given before, on its next save', async () => {
     const database = createClient(templateRow({ name: 'New', slug: 'new' }));

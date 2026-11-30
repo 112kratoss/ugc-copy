@@ -83,6 +83,7 @@ import {
   invalidateShowcaseFeedAndRefreshPostPages,
   invalidateShowcaseFeedCache,
 } from '@/lib/showcase-feed-cache';
+import { isPresetResultGeneration, type PresetRunLink } from '@/lib/preset-result';
 import { isTemplateResultGeneration, type TemplateRunLink } from '@/lib/template-result';
 import { listSourceToolsCatalog } from '@/lib/source-tools-server';
 import {
@@ -653,7 +654,8 @@ async function loadCreationRecipeSource(
 
 /**
  * Whether a post's creation came out of a template run, as its result or one of
- * its steps. Read by the post's link, as the title source is.
+ * its steps, or out of a one-tap template's run (a preset result). Read by the
+ * post's link, as the title source is.
  */
 async function isTemplateLinkedGeneration(
   adminSupabase: SupabaseClient,
@@ -661,7 +663,7 @@ async function isTemplateLinkedGeneration(
 ): Promise<boolean> {
   const { data, error } = await adminSupabase
     .from('generations')
-    .select('template_run_id, template_run_step_id')
+    .select('template_run_id, template_run_step_id, preset_version_id')
     .eq('id', generationId)
     .maybeSingle();
 
@@ -673,7 +675,7 @@ async function isTemplateLinkedGeneration(
   if (!data) {
     throw new Error('The post’s creation could not be found.');
   }
-  return isTemplateResultGeneration(data as TemplateRunLink);
+  return isTemplateResultGeneration(data as TemplateRunLink) || isPresetResultGeneration(data as PresetRunLink);
 }
 
 async function loadOwnedPost(
