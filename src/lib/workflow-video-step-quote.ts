@@ -3,7 +3,9 @@ import {
   countIncomingEdgesForTargetHandle,
   getIncomingEdges,
   getResolvedWorkflowImageReferences,
+  getResolvedWorkflowSubjects,
   getResolvedWorkflowVideoReferences,
+  WORKFLOW_SUBJECTS_VIDEO_MODEL,
   type VideoGenerateNodeData,
   type WorkflowCanvasGraph,
   type WorkflowCanvasNode,
@@ -20,10 +22,12 @@ export type WorkflowVideoStepInputs = {
   referenceTracks: number;
   /** Kling 3.0's clips, which go as named elements beside the frames of either kind of run. */
   videoElements: number;
+  /** Kling O3's named subjects' pictures, which replace frames and references in a run. */
+  subjectPictures?: number;
 };
 
 export type WorkflowVideoStepQuoteFacts = {
-  referenceMode: 'frames' | 'elements';
+  referenceMode: 'frames' | 'elements' | 'subjects';
   inputCounts: { images: number; videos: number; audios: number };
 };
 
@@ -44,6 +48,11 @@ export type WorkflowVideoStepQuoteFacts = {
  * the template was published against, however old.
  */
 export function workflowVideoStepQuoteFacts(inputs: WorkflowVideoStepInputs): WorkflowVideoStepQuoteFacts {
+  // A Kling O3 subjects run, quoted as the creators quote one: its pictures in the subjects
+  // mode, which its start sends in place of frames and references.
+  if ((inputs.subjectPictures ?? 0) > 0) {
+    return { referenceMode: 'subjects', inputCounts: { images: inputs.subjectPictures ?? 0, videos: 0, audios: 0 } };
+  }
   const sendsReferences = inputs.referencePictures + inputs.referenceClips + inputs.referenceTracks > 0;
   return {
     referenceMode: sendsReferences ? 'elements' : 'frames',
@@ -104,5 +113,8 @@ export function workflowVideoStepInputsFromGraph(
     referenceClips: clipEdges.length,
     referenceTracks: trackEdges.length,
     videoElements: data.model === 'kling-3.0-video' ? getResolvedWorkflowVideoReferences(graph, node.id).length : 0,
+    subjectPictures: data.model === WORKFLOW_SUBJECTS_VIDEO_MODEL
+      ? getResolvedWorkflowSubjects(graph, node.id).reduce((total, subject) => total + subject.images.length, 0)
+      : 0,
   };
 }

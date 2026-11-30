@@ -564,4 +564,121 @@ test.describe('workflow builder smoke tests', () => {
       ]),
     );
   });
+
+  // Kling O3's named subjects: pictures whose sources share an @handle, on the step's SUBJECTS
+  // point, make one subject the prompt names by its handle (step 7 of the canvas plan).
+  test('connects two pictures of one subject to a Kling O3 step, and reads them as a named subject', async ({ context, page }) => {
+    const idle = { status: 'idle', generationId: null, outputUrl: null, error: null, cost: null, updatedAt: null };
+    const picture = (id: string, title: string, y: number) => ({
+      id,
+      type: 'image-input',
+      position: { x: 40, y },
+      draggable: true,
+      data: {
+        title,
+        subtitle: 'Upload or connect image',
+        imageUrl: null,
+        storagePath: null,
+        referenceHandle: 'maya',
+        runState: idle,
+      },
+    });
+    const canvas = {
+      id: 'canvas-kling-subjects',
+      title: 'Named subjects',
+      created_at: BASE_TIMESTAMP,
+      updated_at: BASE_TIMESTAMP,
+      revision: 0,
+      graph: {
+        version: 1,
+        viewport: { x: 0, y: 0, zoom: 0.7 },
+        nodes: [
+          picture('maya-front', 'Maya front', 20),
+          picture('maya-side', 'Maya side', 320),
+          {
+            id: 'video-generate-o3',
+            type: 'video-generate',
+            position: { x: 520, y: 40 },
+            draggable: true,
+            data: {
+              title: 'Kling O3 step',
+              subtitle: 'kling-o3',
+              model: 'kling-o3',
+              aspectRatio: '9:16',
+              duration: 5,
+              resolution: '720p',
+              sound: false,
+              runState: idle,
+            },
+          },
+        ],
+        edges: [],
+      },
+    };
+    const savedGraphs: Array<{ edges: Array<{ source: string; target: string; targetHandle: string | null }> }> = [];
+
+    await context.addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
+    await page.route('**/api/workflow-canvases', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          canvases: [{ id: canvas.id, title: canvas.title, updated_at: canvas.updated_at, revision: canvas.revision }],
+        }),
+      });
+    });
+    await page.route('**/api/workflow-canvases/*', async (route) => {
+      const method = route.request().method();
+      if (method === 'PATCH') {
+        const payload = route.request().postDataJSON() as { graph?: (typeof savedGraphs)[number] };
+        if (payload.graph) savedGraphs.push(payload.graph);
+        canvas.updated_at = UPDATED_TIMESTAMP;
+        canvas.revision += 1;
+      } else if (method !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ canvas }) });
+    });
+
+    await page.goto(`/create-workflow?canvas=${canvas.id}`);
+
+    const point = (nodeId: string, handleId: string) => page.locator(
+      `.react-flow__node[data-id="${nodeId}"] .react-flow__handle[data-handleid="${handleId}"]`,
+    );
+    const connect = async (from: ReturnType<typeof point>, to: ReturnType<typeof point>) => {
+      const start = await from.boundingBox();
+      const end = await to.boundingBox();
+      expect(start).not.toBeNull();
+      expect(end).not.toBeNull();
+      await page.mouse.move(start!.x + start!.width / 2, start!.y + start!.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(end!.x + end!.width / 2, end!.y + end!.height / 2, { steps: 12 });
+      await page.mouse.up();
+    };
+
+    // The step is drawn by the page's script alone, so its points are there only once it has hydrated.
+    const step = page.locator('.react-flow__node[data-id="video-generate-o3"]');
+    await expect(step.getByText('SUBJECTS', { exact: true })).toBeVisible();
+
+    await connect(point('maya-front', 'image'), point('video-generate-o3', 'subject-image'));
+    await expect(page.locator('.react-flow__edge[aria-label^="Edge from maya-front to video-generate-o3"]')).toHaveCount(1);
+    await connect(point('maya-side', 'image'), point('video-generate-o3', 'subject-image'));
+    await expect(page.locator('.react-flow__edge[aria-label^="Edge from maya-side to video-generate-o3"]')).toHaveCount(1);
+    await expect(page.getByText('That connection is not supported', { exact: false })).toHaveCount(0);
+    await expect(step.getByText('Subjects 1 • 2 pictures', { exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: /^save$/i }).click();
+    await expect.poll(() => savedGraphs.length).toBe(1);
+    expect(savedGraphs[0]?.edges.map(({ source, target, targetHandle }) => ({ source, target, targetHandle }))).toEqual(
+      expect.arrayContaining([
+        { source: 'maya-front', target: 'video-generate-o3', targetHandle: 'subject-image' },
+        { source: 'maya-side', target: 'video-generate-o3', targetHandle: 'subject-image' },
+      ]),
+    );
+  });
 });

@@ -63,9 +63,18 @@ const NONE: WorkflowVideoStepInputs = {
   referenceClips: 0,
   referenceTracks: 0,
   videoElements: 0,
+  subjectPictures: 0,
 };
 
 describe('workflowVideoStepQuoteFacts', () => {
+  it('quotes a Kling O3 subjects run in the subjects mode, by its pictures', () => {
+    // Named subjects replace frames and references, as the creators quote and send them.
+    expect(workflowVideoStepQuoteFacts({ ...NONE, subjectPictures: 6 })).toEqual({
+      referenceMode: 'subjects',
+      inputCounts: { images: 6, videos: 0, audios: 0 },
+    });
+  });
+
   it('quotes a step with no reference as a frames run, its frames counted as its pictures', () => {
     expect(workflowVideoStepQuoteFacts({ ...NONE, startFrame: true })).toEqual({
       referenceMode: 'frames',

@@ -37,7 +37,9 @@ import {
   getNodeById,
   getNodeOutputUrl,
   getResolvedWorkflowImageReferences,
+  getResolvedWorkflowSubjects,
   getResolvedWorkflowVideoReferences,
+  WORKFLOW_SUBJECTS_VIDEO_MODEL,
   inspectWorkflowNodeDependencies,
   isApprovalGateNode,
   isSeedance2VideoModel,
@@ -1181,6 +1183,17 @@ export async function executeWorkflowRunnableNode(params: {
     // The run the start below sends, in the mode it routes it to, its frames counted when it
     // is a frames run: the quote is the hold, and the canvas and a template's price read the
     // step the same way (workflow-video-step-quote).
+    // Kling O3's named subjects (pictures sharing an @handle), which its start fuses into one
+    // identity each and sends in place of frames and reference pictures.
+    const klingSubjects = data.model === WORKFLOW_SUBJECTS_VIDEO_MODEL
+      ? getResolvedWorkflowSubjects(graph, node.id).flatMap((subject) => (subject.handle
+        ? [{
+            handle: subject.handle,
+            displayName: subject.handle.replace(/^@/, ''),
+            images: subject.images.flatMap((image) => (image.url ? [{ url: image.url, storagePath: image.storagePath }] : [])),
+          }]
+        : []))
+      : [];
     const { referenceMode, inputCounts } = workflowVideoStepQuoteFacts({
       referencePictures: elementPayload.references.length,
       startFrame: Boolean(inputs.startFrameUrl),
@@ -1188,6 +1201,7 @@ export async function executeWorkflowRunnableNode(params: {
       referenceClips: elementPayload.referenceVideoUrls.length,
       referenceTracks: elementPayload.referenceAudioUrls.length,
       videoElements: klingVideoElements.length,
+      subjectPictures: klingSubjects.reduce((total, subject) => total + subject.images.length, 0),
     });
     const quoteInput: Omit<GenerationModelQuoteInput, 'catalogRevision'> = {
       kind: 'video',
@@ -1225,11 +1239,13 @@ export async function executeWorkflowRunnableNode(params: {
       referenceVideoUrls: elementPayload.referenceVideoUrls,
       referenceAudioUrls: elementPayload.referenceAudioUrls,
       klingVideoElements,
+      ...(klingSubjects.length > 0 ? { klingSubjects } : {}),
       startImageUrl: inputs.startFrameUrl,
       endImageUrl: inputs.endFrameUrl,
       // The mode the step was quoted in: Wan 2.7 and Grok Imagine Video 1.5 keep a start
-      // frame beside their references only in a references run.
-      referenceMode,
+      // frame beside their references only in a references run. A subjects run is sent as
+      // the unified start sends one, in the elements mode its subjects ride in.
+      referenceMode: referenceMode === 'subjects' ? 'elements' : referenceMode,
       mode: data.mode,
       aspectRatio: data.aspectRatio,
       sound: data.sound,

@@ -702,6 +702,43 @@ describe('WorkflowNodeEditors', () => {
     });
   });
 
+  it('lists a Kling O3 step\'s named subjects by their @handle, with their pictures and limits', () => {
+    const step = createWorkflowNode('video-generate', { x: 240, y: 0 });
+    const pictures = ['maya', 'maya', 'leo'].map((handle, index) => {
+      const picture = createWorkflowNode('image-input', { x: 0, y: index * 120 });
+      return {
+        ...picture,
+        data: normalizeNodeData('image-input', {
+          ...picture.data,
+          title: `Look ${index + 1}`,
+          imageUrl: `https://example.com/look-${index + 1}.jpg`,
+          referenceHandle: handle,
+        }),
+      };
+    });
+    const graph = normalizeWorkflowGraph({
+      nodes: [...pictures, { ...step, data: normalizeNodeData('video-generate', { ...step.data, model: 'kling-o3' }) }],
+      edges: pictures.map((picture, index) => ({
+        id: `subject-${index}`, source: picture.id, target: step.id, sourceHandle: 'image', targetHandle: 'subject-image',
+      })),
+    });
+
+    renderInteractiveInspector(graph, { selectedNodeId: step.id });
+
+    // The card's title, and the Inputs row's value.
+    expect(screen.getAllByText('Named subjects')).toHaveLength(2);
+    expect(screen.getByText('@maya')).toBeInTheDocument();
+    expect(screen.getByText('2 pictures')).toBeInTheDocument();
+    expect(screen.getByText('Look 1, Look 2')).toBeInTheDocument();
+    expect(screen.getByText('@leo')).toBeInTheDocument();
+    // One picture is too few for a subject, and the limits say how many there are.
+    expect(screen.getByText(/Each named subject needs 2 to 4 pictures: @leo has 1/)).toBeInTheDocument();
+    const valueBeside = (label: string) => screen.getAllByText(label).map((element) => element.nextElementSibling?.textContent);
+    expect(valueBeside('Subjects')).toContain('2/3');
+    expect(valueBeside('Subject pictures')).toContain('3/12');
+    expect(valueBeside('Inputs')).toContain('Named subjects');
+  });
+
   it('shows Kling video reference handles in the video node inspector', () => {
     const promptNode = createWorkflowNode('text-input', { x: 0, y: 0 });
     const videoInput = createWorkflowNode('video-input', { x: 0, y: 120 });

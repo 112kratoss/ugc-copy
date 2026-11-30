@@ -68,7 +68,7 @@ import type {
   WorkflowNodeData,
   WorkflowNodeKind,
 } from '@/lib/workflow-canvas';
-import { getWorkflowVideoStepInputSides, isSeedance2VideoModel, normalizeNodeData } from '@/lib/workflow-canvas';
+import { WORKFLOW_SUBJECTS_VIDEO_MODEL, getWorkflowVideoStepInputSides, isSeedance2VideoModel, normalizeNodeData } from '@/lib/workflow-canvas';
 import type {
   PreviewMediaKind,
   PreviewMediaState,
@@ -118,6 +118,7 @@ const HANDLE_COLORS: Record<string, string> = {
   'reference-video': '#22c55e',
   audio: '#f2b95e',
   'reference-audio': '#f2b95e',
+  'subject-image': '#c084fc',
 };
 
 const HANDLE_SIZE = 12;
@@ -721,6 +722,15 @@ export function getVideoGenerateNodeSummaryWithCapabilities(
   const usesReferences = capabilityValidation?.activeReferenceMode === 'references'
     || !getWorkflowVideoStepInputSides(data).frames;
   const summary = getVideoGenerateNodeSummary(data, usesReferences);
+  // Kling O3's named subjects stand in for frames and references, in single-shot and across shots.
+  if (capabilityValidation?.activeReferenceMode === 'subjects') {
+    const modeLine = summary.findIndex((line) => line === 'Frames mode' || line === 'References mode');
+    if (modeLine >= 0) summary[modeLine] = 'Subjects mode';
+    const subjects = capabilityValidation.subjectCount ?? 0;
+    const pictures = capabilityValidation.subjectPictureCount ?? 0;
+    summary.push(`Subjects ${subjects} • ${pictures} ${pictures === 1 ? 'picture' : 'pictures'}`);
+    return summary;
+  }
   // The card keys its lines by their text, and the step's own data can already name a count.
   const pushOnce = (line: string) => {
     if (!summary.includes(line)) summary.push(line);
@@ -1016,6 +1026,8 @@ export function getVideoGenerateTargetHandles(
     isMultiShot: data.isMultiShot,
   }).enabled;
   const { videos, audios } = getVideoReferenceSupport(data.model);
+  // Kling O3's named subjects, in single-shot and across a multi-shot run's shots.
+  const takesSubjects = data.model === WORKFLOW_SUBJECTS_VIDEO_MODEL;
 
   const drawn: Array<{ id: string; label: string }> = [{ id: 'prompt', label: 'PROMPT' }];
   if (takesStartFrame) drawn.push({ id: 'start-frame', label: 'START' });
@@ -1023,6 +1035,7 @@ export function getVideoGenerateTargetHandles(
   if (takesImages) drawn.push({ id: 'image-reference', label: 'IMAGES' });
   if (videos > 0) drawn.push({ id: 'reference-video', label: 'VIDEOS' });
   if (audios > 0) drawn.push({ id: 'reference-audio', label: 'AUDIO' });
+  if (takesSubjects) drawn.push({ id: 'subject-image', label: 'SUBJECTS' });
 
   const handles: VideoGenerateTargetHandle[] = drawn.map((handle, index) => ({
     ...handle,
@@ -1045,6 +1058,7 @@ export function getVideoGenerateTargetHandles(
   if (!takesImages) hidden('image-reference', leftoverTop);
   if (videos === 0) hidden('reference-video', leftoverTop);
   if (audios === 0) hidden('reference-audio', leftoverTop);
+  if (!takesSubjects) hidden('subject-image', leftoverTop);
 
   return handles;
 }

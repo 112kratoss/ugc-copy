@@ -59,7 +59,9 @@ export type WorkflowHandleType =
   | 'element-image'
   | 'reference-image'
   | 'reference-video'
-  | 'reference-audio';
+  | 'reference-audio'
+  // A picture of a Kling O3 named subject: pictures sharing an @handle are one subject.
+  | 'subject-image';
 
 export type WorkflowRunStatus = 'idle' | 'queued' | 'processing' | 'awaiting_approval' | 'succeeded' | 'failed' | 'blocked';
 
@@ -474,7 +476,7 @@ const WORKFLOW_NODE_HANDLE_SCHEMAS: Record<WorkflowNodeKind, WorkflowNodeHandleS
     outputs: ['image'],
   },
   'video-generate': {
-    inputs: ['prompt', 'start-frame', 'end-frame', 'reference-image', 'reference-video', 'reference-audio'],
+    inputs: ['prompt', 'start-frame', 'end-frame', 'reference-image', 'reference-video', 'reference-audio', 'subject-image'],
     outputs: ['video'],
   },
   'motion-generate': {
@@ -1711,7 +1713,7 @@ export function isApprovalGateNode(node: WorkflowCanvasNode): node is WorkflowCa
 export function validateWorkflowConnection(sourceType: WorkflowHandleType | null | undefined, targetType: WorkflowHandleType | null | undefined): boolean {
   if (!sourceType || !targetType) return false;
   if (sourceType === 'text' && targetType === 'prompt') return true;
-  if (sourceType === 'image' && (targetType === 'image-reference' || targetType === 'reference-image' || targetType === 'element-image' || targetType === 'start-frame' || targetType === 'end-frame' || targetType === 'image')) return true;
+  if (sourceType === 'image' && (targetType === 'image-reference' || targetType === 'reference-image' || targetType === 'element-image' || targetType === 'start-frame' || targetType === 'end-frame' || targetType === 'subject-image' || targetType === 'image')) return true;
   if (sourceType === 'video' && targetType === 'reference-video') return true;
   if (sourceType === 'video' && targetType === 'video') return true;
   if (sourceType === 'audio' && targetType === 'reference-audio') return true;
@@ -2074,6 +2076,11 @@ type WorkflowCapabilityIssueCode =
   | 'end-frame-not-supported'
   | 'end-frame-needs-start'
   | 'start-frame-required'
+  | 'subjects-not-supported'
+  | 'subject-needs-a-handle'
+  | 'too-many-subjects'
+  | 'subject-image-count'
+  | 'subjects-replace-frames'
   | 'reference-image-required'
   | 'too-many-references'
   | 'duration-too-long-for-run'
@@ -2095,13 +2102,16 @@ export interface WorkflowNodeCapabilityValidation {
   referenceAudioCount: number;
   referenceVideoLimit: number | null;
   referenceVideoDurationLimitSeconds: number | null;
+  /** Kling O3's named subjects on a video step, and their pictures. */
+  subjectCount?: number;
+  subjectPictureCount?: number;
   connectedElementCount: number;
   legacyElementCount: number;
   namedElementCount: number;
   namedElementLimit: number | null;
   startFrameCount: number;
   endFrameCount: number;
-  activeReferenceMode: 'frames' | 'references' | null;
+  activeReferenceMode: 'frames' | 'references' | 'subjects' | null;
   isMultiShot: boolean;
   multiPromptCount: number;
   unsupportedFeatureNotes: string[];
@@ -2423,6 +2433,56 @@ export function getWorkflowReferenceElementSourceUrl(
   return element.storagePath || element.url || null;
 }
 
+/** The model whose video steps take named multi-image subjects. */
+export const WORKFLOW_SUBJECTS_VIDEO_MODEL = 'kling-o3';
+/** Kling O3's named subjects, as its start holds them (generation-services.ts). */
+export const WORKFLOW_SUBJECT_IMAGES_MIN = 2;
+export const WORKFLOW_SUBJECT_IMAGES_MAX = 4;
+export const WORKFLOW_SUBJECTS_MAX = 3;
+
+export interface WorkflowResolvedSubjectImage {
+  edgeId: string;
+  sourceNodeId: string;
+  sourceTitle: string;
+  url: string | null;
+  storagePath: string | null;
+}
+
+/**
+ * A Kling O3 named subject on the canvas: the pictures connected to a video step's SUBJECTS
+ * point whose sources share an @handle, fused by the provider into one identity the prompt
+ * names as @handle. A picture whose source has no @handle is gathered under `handle: null`,
+ * which the run check names, since its start could not tell which subject it belongs to.
+ */
+export interface WorkflowResolvedSubject {
+  handle: string | null;
+  images: WorkflowResolvedSubjectImage[];
+}
+
+/** A video step's named subjects, in the order their pictures were connected. */
+export function getResolvedWorkflowSubjects(graph: WorkflowCanvasGraph, nodeId: string): WorkflowResolvedSubject[] {
+  const subjects: WorkflowResolvedSubject[] = [];
+  getIncomingEdges(graph, nodeId)
+    .filter((edge) => edge.sourceHandle === 'image' && edge.targetHandle === 'subject-image')
+    .forEach((edge, index) => {
+      const source = getNodeById(graph, edge.source);
+      if (!source) return;
+      const handle = getWorkflowSourceReferenceHandle(source);
+      const sourceData = source.data as Partial<ImageInputNodeData>;
+      const image: WorkflowResolvedSubjectImage = {
+        edgeId: edge.id,
+        sourceNodeId: source.id,
+        sourceTitle: getWorkflowElementSourceDisplayName(source, index + 1),
+        url: getNodeOutputUrl(source),
+        storagePath: source.type === 'image-input' && typeof sourceData.storagePath === 'string' ? sourceData.storagePath : null,
+      };
+      const subject = subjects.find((candidate) => candidate.handle === handle);
+      if (subject) subject.images.push(image);
+      else subjects.push({ handle, images: [image] });
+    });
+  return subjects;
+}
+
 export function getResolvedWorkflowImageReferences(
   graph: WorkflowCanvasGraph,
   nodeId: string
@@ -2623,7 +2683,9 @@ export function inspectWorkflowNodeCapabilities(
   let legacyElementCount = 0;
   let namedElementCount = 0;
   let namedElementLimit: number | null = null;
-  let activeReferenceMode: 'frames' | 'references' | null = null;
+  let activeReferenceMode: 'frames' | 'references' | 'subjects' | null = null;
+  let subjectCountOut = 0;
+  let subjectPictureCountOut = 0;
   let isMultiShot = false;
   let multiPromptCount = 0;
   let unsupportedFeatureNotes: string[] = [];
@@ -2708,7 +2770,17 @@ export function inspectWorkflowNodeCapabilities(
       ? getResolvedWorkflowVideoReferences(graph, node.id)
       : [];
     const handledVideoReferenceHandles = connectedVideoReferences.map((reference) => reference.handle);
-    handledReferenceHandles = [...handledReferenceHandles, ...handledVideoReferenceHandles];
+    // Kling O3's named subjects (getResolvedWorkflowSubjects): pictures sharing an @handle,
+    // which replace its frames and reference pictures, in single-shot and across shots.
+    const subjects = getResolvedWorkflowSubjects(graph, node.id);
+    const subjectPictureCount = subjects.reduce((total, subject) => total + subject.images.length, 0);
+    const takesSubjects = data.model === WORKFLOW_SUBJECTS_VIDEO_MODEL;
+    const subjectHandles = takesSubjects
+      ? subjects.flatMap((subject) => (subject.handle ? [subject.handle] : []))
+      : [];
+    handledReferenceHandles = [...handledReferenceHandles, ...handledVideoReferenceHandles, ...subjectHandles];
+    subjectCountOut = subjects.length;
+    subjectPictureCountOut = subjectPictureCount;
     const videoElementSupport = getVideoElementSupport(data.model, {
       mode: data.mode,
       isMultiShot: data.isMultiShot,
@@ -2739,7 +2811,9 @@ export function inspectWorkflowNodeCapabilities(
     // The side the run takes, as its quote reads it (workflowVideoStepQuoteFacts). Multi-shot
     // runs (Kling 3.0 and Kling O3) send no references, and Kling 3.0's clips are named
     // elements on a frames run, with frames or without.
-    activeReferenceMode = data.isMultiShot
+    activeReferenceMode = takesSubjects && subjectPictureCount > 0
+      ? 'subjects'
+      : data.isMultiShot
       ? 'frames'
       : sendsReferences
         ? 'references'
@@ -2879,6 +2953,50 @@ export function inspectWorkflowNodeCapabilities(
       });
     }
 
+    // Named subjects, as Kling O3's start holds them: only on Kling O3, each a handle shared by
+    // 2 to 4 pictures, at most 3, and never beside frames or reference pictures.
+    if (subjectPictureCount > 0 && !takesSubjects) {
+      issues.push({
+        code: 'subjects-not-supported',
+        message: `${model.displayName} takes no named subjects. Remove the subject pictures, or switch the step to Kling O3.`,
+      });
+    }
+    if (subjectPictureCount > 0 && takesSubjects) {
+      if (subjects.some((subject) => subject.handle === null)) {
+        issues.push({
+          code: 'subject-needs-a-handle',
+          message: 'Give each subject picture an @handle on its source: pictures that share a handle make one subject.',
+        });
+      }
+      const namedSubjects = subjects.filter((subject) => subject.handle);
+      if (namedSubjects.length > WORKFLOW_SUBJECTS_MAX) {
+        issues.push({
+          code: 'too-many-subjects',
+          message: `Kling O3 takes up to ${WORKFLOW_SUBJECTS_MAX} named subjects per run; this step has ${namedSubjects.length}.`,
+        });
+      }
+      for (const subject of namedSubjects) {
+        if (subject.images.length < WORKFLOW_SUBJECT_IMAGES_MIN || subject.images.length > WORKFLOW_SUBJECT_IMAGES_MAX) {
+          issues.push({
+            code: 'subject-image-count',
+            message: `Each named subject needs ${WORKFLOW_SUBJECT_IMAGES_MIN} to ${WORKFLOW_SUBJECT_IMAGES_MAX} pictures: ${subject.handle} has ${subject.images.length}.`,
+          });
+        }
+      }
+      if (startFrameCount + endFrameCount + totalReferenceImageCount > 0) {
+        issues.push({
+          code: 'subjects-replace-frames',
+          message: 'Named subjects replace frames and reference pictures in a run. Remove the frames and pictures, or the subjects.',
+        });
+      }
+      if (subjects.some((subject) => subject.images.some((image) => !image.url))) {
+        issues.push({
+          code: 'missing-element-sources',
+          message: 'A subject picture has no image yet. Run or upload its source before continuing.',
+        });
+      }
+    }
+
     // Kie caps the combined length of the reference clips it is sent, per model: 30 s on
     // Seedance 2.5 and the Gemini Omni models' one clip, 15 s on the rest of the Seedance 2
     // family, MiniMax H3 and Wan 3.0 (the creator's table, held to referenceAssetCapSeconds).
@@ -2999,9 +3117,9 @@ export function inspectWorkflowNodeCapabilities(
           mediumLabel: 'video',
           // Kling 3.0's named clips answer @handles beside its frames, so its frames are never
           // what stands in a handle's way.
-          referenceMode: isKlingVideoModel ? undefined : activeReferenceMode ?? undefined,
+          referenceMode: isKlingVideoModel || activeReferenceMode === 'subjects' ? undefined : activeReferenceMode ?? undefined,
           isMultiShot: data.isMultiShot,
-          multiShotReferencesEnabled: isKlingVideoModel && referenceVideoCount > 0,
+          multiShotReferencesEnabled: (isKlingVideoModel && referenceVideoCount > 0) || subjectHandles.length > 0,
         }),
       });
     }
@@ -3058,6 +3176,8 @@ export function inspectWorkflowNodeCapabilities(
     referenceAudioCount,
     referenceVideoLimit,
     referenceVideoDurationLimitSeconds,
+    subjectCount: subjectCountOut,
+    subjectPictureCount: subjectPictureCountOut,
     connectedElementCount,
     legacyElementCount,
     namedElementCount,
@@ -3257,6 +3377,38 @@ export function validateWorkflowConnectionForGraph(params: {
     const sendsClipsAndTracks = data.model !== 'kling-3.0-video' && mediaSupport.videos + mediaSupport.audios > 0;
     const holdsReferences = incomingCount('image-reference') + data.elements.length > 0
       || (sendsClipsAndTracks && incomingCount('reference-video') + incomingCount('reference-audio') > 0);
+
+    // Kling O3's named subjects replace its frames and reference pictures in a run, as its
+    // start holds them (getResolvedWorkflowSubjects).
+    const subjectPictureCount = incomingCount('subject-image');
+    if (normalizedTargetHandle === 'subject-image') {
+      if (data.model !== WORKFLOW_SUBJECTS_VIDEO_MODEL) {
+        return { valid: false, message: `${displayName} takes no named subjects. Only Kling O3 does.` };
+      }
+      if (incomingCount('start-frame') + incomingCount('end-frame') + incomingCount('image-reference') + data.elements.length > 0) {
+        return {
+          valid: false,
+          message: 'Named subjects replace frames and reference pictures. Remove them before adding a subject picture.',
+        };
+      }
+      const maxSubjectPictures = WORKFLOW_SUBJECTS_MAX * WORKFLOW_SUBJECT_IMAGES_MAX;
+      if (subjectPictureCount >= maxSubjectPictures) {
+        return {
+          valid: false,
+          message: `Kling O3 takes up to ${WORKFLOW_SUBJECTS_MAX} subjects of ${WORKFLOW_SUBJECT_IMAGES_MAX} pictures, ${maxSubjectPictures} in all.`,
+        };
+      }
+    }
+    if (
+      subjectPictureCount > 0
+      && data.model === WORKFLOW_SUBJECTS_VIDEO_MODEL
+      && (normalizedTargetHandle === 'start-frame' || normalizedTargetHandle === 'end-frame' || normalizedTargetHandle === 'image-reference')
+    ) {
+      return {
+        valid: false,
+        message: 'This step uses named subjects, which replace frames and reference pictures. Remove the subjects first.',
+      };
+    }
 
     if (normalizedTargetHandle === 'start-frame') {
       if (!sides.frames?.start) {

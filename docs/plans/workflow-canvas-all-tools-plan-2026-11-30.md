@@ -1,6 +1,6 @@
 # Workflow canvas: every tool the app offers (audit and plan, 2026-11-30)
 
-Status: audit done, plan proposed to the owner 2026-11-30. Step 1 (frames follow each model) is PR #987, which adds this file; step 2 (the run check reads the start's rules) is PR #989, stacked on it; step 3 (audio steps priced on the canvas) is PR #993, off main (2026-12-01); steps 4 to 8 are not started, and steps 4 to 6 wait for the owner's answers in §5.
+Status: audit done, plan proposed to the owner 2026-11-30. Step 1 (frames follow each model) is PR #987, which adds this file; step 2 (the run check reads the start's rules) is PR #989, stacked on it; step 3 (audio steps priced on the canvas) is PR #993, off main; step 7 (Kling O3 named subjects) is the PR stacked on #989 (2026-12-01); steps 4 to 6 and 8 are not started and wait for the owner's answers in §5.
 
 Owner's goal (2026-11-30): "the canvas should be available for many things, like all the tools that's possible should also be included in it". Two tracks were split that day: the canvas becomes the power tool (this plan), and one-tap templates are built as code presets on the generation path by a sibling session ("Templates as code-based presets"). The canvas stays the lab where a preset's recipe is tried first. Nothing here touches the presets' tables, screens or the `/templates` pages.
 
@@ -97,7 +97,7 @@ Each is its own PR on top of #985 until #985 merges, with tests, the local gate,
 4. **Utility steps 1: take a frame, trim** (large: shown to the owner first). `src/lib/media-edit.ts`, the two node kinds, the inline run path, storage, tracing, caps, E2E.
 5. **Utility steps 2: join, add an audio track** (large).
 6. **Utility steps 3: split at the cut** (large: a step with two outputs of one kind).
-7. **Kling O3 named subjects and multi-shot references** (medium).
+7. **Kling O3 named subjects and multi-shot references** (medium). Built as a SUBJECTS point on a Kling O3 step: pictures whose sources share an @handle make one subject (2 to 4 pictures, up to 3, 12 in all), named in the prompt and in every shot by its handle, replacing frames and reference pictures as the start requires; quoted in the `subjects` mode by its pictures and sent as `klingSubjects`, as the creators send them.
 8. **A canvas output into Creations** so it can be posted (needs a decision, below).
 
 Not planned: Gemini Omni prepared voices and characters (one model, ids made elsewhere; on request); music (no model in the app); utility, motion and audio steps in published canvas templates (one-tap templates are presets now).
