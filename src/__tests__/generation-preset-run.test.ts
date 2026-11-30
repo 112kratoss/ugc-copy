@@ -13,14 +13,19 @@ import {
   buildPresetRunRequest,
   presetBoxBounds,
   presetLengthForClip,
+  presetProbeLengths,
   presetPublicSummary,
+  presetSamplePriceWith,
   presetStartRequestBody,
   PresetRequestError,
   readPresetRunBody,
+  type PresetRunRequest,
 } from '@/lib/generation-preset-run';
 import {
+  presetReleaseProblem,
   presetVersionFromManifest,
   validatePresetManifest,
+  validatePresetVersion,
   type PresetValidationCatalog,
 } from '@/lib/generation-preset-validation';
 import { parseUnifiedGenerationRequest } from '@/lib/unified-generation-start-service';
@@ -118,6 +123,15 @@ describe('a preset manifest', () => {
       boxes: [...(example.boxes as Record<string, unknown>[]), { key: 'music', kind: 'audio', slot: 'audioReferences', label: 'Music' }],
     });
     expect(parsed.issues).toEqual(['boxes[2].kind must be image or video.']);
+  });
+
+  it('takes no optional box until both clients price and draw an empty one', () => {
+    const parsed = parsePresetManifest({
+      ...example,
+      boxes: [(example.boxes as Record<string, unknown>[])[0], { ...(example.boxes as Record<string, unknown>[])[1], required: false }],
+    });
+    expect(parsed.issues).toEqual(['boxes[1].required must be true: every box is required for now.']);
+    expect(manifest().boxes.every((box) => box.required)).toBe(true);
   });
 
   it('reads a stored version back, and nothing from a row that does not hold together', () => {
@@ -222,6 +236,20 @@ describe('a preset run, built on the server', () => {
     expect(() => readPresetRunBody({ version: 1, inputs: [], expectedCostCredits: 1.5 }, { forStart: false })).toThrow(PresetRequestError);
   });
 
+  it('starts nothing without the price the page showed', () => {
+    const inputs = files(10);
+    expect(readPresetRunBody({ version: 3, inputs, expectedCostCredits: 168 }, { forStart: true }).expectedCostCredits).toBe(168);
+    for (const expectedCostCredits of [undefined, null]) {
+      try {
+        readPresetRunBody({ version: 3, inputs, expectedCostCredits }, { forStart: true });
+        throw new Error('read a start with no price');
+      } catch (error) {
+        expect(error).toBeInstanceOf(PresetRequestError);
+        expect((error as PresetRequestError).fieldErrors).toEqual({ expectedCostCredits: 'expectedCostCredits must be the price the page showed.' });
+      }
+    }
+  });
+
   it('prices each model family the way its start charges', () => {
     expect(quote(presetVersionFromManifest(omni), 12)).toBe(168);
     expect(quote(presetVersionFromManifest(omni), 25)).toBe(168);
@@ -250,6 +278,48 @@ describe('a preset run, built on the server', () => {
   });
 });
 
+describe('the price a page shows before it measures a clip', () => {
+  // A model whose output is 5, 10 or 15 s long and priced by that length: a 10 s sample and a
+  // 12 s clip both make a 10 s video, so a probe two seconds away saw a flat price (#988's review).
+  const stepped = presetVersionFromManifest(omni);
+  const steppedModel = {
+    controls: [{ key: 'duration', type: 'choice', options: [{ value: '5' }, { value: '10' }, { value: '15' }] }],
+    inputModes: [{ slots: [
+      { key: 'imageReferences', kind: 'image' },
+      { key: 'videoReferences', kind: 'video', minDurationSeconds: 3, maxDurationSeconds: 20 },
+    ] }],
+  } as unknown as Parameters<typeof presetSamplePriceWith>[1];
+  const byOutputLength = (run: PresetRunRequest) => Number(run.settings.duration) * 10;
+
+  it('tries every whole second a clip box takes, and its bounds', () => {
+    expect(presetProbeLengths({ minSeconds: 4, maxSeconds: 8 })).toEqual([4, 5, 6, 7, 8]);
+    expect(presetProbeLengths({ minSeconds: 3.5, maxSeconds: 6.2 })).toEqual([3.5, 4, 5, 6, 6.2]);
+    const open = presetProbeLengths({ minSeconds: null, maxSeconds: null });
+    expect(open[0]).toBe(1);
+    expect(open[open.length - 1]).toBe(600);
+    expect(open.length).toBeLessThanOrEqual(122);
+  });
+
+  it('finds a price that moves in steps the sample\'s neighbours share', () => {
+    expect(presetSamplePriceWith(stepped, steppedModel, 'rev-1', byOutputLength)).toEqual({ credits: 100, followsLength: true, sampleSeconds: 10 });
+  });
+
+  it('calls a price flat only when every length gives it, and a length that does not quote a change', () => {
+    expect(presetSamplePriceWith(stepped, steppedModel, 'rev-1', () => 168)).toEqual({ credits: 168, followsLength: false, sampleSeconds: null });
+    const refusesLong = (run: PresetRunRequest) => {
+      if (Number(run.settings.duration) > 10) throw new Error('too long for this model');
+      return 168;
+    };
+    expect(presetSamplePriceWith(stepped, steppedModel, 'rev-1', refusesLong)).toMatchObject({ credits: 168, followsLength: true });
+  });
+
+  it('keeps the real catalog\'s flat and length-priced models as they are', () => {
+    expect(validatePresetManifest(omni, { web: catalog }).prices.web).toEqual({ credits: 168, followsLength: false, sampleSeconds: null });
+    expect(validatePresetManifest(seedance, { web: catalog }).prices.web).toEqual({ credits: 230, followsLength: true, sampleSeconds: 10 });
+    expect(validatePresetManifest(motion, { web: catalog }).prices.web).toMatchObject({ followsLength: true });
+  });
+});
+
 describe('validating a manifest before it is staged', () => {
   it('prices a valid manifest on each platform it names', () => {
     const result = validatePresetManifest(omni, { web: catalog });
@@ -272,5 +342,46 @@ describe('validating a manifest before it is staged', () => {
       expect.stringContaining('takes no @handle'),
       expect.stringContaining('No mobile catalog'),
     ]));
+  });
+});
+
+describe('a live template held to a new catalog release', () => {
+  const version = presetVersionFromManifest(omni);
+  const models = new Set(catalog.catalog.models.map((model) => `${model.kind}:${model.id}`));
+  const release = { revision: 'rev-2', models, catalogs: { web: catalog, mobile: catalog } };
+  const webOnly = { web: true, mobile: false };
+
+  it('stays live on a release that still runs it', () => {
+    expect(presetReleaseProblem(version, webOnly, release)).toBeNull();
+    expect(validatePresetVersion(version, ['web'], { web: catalog })).toEqual({ issues: [], prices: { web: { credits: 168, followsLength: false, sampleSeconds: null } } });
+  });
+
+  it('stops when its model left the release', () => {
+    expect(presetReleaseProblem(version, webOnly, { ...release, models: new Set(['video:seedance-2']) }))
+      .toBe('Model video:gemini-omni-video left catalog release rev-2.');
+  });
+
+  it('stops when the release still lists the model but its version no longer holds there', () => {
+    // A release that took away the resolution this template sets: the model is there, every start refused.
+    const without720 = {
+      ...catalog,
+      catalog: {
+        ...catalog.catalog,
+        models: catalog.catalog.models.map((model) => (model.id !== 'gemini-omni-video' ? model : {
+          ...model,
+          controls: model.controls.map((control) => (control.key !== 'resolution' || control.type !== 'choice' ? control : {
+            ...control,
+            options: control.options.filter((option) => option.value !== '720p'),
+          })),
+        })),
+      },
+    } as PresetValidationCatalog;
+    const problem = presetReleaseProblem(version, webOnly, { ...release, catalogs: { web: without720 } });
+    expect(problem).toMatch(/^Catalog release rev-2: web: the sample run does not quote/);
+  });
+
+  it('leaves it alone on a platform the release does not offer the model on: the reads leave it out there', () => {
+    const noMobileModel = { ...catalog, catalog: { ...catalog.catalog, models: catalog.catalog.models.filter((model) => model.id !== 'gemini-omni-video') } };
+    expect(presetReleaseProblem(version, { web: false, mobile: true }, { ...release, catalogs: { web: catalog, mobile: noMobileModel } })).toBeNull();
   });
 });

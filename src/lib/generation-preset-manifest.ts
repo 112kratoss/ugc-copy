@@ -172,7 +172,9 @@ function readBoxes(value: unknown, issues: Issues): PresetManifestBox[] {
     if (minSeconds !== null && maxSeconds !== null && minSeconds > maxSeconds) {
       issues.push(`${field}.minSeconds must not exceed maxSeconds.`);
     }
-    if (raw.required !== undefined && typeof raw.required !== 'boolean') issues.push(`${field}.required must be true or false.`);
+    // Every box is required for now (#988's review): an optional one needs both clients to price and
+    // draw an empty box, and the quote to price it absent, which no template has asked for yet.
+    if (raw.required !== undefined && raw.required !== true) issues.push(`${field}.required must be true: every box is required for now.`);
     return [{
       key: raw.key,
       kind: raw.kind as PresetBoxKind,
@@ -180,7 +182,7 @@ function readBoxes(value: unknown, issues: Issues): PresetManifestBox[] {
       handle,
       label: text(raw.label, `${field}.label`, 80, issues) ?? '',
       tip: text(raw.tip, `${field}.tip`, 200, issues, false),
-      required: raw.required !== false,
+      required: true,
       sampleSeconds: seconds(raw.sampleSeconds, `${field}.sampleSeconds`, issues),
       minSeconds,
       maxSeconds,

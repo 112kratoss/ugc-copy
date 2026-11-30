@@ -50,6 +50,7 @@ export interface PresetInputFact {
 export interface PresetRunBody {
   version: number;
   inputs: PresetInputFact[];
+  /** Always a number on a start; a quote may leave it out. */
   expectedCostCredits: number | null;
 }
 
@@ -112,7 +113,11 @@ export function readPresetRunBody(value: unknown, { forStart }: { forStart: bool
   });
   const rawCost = value.expectedCostCredits;
   let expectedCostCredits: number | null = null;
-  if (rawCost !== undefined && rawCost !== null) {
+  // The price the page showed is the person's only word on what the run costs (they never see its
+  // model or settings), so a start must name it and is never charged above it (#988's review).
+  if (forStart && (rawCost === undefined || rawCost === null)) {
+    fieldErrors.expectedCostCredits = 'expectedCostCredits must be the price the page showed.';
+  } else if (rawCost !== undefined && rawCost !== null) {
     if (typeof rawCost !== 'number' || !Number.isSafeInteger(rawCost) || rawCost < 0) {
       fieldErrors.expectedCostCredits = 'expectedCostCredits must be a whole number of credits, zero or more.';
     } else {
@@ -301,35 +306,74 @@ export function presetStartRequestBody(run: PresetRunRequest, expectedCostCredit
 
 /**
  * The files a sample run is priced with: each box once, a clip at its sample
- * length (10 s unless the template says otherwise), held to its bounds. A
- * second set with every clip two seconds longer (or shorter, at the top bound)
- * tells whether the price follows the length at all.
+ * length (10 s unless the template says otherwise), held to its bounds.
  */
 export function presetSampleInputs(
   version: PresetVersionRecord,
   descriptor: Pick<GenerationModelDescriptor, 'controls' | 'inputModes'>,
-  shiftSeconds = 0,
 ): { inputs: PresetInputFact[]; sampleSeconds: number | null } {
   let sampleSeconds: number | null = null;
   const inputs = version.boxes.map((box): PresetInputFact => {
     if (box.kind === 'image') return { box: box.key, url: null, storagePath: null, durationSeconds: null };
     const { minSeconds, maxSeconds } = presetBoxBounds(version, box, descriptor);
-    const low = minSeconds ?? 1;
-    const high = maxSeconds ?? 600;
-    const sample = Math.min(high, Math.max(low, box.sampleSeconds ?? 10));
+    const sample = Math.min(maxSeconds ?? 600, Math.max(minSeconds ?? 1, box.sampleSeconds ?? 10));
     sampleSeconds ??= sample;
-    const shifted = shiftSeconds === 0
-      ? sample
-      : sample + shiftSeconds <= high ? sample + shiftSeconds : Math.max(low, sample - shiftSeconds);
-    return { box: box.key, url: null, storagePath: null, durationSeconds: shifted };
+    return { box: box.key, url: null, storagePath: null, durationSeconds: sample };
   });
   return { inputs, sampleSeconds };
 }
 
-/** The price a page shows before measuring: the sample's, and whether a longer clip changes it. */
-export function presetPriceFromSamples(sampleCredits: number, shiftedCredits: number | null, sampleSeconds: number | null): PresetPrice {
-  const followsLength = shiftedCredits !== null && shiftedCredits !== sampleCredits;
-  return { credits: sampleCredits, followsLength, sampleSeconds: followsLength ? sampleSeconds : null };
+/** At most this many lengths are tried per clip box; a wider range is stepped through, its ends kept. */
+const MAX_PROBED_LENGTHS = 120;
+
+/**
+ * The clip lengths a box is priced at to learn whether its price follows the
+ * clip: each whole second its bounds allow, and the bounds themselves. One
+ * nearby length proves nothing: the output length snaps to the model's
+ * lengths, and a price can move in steps (#988's review).
+ */
+export function presetProbeLengths(bounds: { minSeconds: number | null; maxSeconds: number | null }): number[] {
+  const low = bounds.minSeconds ?? 1;
+  const high = Math.max(low, bounds.maxSeconds ?? 600);
+  const first = Math.ceil(low);
+  const last = Math.floor(high);
+  const step = Math.max(1, Math.ceil((last - first + 1) / MAX_PROBED_LENGTHS));
+  const lengths = new Set<number>([low, high]);
+  for (let seconds = first; seconds <= last; seconds += step) lengths.add(seconds);
+  return [...lengths].sort((a, b) => a - b);
+}
+
+/**
+ * The price a page shows before the person's files are measured: the sample
+ * run's, and whether any clip length a box takes prices differently, each clip
+ * box tried across its bounds with the other boxes held at their samples. A
+ * length that does not quote counts as a different price, so the page asks the
+ * quote for the person's own clip rather than start at a price that may not
+ * hold. Throws when the sample run itself does not quote.
+ */
+export function presetSamplePriceWith(
+  version: PresetVersionRecord,
+  descriptor: Pick<GenerationModelDescriptor, 'controls' | 'inputModes'>,
+  catalogRevision: string,
+  quote: (run: PresetRunRequest) => number,
+): PresetPrice {
+  const options = { descriptor, catalogRevision };
+  const sample = presetSampleInputs(version, descriptor);
+  const credits = quote(buildPresetRunRequest(version, sample.inputs, options));
+  const differs = version.boxes.some((box) => {
+    if (box.kind === 'image') return false;
+    const sampled = sample.inputs.find((input) => input.box === box.key)?.durationSeconds ?? null;
+    return presetProbeLengths(presetBoxBounds(version, box, descriptor)).some((seconds) => {
+      if (seconds === sampled) return false;
+      const inputs = sample.inputs.map((input) => (input.box === box.key ? { ...input, durationSeconds: seconds } : input));
+      try {
+        return quote(buildPresetRunRequest(version, inputs, options)) !== credits;
+      } catch {
+        return true;
+      }
+    });
+  });
+  return { credits, followsLength: differs, sampleSeconds: differs ? sample.sampleSeconds : null };
 }
 
 /** What a client is told of a version: never its model, settings, prompt or slots. */

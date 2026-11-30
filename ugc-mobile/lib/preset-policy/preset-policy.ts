@@ -125,6 +125,22 @@ export const PRESET_REFUSAL_WORDS: Record<string, string> = {
   [INVALID_PRESET_INPUTS_CODE]: 'Check the boxes marked below, then generate again.',
 };
 
+/**
+ * The creators' start's refusals a new price answers, with nothing held: the price rose since the
+ * page drew it (`cost_changed`), the clip measured longer than the page read it
+ * (`REFERENCE_DURATION_CHANGED`, which carries the new figure as `costCredits`), or a catalog
+ * release landed between the two reads (`CATALOG_CHANGED`). The page asks the quote again for the
+ * same files, shows the new price, and starts only on the next press, at that price.
+ */
+export const PRESET_PRICE_REFUSAL_CODES: ReadonlySet<string> = new Set(['cost_changed', 'REFERENCE_DURATION_CHANGED', 'CATALOG_CHANGED']);
+
+/** What the page says once a price refusal is answered: the new price, or that one is coming. */
+export function presetPriceChangedWords(credits: number | null): string {
+  return credits === null
+    ? 'The price of this run changed. Getting the new price…'
+    : `The price is now ${presetCreditWords(credits)}. Generate again to go on.`;
+}
+
 /** Beside a photo box: the person in it must be the one making it, or have agreed. */
 export const PRESET_CONSENT_LINE = 'Use a photo of yourself, or of someone who agreed.';
 
@@ -137,10 +153,14 @@ export const PRESET_CATALOG_TITLE = 'Templates';
 /** The box keys a request names: what the server's preset manifests allow. */
 const BOX_KEY_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
 const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+// A canvas template opens at /templates/<its id> as well as its slug, so a preset's slug never has
+// an id's shape: an address that does is a canvas template's, and no client asks for a preset there.
+const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const BOX_KINDS: ReadonlySet<string> = new Set<PresetBoxKind>(['image', 'video', 'audio']);
 
 export function isPresetSlug(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 3 && value.length <= 64 && SLUG_PATTERN.test(value);
+  return typeof value === 'string' && value.length >= 3 && value.length <= 64 && SLUG_PATTERN.test(value)
+    && !ID_PATTERN.test(value);
 }
 
 export function isPresetBoxKey(value: unknown): value is string {

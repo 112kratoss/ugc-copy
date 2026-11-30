@@ -21,6 +21,7 @@
  * here carries a secret, and the prompt is printed only as its length.
  */
 
+import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -32,11 +33,11 @@ import {
   type CatalogPlatform,
 } from '../../src/lib/generation-model-catalog';
 import { buildCodeGenerationModelOperations } from '../../src/lib/generation-model-runtime';
-import { parsePublishedModelDescriptor } from '../../src/lib/generation-model-descriptor-parser';
 import {
   parsePresetManifest,
   presetManifestHash,
   PRESET_MEDIA_BUCKET,
+  readPresetVersionRow,
   type PresetManifest,
   type PresetManifestMedia,
   type PresetStoredMedia,
@@ -49,10 +50,11 @@ import {
 } from '../../src/lib/generation-preset-store';
 import {
   validatePresetManifest,
+  validatePresetVersion,
   type PresetValidationCatalog,
 } from '../../src/lib/generation-preset-validation';
-import type { GenerationModelOperationalConfig } from '../../src/lib/generation-model-runtime';
-import { loadActiveCatalog, type ActiveCatalogSnapshot } from './generation-model-catalog';
+import { loadActiveCatalog } from './generation-model-catalog';
+import { presetReleaseCheck, presetValidationCatalogFromRelease } from './generation-preset-release-catalog';
 
 type Output = { log: (line: string) => void };
 type Flags = Map<string, string | true>;
@@ -120,40 +122,6 @@ function createAdminClient(environment: NodeJS.ProcessEnv): SupabaseClient {
   });
 }
 
-/** A platform's catalog as the routes read it, built from the active release's entries. */
-export function presetValidationCatalogFromRelease(
-  active: ActiveCatalogSnapshot,
-  platform: CatalogPlatform,
-): PresetValidationCatalog {
-  const operations = new Map<string, GenerationModelOperationalConfig>();
-  const models = active.entries
-    .filter((entry) => (platform === 'mobile' ? entry.mobileEnabled : entry.webEnabled))
-    .map((entry) => {
-      const descriptor = parsePublishedModelDescriptor(entry.publicDescriptor, entry.modelId, active.schemaVersion, {
-        web: entry.webEnabled,
-        mobile: entry.mobileEnabled,
-      });
-      operations.set(entry.modelId, {
-        modelId: entry.modelId,
-        kind: descriptor.kind,
-        adapterKey: entry.adapterKey as GenerationModelOperationalConfig['adapterKey'],
-        adapterConfig: entry.adapterConfig,
-        providerModelMap: entry.providerModelMap,
-        pricingStrategy: entry.pricingStrategy as GenerationModelOperationalConfig['pricingStrategy'],
-        pricingConfig: entry.pricingConfig,
-        validationStrategy: entry.validationStrategy as GenerationModelOperationalConfig['validationStrategy'],
-        validationConfig: entry.validationConfig,
-        verificationConfig: entry.verificationConfig,
-      });
-      return descriptor;
-    });
-  return {
-    catalog: { schemaVersion: active.schemaVersion, revision: active.revision, defaults: { image: null, video: null, motion: null }, models },
-    operations,
-  };
-}
-
-/** The code catalog, for a check with no service role (a manifest's shape and prices before any release). */
 function codeValidationCatalog(platform: CatalogPlatform): PresetValidationCatalog {
   return {
     catalog: buildGenerationModelCatalog({ platform, schemaVersion: 2 }),
@@ -259,6 +227,25 @@ async function liveVersionNumber(client: SupabaseClient, preset: PresetRow): Pro
     .maybeSingle();
   if (error) throw error;
   return (data as { version: number } | null)?.version ?? null;
+}
+
+/**
+ * A stored version held to the active release on the platforms its preset is offered on, before it
+ * goes live (publish, rollback, enable): a release since it was staged may have dropped its model, a
+ * setting value or a slot, and a template put live on it would offer a run every start refuses.
+ */
+async function storedVersionIssues(client: SupabaseClient, preset: PresetRow, versionId: string) {
+  const { data, error } = await client
+    .from('generation_preset_versions')
+    .select(PRESET_VERSION_COLUMNS)
+    .eq('id', versionId)
+    .maybeSingle();
+  if (error) throw error;
+  const version = data ? readPresetVersionRow(data as Record<string, unknown>, preset.slug) : null;
+  const release = presetReleaseCheck(await loadActiveCatalog(client));
+  if (!version) return { revision: release.revision, issues: ['The stored version no longer reads back.'] };
+  const platforms = (['web', 'mobile'] as const).filter((platform) => (platform === 'web' ? preset.available_web : preset.available_mobile));
+  return { revision: release.revision, issues: validatePresetVersion(version, platforms, release.catalogs).issues };
 }
 
 async function userIdForHandle(client: SupabaseClient, handle: string): Promise<string> {
@@ -414,7 +401,11 @@ export async function runGenerationPresetsCli(
       await updatePreset(client, row, { tester_user_ids: [...(row.tester_user_ids ?? []), testerIds[0]] });
     }
 
-    const folder = `${manifest.slug}/v${nextVersion}`;
+    // The version's own id names its media folder and is its row's id, so a stage that fails part
+    // way (an upload, the insert, another stage taking the number) is run again into a new folder,
+    // and the objects it left are unreferenced, for the orphan sweep.
+    const versionId = randomUUID();
+    const folder = `${manifest.slug}/${versionId}`;
     const before: PresetStoredMedia[] = [];
     for (const [index, media] of manifest.demo.before.entries()) {
       before.push(await uploadMedia(client, directory, folder, `before-${index + 1}`, media));
@@ -424,6 +415,7 @@ export async function runGenerationPresetsCli(
     const { data: staged, error: stageError } = await client
       .from('generation_preset_versions')
       .insert({
+        id: versionId,
         preset_id: row.id,
         version: nextVersion,
         name: manifest.name,
@@ -456,7 +448,21 @@ export async function runGenerationPresetsCli(
     const expected = expectedFlag === 'none' ? null : Number(expectedFlag);
     if (live !== expected) throw new Error(`The live version is ${live ?? 'none'}, not ${expectedFlag}.`);
     if (command === 'rollback' && live === null) throw new Error('Nothing is live to roll back from; publish instead.');
-    const plan = { operation: command, slug: preset.slug, from: live, to: target.version, status: apply ? 'applied' : 'dry-run' };
+    const check = await storedVersionIssues(client, preset, target.id);
+    const plan = {
+      operation: command,
+      slug: preset.slug,
+      from: live,
+      to: target.version,
+      revision: check.revision,
+      issues: check.issues,
+      status: check.issues.length > 0 ? 'invalid' : apply ? 'applied' : 'dry-run',
+    };
+    if (check.issues.length > 0) {
+      print(output, plan);
+      process.exitCode = 1;
+      return;
+    }
     if (!apply) {
       print(output, plan);
       return;
@@ -502,6 +508,15 @@ export async function runGenerationPresetsCli(
     const patch = command === 'disable'
       ? { status: 'disabled', disabled_reason: requireFlag(flags, '--reason') }
       : { status: preset.live_version_id ? 'live' : 'draft', disabled_reason: null };
+    if (command === 'enable' && preset.live_version_id) {
+      // A template a catalog release disabled goes live again only on a version that holds now.
+      const check = await storedVersionIssues(client, preset, preset.live_version_id);
+      if (check.issues.length > 0) {
+        print(output, { operation: command, slug: preset.slug, revision: check.revision, issues: check.issues, status: 'invalid' });
+        process.exitCode = 1;
+        return;
+      }
+    }
     print(output, { operation: command, slug: preset.slug, patch, status: apply ? 'applied' : 'dry-run', preset: apply ? await updatePreset(client, preset, patch) : preset });
     return;
   }

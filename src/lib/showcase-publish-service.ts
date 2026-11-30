@@ -78,6 +78,7 @@ import {
 } from '@/lib/showcase-feed-cache';
 import { notifyPostedRemix } from '@/lib/completed-remix-notification';
 import { sendDeferrableNotification, type RunAfterResponse } from '@/lib/deferrable-notification';
+import { isPresetResultGeneration } from '@/lib/preset-result';
 import { isTemplateResultGeneration, shownGenerationModel } from '@/lib/template-result';
 import {
   getRemixRecipeTermsRefusalBody,
@@ -99,7 +100,7 @@ const MISSING_POST_RESOURCE_BUNDLES_SCHEMA_ERROR =
 // `archived_at` and `moderation_removed_at` say whether anything of the
 // creation, its exact prompt or its saved inputs, may go into its recipe
 // (`creationMaySharePostInputs`).
-const GENERATION_SELECT_WITH_SHOWCASE_ASSET = 'id, user_id, status, model, category, creation_mode, output_url, showcase_asset_path, title, description, prompt, template_run_id, template_run_step_id, archived_at, moderation_removed_at';
+const GENERATION_SELECT_WITH_SHOWCASE_ASSET = 'id, user_id, status, model, category, creation_mode, output_url, showcase_asset_path, title, description, prompt, template_run_id, template_run_step_id, preset_version_id, archived_at, moderation_removed_at';
 // The legacy variant serves schemas that predate `showcase_asset_path`, which
 // also predate the template system — so it omits the template columns too and
 // such rows publish as ordinary generations.
@@ -119,6 +120,7 @@ type GenerationRow = {
   prompt?: string | null;
   template_run_id?: string | null;
   template_run_step_id?: string | null;
+  preset_version_id?: string | null;
   archived_at?: string | null;
   moderation_removed_at?: string | null;
 };
@@ -688,8 +690,12 @@ export async function publishGenerationToShowcaseForRoute({
     return { ok: false, status: 400, body: { error: 'Cannot publish a generation that has not succeeded' } };
   }
 
+  // A one-tap template's result is the person's own creation, but its prompt is the template's and
+  // was never stored (`generation-preset-scope.ts`), and nobody remixes it: like a template run's
+  // result, it shares its media and a caption, never a recipe, free or paid.
+  const recipeLocked = isCanonicalTemplateResult || isPresetResultGeneration(generation);
   if (
-    isCanonicalTemplateResult
+    recipeLocked
     && (
       requestBody.exposePromptPublic === true
       || requestBody.shareInputMediaForRemix === true
@@ -705,18 +711,18 @@ export async function publishGenerationToShowcaseForRoute({
   }
 
   const requestedVisibility = normalizeRequestedVisibility(requestBody.visibility, isPublic);
-  const prompt = isCanonicalTemplateResult ? undefined : requestedPrompt;
-  const workflowSettings = isCanonicalTemplateResult ? undefined : requestedWorkflowSettings;
+  const prompt = recipeLocked ? undefined : requestedPrompt;
+  const workflowSettings = recipeLocked ? undefined : requestedWorkflowSettings;
   const effectiveVisibility = requestedVisibility;
   const shouldExposePost = effectiveVisibility !== 'private';
   const effectiveIsPublic = effectiveVisibility === 'public';
   const effectiveShareInputMediaForRemix = effectiveIsPublic && requestBody.shareInputMediaForRemix === true;
-  const hasRequestedResourceBundlePayload = !isCanonicalTemplateResult
+  const hasRequestedResourceBundlePayload = !recipeLocked
     && Object.prototype.hasOwnProperty.call(requestBody, 'resourceBundle');
   // Editors echo owner reads back, and reads merge generation-derived
   // reference items in with generation_inputs paths. They are re-derived on
   // every read, so drop them before validation rather than reject the publish.
-  const requestedResourceBundle = isCanonicalTemplateResult
+  const requestedResourceBundle = recipeLocked
     ? null
     : stripDerivedGenerationReferenceItems(requestBody.resourceBundle ?? null);
   const requestedAccessMode = requestedResourceBundle?.accessMode ?? 'none';
@@ -813,7 +819,7 @@ export async function publishGenerationToShowcaseForRoute({
     return { ok: false, status: 400, body: resourceBundleLengthError };
   }
   let frozenSoldBundleForRepublish: PostResourceBundleInput | null = null;
-  if (effectiveVisibility === 'public' && !effectiveHasResourceBundlePayload && !isCanonicalTemplateResult) {
+  if (effectiveVisibility === 'public' && !effectiveHasResourceBundlePayload && !recipeLocked) {
     try {
       frozenSoldBundleForRepublish = await resolvedDependencies.loadFrozenSoldGenerationBundleForQuality({
         generationId,
@@ -836,7 +842,7 @@ export async function publishGenerationToShowcaseForRoute({
   // the post goes public or a caller asks for the prompt on the post. A read that
   // fails refuses, so a paid prompt never goes out free by accident.
   let remixTerms: Awaited<ReturnType<typeof loadRemixRecipeTerms>> | null = null;
-  if (!isCanonicalTemplateResult && (effectiveVisibility === 'public' || requestBody.exposePromptPublic === true)) {
+  if (!recipeLocked && (effectiveVisibility === 'public' || requestBody.exposePromptPublic === true)) {
     try {
       remixTerms = await resolvedDependencies.loadRemixRecipeTerms(adminSupabase, generationId);
     } catch (error) {
@@ -1076,7 +1082,7 @@ export async function publishGenerationToShowcaseForRoute({
   // what it has, and a creation with nothing to share, no prompt or off public view, is not asked.
   if (
     isComposeSubmission
-    && !isCanonicalTemplateResult
+    && !recipeLocked
     && typeof requestBody.allowRemixes === 'boolean'
     && requestedAccessMode === 'none'
     && !existingRating.data
@@ -1227,7 +1233,7 @@ export async function publishGenerationToShowcaseForRoute({
     showcase_asset_path: nextShowcaseAssetPath,
     output_url: nextOutputUrl,
     // Written only when sent: a visibility change and an older composer leave the post's own.
-    ...(typeof requestBody.allowRemixes === 'boolean' && !isCanonicalTemplateResult
+    ...(typeof requestBody.allowRemixes === 'boolean' && !recipeLocked
       ? { remixes_allowed: requestBody.allowRemixes }
       : {}),
   };

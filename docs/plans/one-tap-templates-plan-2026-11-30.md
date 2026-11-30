@@ -47,7 +47,7 @@ routes):
 **An input box** has a `key` (`photo`, `clip`), a `kind` (`image`, `video`, `audio`), a `role` from the
 shared role list in `ugc-mobile/lib/remix-input-slots/` (`reference_image`, `reference_video`,
 `character_image`, `motion_reference_video`, …), a `label` ("Your photo"), a `tip` ("A clear
-head-and-shoulders photo, facing the camera"), `required`, and for a clip `minSeconds`/`maxSeconds`
+head-and-shoulders photo, facing the camera"), `required` (every box, for now), and for a clip `minSeconds`/`maxSeconds`
 read from the model's slot. Server-side only: the catalog `slot` it fills (`imageReferences`,
 `videoReferences`, `characterImage`, …) and the `handle` the hidden prompt names it by.
 

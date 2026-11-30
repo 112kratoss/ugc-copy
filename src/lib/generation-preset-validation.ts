@@ -8,11 +8,9 @@ import type { GenerationModelOperationalConfig } from '@/lib/generation-model-ru
 import type { PresetManifest, PresetVersionRecord } from '@/lib/generation-preset-manifest';
 import { getGenerationPromptSafetyViolation } from '@/lib/generation-prompt-safety';
 import {
-  buildPresetRunRequest,
   presetBoxSlot,
   presetAllowedLengths,
-  presetPriceFromSamples,
-  presetSampleInputs,
+  presetSamplePriceWith,
   PresetRequestError,
   type PresetRunRequest,
 } from '@/lib/generation-preset-run';
@@ -78,19 +76,21 @@ function describeRefusal(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Everything wrong with a manifest against each named platform's catalog, and the price it would show there. */
-export function validatePresetManifest(
-  manifest: PresetManifest,
+/**
+ * Everything wrong with a version against each platform's catalog, and the
+ * price it would show there: a manifest before it is staged, and a stored
+ * version before it is published or enabled, or after a catalog release.
+ */
+export function validatePresetVersion(
+  version: PresetVersionRecord,
+  platforms: readonly CatalogPlatform[],
   catalogs: Partial<Record<CatalogPlatform, PresetValidationCatalog>>,
 ): PresetValidationResult {
   const issues: string[] = [];
   const prices: Partial<Record<CatalogPlatform, PresetPrice>> = {};
-  const version = presetVersionFromManifest(manifest);
 
-  const promptCategory = getGenerationPromptSafetyViolation([manifest.prompt]);
+  const promptCategory = getGenerationPromptSafetyViolation([version.prompt]);
   if (promptCategory) issues.push(`The prompt is refused by the prompt gate (${promptCategory}).`);
-
-  const platforms = (['web', 'mobile'] as const).filter((platform) => manifest.availability[platform]);
   if (platforms.length === 0) issues.push('availability names no platform.');
 
   for (const platform of platforms) {
@@ -99,22 +99,22 @@ export function validatePresetManifest(
       issues.push(`No ${platform} catalog to check against.`);
       continue;
     }
-    const descriptor = snapshot.catalog.models.find((model) => model.id === manifest.model.id && model.kind === manifest.model.kind);
+    const descriptor = snapshot.catalog.models.find((model) => model.id === version.modelId && model.kind === version.modelKind);
     if (!descriptor) {
-      issues.push(`The ${platform} catalog (${snapshot.catalog.revision}) does not offer ${manifest.model.kind} model ${manifest.model.id}.`);
+      issues.push(`The ${platform} catalog (${snapshot.catalog.revision}) does not offer ${version.modelKind} model ${version.modelId}.`);
       continue;
     }
-    const lengthLimit = promptLimitViolation(manifest.model.id, descriptor.displayName, {
-      prompt: manifest.prompt,
-      hasReferenceImages: manifest.boxes.some((box) => box.kind === 'image'),
+    const lengthLimit = promptLimitViolation(version.modelId, descriptor.displayName, {
+      prompt: version.prompt,
+      hasReferenceImages: version.boxes.some((box) => box.kind === 'image'),
     });
     if (lengthLimit) issues.push(`${platform}: ${lengthLimit}`);
 
     let boxesFit = true;
-    for (const box of manifest.boxes) {
+    for (const box of version.boxes) {
       const slot = presetBoxSlot(descriptor, box);
       if (!slot) {
-        issues.push(`${platform}: box ${box.key} names slot ${box.slot}, which ${manifest.model.id} does not have.`);
+        issues.push(`${platform}: box ${box.key} names slot ${box.slot}, which ${version.modelId} does not have.`);
         boxesFit = false;
         continue;
       }
@@ -127,25 +127,55 @@ export function validatePresetManifest(
         boxesFit = false;
       }
     }
-    if (manifest.rules.lengthFromBox && manifest.model.kind !== 'motion' && presetAllowedLengths(descriptor).length === 0) {
+    if (version.rules.lengthFromBox && version.modelKind !== 'motion' && presetAllowedLengths(descriptor).length === 0) {
       issues.push(`${platform}: rules.lengthFromBox needs a model whose output length is a setting.`);
       boxesFit = false;
     }
     if (!boxesFit) continue;
 
     try {
-      const options = { descriptor, catalogRevision: snapshot.catalog.revision };
-      const sample = presetSampleInputs(version, descriptor);
-      const credits = quote(snapshot, buildPresetRunRequest(version, sample.inputs, options));
-      let shifted: number | null = null;
-      if (sample.sampleSeconds !== null) {
-        const longer = presetSampleInputs(version, descriptor, 2);
-        shifted = quote(snapshot, buildPresetRunRequest(version, longer.inputs, options));
-      }
-      prices[platform] = presetPriceFromSamples(credits, shifted, sample.sampleSeconds);
+      prices[platform] = presetSamplePriceWith(version, descriptor, snapshot.catalog.revision, (run) => quote(snapshot, run));
     } catch (error) {
       issues.push(`${platform}: the sample run does not quote: ${describeRefusal(error)}`);
     }
   }
   return { issues, prices };
+}
+
+/** Everything wrong with a manifest against each named platform's catalog, and the price it would show there. */
+export function validatePresetManifest(
+  manifest: PresetManifest,
+  catalogs: Partial<Record<CatalogPlatform, PresetValidationCatalog>>,
+): PresetValidationResult {
+  const platforms = (['web', 'mobile'] as const).filter((platform) => manifest.availability[platform]);
+  return validatePresetVersion(presetVersionFromManifest(manifest), platforms, catalogs);
+}
+
+/** A catalog release as a live template is held to: its revision, its `kind:modelId` pairs, each platform's catalog. */
+export type PresetReleaseCheck = {
+  revision: string;
+  models: ReadonlySet<string>;
+  catalogs: Partial<Record<CatalogPlatform, PresetValidationCatalog>>;
+};
+
+/**
+ * Why a live template must stop after a catalog release, or null. Its model
+ * left the release; or, on a platform it is offered on where the release still
+ * offers its model, the version no longer holds (a setting value or slot it
+ * uses went, its sample run no longer quotes), so every start there would be
+ * refused. A model the release keeps but no longer offers on a platform needs
+ * nothing: the reads leave the template out there.
+ */
+export function presetReleaseProblem(
+  version: PresetVersionRecord,
+  availability: { web: boolean; mobile: boolean },
+  release: PresetReleaseCheck,
+): string | null {
+  const model = `${version.modelKind}:${version.modelId}`;
+  if (!release.models.has(model)) return `Model ${model} left catalog release ${release.revision}.`;
+  const offered = (['web', 'mobile'] as const).filter((platform) => availability[platform]
+    && release.catalogs[platform]?.catalog.models.some((entry) => entry.id === version.modelId && entry.kind === version.modelKind));
+  if (offered.length === 0) return null;
+  const { issues } = validatePresetVersion(version, offered, release.catalogs);
+  return issues.length > 0 ? `Catalog release ${release.revision}: ${issues.join(' ')}`.slice(0, 500) : null;
 }
