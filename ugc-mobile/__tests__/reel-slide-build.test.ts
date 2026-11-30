@@ -189,6 +189,19 @@ describe('when the reel is still', () => {
     expect(motion.still()).toBe(true);
   });
 
+  // Re-review of #981: Android's back gesture from the screen's edge takes the
+  // touch from the pages it began on (ACTION_CANCEL), which never send their end.
+  it("forgets a sideways drag the system took, and holds through Back's scroll after it", () => {
+    const motion = createReelMotion();
+    motion.sideways('dragBegan');
+    motion.sidewaysTaken();
+    expect(motion.still()).toBe(true);
+    motion.sideways('momentumBegan');
+    expect(motion.still()).toBe(false);
+    motion.sideways('momentumEnded');
+    expect(motion.still()).toBe(true);
+  });
+
   it('forgets a sideways swipe the system cut short once the reel is dragged', () => {
     const motion = createReelMotion();
     motion.sideways('dragBegan');

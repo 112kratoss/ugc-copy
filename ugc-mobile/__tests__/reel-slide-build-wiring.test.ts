@@ -75,6 +75,8 @@ describe('the reel builds a slide entering its window in steps', () => {
   // Android, and a step left waiting under Details landed in that slide.
   it('holds the builds while the pages scroll from code', () => {
     expect(viewer).toContain("onMomentumScrollBegin={() => onSidewaysScroll?.('momentumBegan')}");
+    // Re-review of #981: Android's back gesture over Details takes the pages' touch without an end.
+    expect(viewer).toMatch(/const showMediaForActive = useCallback\(\(\) => \{\s+\/\/[^\n]*\n\s+reelMotion\.sidewaysTaken\(\);\s+activeSlideRef\.current\?\.showMedia\(\);\s+\}, \[reelMotion\]\);/);
   });
 
   // Review of #979: a second swipe begun while the first still settled brought the

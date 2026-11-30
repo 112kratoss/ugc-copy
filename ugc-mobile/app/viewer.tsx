@@ -1047,8 +1047,10 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   const [manualRefreshes, setManualRefreshes] = useState(0);
   const refreshSpinnerDue = useViewerRefreshSpinner({ fetching: sourceQuery.isFetching, manualRefreshes });
   const showMediaForActive = useCallback(() => {
+    // Android's back gesture takes the touch from the pages it began on, which then never say it ended.
+    reelMotion.sidewaysTaken();
     activeSlideRef.current?.showMedia();
-  }, []);
+  }, [reelMotion]);
   // Back from the details page is back to the media, not out of the reel.
   // Gated on focus: the listener would otherwise outlive a push to a creator
   // profile or the sign-in screen and swallow their back key.

@@ -166,13 +166,20 @@ function nextListMotion(list: ReelListMotion, event: ReelScrollEvent): ReelListM
  *   with the finger still down. A drag that takes a page mid-snap cuts the
  *   snap short, so its end comes with the finger down too.
  * So the reel rests only with no finger and no momentum on its own list or on a
- * sideways one (a slide's pages, a page of notes).
+ * sideways one (a slide's pages, a page of notes). These are Android's orders:
+ * on iOS a release without deceleration may send no momentum end, so the
+ * motion is read only where the reel stages its slides (`reelSlidesStaged`).
  */
 export interface ReelMotion {
   /** The reel's own list. */
   reel(event: ReelScrollEvent): void;
   /** A sideways list: a slide's pages, a page of notes. */
   sideways(event: ReelScrollEvent): void;
+  /**
+   * The system took a sideways list's touch (Android's back gesture from the
+   * screen's edge, over Details): that drag never sends its end, so it is forgotten.
+   */
+  sidewaysTaken(): void;
   /** The reel's own list has a finger on it or momentum. */
   moving(): boolean;
   /** Nothing moves: the reel's list nor a sideways one. */
@@ -190,6 +197,9 @@ export function createReelMotion(): ReelMotion {
     },
     sideways(event) {
       sideways = nextListMotion(sideways, event);
+    },
+    sidewaysTaken() {
+      sideways = LIST_AT_REST;
     },
     moving() {
       return reel.dragging || reel.momentum;
