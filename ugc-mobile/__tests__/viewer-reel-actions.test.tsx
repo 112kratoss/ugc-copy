@@ -86,6 +86,8 @@ const saverNotice = vi.hoisted(() => {
 const screenState = vi.hoisted(() => ({
   callbacksFor: null as null | ((item: unknown) => Record<string, unknown>),
   zoomOptions: null as null | { activeItemId: string | null; activePost: unknown },
+  /** How many times the screen has drawn: its zoom stage is asked once a draw. */
+  renders: 0,
   zoom: {
     chromeDrawn: false,
     dismiss: vi.fn(),
@@ -194,6 +196,7 @@ vi.mock('@/components/media-zoom', () => ({
   useMediaZoomReclaims: () => 0,
   useMediaZoomStage: (options: { activeItemId: string | null; activePost: unknown }) => {
     screenState.zoomOptions = options;
+    screenState.renders += 1;
     return screenState.zoom;
   },
   useMediaZoomUncovering: () => false,
@@ -669,7 +672,7 @@ describe("a drag's start in a reel with posts either side", () => {
     const before = apiCalls();
 
     act(() => {
-      tree.root.findByType('flat-list' as never).props.onScrollBeginDrag?.();
+      tree.root.findByType('flat-list' as never).props.onScrollBeginDrag?.({ nativeEvent: { contentOffset: { x: 0, y: 844 } } });
     });
     await settle();
 
@@ -677,6 +680,122 @@ describe("a drag's start in a reel with posts either side", () => {
     expect(reelIds(tree)).toEqual(['post-a', 'post-b', 'post-c', 'post-d']);
     expect(activeId()).toBe('post-b');
   });
+});
+
+// Re-review of #979, on Android: the reel builds each neighbour a step at a
+// time (160 ms apart) while it is still, so no swipe builds a whole slide as it
+// moves. Android's events are replayed in the order React Native 0.83's
+// ReactScrollView sends them (checked on the Pixel 9a).
+describe('the steps a reel builds while it is still, on Android', () => {
+  const PAGE = 844;
+  type SlideProps = { build: string; onLeaveWindow?: (itemId: string) => void };
+  type ListProps = {
+    data: ImmersivePreviewItem[];
+    renderItem: (info: { item: ImmersivePreviewItem; index: number }) => React.ReactElement<SlideProps>;
+    onScrollBeginDrag: (event: unknown) => void;
+    onScrollEndDrag?: (event: unknown) => void;
+    onMomentumScrollBegin: (event: unknown) => void;
+    onMomentumScrollEnd: (event: unknown) => void;
+  };
+  const listOf = (tree: renderer.ReactTestRenderer) => tree.root.findByType('flat-list' as never).props as ListProps;
+  /** The reel `page` pages down, as the list's events say it. */
+  const at = (page: number) => ({ nativeEvent: { contentOffset: { x: 0, y: PAGE * page } } });
+  const slide = (tree: renderer.ReactTestRenderer, id: string) => {
+    const list = listOf(tree);
+    const index = list.data.findIndex((item) => item.id === id);
+    return list.renderItem({ item: list.data[index], index }).props;
+  };
+  const send = (tree: renderer.ReactTestRenderer, handler: Exclude<keyof ListProps, 'data' | 'renderItem'>, event: unknown) => {
+    act(() => {
+      listOf(tree)[handler]?.(event);
+    });
+  };
+  const wait = (ms: number) => act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  });
+  /** Waits for every step at rest: the reel opens with its neighbours as shells. */
+  async function builtWhole(tree: renderer.ReactTestRenderer, ...ids: string[]) {
+    for (let waited = 0; waited < 4000 && !ids.every((id) => slide(tree, id).build === 'full'); waited += 50) await wait(50);
+    for (const id of ids) expect(slide(tree, id).build).toBe('full');
+  }
+
+  beforeEach(() => {
+    platformState.os = 'android';
+    // Landed with its own rail drawn: the reel may build its neighbours.
+    screenState.zoom.landed = true;
+    screenState.zoom.chromeDrawn = true;
+  });
+
+  afterEach(() => {
+    screenState.zoom.landed = false;
+    screenState.zoom.chromeDrawn = false;
+  });
+
+  // A drag begun after the last swipe stopped but before Android's stillness
+  // check had finished does not stop that check: with the finger then held
+  // still, it sends its momentum end mid-drag.
+  it('builds nothing while a finger is on the reel, a momentum end mid-drag included', async () => {
+    seedLane('viewer-1', lanePosts());
+    const tree = await renderReel('post-b');
+
+    send(tree, 'onScrollBeginDrag', at(1));
+    expect(slide(tree, 'post-c').build).toBe('chrome');
+    send(tree, 'onMomentumScrollEnd', at(1));
+    await wait(450);
+    expect(slide(tree, 'post-c').build).toBe('chrome');
+
+    // Let go: a momentum begin, and its end once the reel is still.
+    send(tree, 'onScrollEndDrag', at(1));
+    send(tree, 'onMomentumScrollBegin', at(1));
+    send(tree, 'onMomentumScrollEnd', at(1));
+    await wait(450);
+    expect(slide(tree, 'post-c').build).not.toBe('chrome');
+  }, 10000);
+
+  // A drag begun before the last swipe's settle had passed the half-page mark
+  // read the page in view as the post it had left, and a long drag could bring
+  // in the post after next without its rail and caption.
+  it('gives the post after next its chrome when a drag begins between two pages', async () => {
+    seedLane('viewer-1', lanePosts());
+    const tree = await renderReel('post-b');
+    expect(slide(tree, 'post-d').build).toBe('shell');
+
+    send(tree, 'onScrollBeginDrag', at(1.4));
+
+    expect(slide(tree, 'post-d').build).toBe('chrome');
+  });
+
+  // A quick back-and-forth brought a slide back whole, mid-swipe, from a record
+  // the next rest had not yet cleared (emulator, 2026-11-30).
+  it('forgets what a slide built once it leaves the window', async () => {
+    seedLane('viewer-1', lanePosts());
+    const tree = await renderReel('post-b');
+    await builtWhole(tree, 'post-a', 'post-c');
+
+    await swipeTo(tree, 2);
+    expect(slide(tree, 'post-a').build).toBe('full');
+    act(() => {
+      slide(tree, 'post-a').onLeaveWindow?.('post-a');
+    });
+
+    expect(slide(tree, 'post-a').build).toBe('shell');
+  }, 10000);
+
+  // Every momentum end drew the whole reel again, even with nothing left to build.
+  it('draws nothing again when a swipe springs back with nothing left to build', async () => {
+    seedLane('viewer-1', lanePosts());
+    const tree = await renderReel('post-b');
+    await builtWhole(tree, 'post-a', 'post-c');
+    const before = screenState.renders;
+
+    send(tree, 'onScrollBeginDrag', at(1));
+    send(tree, 'onScrollEndDrag', at(1.2));
+    send(tree, 'onMomentumScrollBegin', at(1.2));
+    send(tree, 'onMomentumScrollEnd', at(1));
+    await settle();
+
+    expect(screenState.renders).toBe(before);
+  }, 10000);
 });
 
 // A guest can generate, so the reel's Recreate opens a guest's own creation in
@@ -1528,7 +1647,7 @@ describe('a reel a link opened', () => {
     const tree = await renderReel('post-link', LINK_ROUTE);
     // A drag's start builds slides at most; it asks the server for nothing.
     act(() => {
-      tree.root.findByType('flat-list' as never).props.onScrollBeginDrag?.();
+      tree.root.findByType('flat-list' as never).props.onScrollBeginDrag?.({ nativeEvent: { contentOffset: { x: 0, y: 0 } } });
     });
     expect(authState.api.getShowcaseFeed).not.toHaveBeenCalled();
 

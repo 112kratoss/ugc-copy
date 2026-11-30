@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  createReelMotion,
   keepReelSlideBuilds,
   nextReelSlideStep,
   REEL_DETAILS_PAGE_PARTS,
@@ -11,6 +12,7 @@ import {
   reelSlideIdsForDrag,
   reelSlideRestBuilds,
   reelSlidesStaged,
+  withoutReelSlideBuild,
   withReelSlideBuild,
   withReelSlidesBuilt,
   type ReelSlideBuild,
@@ -82,20 +84,101 @@ describe('the slides beside a row', () => {
 describe('what a drag can bring in', () => {
   it('is the slides beside the post in view, at rest', () => {
     expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd'), 1, 1)).toEqual(['c', 'a', 'b']);
-    expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd'), 1, null)).toEqual(['c', 'a', 'b']);
   });
 
   // Review of #979: a second swipe begun while the first still settled found
   // the reel still settled on the post before (Android never sent the first
   // one's momentum end), so the slide after the page in view came in bare.
   it('reaches past the settled post when a drag starts while the last swipe still settles', () => {
-    expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd'), 0, 1)).toEqual(['b', 'c', 'a']);
+    expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd'), 0, 1)).toEqual(['b', 'a', 'c']);
     expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd'), 0, 2)).toEqual(['b', 'c', 'd']);
   });
 
+  // Re-review of #979: begun before that settle passed the half-page mark, the
+  // drag read the page in view as the settled post, and a long second drag
+  // could bring in the post after next without its rail and caption.
+  it('reaches one page further when the reel is between two pages', () => {
+    expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd', 'e'), 1, 1.4)).toEqual(['c', 'a', 'b', 'd']);
+    expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd', 'e'), 2, 1.6)).toEqual(['d', 'b', 'a', 'c']);
+  });
+
+  it('reads a page the reel rests on as that page, whatever the float error', () => {
+    expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd', 'e'), 2, 2.000001)).toEqual(['d', 'b', 'c']);
+    expect(reelSlideIdsForDrag(rows('a', 'b', 'c', 'd', 'e'), 2, 1.999999)).toEqual(['d', 'b', 'c']);
+  });
+
   it('leaves out pages of notes and the closing slide', () => {
-    expect(reelSlideIdsForDrag(rows('a', 'notes-1', 'c'), 0, 1)).toEqual(['c', 'a']);
+    expect(reelSlideIdsForDrag(rows('a', 'notes-1', 'c'), 0, 1)).toEqual(['a', 'c']);
     expect(reelSlideIdsForDrag(rows('a', 'b'), 1, 2)).toEqual(['a', 'b']);
+  });
+});
+
+// Re-review of #979: a slide that left the window kept its record until a rest
+// cleared it, and a quick back-and-forth brought it back whole mid-swipe.
+describe('a slide that leaves the window', () => {
+  it('forgets what it built, and the map stays the same when it had no record', () => {
+    const map = builds([['a', 'full'], ['b', 'chrome']]);
+    expect([...withoutReelSlideBuild(map, 'a')]).toEqual([['b', 'chrome']]);
+    expect(withoutReelSlideBuild(map, 'z')).toBe(map);
+  });
+});
+
+// Android's order of events (React Native 0.83's ReactScrollView, read for the
+// review of #979 and checked on the Pixel 9a): a release, then a momentum begin,
+// then a momentum end once the list has been still for three checks.
+describe('when the reel is still', () => {
+  it('is still once a released swipe has settled', () => {
+    const motion = createReelMotion();
+    expect(motion.still()).toBe(true);
+    motion.dragBegan();
+    expect([motion.moving(), motion.still()]).toEqual([true, false]);
+    motion.dragEnded();
+    motion.momentumBegan();
+    expect(motion.still()).toBe(false);
+    motion.momentumEnded();
+    expect([motion.moving(), motion.still()]).toEqual([false, true]);
+  });
+
+  // Re-review of #979: a drag begun after the last swipe stopped but before
+  // Android's stillness check had finished does not stop that check, and with
+  // the finger then held still it sends its momentum end mid-drag.
+  it('is not still at a momentum end that comes with the finger still down', () => {
+    const motion = createReelMotion();
+    motion.dragBegan();
+    motion.momentumEnded();
+    expect([motion.moving(), motion.still()]).toEqual([true, false]);
+    motion.dragEnded();
+    motion.momentumBegan();
+    motion.momentumEnded();
+    expect(motion.still()).toBe(true);
+  });
+
+  it('stays on the move after a let-go that brings no momentum begin, until the momentum end', () => {
+    const motion = createReelMotion();
+    motion.dragBegan();
+    motion.dragEnded();
+    expect(motion.still()).toBe(false);
+    motion.momentumEnded();
+    expect(motion.still()).toBe(true);
+  });
+
+  // Re-review of #979: Back from Details scrolls the slide's pages from code,
+  // 250 ms on Android, and a step landed in that slide.
+  it('is not still while a sideways list moves, a scroll from code included', () => {
+    const motion = createReelMotion();
+    motion.sideways(true);
+    expect([motion.moving(), motion.still()]).toEqual([false, false]);
+    motion.sideways(false);
+    expect(motion.still()).toBe(true);
+  });
+
+  it('forgets a sideways swipe the system cut short once the reel is dragged', () => {
+    const motion = createReelMotion();
+    motion.sideways(true);
+    motion.dragBegan();
+    motion.dragEnded();
+    motion.momentumEnded();
+    expect(motion.still()).toBe(true);
   });
 });
 

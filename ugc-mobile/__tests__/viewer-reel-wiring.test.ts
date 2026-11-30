@@ -48,8 +48,8 @@ describe('the reel reads the lane it was opened from', () => {
     // At rest only: a request or its answer mid-swipe cost Android its snap (Pixel_9a, 2026-11-24).
     expect(slice('onMomentumScrollEnd={(event) => {', 'if (endSlide && nextIndex >= items.length) {')).toContain('askForNeighbours();');
     expect(viewer).not.toContain('askForNeighbours} ');
-    // A drag's start builds slides at most (lib/reel-slide-build.ts): it reads and writes nothing.
-    const dragStart = slice('onScrollBeginDrag={() => {\n          if (!slidesStaged) return;', 'onMomentumScrollBegin={() => {');
+    // A drag's start and its let-go build slides at most (lib/reel-slide-build.ts): they read and write nothing.
+    const dragStart = slice('onScrollBeginDrag={(event) => {\n          if (!slidesStaged) return;', 'onMomentumScrollBegin={() => {');
     for (const call of ['askForNeighbours', 'retryNeighbours', '.mutate(', 'refetch(', 'fetchNextPage(', 'invalidateQueries(']) {
       expect(dragStart).not.toContain(call);
     }

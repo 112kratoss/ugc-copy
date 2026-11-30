@@ -63,6 +63,7 @@ export const ReelNotesSlide = memo(function ReelNotesSlide({
   onCreatorOpen,
   onActionsOpen,
   onHorizontalScrollToggle,
+  onSidewaysMotion,
   onLayoutAsNeighbour,
   onChromeLayout,
 }: {
@@ -88,6 +89,11 @@ export const ReelNotesSlide = memo(function ReelNotesSlide({
   /** Opens the reel's actions sheet for the post, where there is no native menu. */
   onActionsOpen: (itemId: string) => void;
   onHorizontalScrollToggle?: (scrolling: boolean) => void;
+  /**
+   * The row on the move, from a drag until its card has settled: let go, it
+   * still snaps (Android: the reel builds nothing meanwhile, app/viewer.tsx).
+   */
+  onSidewaysMotion?: (moving: boolean) => void;
   onLayoutAsNeighbour?: () => void;
   onChromeLayout?: () => void;
 }) {
@@ -137,6 +143,10 @@ export const ReelNotesSlide = memo(function ReelNotesSlide({
     onHorizontalScrollToggle?.(false);
     settleAt(event.nativeEvent.contentOffset.x);
   };
+  const onMomentumEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    onDragOrMomentumEnd(event);
+    onSidewaysMotion?.(false);
+  };
 
   return (
     <View
@@ -162,9 +172,13 @@ export const ReelNotesSlide = memo(function ReelNotesSlide({
         scrollEventThrottle={32}
         showsHorizontalScrollIndicator={false}
         onScroll={onScroll}
-        onScrollBeginDrag={() => onHorizontalScrollToggle?.(true)}
+        onScrollBeginDrag={() => {
+          onHorizontalScrollToggle?.(true);
+          onSidewaysMotion?.(true);
+        }}
         onScrollEndDrag={onDragOrMomentumEnd}
-        onMomentumScrollEnd={onDragOrMomentumEnd}
+        onMomentumScrollBegin={() => onSidewaysMotion?.(true)}
+        onMomentumScrollEnd={onMomentumEnd}
         style={{ flexGrow: 0 }}
         // Each card is as tall as its note, so the row is centred on its middle.
         contentContainerStyle={{ paddingHorizontal: NOTE_CARD_SIDE, gap: NOTE_CARD_GAP, alignItems: 'center' }}

@@ -18,7 +18,8 @@
  * demand (owner, 2026-09-25): the slide in view is always whole, and a details
  * page is reached only sideways from it. A slide keeps what it built while it
  * stays beside the one in view; one further off is drawn as a shell again at
- * the next rest, so it leaves the window cheaply on the swipe after.
+ * the next rest, so it leaves the window cheaply on the swipe after, and one
+ * that leaves the window forgets what it built, so it comes back a shell.
  *
  * The details page is built in three parts (`reelSlideDetailsParts`): built in
  * one step at rest it was one 27–29 ms frame half a second after every landing
@@ -93,19 +94,100 @@ export function reelSlideIdsBeside(items: readonly ReelSlideRow[], index: number
   return [items[index + 1], items[index - 1]].flatMap((item) => (item && !item.noteSet ? [item.id] : []));
 }
 
+/** How far from a page the reel may sit and still count as resting on it, in pages (float error only). */
+const REEL_AT_PAGE_SLACK = 0.01;
+
 /**
  * The slides a drag can bring in, given their chrome as it begins: those beside
- * the post the reel settled on, and the page in view with those beside it. The
- * two differ when a drag starts while the last swipe still settles: Android
- * sends no momentum end between the two (ReactScrollView drops its post-touch
- * check on the new touch, or keeps it running through the new swipe), so the
- * reel is still settled on the post before, and the slide after the page in
- * view mounted as a shell.
+ * the post the reel settled on, and every page within one of where the reel
+ * sits as the drag begins (`reelAt`, in pages). A finger moves the reel a
+ * screen at most and the snap after it goes on to the next page only, so from
+ * rest on a page that is the page and those beside it; from between two pages,
+ * one more. The reel sits between pages when a drag starts while the last
+ * swipe still settles: Android sends no momentum end between the two
+ * (ReactScrollView drops its post-touch check on the new touch, or keeps it
+ * running through the new swipe), so the reel is still settled on the post
+ * before, and a long second drag can bring in the post after next.
  */
-export function reelSlideIdsForDrag(items: readonly ReelSlideRow[], settledIndex: number, pageInView: number | null): string[] {
-  const page = pageInView ?? settledIndex;
-  const inView = items[page] && !items[page].noteSet ? [items[page].id] : [];
-  return [...new Set([...reelSlideIdsBeside(items, settledIndex), ...inView, ...reelSlideIdsBeside(items, page)])];
+export function reelSlideIdsForDrag(items: readonly ReelSlideRow[], settledIndex: number, reelAt: number): string[] {
+  const page = Math.round(reelAt);
+  const at = Math.abs(reelAt - page) < REEL_AT_PAGE_SLACK ? page : reelAt;
+  const reach: string[] = [];
+  for (let index = Math.floor(at) - 1; index <= Math.ceil(at) + 1; index += 1) {
+    const item = items[index];
+    if (item && !item.noteSet) reach.push(item.id);
+  }
+  return [...new Set([...reelSlideIdsBeside(items, settledIndex), ...reach])];
+}
+
+/** The builds without a slide's record; `builds` itself when it has none. */
+export function withoutReelSlideBuild(builds: ReelSlideBuilds, itemId: string): ReelSlideBuilds {
+  if (!builds.has(itemId)) return builds;
+  const next = new Map(builds);
+  next.delete(itemId);
+  return next;
+}
+
+/**
+ * Whether the reel is still enough for a step, from what its lists report
+ * (Android; React Native 0.83's ReactScrollView and ReactHorizontalScrollView,
+ * checked on the Pixel 9a, 2026-11-30):
+ * - a release is followed by a momentum begin, and by a momentum end once the
+ *   list has been still for three checks about 20 ms apart;
+ * - a scroll from code that animates (Back from Details) sends a momentum begin
+ *   as it starts and an end when it finishes or is cut short;
+ * - a drag that starts while that check still runs does not stop it: if the
+ *   finger then holds still for three checks, the check sends its momentum end
+ *   with the finger still down.
+ * So the reel rests only with no finger on it, no momentum and no sideways list
+ * on the move (a slide's pages, a page of notes).
+ */
+export interface ReelMotion {
+  /** The reel's own list: a drag began. */
+  dragBegan(): void;
+  /** The reel's own list: the finger let go. */
+  dragEnded(): void;
+  momentumBegan(): void;
+  momentumEnded(): void;
+  /** A sideways list: a drag or momentum began (true), its momentum ended (false). */
+  sideways(moving: boolean): void;
+  /** The reel's own list has a finger on it or momentum. */
+  moving(): boolean;
+  /** Nothing moves: the reel's list nor a sideways one. */
+  still(): boolean;
+}
+
+export function createReelMotion(): ReelMotion {
+  let dragging = false;
+  // From a drag until a momentum end: a release in the post-touch check's gap gets no momentum begin of its own.
+  let momentum = false;
+  let sideways = false;
+  return {
+    dragBegan() {
+      dragging = true;
+      momentum = true;
+      // A sideways swipe the system cut short never says it settled.
+      sideways = false;
+    },
+    dragEnded() {
+      dragging = false;
+    },
+    momentumBegan() {
+      momentum = true;
+    },
+    momentumEnded() {
+      momentum = false;
+    },
+    sideways(moving) {
+      sideways = moving;
+    },
+    moving() {
+      return dragging || momentum;
+    },
+    still() {
+      return !dragging && !momentum && !sideways;
+    },
+  };
 }
 
 /**
