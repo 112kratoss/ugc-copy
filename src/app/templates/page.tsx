@@ -5,6 +5,7 @@ import { OptionalAuth } from '@/components/RouteAuthBoundary';
 import TemplateCatalogClient from '@/components/templates/TemplateCatalogClient';
 import type { MediaTemplate } from '@/components/templates/types';
 import { JsonLd } from '@/components/JsonLd';
+import { loadLivePresets } from '@/lib/generation-preset-pages';
 import { listActiveMediaTemplatesPage } from '@/lib/media-template-service';
 import { createServiceClient } from '@/lib/server-helpers';
 import {
@@ -40,7 +41,7 @@ const loadInitialTemplates = cache(async (): Promise<{ templates: MediaTemplate[
 // live yet") asks not to be indexed, and the sitemap leaves it out the same way;
 // a failed read says nothing about the catalog, so it stays indexable.
 export async function generateMetadata(): Promise<Metadata> {
-  const initialPage = await loadInitialTemplates();
+  const [initialPage, presets] = await Promise.all([loadInitialTemplates(), loadLivePresets()]);
 
   return createMetadata({
     title: 'Media Templates',
@@ -53,15 +54,19 @@ export async function generateMetadata(): Promise<Metadata> {
       'AI video templates',
       'AI image templates',
     ],
-    noIndex: initialPage !== undefined && initialPage.templates.length === 0,
+    noIndex: presets.length === 0 && initialPage !== undefined && initialPage.templates.length === 0,
   });
 }
 
 export default async function TemplatesPage() {
-  const initialPage = await loadInitialTemplates();
+  const [initialPage, presets] = await Promise.all([loadInitialTemplates(), loadLivePresets()]);
 
-  const listedTemplates = (initialPage?.templates ?? [])
-    .filter((template): template is MediaTemplate & { slug: string } => Boolean(template.slug));
+  const listedTemplates = [
+    // One-tap templates first, as the page draws them (generation-preset-pages.ts).
+    ...presets.map((preset) => ({ name: preset.name, slug: preset.slug })),
+    ...(initialPage?.templates ?? [])
+      .filter((template): template is MediaTemplate & { slug: string } => Boolean(template.slug)),
+  ];
 
   return (
     <OptionalAuth>
@@ -86,6 +91,7 @@ export default async function TemplatesPage() {
       <TemplateCatalogClient
         initialTemplates={initialPage?.templates}
         initialNextCursor={initialPage?.nextCursor ?? null}
+        presets={presets}
       />
     </OptionalAuth>
   );

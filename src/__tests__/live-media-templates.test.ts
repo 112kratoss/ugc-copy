@@ -3,7 +3,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { hasLiveMediaTemplates, LIVE_TEMPLATES_READ_TIMEOUT_MS, loadTemplatesLive } from '@/lib/live-media-templates';
+import { hasLiveMediaTemplates, hasLiveWebPresets, LIVE_TEMPLATES_READ_TIMEOUT_MS, loadTemplatesLive } from '@/lib/live-media-templates';
 import { listActiveMediaTemplatesPage } from '@/lib/media-template-service';
 
 /**
@@ -98,6 +98,50 @@ describe('whether a template is live', () => {
 
     expect(filtersOf(catalog.calls.templates).length).toBeGreaterThan(0);
     expect(filtersOf(flag.calls.templates)).toEqual(filtersOf(catalog.calls.templates));
+  });
+});
+
+describe('whether a one-tap template is live', () => {
+  it('asks for one template live on the web, as the catalog lists them, once and on a deadline', async () => {
+    const { client, calls } = recordingClient({ data: [{ id: 'preset-1' }], error: null });
+
+    await expect(hasLiveWebPresets(client)).resolves.toBe(true);
+    expect(calls.generation_presets).toEqual([
+      ['select', 'id'],
+      ['eq', 'status', 'live'],
+      ['eq', 'available_web', true],
+      ['not', 'live_version_id', 'is', null],
+      ['limit', 1],
+      ['retry', false],
+      ['abortSignal', expect.any(AbortSignal)],
+    ]);
+  });
+
+  it('draws the ways in when either kind is live, and throws only when neither read answered', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const answers: Record<string, { data: unknown[] | null; error: unknown }> = {
+      templates: { data: [], error: null },
+      generation_presets: { data: [{ id: 'preset-1' }], error: null },
+    };
+    const perTable = (table: string) => {
+      const query: object = new Proxy({}, {
+        get(_target, property) {
+          if (property === 'then') {
+            return (resolve: (value: unknown) => unknown) => Promise.resolve(answers[table]).then(resolve);
+          }
+          return () => query;
+        },
+      });
+      return query;
+    };
+    mocks.client = { from: perTable } as never;
+    await expect(loadTemplatesLive()).resolves.toBe(true);
+
+    answers.templates = { data: null, error: { message: 'down' } };
+    await expect(loadTemplatesLive()).resolves.toBe(true);
+
+    answers.generation_presets = { data: [], error: null };
+    await expect(loadTemplatesLive()).resolves.toBe(false);
   });
 });
 

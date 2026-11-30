@@ -17,8 +17,9 @@ import { useFirstPaintMark } from '@/lib/use-first-paint-mark';
 import { useFieldValueBeforeHydration } from '@/lib/use-field-value-before-hydration';
 
 import { listTemplatePage, listTemplates } from './api';
-import { TemplateCard, TemplatePageShell } from './TemplatePrimitives';
+import { PresetCard, TemplateCard, TemplatePageShell } from './TemplatePrimitives';
 import type { MediaTemplate } from './types';
+import type { PresetSummary } from '../../../ugc-mobile/lib/preset-policy/preset-policy';
 import { useTemplatePosterRecovery } from './useTemplatePosterRecovery';
 
 type InputFilter = 'all' | TemplateInputFilter;
@@ -78,6 +79,7 @@ export default function TemplateCatalogClient({
   initialTemplates,
   initialNextCursor = null,
   templatesLive = false,
+  presets = [],
 }: {
   mode?: 'public' | 'owner';
   initialTemplates?: MediaTemplate[];
@@ -88,6 +90,11 @@ export default function TemplateCatalogClient({
    * live yet" (review of #840). The public catalog shows what it lists itself.
    */
   templatesLive?: boolean;
+  /**
+   * The one-tap templates live on the web (`loadLivePresets`), drawn above the community formats
+   * (docs/plans/one-tap-templates-plan-2026-11-30.md, section 8). The owner's list has none.
+   */
+  presets?: PresetSummary[];
 }) {
   const { session, isLoading: isAuthLoading } = useAuth();
   const hasInitialPublicTemplates = mode === 'public' && initialTemplates !== undefined;
@@ -187,21 +194,28 @@ export default function TemplateCatalogClient({
     }
   }
 
+  const shownPresets = isOwnerMode ? [] : presets;
+  const hasPresets = shownPresets.length > 0;
+  // With templates to offer, an empty list of community formats is left out rather than said.
+  const showFormats = !hasPresets || isLoading || Boolean(error) || templates.length > 0;
+
   return (
     <TemplatePageShell>
       <Surface as="section" variant="panel" padding="none" className="ui-enter overflow-hidden p-6 sm:p-8">
         <div className="relative z-10 flex flex-col gap-7 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-3xl">
             <Kicker icon={isOwnerMode ? LayoutTemplate : Sparkles}>
-              {isOwnerMode ? 'Creator studio' : 'Community formats'}
+              {isOwnerMode ? 'Creator studio' : hasPresets ? 'Templates' : 'Community formats'}
             </Kicker>
             <Text as="h1" variant="pageTitle" className="mt-4">
-              {isOwnerMode ? 'Your workflow templates' : 'Make the format your own'}
+              {isOwnerMode ? 'Your workflow templates' : hasPresets ? 'Make it yours in one tap' : 'Make the format your own'}
             </Text>
             <Text variant="body" className="mt-4 max-w-2xl">
               {isOwnerMode
                 ? 'Build and publish reusable image or video workflows from the shared canvas.'
-                : 'Choose a proven workflow, add its required media, and review each step before your final result.'}
+                : hasPresets
+                  ? 'Pick a template, add your photo or clip, see the price, and get the result.'
+                  : 'Choose a proven workflow, add its required media, and review each step before your final result.'}
             </Text>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -216,6 +230,20 @@ export default function TemplateCatalogClient({
         <div className="pointer-events-none absolute right-[-7rem] top-[-8rem] h-72 w-72 rounded-full bg-rose-500/10 blur-[90px]" />
       </Surface>
 
+      {hasPresets ? (
+        <section aria-labelledby="one-tap-templates" className="mt-8">
+          <Text as="h2" variant="sectionTitle" id="one-tap-templates">One-tap templates</Text>
+          <div className="ui-stagger mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {shownPresets.map((preset) => (
+              <PresetCard key={preset.slug} preset={preset} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {showFormats && hasPresets ? (
+        <Text as="h2" variant="sectionTitle" className="mt-12">Community formats</Text>
+      ) : null}
       {posterRecovery.hasFailedPreviews ? (
         <div className="mt-5 flex items-center gap-3" role="status">
           <Text variant="bodySm">Some previews could not load. You can still open a template.</Text>
@@ -224,6 +252,7 @@ export default function TemplateCatalogClient({
           </Button>
         </div>
       ) : null}
+      {showFormats ? (<>
       <div className="mt-8 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <label className="relative block w-full lg:max-w-md">
           <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" aria-hidden />
@@ -319,6 +348,7 @@ export default function TemplateCatalogClient({
           </Surface>
         ) : null}
       </div>
+      </>) : null}
     </TemplatePageShell>
   );
 }

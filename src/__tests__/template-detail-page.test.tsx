@@ -43,6 +43,17 @@ vi.mock('@/components/templates/TemplateDetailClient', () => ({
   default: ({ slug }: { slug: string }) => <div data-testid="template-detail">{slug}</div>,
 }));
 
+// A one-tap template answers its address first (generation-preset-pages.ts): none here unless a
+// test says otherwise, so the canvas template's page is drawn as before.
+const presetMocks = vi.hoisted(() => ({ loadPresetPage: vi.fn<(slug: string, version: string | null) => Promise<unknown>>(async () => ({ kind: 'none' })) }));
+vi.mock('@/lib/generation-preset-pages', () => ({
+  loadPresetPage: (slug: string, version: string | null) => presetMocks.loadPresetPage(slug, version),
+}));
+
+vi.mock('@/components/templates/PresetPageClient', () => ({
+  default: ({ preset }: { preset: { slug: string; name: string } }) => <div data-testid="preset-page">{preset.name}</div>,
+}));
+
 import TemplateDetailPage, { generateMetadata } from '@/app/templates/[slug]/page';
 import TemplateNotFound from '@/app/templates/[slug]/not-found';
 
@@ -152,6 +163,25 @@ describe('template detail page (server render)', () => {
     expect(metadata.title).toBe('Media Template');
     expect(metadata.robots).toBeUndefined();
     expect(mocks.logBackendError).toHaveBeenCalledWith('template_page_read_failed', { error: failure });
+  });
+
+  it('draws a one-tap template at its address before any canvas template, indexed unless it is staged', async () => {
+    const preset = { slug: 'product-reveal', name: 'One-tap reveal', tagline: 'Your product, revealed', description: null, staged: false };
+    presetMocks.loadPresetPage.mockResolvedValue({ kind: 'preset', preset });
+
+    render(await TemplateDetailPage(params()));
+    expect(screen.getByTestId('optional-auth')).toContainElement(screen.getByTestId('preset-page'));
+    expect(screen.queryByTestId('template-detail')).toBeNull();
+    expect(mocks.loadMediaTemplateRow).not.toHaveBeenCalled();
+
+    const metadata = await generateMetadata(params());
+    expect(metadata.title).toBe('One-tap reveal');
+    expect(metadata.description).toBe('Your product, revealed');
+    expect(metadata.robots).toBeUndefined();
+
+    presetMocks.loadPresetPage.mockResolvedValue({ kind: 'preset', preset: { ...preset, staged: true } });
+    expect((await generateMetadata(params())).robots).toMatchObject({ index: false });
+    presetMocks.loadPresetPage.mockResolvedValue({ kind: 'none' });
   });
 
   it('says a missing template was not found and leads back to the catalog', () => {

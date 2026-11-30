@@ -33,11 +33,35 @@ export async function hasLiveMediaTemplates(client: SupabaseClient): Promise<boo
   return (data ?? []).length > 0;
 }
 
+/**
+ * Whether a one-tap template is live on the web, which `/templates` lists above the community
+ * formats (`listLivePresetVersions`: live, on the web, with a live version). Read the same way:
+ * once, no retries, on the same deadline, and a failed read throws.
+ */
+export async function hasLiveWebPresets(client: SupabaseClient): Promise<boolean> {
+  const { data, error } = await client.from('generation_presets').select('id')
+    .eq('status', 'live').eq('available_web', true).not('live_version_id', 'is', null)
+    .limit(1)
+    .retry(false)
+    .abortSignal(AbortSignal.timeout(LIVE_TEMPLATES_READ_TIMEOUT_MS));
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
+/** Either kind of template live; a failed read counts only when neither answered yes. */
+async function hasAnyLiveTemplate(client: SupabaseClient): Promise<boolean> {
+  const answers = await Promise.allSettled([hasLiveMediaTemplates(client), hasLiveWebPresets(client)]);
+  if (answers.some((answer) => answer.status === 'fulfilled' && answer.value)) return true;
+  const failed = answers.find((answer): answer is PromiseRejectedResult => answer.status === 'rejected');
+  if (failed) throw failed.reason;
+  return false;
+}
+
 // Asked of the catalog at most once in five minutes for all the pages' traffic, as fresh as
 // `/templates` itself (`revalidate = 300` there): a template published or taken down shows up
 // in the two at about the same time.
 const loadCachedTemplatesLive = unstable_cache(
-  () => hasLiveMediaTemplates(createServiceClient()),
+  () => hasAnyLiveTemplate(createServiceClient()),
   ['creator-templates-live'],
   { revalidate: 300 },
 );

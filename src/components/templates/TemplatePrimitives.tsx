@@ -19,6 +19,7 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Upload,
   UserRound,
   Video,
@@ -35,6 +36,7 @@ import {
   Text,
 } from '@/components/DesignSystem';
 import { requiresReplacementGenerationInput } from '@/lib/generation-public-failure';
+import { presetPriceLine, type PresetSummary } from '../../../ugc-mobile/lib/preset-policy/preset-policy';
 
 import type {
   MediaTemplate,
@@ -141,6 +143,61 @@ export function TemplateCard({
           ) : null}
           <span className={clsx('inline-flex items-center gap-1 text-sm font-bold text-white', mode !== 'public' && 'ml-auto')}>
             {mode === 'owner' ? 'Open canvas' : 'View'}
+            <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
+          </span>
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+/**
+ * A one-tap template in the catalog: its result as the poster, its name, and its price
+ * (docs/plans/one-tap-templates-plan-2026-11-30.md). Its model and prompt are the server's.
+ */
+export function PresetCard({ preset }: { preset: PresetSummary }) {
+  const [failed, setFailed] = useState(false);
+  const after = preset.demo.after;
+  const poster = after ? (after.kind === 'image' ? after.url : after.posterUrl) : null;
+  const price = presetPriceLine(preset.price);
+  const OutputIcon = preset.outputKind === 'video' ? Video : ImageIcon;
+  return (
+    <Link
+      href={`/templates/${encodeURIComponent(preset.slug)}`}
+      className="ui-card ui-card-interactive ui-focus-ring group flex h-full flex-col overflow-hidden rounded-3xl"
+    >
+      <MediaFrame aspectRatio="4 / 5" className="relative rounded-none border-0 border-b border-white/8">
+        <div className="relative flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_70%_10%,rgba(244,63,94,0.26),transparent_36%),linear-gradient(145deg,#211318,#08090c)]">
+          <OutputIcon className="h-12 w-12 text-rose-100/70" aria-hidden />
+          {poster && !failed ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={poster}
+              alt={`${preset.name} example`}
+              loading="lazy"
+              decoding="async"
+              className="absolute inset-0 h-full w-full object-cover"
+              onError={() => setFailed(true)}
+            />
+          ) : null}
+        </div>
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent" />
+        <div className="absolute left-4 top-4">
+          <Pill accent={preset.outputKind} icon={Sparkles}>One tap</Pill>
+        </div>
+      </MediaFrame>
+      <div className="flex flex-1 flex-col p-5">
+        <Text as="h2" variant="cardTitle" className="line-clamp-2">{preset.name}</Text>
+        {preset.tagline ? <Text variant="bodySm" className="mt-2 line-clamp-2">{preset.tagline}</Text> : null}
+        <div className="mt-auto flex items-center gap-3 border-t border-white/8 pt-4">
+          {price ? (
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-100">
+              <CircleDollarSign className="h-3.5 w-3.5" aria-hidden />
+              {price}
+            </div>
+          ) : null}
+          <span className="ml-auto inline-flex items-center gap-1 text-sm font-bold text-white">
+            Use template
             <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
           </span>
         </div>
@@ -257,6 +314,7 @@ export function TemplateSlotUpload({
   disabled,
   validating = false,
   error,
+  requirements,
   onChange,
 }: {
   slot: TemplateInputSlot;
@@ -266,6 +324,8 @@ export function TemplateSlotUpload({
   disabled?: boolean;
   validating?: boolean;
   error?: string | null;
+  /** The line under the box saying what files it takes, where it differs from a template run's. */
+  requirements?: string;
   onChange: (file: File | null) => void;
 }) {
   const inputId = `template-input-${slot.key}`;
@@ -356,9 +416,9 @@ export function TemplateSlotUpload({
         ) : null}
         <div id={requirementsId}>
           <Text variant="caption" className="mt-3" as="p">
-            {slot.kind === 'image'
+            {requirements ?? (slot.kind === 'image'
               ? 'JPEG, PNG or WebP · at least 256 × 256 px · up to 30 MB'
-              : 'MP4, WebM or MOV · up to 100 MB'}
+              : 'MP4, WebM or MOV · up to 100 MB')}
           </Text>
         </div>
         <input
