@@ -192,6 +192,42 @@ describe('createSeedanceAssetForRoute', () => {
 // 2026-11-03 re-review: a picture of a person restored from a recipe's copy runs on Seedance 2 only as a
 // prepared asset, and the buyer could not prepare the seller's file. It is imported first, with the
 // unlock read again (`reuseRecipeFile`), and the asset is prepared from the buyer's own import.
+describe('createSeedanceAssetForRoute safety check', () => {
+  const picture = () => ({
+    adminSupabase: createAdminSupabaseMock().client,
+    apiKey: 'test-key',
+    body: { url: 'uploads/user-1/photo.jpg', assetType: 'Image' as const },
+    resolveStoredMediaUrl: vi.fn(async () => 'https://signed.example.com/uploads/user-1/photo.jpg'),
+    userId: 'user-1',
+  });
+
+  it('never makes a picture OpenAI flags into a Kie asset', async () => {
+    const fetcher = vi.fn();
+    const moderateContent = vi.fn(async () => ({ outcome: 'refused' as const, category: 'sexual' as const, input: 'image' as const }));
+    const result = await createSeedanceAssetForRoute({ ...picture(), fetcher, moderateContent });
+    expect(result).toMatchObject({ ok: false, status: 400, body: { code: 'prompt_blocked' } });
+    expect(moderateContent).toHaveBeenCalledWith({ prompts: [], imageUrls: ['https://signed.example.com/uploads/user-1/photo.jpg'], mode: 'full' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('refuses a picture OpenAI could not check, and lets one through when no key is set', async () => {
+    const fetcher = vi.fn();
+    const unchecked = vi.fn(async () => ({
+      outcome: 'unchecked' as const, reason: 'picture check failed', textUnchecked: false, checkedImages: 0, uncheckedImages: 1,
+    }));
+    expect(await createSeedanceAssetForRoute({ ...picture(), fetcher, moderateContent: unchecked }))
+      .toMatchObject({ ok: false, status: 400, body: { code: 'invalid_input_media' } });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    const created = vi.fn(async () => ({ ok: true, json: async () => ({ code: 200, data: { assetId: 'asset-9', status: 'processing' } }) } as Response));
+    const notConfigured = vi.fn(async () => ({
+      outcome: 'unchecked' as const, reason: 'not_configured', textUnchecked: false, checkedImages: 0, uncheckedImages: 1,
+    }));
+    expect(await createSeedanceAssetForRoute({ ...picture(), fetcher: created, moderateContent: notConfigured }))
+      .toMatchObject({ ok: true, body: { assetId: 'asset-9' } });
+  });
+});
+
 describe('createSeedanceAssetForRoute from a recipe file', () => {
   const COPY = 'post_resource_files/seller-9/generation-references/gen-0/00-reference-image-row-1.png';
   const IMPORTED = 'https://project.supabase.co/storage/v1/object/sign/generation_inputs/user-1/recipe-imports/seller-9/gen-0/00-reference-image-row-1.png?token=fresh';

@@ -28,9 +28,12 @@
  * (`generation-safety-surface`, the owner's decision of 2026-11-30). A start
  * whose client is unknown, such as an agent's, is checked.
  *
- * When OpenAI cannot answer (no key, a timeout, an error, a picture it cannot
- * fetch), the request goes ahead on the word gate alone and the miss is logged.
- * Failing closed would stop every creation whenever OpenAI is down.
+ * When OpenAI cannot answer about the prompts (no key, a timeout, an error), the
+ * request goes ahead on the word gate alone and the miss is logged: failing closed
+ * would stop every creation whenever OpenAI is down. A picture it could not check
+ * is different, since no word gate reads pictures: the caller refuses the start,
+ * so neither a slow file, a quota used up by refused starts nor a 33rd picture
+ * gets one through.
  *
  * The endpoint is free (https://developers.openai.com/api/docs/guides/moderation):
  * 250 requests a minute and 5,000 a day on the free tier. A start makes one text
@@ -40,12 +43,27 @@
 export const OPENAI_MODERATION_ENDPOINT = 'https://api.openai.com/v1/moderations';
 export const OPENAI_MODERATION_MODEL = 'omni-moderation-latest';
 export const GENERATION_CONTENT_MODERATION_TIMEOUT_MS = 4_000;
-export const MAX_MODERATED_IMAGES = 8;
+export const MAX_MODERATED_IMAGES = 32;
 
 export type GenerationContentModerationVerdict =
   | { outcome: 'allowed' }
   | { outcome: 'refused'; category: 'sexual' | 'sexual/minors'; input: 'text' | 'image' }
-  | { outcome: 'unchecked'; reason: string; checkedImages: number; uncheckedImages: number };
+  | {
+    outcome: 'unchecked';
+    reason: string;
+    /** The prompts could not be checked. */
+    textUnchecked: boolean;
+    checkedImages: number;
+    /** Pictures not checked: failed, or past `MAX_MODERATED_IMAGES`. */
+    uncheckedImages: number;
+  };
+
+/**
+ * `full` refuses sexual content in prompts and pictures and anything sexual
+ * about minors; `minors_only` asks about the prompts alone and refuses only
+ * `sexual/minors`, for the website's text-only starts.
+ */
+export type GenerationContentModerationMode = 'full' | 'minors_only';
 
 type ModerationDependencies = {
   apiKey?: string | null;
@@ -94,6 +112,35 @@ export function collectProviderImageUrls(body: unknown, key = '', depth = 0): st
   return [];
 }
 
+// Keys whose URL is ours, not an input: the provider's callback.
+const NOT_INPUT_KEY = /(?:call_?back|webhook|notify)/i;
+// A file referred to by the provider's own id: a Seedance asset, a Grok image by task.
+const PROVIDER_FILE_KEY = /(?:^|_)(?:asset|assets|asset_ids?|task_id)$|^asset|Asset/;
+
+/**
+ * Whether a provider request carries any picture, video or audio file: a URL
+ * other than our callback, a provider asset id, or a `asset://` reference.
+ * A start that does is held to the apps' rules on every surface, since nothing
+ * can tell whether its picture is of a real person.
+ */
+export function providerBodyHasMediaInputs(body: unknown, key = '', depth = 0): boolean {
+  if (depth > 5 || body === null || body === undefined) return false;
+  if (typeof body === 'string') {
+    const value = body.trim();
+    if (!value || NOT_INPUT_KEY.test(key)) return false;
+    if (value.startsWith('asset://')) return true;
+    if (PROVIDER_FILE_KEY.test(key)) return true;
+    return urlPath(value) !== null;
+  }
+  if (Array.isArray(body)) return body.some((entry) => providerBodyHasMediaInputs(entry, key, depth + 1));
+  if (typeof body === 'object') {
+    return Object.entries(body as Record<string, unknown>).some(([entryKey, value]) => (
+      providerBodyHasMediaInputs(value, entryKey, depth + 1)
+    ));
+  }
+  return false;
+}
+
 type ModerationResult = { categories?: Record<string, boolean> };
 
 async function requestModeration(
@@ -125,15 +172,20 @@ async function requestModeration(
  * not be checked makes the verdict `unchecked`, which the caller lets through.
  */
 export async function moderateGenerationContent(
-  content: { prompts: ReadonlyArray<string | null | undefined>; imageUrls: ReadonlyArray<string> },
+  content: {
+    prompts: ReadonlyArray<string | null | undefined>;
+    imageUrls: ReadonlyArray<string>;
+    mode?: GenerationContentModerationMode;
+  },
   deps: ModerationDependencies = {},
 ): Promise<GenerationContentModerationVerdict> {
+  const minorsOnly = content.mode === 'minors_only';
   const prompts = content.prompts.filter((prompt): prompt is string => typeof prompt === 'string' && prompt.trim().length > 0);
-  const imageUrls = [...new Set(content.imageUrls)];
+  const imageUrls = minorsOnly ? [] : [...new Set(content.imageUrls)];
   const checkedImageUrls = imageUrls.slice(0, MAX_MODERATED_IMAGES);
   const apiKey = deps.apiKey === undefined ? process.env.OPENAI_API_KEY?.trim() : deps.apiKey?.trim();
   if (!apiKey) {
-    return { outcome: 'unchecked', reason: 'not_configured', checkedImages: 0, uncheckedImages: imageUrls.length };
+    return { outcome: 'unchecked', reason: 'not_configured', textUnchecked: prompts.length > 0, checkedImages: 0, uncheckedImages: imageUrls.length };
   }
   if (prompts.length === 0 && checkedImageUrls.length === 0) return { outcome: 'allowed' };
 
@@ -150,7 +202,7 @@ export async function moderateGenerationContent(
   if (textPart.status === 'fulfilled') {
     for (const result of textPart.value) {
       if (result.categories?.['sexual/minors']) return { outcome: 'refused', category: 'sexual/minors', input: 'text' };
-      if (result.categories?.sexual) return { outcome: 'refused', category: 'sexual', input: 'text' };
+      if (!minorsOnly && result.categories?.sexual) return { outcome: 'refused', category: 'sexual', input: 'text' };
     }
   }
   for (const part of imageParts) {
@@ -165,7 +217,13 @@ export async function moderateGenerationContent(
     const reason = textPart.status === 'rejected'
       ? (textPart.reason instanceof Error ? textPart.reason.message : 'text check failed')
       : failedImages > 0 ? 'picture check failed' : 'too many pictures';
-    return { outcome: 'unchecked', reason, checkedImages: checkedImageUrls.length - failedImages, uncheckedImages };
+    return {
+      outcome: 'unchecked',
+      reason,
+      textUnchecked: textPart.status === 'rejected',
+      checkedImages: checkedImageUrls.length - failedImages,
+      uncheckedImages,
+    };
   }
   return { outcome: 'allowed' };
 }

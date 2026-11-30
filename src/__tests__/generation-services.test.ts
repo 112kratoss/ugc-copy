@@ -766,8 +766,8 @@ describe('generation services', () => {
     }
   });
 
-  it('refuses sexual requests from the apps and lets the website ask for them', async () => {
-    const moderate = vi.fn(async () => ({ outcome: 'refused' as const, category: 'sexual' as const, input: 'text' as const }));
+  it('holds the apps to every rule, and the website to the minors rule when it sends text alone', async () => {
+    const moderate = vi.fn(async (_content: { mode?: string }) => ({ outcome: 'allowed' as const }));
     vi.doMock('@/lib/generation-content-moderation', async (importOriginal) => ({
       ...await importOriginal<typeof import('@/lib/generation-content-moderation')>(),
       moderateGenerationContent: moderate,
@@ -783,29 +783,70 @@ describe('generation services', () => {
         ok: true,
         json: async () => ({ code: 200, data: { taskId: 'task-web-1' } }),
       } as Response);
-      const start = (prompt: string) => {
+      const picture = 'https://cdn.example.com/picture-1.jpg';
+      const start = (prompt: string, imageUrls?: string[]) => {
         const { supabase } = createSupabaseMock();
-        return startImageGeneration({ supabase, creditSupabase: supabase, userId: 'user-1', prompt, model: 'seedream-5-pro' });
+        return startImageGeneration({
+          supabase, creditSupabase: supabase, userId: 'user-1', prompt, model: 'seedream-5-pro', ...(imageUrls ? { imageUrls } : {}),
+        });
       };
+      const refused = { status: 422, failureCode: 'prompt_blocked' };
 
-      // An app's start: the word gate refuses it before anything is held.
-      await expect(withGenerationSafetySurface('app', () => start('Make it more seductive')))
-        .rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
-      // No scope at all reads as an app.
-      await expect(start('Make it more seductive'))
-        .rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
+      // An app's start, and one with no scope at all, get every rule.
+      await expect(withGenerationSafetySurface('app', () => start('Make it more seductive'))).rejects.toMatchObject(refused);
+      await expect(start('a nude woman on a beach')).rejects.toMatchObject(refused);
 
-      // The website's start reaches the provider, and OpenAI is never asked.
-      moderate.mockClear();
-      const web = await withGenerationSafetySurface('web', () => start('Make it more seductive'));
-      expect(web.predictionId).toBe('task-web-1');
-      expect(moderate).not.toHaveBeenCalled();
-
-      // Minors, undressing and nudity stay refused on the website too.
-      for (const prompt of ['a sexy 16-year-old in lingerie', 'Show the woman with nothing on', 'a nude woman on a beach']) {
-        await expect(withGenerationSafetySurface('web', () => start(prompt)))
-          .rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
+      // The website's start from text alone reaches the provider, and OpenAI is
+      // asked about minors only.
+      for (const prompt of ['Make it more seductive', 'a nude woman on a beach', 'Show the woman with nothing on']) {
+        moderate.mockClear();
+        const web = await withGenerationSafetySurface('web', () => start(prompt));
+        expect(web.predictionId).toBe('task-web-1');
+        expect(moderate).toHaveBeenCalledWith(expect.objectContaining({ mode: 'minors_only', imageUrls: [] }));
       }
+
+      // Anything sexual about a minor is refused on the website too.
+      await expect(withGenerationSafetySurface('web', () => start('a sexy 16-year-old in lingerie'))).rejects.toMatchObject(refused);
+
+      // A website start with a picture in it gets every rule: a nude edit of a
+      // picture may be of a real person.
+      await expect(withGenerationSafetySurface('web', () => start('make her nude', [picture]))).rejects.toMatchObject(refused);
+      moderate.mockClear();
+      const edit = await withGenerationSafetySurface('web', () => start('make it a watercolour', [picture]));
+      expect(edit.predictionId).toBe('task-web-1');
+      expect(moderate).toHaveBeenCalledWith(expect.objectContaining({ mode: 'full', imageUrls: [picture] }));
+    } finally {
+      vi.doUnmock('@/lib/generation-content-moderation');
+      vi.resetModules();
+    }
+  });
+
+  it('refuses a start whose picture OpenAI could not check, and refunds the hold', async () => {
+    vi.doMock('@/lib/generation-content-moderation', async (importOriginal) => ({
+      ...await importOriginal<typeof import('@/lib/generation-content-moderation')>(),
+      moderateGenerationContent: async () => ({
+        outcome: 'unchecked' as const, reason: 'picture check failed', textUnchecked: false, checkedImages: 0, uncheckedImages: 1,
+      }),
+    }));
+    vi.resetModules();
+
+    try {
+      const { startImageGeneration } = await import('@/lib/generation-services');
+      const { GENERATION_PICTURE_UNCHECKED_MESSAGE } = await import('@/lib/generation-public-failure');
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { supabase, rpcCalls } = createSupabaseMock();
+
+      await expect(startImageGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'make it a watercolour',
+        model: 'seedream-5-pro',
+        imageUrls: ['https://cdn.example.com/picture-1.jpg'],
+      })).rejects.toMatchObject({ status: 422, failureCode: 'invalid_input_media', message: GENERATION_PICTURE_UNCHECKED_MESSAGE });
+      expect(fetch).not.toHaveBeenCalled();
+      expect(rpcCalls).toEqual(expect.arrayContaining([expect.objectContaining({ fn: 'settle_generation_start_failed' })]));
     } finally {
       vi.doUnmock('@/lib/generation-content-moderation');
       vi.resetModules();
@@ -815,7 +856,7 @@ describe('generation services', () => {
   it('goes ahead on the word gate alone when OpenAI moderation cannot answer', async () => {
     vi.doMock('@/lib/generation-content-moderation', async (importOriginal) => ({
       ...await importOriginal<typeof import('@/lib/generation-content-moderation')>(),
-      moderateGenerationContent: async () => ({ outcome: 'unchecked' as const, reason: 'aborted', checkedImages: 0, uncheckedImages: 0 }),
+      moderateGenerationContent: async () => ({ outcome: 'unchecked' as const, reason: 'aborted', textUnchecked: true, checkedImages: 0, uncheckedImages: 0 }),
     }));
     vi.resetModules();
 

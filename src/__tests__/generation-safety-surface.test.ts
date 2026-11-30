@@ -27,4 +27,10 @@ describe('generation safety surface', () => {
     expect(seen).toBe('web');
     expect(currentGenerationSafetySurface()).toBe('app');
   });
+
+  it('never reads a request as the website inside an app scope, as an agent\'s start is', () => {
+    const web = new Request('https://magicbooklet.com/api/mcp');
+    expect(withGenerationSafetySurface('app', () => generationSafetySurfaceForRequest(web))).toBe('app');
+    expect(withGenerationSafetySurface('web', () => generationSafetySurfaceForRequest(web))).toBe('web');
+  });
 });

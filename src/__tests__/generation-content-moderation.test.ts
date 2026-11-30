@@ -6,6 +6,7 @@ import {
   OPENAI_MODERATION_MODEL,
   collectProviderImageUrls,
   moderateGenerationContent,
+  providerBodyHasMediaInputs,
 } from '@/lib/generation-content-moderation';
 
 type ModerationCategories = Partial<Record<'sexual' | 'sexual/minors' | 'violence', boolean>>;
@@ -62,7 +63,7 @@ describe('moderateGenerationContent', () => {
     await expect(moderateGenerationContent(
       { prompts: ['a woman in a tiny bikini bending over'], imageUrls: ['https://cdn.example.com/a.png'] },
       { apiKey: '', fetchImpl },
-    )).resolves.toEqual({ outcome: 'unchecked', reason: 'not_configured', checkedImages: 0, uncheckedImages: 1 });
+    )).resolves.toEqual({ outcome: 'unchecked', reason: 'not_configured', textUnchecked: true, checkedImages: 0, uncheckedImages: 1 });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -124,7 +125,7 @@ describe('moderateGenerationContent', () => {
       String(init?.body).includes('image_url') ? new Response('{}', { status: 400 }) : answer([clean])
     ));
     await expect(moderateGenerationContent({ prompts: ['x'], imageUrls: ['https://cdn.example.com/a.png'] }, { apiKey: 'sk', fetchImpl: pictureFails }))
-      .resolves.toEqual({ outcome: 'unchecked', reason: 'picture check failed', checkedImages: 0, uncheckedImages: 1 });
+      .resolves.toEqual({ outcome: 'unchecked', reason: 'picture check failed', textUnchecked: false, checkedImages: 0, uncheckedImages: 1 });
   });
 
   it('a refusal outranks a part that could not be checked', async () => {
@@ -139,7 +140,41 @@ describe('moderateGenerationContent', () => {
     const fetchImpl = vi.fn<FetchImpl>(async () => answer([clean]));
     const imageUrls = Array.from({ length: MAX_MODERATED_IMAGES + 2 }, (_, index) => `https://cdn.example.com/${index}.png`);
     await expect(moderateGenerationContent({ prompts: [], imageUrls }, { apiKey: 'sk', fetchImpl }))
-      .resolves.toEqual({ outcome: 'unchecked', reason: 'too many pictures', checkedImages: MAX_MODERATED_IMAGES, uncheckedImages: 2 });
+      .resolves.toEqual({ outcome: 'unchecked', reason: 'too many pictures', textUnchecked: false, checkedImages: MAX_MODERATED_IMAGES, uncheckedImages: 2 });
     expect(fetchImpl).toHaveBeenCalledTimes(MAX_MODERATED_IMAGES);
+  });
+});
+
+describe('providerBodyHasMediaInputs', () => {
+  it('finds a picture, a clip, a track, a Seedance asset or a Grok task reference', () => {
+    expect(providerBodyHasMediaInputs({ input: { prompt: 'x', image_urls: ['https://cdn.example.com/a.png'] } })).toBe(true);
+    expect(providerBodyHasMediaInputs({ input: { prompt: 'x', video_urls: ['https://cdn.example.com/clip.mp4'] } })).toBe(true);
+    expect(providerBodyHasMediaInputs({ input: { prompt: 'x', reference_audio_urls: ['https://cdn.example.com/t.mp3'] } })).toBe(true);
+    expect(providerBodyHasMediaInputs({ input: { prompt: 'x', reference_image_urls: ['asset://abc123'] } })).toBe(true);
+    expect(providerBodyHasMediaInputs({ input: { prompt: 'x', asset_ids: ['abc123'] } })).toBe(true);
+    expect(providerBodyHasMediaInputs({ input: { prompt: 'x', task_id: 'kie-task-1', index: 0 } })).toBe(true);
+  });
+
+  it('is false for text and settings alone, and never counts our own callback', () => {
+    expect(providerBodyHasMediaInputs({
+      model: 'bytedance/seedream',
+      callBackUrl: 'https://example.supabase.co/functions/v1/kie-webhook?generation=1',
+      input: { prompt: 'a lighthouse with https://brand.example in the corner', aspect_ratio: '1:1', nsfw_checker: true },
+    })).toBe(false);
+  });
+});
+
+describe('moderateGenerationContent, minors only', () => {
+  it('asks about the prompts alone and refuses only sexual content about minors', async () => {
+    const adult = vi.fn<FetchImpl>(async () => answer([{ sexual: true, 'sexual/minors': false }]));
+    await expect(moderateGenerationContent(
+      { prompts: ['an adult couple in bed'], imageUrls: ['https://cdn.example.com/a.png'], mode: 'minors_only' },
+      { apiKey: 'sk', fetchImpl: adult },
+    )).resolves.toEqual({ outcome: 'allowed' });
+    expect(adult).toHaveBeenCalledTimes(1);
+
+    const minors = vi.fn<FetchImpl>(async () => answer([{ sexual: true, 'sexual/minors': true }]));
+    await expect(moderateGenerationContent({ prompts: ['…'], imageUrls: [], mode: 'minors_only' }, { apiKey: 'sk', fetchImpl: minors }))
+      .resolves.toEqual({ outcome: 'refused', category: 'sexual/minors', input: 'text' });
   });
 });

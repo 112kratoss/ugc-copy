@@ -80,6 +80,7 @@ import { buildKieWebhookCallbackUrl } from '@/lib/kie-webhook';
 import { buildVeoJobsTaskBody, VEO_JOBS_PROVIDER_API_SETTINGS } from '@/lib/veo-provider-api';
 import type { GenerationStartResult } from '@/lib/generation-start-idempotency';
 import {
+  GENERATION_PICTURE_UNCHECKED_MESSAGE,
   GENERATION_PROMPT_BLOCKED_MESSAGE,
   getPublicGenerationStartFailure,
   MOTION_CHARACTER_PICTURE_REFUSAL,
@@ -100,6 +101,7 @@ import {
 import {
   collectProviderImageUrls,
   moderateGenerationContent,
+  providerBodyHasMediaInputs,
 } from '@/lib/generation-content-moderation';
 import { currentGenerationSafetySurface } from '@/lib/generation-safety-surface';
 export { getPublicGenerationStartFailure };
@@ -358,7 +360,10 @@ function prepareKieTask(
   // Every start path checks its prompts before holding credits. This repeats
   // the check on the exact payload, so a start path added later cannot send a
   // refused prompt; its caller's catch refunds the hold like any other refusal.
-  assertGenerationPromptsAllowed(collectProviderPrompts(body), { model: options.modelId });
+  assertGenerationPromptsAllowed(collectProviderPrompts(body), {
+    model: options.modelId,
+    hasMediaInputs: providerBodyHasMediaInputs(body),
+  });
   const callbackUrl = typeof body.callBackUrl === 'string' && body.callBackUrl.trim()
     ? body.callBackUrl
     : buildKieWebhookCallbackUrl({ generationId: options.generationId });
@@ -396,15 +401,20 @@ async function createKieTask(
  * Asks OpenAI's moderation model about the prompts and pictures of a prepared
  * task (`generation-content-moderation`), after the word gate and before the
  * provider admission. A refusal is the same 422 `prompt_blocked` the word gate
- * throws, which each start's catch refunds; nothing reached the provider. When
- * OpenAI cannot answer, the task goes ahead on the word gate alone.
+ * throws, which each start's catch refunds; nothing reached the provider.
+ *
+ * By surface (`generation-safety-surface`): an app's start, and a website start
+ * with any file in it, get the full check; a website start from text alone is
+ * asked about minors only. When OpenAI cannot answer about the prompts, the task
+ * goes ahead on the word gate alone. A picture it could not check refuses the
+ * start, since no word gate reads pictures.
  */
 async function assertGenerationContentModerated(task: PreparedKieTask): Promise<void> {
-  // An app's starts only (`generation-safety-surface`); the website's skip it.
-  if (currentGenerationSafetySurface() === 'web') return;
+  const textOnlyWebStart = currentGenerationSafetySurface() === 'web' && !providerBodyHasMediaInputs(task.body);
   const verdict = await moderateGenerationContent({
     prompts: collectProviderPrompts(task.body),
-    imageUrls: collectProviderImageUrls(task.body),
+    imageUrls: textOnlyWebStart ? [] : collectProviderImageUrls(task.body),
+    mode: textOnlyWebStart ? 'minors_only' : 'full',
   });
   if (verdict.outcome === 'refused') {
     // Category and model only, like the word gate: the prompt may describe abuse.
@@ -418,10 +428,14 @@ async function assertGenerationContentModerated(task: PreparedKieTask): Promise<
   if (verdict.outcome === 'unchecked' && verdict.reason !== 'not_configured') {
     logBackendWarning('generation_content_moderation_unchecked', {
       reason: verdict.reason,
+      textUnchecked: verdict.textUnchecked,
       checkedImages: verdict.checkedImages,
       uncheckedImages: verdict.uncheckedImages,
       model: task.modelId,
     });
+    if (verdict.uncheckedImages > 0) {
+      throw new GenerationServiceError(GENERATION_PICTURE_UNCHECKED_MESSAGE, 422, 'invalid_input_media');
+    }
   }
 }
 
@@ -1216,20 +1230,26 @@ export function trimPrompt(prompt: string, errorMessage: string): string {
  * Refuses prompts that ask for nudity, undressing, see-through clothing, sexual
  * content, or anything sexual involving a minor (`generation-prompt-safety`).
  * Start paths call it before any credit hold or provider call, so a refusal
- * costs the user and Magic Booklet nothing. Sexual content is refused for the
- * apps only (`generation-safety-surface`); the other four refuse everywhere.
+ * costs the user and Magic Booklet nothing. Which categories refuse depends on
+ * the surface (`generation-safety-surface`): all five for an app's start and a
+ * website start with a file in it, `minor_sexualization` alone for a website
+ * start from text.
  */
 function assertGenerationPromptsAllowed(
   prompts: ReadonlyArray<string | null | undefined>,
-  context: { userId?: string | null; model?: string | null },
+  context: { userId?: string | null; model?: string | null; hasMediaInputs?: boolean },
 ): void {
   const category = getGenerationPromptSafetyViolation(prompts);
   if (!category) return;
-  // The category is the first rule's to match, and every older rule comes
-  // before the sexual-content ones, so a prompt reported as `sexual_content`
-  // asks for nothing the website refuses. A minor turns any of them into
-  // `minor_sexualization`, which is never let through.
-  if (category === 'sexual_content' && currentGenerationSafetySurface() === 'web') return;
+  // The website's start from text alone may ask for anything but what concerns
+  // a minor. The start paths check before the payload exists, so they pass no
+  // `hasMediaInputs`; the payload check in `prepareKieTask` knows, and refuses a
+  // website start with a file in it as it refuses an app's.
+  if (
+    category !== 'minor_sexualization'
+    && currentGenerationSafetySurface() === 'web'
+    && context.hasMediaInputs !== true
+  ) return;
   // Category and account only: the prompt itself may describe abuse and is
   // not copied into logs.
   logBackendWarning('generation_prompt_blocked', {

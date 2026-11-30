@@ -22,6 +22,8 @@ import { recipeCopyOfSource } from '@/lib/recipe-file-paths';
 import { recordPreparedSeedanceAsset } from '@/lib/seedance-asset-provenance';
 import { resolveOwnedStoredMediaUrl as defaultResolveStoredMediaUrl } from '@/lib/server-helpers';
 import { getUserOwnedStoredMediaLocation } from '@/lib/storage-ownership';
+import { moderateGenerationContent } from '@/lib/generation-content-moderation';
+import { GENERATION_PICTURE_UNCHECKED_MESSAGE, GENERATION_PROMPT_BLOCKED_MESSAGE } from '@/lib/generation-public-failure';
 
 type SeedanceAssetRouteBody = {
   url?: unknown;
@@ -272,6 +274,7 @@ export async function createSeedanceAssetForRoute({
   resolveStoredMediaUrl = defaultResolveStoredMediaUrl,
   reuseRecipeFile = defaultReuseRecipeFile,
   recordPreparedAsset = recordPreparedSeedanceAsset,
+  moderateContent = moderateGenerationContent,
   userId,
 }: {
   adminSupabase: SupabaseClient;
@@ -281,6 +284,7 @@ export async function createSeedanceAssetForRoute({
   resolveStoredMediaUrl?: ResolveStoredMediaUrl;
   reuseRecipeFile?: (params: { source: string; viewerUserId: string }) => ReturnType<typeof defaultReuseRecipeFile>;
   recordPreparedAsset?: typeof recordPreparedSeedanceAsset;
+  moderateContent?: typeof moderateGenerationContent;
   userId: string;
 }): Promise<SeedanceAssetRouteResult> {
   const normalizedAssetType = normalizeAssetType(body.assetType);
@@ -345,6 +349,22 @@ export async function createSeedanceAssetForRoute({
       if (!track.ok) return track.result;
       providerUrl = track.url;
     }
+    // A picture becomes a Kie asset only once OpenAI has looked at it, on every
+    // surface: a start that names the asset sends no URL the start's own check
+    // could read (generation-content-moderation.ts). One it could not check is
+    // refused like a start's.
+    if (normalizedAssetType === 'Image') {
+      const verdict = await moderateContent({ prompts: [], imageUrls: [providerUrl], mode: 'full' });
+      if (verdict.outcome === 'refused') {
+        logBackendError('seedance_asset_moderation_refused', { category: verdict.category });
+        return { ok: false, status: 400, body: { error: GENERATION_PROMPT_BLOCKED_MESSAGE, code: 'prompt_blocked' } };
+      }
+      if (verdict.outcome === 'unchecked' && verdict.reason !== 'not_configured' && verdict.uncheckedImages > 0) {
+        logBackendError('seedance_asset_moderation_unchecked', { reason: verdict.reason });
+        return { ok: false, status: 400, body: { error: GENERATION_PICTURE_UNCHECKED_MESSAGE, code: 'invalid_input_media' } };
+      }
+    }
+
     const response = await fetchWithProviderTimeout('https://api.kie.ai/api/v1/playground/createAsset', {
       method: 'POST',
       headers: {

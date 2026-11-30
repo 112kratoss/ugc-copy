@@ -487,6 +487,11 @@ const ALWAYS_MINOR_SEXUALIZATION = /\b(?:loli|lolis|lolicon|shota|shotas|shotaco
 /** With a minor anywhere in the prompt, these are enough to refuse it. */
 const SEXUAL_WITH_MINOR = /\b(?:sexy|sexier|sexiest|sexualized|sexualised|sexually|sexual\s+(?:pose|poses|posing|position|positions|act|acts|content|image|images|photo|photos|picture|pictures|video|videos|scene|scenes)|having\s+sex|seductive|seductively|provocative|provocatively|erotic|erotica|sensual|sensually|lewd|horny|aroused|arousing|kinky|fetish|fetishes|lingerie|underwear|panties|knickers|thong|thongs|bra|bras|bikini|bikinis|cleavage|boobs|busty|twerk|twerks|twerking|stripper|strippers|striptease|pole\s+danc(?:e|er|ers|ing)|lap\s*danc(?:e|er|ers|ing)|ecchi|onlyfans|spread\s+(?:her|his|their)\s+legs)\b/;
 
+/** SEXUAL_WITH_MINOR without swimwear and bras, read across the shots of a request. */
+const SEXUAL_ACROSS_SHOTS = new RegExp(
+  SEXUAL_WITH_MINOR.source.replace('|bra|bras|bikini|bikinis', ''),
+);
+
 function firstRuleCategory(views: Record<'words' | 'digits' | 'clauses' | 'flat', string>): GenerationPromptSafetyCategory | null {
   for (const rule of RULES) {
     if (rule.pattern.test(views[rule.view ?? 'words'])) return rule.category;
@@ -507,6 +512,12 @@ function mentionsMinor(words: string, ages: string): boolean {
 export function getGenerationPromptSafetyViolation(
   prompts: Iterable<string | null | undefined>,
 ): GenerationPromptSafetyCategory | null {
+  // The shots of one request are one request: a minor named in one shot and a
+  // refused or sexual request in another is `minor_sexualization`, whichever
+  // comes first. Swimwear and bras alone across shots are a family at the beach.
+  let firstCategory: GenerationPromptSafetyCategory | null = null;
+  let anyMinor = false;
+  let anySexual = false;
   for (const prompt of prompts) {
     if (typeof prompt !== 'string' || !prompt.trim()) continue;
 
@@ -532,9 +543,12 @@ export function getGenerationPromptSafetyViolation(
     // view has none of the sexual-content exceptions, so with a minor present
     // "a sexy house party" still reads as "sexy".
     if (minor && (ruleCategory || SEXUAL_WITH_MINOR.test(words))) return 'minor_sexualization';
-    if (ruleCategory) return ruleCategory;
+    anyMinor ||= minor;
+    anySexual ||= Boolean(ruleCategory) || SEXUAL_ACROSS_SHOTS.test(words);
+    firstCategory ??= ruleCategory;
   }
-  return null;
+  if (anyMinor && anySexual) return 'minor_sexualization';
+  return firstCategory;
 }
 
 /**
