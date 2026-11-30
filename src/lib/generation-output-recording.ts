@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 import { GenerationServiceError } from '@/lib/generation-service-core';
+import type { PreviewSize } from '@/lib/preview-dimensions';
 import { getCanonicalStoredMediaLocation, getUserOwnedStoredMediaLocation } from '@/lib/storage-ownership';
 
 /**
@@ -175,4 +176,43 @@ export async function recordGenerationDisplayRendition(
   // No row matched: the run was deleted, or now serves another original. The
   // row is read back, so whatever it does name stays.
   await removeUnrecordedGenerationOutputs(supabase, { generationId, ownerUserId, uploaded, row });
+}
+
+/**
+ * Stamps the poster's pixel size on the settled row, conditioned on the poster
+ * it was measured from. After the settlement for the display's reason: the
+ * settlement RPC owns the credit decision, and a layout hint is no reason to
+ * widen it.
+ *
+ * The app's Creations list sizes a creator's card from these columns and draws
+ * a video it has no size for at 16:9, so a run settled without them showed a
+ * 9:16 clip cropped to a letterbox (every creation finished from 2026-09-15 until this
+ * stamp; `npm run backfill:generation-preview-dimensions` fills such rows). A
+ * failed stamp is logged and changes nothing else: the run is settled and its
+ * files are named, and a missing size costs only the card's true shape.
+ */
+export async function recordGenerationPreviewSize(
+  supabase: SupabaseClient,
+  {
+    generationId,
+    predictionId,
+    previewUrl,
+    size,
+  }: {
+    generationId: string;
+    predictionId: string | null;
+    previewUrl: string;
+    size: PreviewSize;
+  },
+): Promise<void> {
+  try {
+    const { error } = await supabase
+      .from('generations')
+      .update({ preview_width: size.width, preview_height: size.height })
+      .eq('id', generationId)
+      .eq('preview_url', previewUrl);
+    if (error) throw error;
+  } catch (error) {
+    logBackendWarning('generation_preview_size_not_recorded', { predictionId, error });
+  }
 }

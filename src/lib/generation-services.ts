@@ -173,8 +173,10 @@ import { SHOWCASE_PUBLIC_MEDIA_CACHE_CONTROL } from '@/lib/showcase-media-cache'
 import {
   isGenerationGoneSettlementError,
   recordGenerationDisplayRendition,
+  recordGenerationPreviewSize,
   removeUnrecordedGenerationOutputs,
 } from '@/lib/generation-output-recording';
+import { toUsablePreviewSize, type PreviewSize } from '@/lib/preview-dimensions';
 
 const PROVIDER_TASK_ATTACH_ATTEMPTS = 3;
 const START_FAILURE_SETTLEMENT_ATTEMPTS = 3;
@@ -1899,6 +1901,9 @@ async function createGenerationPreviewQuietly({
       previewUrl: preview?.previewStoragePath ?? null,
       displayUrl: preview?.displayStoragePath ?? null,
       previewThumbhash: preview?.previewThumbhash ?? null,
+      // Measured from the stored poster; stamped once the run is settled
+      // (`recordGenerationPreviewSize`).
+      previewSize: toUsablePreviewSize(preview?.previewWidth, preview?.previewHeight),
       previewStatus: preview ? 'ready' as const : 'failed' as const,
       previewError: preview ? null : 'Unsupported or invalid visual media.',
     };
@@ -1908,6 +1913,7 @@ async function createGenerationPreviewQuietly({
       previewUrl: null,
       displayUrl: null,
       previewThumbhash: null,
+      previewSize: null,
       previewStatus: 'failed' as const,
       previewError: summarizeMediaToolError(error, 'Preview generation failed.'),
     };
@@ -2011,16 +2017,26 @@ export async function persistGeneratedOutput(
           ownerUserId: generation.user_id,
           uploaded,
         });
-      } else if (preview.displayUrl) {
-        // Recorded after the settlement, as a run of several does: see there.
-        await recordGenerationDisplayRendition(supabase, {
-          generationId: generation.id,
-          predictionId: generation.prediction_id,
-          ownerUserId: generation.user_id,
-          outputPath: storagePath,
-          displayUrl: preview.displayUrl,
-          uploaded,
-        });
+      } else {
+        // Both recorded after the settlement, as a run of several does: see there.
+        if (preview.previewUrl && preview.previewSize) {
+          await recordGenerationPreviewSize(supabase, {
+            generationId: generation.id,
+            predictionId: generation.prediction_id,
+            previewUrl: preview.previewUrl,
+            size: preview.previewSize,
+          });
+        }
+        if (preview.displayUrl) {
+          await recordGenerationDisplayRendition(supabase, {
+            generationId: generation.id,
+            predictionId: generation.prediction_id,
+            ownerUserId: generation.user_id,
+            outputPath: storagePath,
+            displayUrl: preview.displayUrl,
+            uploaded,
+          });
+        }
       }
       return status;
     } finally {
@@ -2047,6 +2063,7 @@ export async function persistGeneratedOutputList(
     previewUrl: null as string | null,
     displayUrl: null as string | null,
     previewThumbhash: null as string | null,
+    previewSize: null as PreviewSize | null,
     previewStatus: 'pending' as 'pending' | 'ready' | 'failed',
     previewError: null as string | null,
   };
@@ -2106,6 +2123,7 @@ export async function persistGeneratedOutputList(
           previewUrl: null,
           displayUrl: null,
           previewThumbhash: null,
+          previewSize: null,
           previewStatus: 'failed',
           previewError: summarizeMediaToolError(error, 'Preview generation failed.'),
         };
@@ -2182,7 +2200,7 @@ export async function persistGeneratedOutputList(
       ownerUserId: generation.user_id,
       uploaded,
     });
-  } else if (primaryPreview.displayUrl && primaryOutput) {
+  } else {
     // Stamped after settlement rather than inside it, on purpose. The
     // settlement RPC owns the single-effect credit decision and its pgTAP
     // proof; widening its signature for a cache would put the money path
@@ -2192,14 +2210,25 @@ export async function persistGeneratedOutputList(
     // output so a row that has since been repaired to a different file never
     // carries a display of one it no longer serves; what that row does not
     // name of this run's uploads is removed (generation-output-recording).
-    await recordGenerationDisplayRendition(supabase, {
-      generationId: generation.id,
-      predictionId: generation.prediction_id,
-      ownerUserId: generation.user_id,
-      outputPath: primaryOutput,
-      displayUrl: primaryPreview.displayUrl,
-      uploaded,
-    });
+    // The poster's size is stamped the same way, conditioned on the poster.
+    if (primaryPreview.previewUrl && primaryPreview.previewSize) {
+      await recordGenerationPreviewSize(supabase, {
+        generationId: generation.id,
+        predictionId: generation.prediction_id,
+        previewUrl: primaryPreview.previewUrl,
+        size: primaryPreview.previewSize,
+      });
+    }
+    if (primaryPreview.displayUrl && primaryOutput) {
+      await recordGenerationDisplayRendition(supabase, {
+        generationId: generation.id,
+        predictionId: generation.prediction_id,
+        ownerUserId: generation.user_id,
+        outputPath: primaryOutput,
+        displayUrl: primaryPreview.displayUrl,
+        uploaded,
+      });
+    }
   }
 
   return { status, outputs };
