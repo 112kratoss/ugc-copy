@@ -7,16 +7,15 @@
  */
 
 import {
-  INVALID_PRESET_INPUTS_CODE,
-  PRESET_CHANGED_CODE,
-  PRESET_REFUSAL_WORDS,
   presetBoxesReady,
   presetClipProblem,
   presetGenerateLabel,
   presetShownPrice,
+  presetStartOutcome,
   presetStartPrice,
   type PresetBox,
   type PresetFilledBox,
+  type PresetStartOutcome,
   type PresetSummary,
 } from './preset-policy/preset-policy';
 
@@ -40,11 +39,22 @@ export type PresetRunPhase =
   | { phase: 'idle' }
   | { phase: 'uploading' }
   | { phase: 'starting' }
-  | { phase: 'running'; queued: boolean; cost: number; generationId: string | null }
+  | { phase: 'running'; queued: boolean; cost: number | null; generationId: string | null; statusPath: string; predictionId: string }
+  /** Started for sure, and no longer followed here: Check again follows it once more. */
+  | { phase: 'background'; generationId: string | null; statusPath: string; predictionId: string }
   | { phase: 'succeeded'; generationId: string | null; output: string }
   | { phase: 'failed'; message: string }
-  | { phase: 'short'; cost: number | null }
-  | { phase: 'background' };
+  /** The price moved, with nothing held: the next press starts at the new price. */
+  | { phase: 'repriced'; message: string }
+  | { phase: 'short'; cost: number | null };
+
+/** The status reads a run may miss in a row before the screen stops following it here. */
+export const PRESET_FOLLOW_MAX_MISSES = 4;
+
+/** How long the screen waits after a missed status read before the next, as the web's reader does. */
+export function presetFollowRetryDelayMs(misses: number): number {
+  return [2_000, 5_000, 10_000][Math.min(Math.max(misses, 1), 3) - 1];
+}
 
 export function emptyPresetBoxes(preset: Pick<PresetSummary, 'boxes'>): Record<string, PresetBoxState> {
   return Object.fromEntries(preset.boxes.map((box) => [box.key, { file: null, problem: null }]));
@@ -68,33 +78,63 @@ export function withPresetPick(
   return { ...boxes, [box.key]: { file, problem: file ? presetPickedFileProblem(box, file) : null } };
 }
 
-/** The lengths a length-priced template's quote needs, or null until every clip has one. */
-export function presetQuoteLengths(
-  preset: Pick<PresetSummary, 'boxes' | 'price'>,
+/**
+ * The quote these files ask for: every filled clip's length, kept by the template's version too,
+ * so a change of clip or of version drops an old quote. Null while a filled clip has no length.
+ */
+export function presetQuoteRequest(
+  preset: Pick<PresetSummary, 'boxes' | 'version'>,
   boxes: Readonly<Record<string, PresetBoxState>>,
-): PresetFilledBox[] | null {
-  if (!preset.price?.followsLength) return null;
-  const clips = preset.boxes.filter((box) => box.kind !== 'image');
-  const lengths = clips.map((box) => ({ box: box.key, durationSeconds: boxes[box.key]?.file?.durationSeconds ?? null }));
-  return lengths.every((entry) => typeof entry.durationSeconds === 'number') ? lengths : null;
+): { key: string; lengths: PresetFilledBox[] } | null {
+  const lengths = preset.boxes
+    .filter((box) => box.kind !== 'image' && boxes[box.key]?.file)
+    .map((box) => ({ box: box.key, durationSeconds: boxes[box.key]?.file?.durationSeconds ?? null }));
+  if (!lengths.every((entry) => typeof entry.durationSeconds === 'number')) return null;
+  return { key: `${preset.version}|${JSON.stringify(lengths)}`, lengths };
 }
 
-/** Whether Generate may be pressed, and what it says. */
+/**
+ * Whether the screen asks the quote for these files: a length-priced template once its boxes are
+ * filled, and any template after a start's refusal said the price of these very files moved.
+ */
+export function presetWantsQuote(
+  preset: Pick<PresetSummary, 'boxes' | 'price'>,
+  boxes: Readonly<Record<string, PresetBoxState>>,
+  quoteKey: string | null,
+  repriceKey: string | null,
+): boolean {
+  if (!quoteKey) return false;
+  const filled = new Set(Object.entries(boxes).filter(([, state]) => state.file).map(([key]) => key));
+  if (!presetBoxesReady(preset.boxes, filled)) return false;
+  return preset.price?.followsLength === true || repriceKey === quoteKey;
+}
+
+/**
+ * Whether Generate may be pressed, and what it says. While a start may have begun (`pending`) or a
+ * run goes on unseen, it is held: the screen's one button asks again instead.
+ */
 export function presetGenerateState(
   preset: Pick<PresetSummary, 'boxes' | 'price'>,
   boxes: Readonly<Record<string, PresetBoxState>>,
-  quotedCredits: number | null,
-  run: PresetRunPhase,
-): { label: string; price: string | null; startPrice: number | null; enabled: boolean } {
+  {
+    quotedCredits,
+    wantsQuote,
+    run,
+    pending,
+  }: { quotedCredits: number | null; wantsQuote: boolean; run: PresetRunPhase; pending: boolean },
+): { label: string; price: string | null; startPrice: number | null; enabled: boolean; held: boolean } {
   const filled = new Set(Object.entries(boxes).filter(([, state]) => state.file).map(([key]) => key));
   const anyProblem = Object.values(boxes).some((state) => state.problem);
-  const startPrice = presetStartPrice(preset.price, quotedCredits);
+  // A quote asked for and not yet back (or failed) is no price to start at: never the old one.
+  const startPrice = wantsQuote && quotedCredits === null ? null : presetStartPrice(preset.price, quotedCredits);
   const busy = run.phase === 'uploading' || run.phase === 'starting' || run.phase === 'running';
+  const held = !busy && (pending || run.phase === 'background');
   return {
-    label: presetGenerateLabel(startPrice),
+    label: held ? 'Check again' : presetGenerateLabel(startPrice),
     price: presetShownPrice(preset.price, quotedCredits),
     startPrice,
-    enabled: !busy && !anyProblem && startPrice !== null && presetBoxesReady(preset.boxes, filled),
+    enabled: held || (!busy && !anyProblem && startPrice !== null && presetBoxesReady(preset.boxes, filled)),
+    held,
   };
 }
 
@@ -106,37 +146,20 @@ export function presetStatusMethod(statusPath: string): 'getImageGeneration' | '
   return null;
 }
 
-/** What a refused start does to the screen: its words, a box's problem, the new price, a reload. */
-export function presetStartRefusal(
-  status: number,
-  body: unknown,
-): {
-  message: string;
-  boxProblems: Record<string, string>;
-  quotedCredits: number | null;
-  reload: boolean;
-  topUp: boolean;
-  unconfirmed: boolean;
-} {
-  const record = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
-  const code = typeof record.code === 'string' ? record.code : '';
-  const error = typeof record.error === 'string' && record.error.trim() ? record.error.trim() : null;
-  const boxProblems: Record<string, string> = {};
-  if (code === INVALID_PRESET_INPUTS_CODE && record.fieldErrors && typeof record.fieldErrors === 'object') {
-    for (const [field, problem] of Object.entries(record.fieldErrors as Record<string, unknown>)) {
-      if (typeof problem === 'string' && field.startsWith('inputs.')) boxProblems[field.slice('inputs.'.length)] = problem;
-    }
-  }
-  const measured = code === 'REFERENCE_DURATION_CHANGED' && typeof record.costCredits === 'number' ? record.costCredits : null;
-  return {
-    message: measured !== null
-      ? `Your clip runs longer than it first read: the price is now ${measured} credits. Generate again to go on.`
-      : PRESET_REFUSAL_WORDS[code] ?? error ?? 'The run could not start.',
-    boxProblems,
-    quotedCredits: measured,
-    reload: code === PRESET_CHANGED_CODE,
-    topUp: code === 'insufficient_credits' || status === 402,
-    // A server error with no words says nothing of whether the run began: it is followed in Studio.
-    unconfirmed: status >= 500 && !error,
-  };
+/**
+ * What a start's failure means, by the shared rule (`presetStartOutcome`), from what the app's
+ * client threw: its status (0 for no answer), the body it read, and whether the request left the
+ * phone at all (`sent: false` is a deadline that passed before it did: nothing began).
+ */
+export function presetStartFailureOutcome(failure: {
+  status: number;
+  details: unknown;
+  code: string | null;
+  message: string | null;
+  sent: boolean;
+}): PresetStartOutcome {
+  const body = failure.details && typeof failure.details === 'object' && !Array.isArray(failure.details)
+    ? failure.details
+    : { code: failure.code ?? undefined, error: failure.message ?? undefined };
+  return presetStartOutcome(failure.status, body, { sent: failure.sent });
 }

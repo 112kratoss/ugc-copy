@@ -13,14 +13,25 @@ import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import { haptic } from '@/lib/haptics';
 import { assetDurationSeconds, pickMedia, uploadPickedMedia } from '@/lib/media';
+import { mediaTemplateDetailQuery } from '@/lib/media-templates';
+import {
+  clearPendingPresetAttempt,
+  loadPendingPresetAttempt,
+  savePendingPresetAttempt,
+  type PendingPresetAttempt,
+} from '@/lib/preset-attempts';
 import {
   isPresetSlug,
   PRESET_CONSENT_LINE,
   PRESET_SOUND_LINE,
+  PRESET_UNCONFIRMED_WORDS,
+  PRESET_UNSENT_WORDS,
   presetBoxAction,
+  presetPriceChangedWords,
   presetPriceLine,
   presetQuoteBody,
   presetStartBody,
+  readPresetList,
   readPresetQuote,
   readPresetStartResponse,
   readPresetSummary,
@@ -30,10 +41,13 @@ import {
 } from '@/lib/preset-policy/preset-policy';
 import {
   emptyPresetBoxes,
+  PRESET_FOLLOW_MAX_MISSES,
+  presetFollowRetryDelayMs,
   presetGenerateState,
-  presetQuoteLengths,
-  presetStartRefusal,
+  presetQuoteRequest,
+  presetStartFailureOutcome,
   presetStatusMethod,
+  presetWantsQuote,
   withPresetPick,
   type PresetBoxState,
   type PresetRunPhase,
@@ -136,44 +150,80 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
   const { api, user, identityUserId } = useAuth();
   const queryClient = useQueryClient();
   const [boxes, setBoxes] = useState<Record<string, PresetBoxState>>(() => emptyPresetBoxes(preset));
+  // A quote of these files, kept by the version and the clips' lengths it was asked for.
   const [quote, setQuote] = useState<{ key: string; credits: number | null; error: string | null } | null>(null);
+  // Set when a start's refusal said the price of these files moved: they are priced again.
+  const [repriceKey, setRepriceKey] = useState<string | null>(null);
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [run, setRun] = useState<PresetRunPhase>({ phase: 'idle' });
+  // The start this phone sent and has no answer to, also kept on the phone (`preset-attempts.ts`).
+  const [pending, setPending] = useState<PendingPresetAttempt | null>(null);
+  // The screen's life: once it is gone nothing follows a run or polls for it (#990's review).
+  const life = useRef<AbortController | null>(null);
   const pollAbort = useRef<AbortController | null>(null);
 
-  useEffect(() => () => pollAbort.current?.abort(), []);
-
-  const lengths = useMemo(() => presetQuoteLengths(preset, boxes), [boxes, preset]);
-  const lengthsKey = lengths ? JSON.stringify(lengths) : null;
-  const quotedCredits = quote && quote.key === lengthsKey ? quote.credits : null;
-  const quoteError = quote && quote.key === lengthsKey ? quote.error : null;
-  const generate = presetGenerateState(preset, boxes, quotedCredits, run);
-  const busy = run.phase === 'uploading' || run.phase === 'starting' || run.phase === 'running';
+  useEffect(() => {
+    const controller = new AbortController();
+    life.current = controller;
+    return () => {
+      controller.abort();
+      pollAbort.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
-    if (!lengthsKey) return;
+    if (!identityUserId) return;
     let live = true;
-    api.quotePreset(preset.slug, presetQuoteBody(preset.version, JSON.parse(lengthsKey) as PresetFilledBox[]))
+    loadPendingPresetAttempt(identityUserId, preset.slug)
+      .then((attempt) => {
+        if (live && attempt) setPending(attempt);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [identityUserId, preset.slug]);
+
+  const quoteRequest = useMemo(() => presetQuoteRequest(preset, boxes), [boxes, preset]);
+  const quoteKey = quoteRequest?.key ?? null;
+  const wantsQuote = presetWantsQuote(preset, boxes, quoteKey, repriceKey);
+  const quoteForFiles = quote && quote.key === quoteKey ? quote : null;
+  const generate = presetGenerateState(preset, boxes, {
+    quotedCredits: quoteForFiles?.credits ?? null,
+    wantsQuote,
+    run,
+    pending: pending !== null,
+  });
+  const busy = run.phase === 'uploading' || run.phase === 'starting' || run.phase === 'running';
+  const locked = busy || generate.held;
+
+  useEffect(() => {
+    if (!wantsQuote || !quoteKey) return;
+    let live = true;
+    const key = quoteKey;
+    // The key spells the lengths out after the version: `<version>|<lengths as JSON>`.
+    const lengths = JSON.parse(key.slice(key.indexOf('|') + 1)) as PresetFilledBox[];
+    api.quotePreset(preset.slug, presetQuoteBody(preset.version, lengths))
       .then((answer) => {
         if (!live) return;
         const read = readPresetQuote(answer);
         setQuote(read
-          ? { key: lengthsKey, credits: read.costCredits, error: null }
-          : { key: lengthsKey, credits: null, error: 'The price could not be worked out. Try another clip.' });
+          ? { key, credits: read.costCredits, error: null }
+          : { key, credits: null, error: 'The price could not be worked out.' });
       })
-      .catch((error: unknown) => {
-        if (!live) return;
-        setQuote({ key: lengthsKey, credits: null, error: error instanceof Error ? error.message : 'The price could not be worked out.' });
+      .catch(() => {
+        if (live) setQuote({ key, credits: null, error: 'The price could not be worked out.' });
       });
     return () => {
       live = false;
     };
-  }, [api, lengthsKey, preset.slug, preset.version]);
+  }, [api, preset.slug, preset.version, quoteAttempt, quoteKey, wantsQuote]);
 
   const pick = useCallback(async (box: PresetBox) => {
     const asset = await pickMedia(box.kind === 'image' ? 'image' : 'video');
     if (!asset) return;
     haptic.select();
-    if (run.phase === 'failed' || run.phase === 'succeeded' || run.phase === 'short') setRun({ phase: 'idle' });
+    if (run.phase === 'failed' || run.phase === 'succeeded' || run.phase === 'short' || run.phase === 'repriced') setRun({ phase: 'idle' });
     setBoxes((current) => withPresetPick(current, box, {
       uri: asset.uri,
       kind: asset.type === 'video' ? 'video' : 'image',
@@ -186,24 +236,36 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
 
   const follow = useCallback(async (statusPath: string, predictionId: string, generationId: string | null) => {
     const method = presetStatusMethod(statusPath);
-    if (!method) {
-      setRun({ phase: 'background' });
+    const unseen: PresetRunPhase = { phase: 'background', generationId, statusPath, predictionId };
+    if (!method || life.current?.signal.aborted) {
+      setRun(unseen);
       return;
     }
     const controller = new AbortController();
     pollAbort.current?.abort();
     pollAbort.current = controller;
+    const stopped = () => controller.signal.aborted || Boolean(life.current?.signal.aborted);
     const startedAt = Date.now();
-    while (!controller.signal.aborted && Date.now() - startedAt < POLL_LIMIT_MS) {
+    let misses = 0;
+    while (!stopped() && Date.now() - startedAt < POLL_LIMIT_MS) {
       let status: GenerationStatusResponse;
       try {
         status = await api[method](predictionId);
-      } catch {
-        // A status read that fails says nothing of the run, which goes on with its credits.
-        if (!controller.signal.aborted) setRun({ phase: 'background' });
-        return;
+        misses = 0;
+      } catch (error) {
+        if (stopped()) return;
+        // A blip (no answer, a server fault, an expired session) is asked again a few times; a
+        // refusal would say the same again. The run goes on with its credits either way.
+        const code = error instanceof ApiError ? error.status : 0;
+        misses += 1;
+        if (!(code === 0 || code === 401 || code >= 500) || misses >= PRESET_FOLLOW_MAX_MISSES) {
+          setRun(unseen);
+          return;
+        }
+        await wait(presetFollowRetryDelayMs(misses), controller.signal);
+        continue;
       }
-      if (controller.signal.aborted) return;
+      if (stopped()) return;
       if (status.status === 'succeeded') {
         haptic.success();
         setRun({ phase: 'succeeded', generationId, output: status.output || status.outputs?.[0] || '' });
@@ -218,11 +280,105 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
       setRun((current) => (current.phase === 'running' ? { ...current, queued: status.queued === true } : current));
       await wait(typeof status.retryAfterMs === 'number' && status.retryAfterMs > 0 ? status.retryAfterMs : POLL_FALLBACK_MS, controller.signal);
     }
-    if (!controller.signal.aborted) setRun({ phase: 'background' });
+    if (!stopped()) setRun(unseen);
   }, [api, identityUserId, queryClient]);
 
+  /** Sends a start, or asks again with the one kept, and acts on the answer by the shared rule. */
+  const send = useCallback(async (attempt: PendingPresetAttempt) => {
+    setRun({ phase: 'starting' });
+    const settle = () => {
+      void clearPendingPresetAttempt(attempt.identityUserId, attempt.slug).catch(() => undefined);
+      setPending(null);
+    };
+    let answer: unknown;
+    try {
+      answer = await api.startPresetRun(attempt.slug, JSON.parse(attempt.requestJson) as ReturnType<typeof presetStartBody>, attempt.idempotencyKey);
+    } catch (error) {
+      const outcome = presetStartFailureOutcome({
+        status: error instanceof ApiError ? error.status : 0,
+        details: error instanceof ApiError ? error.details : null,
+        code: error instanceof ApiError ? error.code ?? null : null,
+        message: error instanceof Error ? error.message : null,
+        sent: !(error instanceof ApiError && (error.details as { sent?: unknown } | null | undefined)?.sent === false),
+      });
+      if (outcome.kind === 'unconfirmed') {
+        // Kept: Check again asks with the same key and request, and is never charged twice.
+        setRun({ phase: 'idle' });
+        return;
+      }
+      settle();
+      switch (outcome.kind) {
+        case 'unsent':
+          setRun({ phase: 'failed', message: PRESET_UNSENT_WORDS });
+          return;
+        case 'short':
+          setRun({ phase: 'short', cost: attempt.requestJson ? (JSON.parse(attempt.requestJson) as { expectedCostCredits?: number }).expectedCostCredits ?? null : null });
+          return;
+        case 'price': {
+          // Nothing was held. The measured lengths replace the phone's, and the files are priced again.
+          let next = boxes;
+          for (const { box, durationSeconds } of outcome.lengths) {
+            const state = next[box];
+            if (state?.file) next = { ...next, [box]: { ...state, file: { ...state.file, durationSeconds } } };
+          }
+          setBoxes(next);
+          const key = presetQuoteRequest(preset, next)?.key ?? null;
+          setRepriceKey(key);
+          setQuote(key && outcome.credits !== null ? { key, credits: outcome.credits, error: null } : null);
+          setRun({ phase: 'repriced', message: presetPriceChangedWords(outcome.credits) });
+          return;
+        }
+        case 'reload':
+          // The new version mounts a screen of its own (`PresetOrTemplateScreen`), with its own boxes and price.
+          void queryClient.invalidateQueries({ queryKey: ['preset', preset.slug] });
+          setRun({ phase: 'failed', message: outcome.message });
+          return;
+        case 'boxes':
+          setBoxes((current) => Object.fromEntries(Object.entries(current).map(([key, state]) => [
+            key,
+            outcome.problems[key] ? { ...state, problem: outcome.problems[key] } : state,
+          ])));
+          setRun({ phase: 'failed', message: outcome.message });
+          return;
+        case 'refused':
+          setRun({ phase: 'failed', message: outcome.message });
+          return;
+      }
+      return;
+    }
+    const started = readPresetStartResponse(answer);
+    if (!started) {
+      // An answer the phone cannot read is no answer: kept, and Check again finds the run.
+      setRun({ phase: 'idle' });
+      return;
+    }
+    settle();
+    haptic.light();
+    invalidateActiveGenerations(queryClient, identityUserId);
+    setRun({
+      phase: 'running',
+      queued: started.queued,
+      cost: started.cost,
+      generationId: started.generationId,
+      statusPath: started.statusPath,
+      predictionId: started.predictionId,
+    });
+    void follow(started.statusPath, started.predictionId, started.generationId);
+  }, [api, boxes, follow, identityUserId, preset, queryClient]);
+
+  const checkAgain = useCallback(() => {
+    if (pending) {
+      void send(pending);
+      return;
+    }
+    if (run.phase === 'background') {
+      setRun({ phase: 'running', queued: false, cost: null, generationId: run.generationId, statusPath: run.statusPath, predictionId: run.predictionId });
+      void follow(run.statusPath, run.predictionId, run.generationId);
+    }
+  }, [follow, pending, run, send]);
+
   const start = useCallback(async () => {
-    if (!generate.enabled) return;
+    if (!identityUserId || !generate.enabled || generate.held || generate.startPrice === null) return;
     setRun({ phase: 'uploading' });
     let filled: PresetFilledBox[];
     try {
@@ -244,47 +400,26 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
       setRun({ phase: 'failed', message: error instanceof Error ? error.message : 'Your files could not be uploaded.' });
       return;
     }
-
-    setRun({ phase: 'starting' });
-    let answer: unknown;
-    try {
-      answer = await api.startPresetRun(preset.slug, presetStartBody(preset.version, filled, generate.startPrice), idempotencyKey());
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.status === 0) {
-        // Sent, with no answer: whether the run began is unknown, and Studio will show it if it did.
-        setRun({ phase: 'background' });
-        return;
-      }
-      const refusal = presetStartRefusal(error.status, error.details ?? { code: error.code, error: error.message });
-      if (refusal.unconfirmed) {
-        setRun({ phase: 'background' });
-        return;
-      }
-      if (Object.keys(refusal.boxProblems).length > 0) {
-        setBoxes((current) => Object.fromEntries(Object.entries(current).map(([key, state]) => [
-          key,
-          refusal.boxProblems[key] ? { ...state, problem: refusal.boxProblems[key] } : state,
-        ])));
-      }
-      if (refusal.quotedCredits !== null && lengthsKey) setQuote({ key: lengthsKey, credits: refusal.quotedCredits, error: null });
-      if (refusal.reload) void queryClient.invalidateQueries({ queryKey: ['preset', preset.slug] });
-      setRun(refusal.topUp ? { phase: 'short', cost: generate.startPrice } : { phase: 'failed', message: refusal.message });
-      return;
-    }
-    const started = readPresetStartResponse(answer);
-    if (!started) {
-      setRun({ phase: 'background' });
-      return;
-    }
-    haptic.light();
-    invalidateActiveGenerations(queryClient, identityUserId);
-    setRun({ phase: 'running', queued: started.queued, cost: started.cost, generationId: started.generationId });
-    void follow(started.statusPath, started.predictionId, started.generationId);
-  }, [api, boxes, follow, generate.enabled, generate.startPrice, identityUserId, lengthsKey, preset.boxes, preset.slug, preset.version, queryClient]);
+    // One key per run, kept with the exact request before it leaves the phone: asking again after
+    // a lost answer sends both unchanged, so the run starts, and is charged, once.
+    const attempt: PendingPresetAttempt = {
+      version: 1,
+      identityUserId,
+      slug: preset.slug,
+      presetVersion: preset.version,
+      idempotencyKey: idempotencyKey(),
+      requestJson: JSON.stringify(presetStartBody(preset.version, filled, generate.startPrice)),
+      createdAt: new Date().toISOString(),
+    };
+    setPending(attempt);
+    await savePendingPresetAttempt(attempt).catch(() => undefined);
+    await send(attempt);
+  }, [api, boxes, generate.enabled, generate.held, generate.startPrice, identityUserId, preset.boxes, preset.slug, preset.version, send]);
 
   const signedIn = Boolean(user);
   const aspect = preset.aspectRatio?.split(':').map(Number);
   const demoHeight = aspect && aspect.length === 2 && aspect[0] > 0 ? Math.min(420, Math.round(260 * (aspect[1] / aspect[0]))) : 320;
+  const returnTo = `/templates/${preset.slug}${preset.staged ? `?version=${preset.version}` : ''}`;
 
   return (
     <ScrollView
@@ -318,7 +453,7 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
             key={box.key}
             box={box}
             state={boxes[box.key] ?? { file: null, problem: null }}
-            disabled={busy}
+            disabled={locked}
             onPick={() => void pick(box)}
             onRemove={() => setBoxes((current) => withPresetPick(current, box, null))}
           />
@@ -334,46 +469,56 @@ export function PresetScreen({ preset }: { preset: PresetSummary }) {
       <View style={{ gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           {generate.price ? <Pill label={generate.price} /> : null}
-          {quoteError ? <AppText variant="caption" color="muted">{quoteError}</AppText> : null}
+          {quoteForFiles?.error ? <AppText variant="caption" color="muted">{quoteForFiles.error}</AppText> : null}
         </View>
+        {quoteForFiles?.error ? (
+          <SecondaryButton label="Get the price again" icon={RefreshCw} onPress={() => setQuoteAttempt((count) => count + 1)} />
+        ) : null}
         {signedIn ? (
           <PrimaryButton
             label={generate.label}
             loadingLabel={run.phase === 'uploading' ? 'Uploading…' : 'Starting…'}
             loading={run.phase === 'uploading' || run.phase === 'starting'}
             disabled={!generate.enabled}
-            icon={Upload}
-            onPress={() => void withAiDataConsent(() => void start())}
+            icon={generate.held ? RefreshCw : Upload}
+            onPress={generate.held ? checkAgain : () => void withAiDataConsent(() => void start())}
           />
         ) : (
           <PrimaryButton
             label="Sign in to generate"
             trailingIcon={ArrowRight}
-            onPress={() => router.push({ pathname: '/auth', params: { returnTo: `/templates/${preset.slug}` } } as never)}
+            onPress={() => router.push({ pathname: '/auth', params: { returnTo } } as never)}
           />
         )}
         {preset.outputKind === 'video' ? <AppText variant="caption" color="muted">{PRESET_SOUND_LINE}</AppText> : null}
       </View>
 
+      {pending && !busy ? (
+        <View style={{ gap: 10 }}>
+          <StatusBlock tone="warning" title="Did it start?" body={PRESET_UNCONFIRMED_WORDS} />
+          <SecondaryButton label="Open Studio" onPress={() => router.push('/(tabs)/studio')} />
+        </View>
+      ) : null}
       {run.phase === 'running' ? (
         <StatusBlock
           tone="info"
           title={run.queued ? 'In line: it starts in a moment' : 'Making it now'}
-          body={`${run.cost} credits held. It lands in Studio when it is done, and you are told even if you leave.`}
+          body={`${run.cost !== null ? `${run.cost} credits held. ` : ''}It lands in Studio when it is done, and you are told even if you leave.`}
         />
       ) : null}
-      {run.phase === 'background' ? (
+      {run.phase === 'background' && !pending ? (
         <View style={{ gap: 10 }}>
-          <StatusBlock tone="info" title="Still working" body="It goes on without this screen. It lands in Studio when it is done, and you are told." />
+          <StatusBlock tone="info" title="Still working" body="It goes on without this screen. It lands in Studio when it is done, and you are told. Check again to follow it here." />
           <SecondaryButton label="Open Studio" onPress={() => router.push('/(tabs)/studio')} />
         </View>
       ) : null}
       {run.phase === 'short' ? (
         <View style={{ gap: 10 }}>
           <StatusBlock tone="warning" title="Not enough credits for this run" body={run.cost !== null ? `It costs ${run.cost} credits. Nothing was charged.` : 'Nothing was charged.'} />
-          <SecondaryButton label="Buy credits" onPress={() => router.push('/(tabs)/pricing')} />
+          <PrimaryButton label="Get credits" trailingIcon={ArrowRight} onPress={() => router.push('/(tabs)/pricing')} />
         </View>
       ) : null}
+      {run.phase === 'repriced' ? <StatusBlock tone="info" title="The price changed" body={run.message} /> : null}
       {run.phase === 'failed' ? <StatusBlock tone="danger" title="It did not work" body={run.message} /> : null}
       {run.phase === 'succeeded' ? (
         <View style={{ gap: 12 }}>
@@ -413,8 +558,17 @@ export function PresetOrTemplateScreen({
   renderTemplate: () => ReactElement;
 }) {
   const theme = useAppTheme();
-  const { api, identityUserId } = useAuth();
+  const { api, user, identityUserId } = useAuth();
+  const queryClient = useQueryClient();
   const candidate = isPresetSlug(slug);
+  // A card from the live list is a template for sure: no canvas read is asked beside it.
+  const listed = candidate && readPresetList(queryClient.getQueryData(['presets', 'mobile'])).some((preset) => preset.slug === slug);
+  useEffect(() => {
+    // Asked beside the preset's read, so a canvas template opens after one round trip, not two in
+    // a row (#990's review); an id-shaped address is never a preset's (`isPresetSlug`).
+    if (!candidate || listed) return;
+    void queryClient.prefetchQuery(mediaTemplateDetailQuery(api, queryClient, slug, user?.id ?? null));
+  }, [api, candidate, listed, queryClient, slug, user?.id]);
   const presetQuery = useQuery({
     queryKey: presetQueryKey(slug, identityUserId, version),
     enabled: candidate,
@@ -436,7 +590,10 @@ export function PresetOrTemplateScreen({
       </View>
     );
   }
-  return presetQuery.data ? <PresetScreen preset={presetQuery.data} /> : renderTemplate();
+  // A new version (after PRESET_CHANGED) mounts a screen of its own: its boxes, rules and price.
+  return presetQuery.data
+    ? <PresetScreen key={`${presetQuery.data.slug}:${presetQuery.data.version}`} preset={presetQuery.data} />
+    : renderTemplate();
 }
 
 /** A one-tap template in the Templates list: its result as the poster, its name and its price. */

@@ -73,7 +73,7 @@ import {
   TEMPLATE_REPORT_REASONS,
   type TemplateReportReason,
   withRenewedTemplatePosters,
-  withStableTemplateMedia,
+  mediaTemplateDetailQuery,
 } from '@/lib/media-templates';
 import { pickMedia, uploadTemplateRunInput } from '@/lib/media';
 import {
@@ -94,7 +94,6 @@ import { invalidateActiveGenerations } from '@/lib/active-generations';
 import { readPresetList } from '@/lib/preset-policy/preset-policy';
 import type {
   MediaTemplateDetail,
-  MediaTemplateDetailResponse,
   MediaTemplateInputSlot,
   MediaTemplateListResponse,
   MediaTemplateSummary,
@@ -561,18 +560,9 @@ export function MediaTemplateDetailScreen({ slug }: { slug: string }) {
   const userId = user?.id ?? null;
   // The viewer is part of the key: a signed-in read can be the owner's, a
   // draft with its status, which nobody else may be shown.
-  const templateQueryKey = ['media-template', slug, userId] as const;
-  const templateQuery = useQuery({
-    queryKey: templateQueryKey,
-    enabled: Boolean(slug),
-    queryFn: async () => {
-      // With the session when signed in, so the owner reads their own draft
-      // or disabled template with its status (01-10).
-      const response = await api.getMediaTemplate(slug, { withSession: Boolean(userId) });
-      const shown = queryClient.getQueryData<MediaTemplateDetailResponse>(templateQueryKey)?.template;
-      return { ...response, template: withStableTemplateMedia(shown, response.template) };
-    },
-  });
+  const detailQuery = mediaTemplateDetailQuery(api, queryClient, slug, userId);
+  const templateQueryKey = detailQuery.queryKey;
+  const templateQuery = useQuery({ ...detailQuery, enabled: Boolean(slug) });
   const template = templateQuery.data?.template;
   const isOwner = Boolean(userId && template?.creatorUserId === userId);
   const resumeQuery = useQuery({
