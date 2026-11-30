@@ -20,6 +20,7 @@ import {
   Handle,
   Position,
   getBezierPath,
+  useUpdateNodeInternals,
   type EdgeProps,
   type NodeProps,
 } from '@xyflow/react';
@@ -41,7 +42,12 @@ import {
 
 import { getDisplayMediaUrl } from '@/lib/media-urls';
 import { WorkflowOutputThumbnail, useWorkflowOutputGenerationId } from './WorkflowOutputThumbnails';
-import { IMAGE_MODELS, VIDEO_MODELS } from '@/lib/client-generation-models';
+import {
+  IMAGE_MODELS,
+  VIDEO_MODELS,
+  getVideoElementSupport,
+  getVideoReferenceSupport,
+} from '@/lib/client-generation-models';
 import type { WorkflowAssistantPreviewState } from '@/lib/workflow-assistant-client';
 import type {
   ApprovalGateNodeData,
@@ -62,6 +68,7 @@ import type {
   WorkflowNodeData,
   WorkflowNodeKind,
 } from '@/lib/workflow-canvas';
+import { isSeedance2VideoModel, normalizeNodeData } from '@/lib/workflow-canvas';
 import type {
   PreviewMediaKind,
   PreviewMediaState,
@@ -656,7 +663,15 @@ export function getImageGenerateNodeSummaryWithCapabilities(
   return summary;
 }
 
-export function getVideoGenerateNodeSummary(data: VideoGenerateNodeData): string[] {
+/**
+ * `usesReferences` names the step's mode when nothing else on the card does: a Seedance 2
+ * step, which refuses Start and End, always runs on references; any other step does once it
+ * is given a picture, clip or track (`getVideoGenerateNodeSummaryWithCapabilities` says so).
+ */
+export function getVideoGenerateNodeSummary(
+  data: VideoGenerateNodeData,
+  usesReferences = isSeedance2VideoModel(data.model),
+): string[] {
   const model = VIDEO_MODELS[data.model] as (typeof VIDEO_MODELS)[keyof typeof VIDEO_MODELS] | undefined;
   const details: string[] = [];
   const activeMode = model?.modeOptions.find((option) => option.value === data.mode);
@@ -693,7 +708,7 @@ export function getVideoGenerateNodeSummary(data: VideoGenerateNodeData): string
   } else if (data.elements.length > 0) {
     summary.push(`Legacy ${data.elements.length}`);
   } else {
-    summary.push('Frames mode');
+    summary.push(usesReferences ? 'References mode' : 'Frames mode');
   }
 
   return summary;
@@ -703,19 +718,34 @@ export function getVideoGenerateNodeSummaryWithCapabilities(
   data: VideoGenerateNodeData,
   capabilityValidation?: WorkflowNodeCapabilityValidation
 ): string[] {
-  const summary = getVideoGenerateNodeSummary(data);
+  const usesReferences = capabilityValidation?.activeReferenceMode === 'references' || isSeedance2VideoModel(data.model);
+  const summary = getVideoGenerateNodeSummary(data, usesReferences);
+  // The card keys its lines by their text, and the step's own data can already name a count.
+  const pushOnce = (line: string) => {
+    if (!summary.includes(line)) summary.push(line);
+  };
 
   if (capabilityValidation) {
     if (capabilityValidation.isMultiShot) {
       summary.push(`Frames: start${capabilityValidation.endFrameCount > 0 ? '/end' : ''}`);
-    } else if (capabilityValidation.activeReferenceMode === 'references') {
-      summary.push(
-        `Refs ${capabilityValidation.referenceImageCount}/${capabilityValidation.referenceImageLimit ?? capabilityValidation.referenceImageCount}`
-      );
+    } else if (usesReferences) {
+      // Each kind the step takes or was given, counted against its limit, as the motion step does.
+      const {
+        referenceImageCount: images,
+        referenceImageLimit: imageLimit,
+        referenceVideoCount: videos,
+        referenceVideoLimit: videoLimit,
+        referenceAudioCount: audios,
+      } = capabilityValidation;
+      const counts: string[] = [];
+      if ((imageLimit ?? 0) > 0 || images > 0) counts.push(`Image refs ${images}/${imageLimit ?? images}`);
+      if ((videoLimit ?? 0) > 0 || videos > 0) counts.push(`Video refs ${videos}/${videoLimit ?? videos}`);
+      if (audios > 0) counts.push(`Audio refs ${audios}`);
+      if (counts.length > 0) pushOnce(counts.join(' • '));
       if (capabilityValidation.connectedElementCount > 0) {
-        summary.push(`Handled ${capabilityValidation.connectedElementCount}`);
+        pushOnce(`Handled ${capabilityValidation.connectedElementCount}`);
       } else if (capabilityValidation.legacyElementCount > 0) {
-        summary.push(`Legacy ${capabilityValidation.legacyElementCount}`);
+        pushOnce(`Legacy ${capabilityValidation.legacyElementCount}`);
       }
     } else {
       const frameLabel = capabilityValidation.endFrameCount > 0 ? 'start/end' : capabilityValidation.startFrameCount > 0 ? 'start' : 'none';
@@ -939,11 +969,98 @@ const ImageGenerateNode = memo(function ImageGenerateNode({ data, dragging }: No
   );
 });
 
-const VideoGenerateNode = memo(function VideoGenerateNode({ data, dragging }: NodeProps) {
+export interface VideoGenerateTargetHandle {
+  id: string;
+  top: number;
+  /** Drawn points carry a label; hidden ones only keep an older edge drawn. */
+  label: string | null;
+  hidden: boolean;
+}
+
+const VIDEO_GENERATE_HANDLE_ROW = 34;
+
+/**
+ * The connection points a video step draws on its left edge.
+ *
+ * A point is drawn only where the connection rules (`validateWorkflowConnectionForGraph`)
+ * accept its kind on that step, read from the same limits, so no drawn point refuses its
+ * own kind. Start is drawn for every model but the Seedance 2 family, which takes
+ * references alone; End also not for Grok Imagine Video or a multi-shot step; image, video
+ * and audio references for a model that takes them, and images only in single-shot, as a
+ * canvas run refuses them in multi-shot. Until 2026-11-30 the step drew Prompt, Start and
+ * End for every model, so a Seedance 2 step could take nothing but its prompt.
+ *
+ * A kind the step does not take keeps a hidden point on a row below the drawn ones, so an
+ * edge left from an earlier model still draws, apart from the points in use, and can be
+ * deleted. Hidden points come after the drawn ones: where two sit together, the canvas
+ * joins a drop to the first one it measured.
+ */
+export function getVideoGenerateTargetHandles(
+  data: Pick<VideoGenerateNodeData, 'model' | 'mode' | 'isMultiShot'>,
+): VideoGenerateTargetHandle[] {
+  const referencesOnly = isSeedance2VideoModel(data.model);
+  const takesImages = !data.isMultiShot && getVideoElementSupport(data.model, {
+    mode: data.mode,
+    isMultiShot: data.isMultiShot,
+  }).enabled;
+  const takesEndFrame = !referencesOnly && data.model !== 'grok-imagine-video' && !data.isMultiShot;
+  const { videos, audios } = getVideoReferenceSupport(data.model);
+
+  const drawn: Array<{ id: string; label: string }> = [{ id: 'prompt', label: 'PROMPT' }];
+  if (!referencesOnly) drawn.push({ id: 'start-frame', label: 'START' });
+  if (takesEndFrame) drawn.push({ id: 'end-frame', label: 'END' });
+  if (takesImages) drawn.push({ id: 'image-reference', label: 'IMAGES' });
+  if (videos > 0) drawn.push({ id: 'reference-video', label: 'VIDEOS' });
+  if (audios > 0) drawn.push({ id: 'reference-audio', label: 'AUDIO' });
+
+  const handles: VideoGenerateTargetHandle[] = drawn.map((handle, index) => ({
+    ...handle,
+    top: VIDEO_GENERATE_HANDLE_ROW * (index + 1),
+    hidden: false,
+  }));
+  const leftoverTop = VIDEO_GENERATE_HANDLE_ROW * (drawn.length + 1);
+  const topOf = (id: string) => handles.find((handle) => handle.id === id)?.top;
+  const hidden = (id: string, top: number) => handles.push({ id, top, label: null, hidden: true });
+
+  if (referencesOnly) hidden('start-frame', leftoverTop);
+  if (!takesEndFrame) hidden('end-frame', leftoverTop);
+  // `reference-image` is an image reference to Seedance 2 and the start frame to every other
+  // model (getNormalizedIncomingTargetHandle); `element-image` is an image reference to all.
+  hidden(
+    'reference-image',
+    (referencesOnly ? topOf('image-reference') : topOf('start-frame')) ?? leftoverTop,
+  );
+  hidden('element-image', topOf('image-reference') ?? leftoverTop);
+  if (!takesImages) hidden('image-reference', leftoverTop);
+  if (videos === 0) hidden('reference-video', leftoverTop);
+  if (audios === 0) hidden('reference-audio', leftoverTop);
+
+  return handles;
+}
+
+const VideoGenerateNode = memo(function VideoGenerateNode({ id, data, dragging }: NodeProps) {
   const typed = data as unknown as RuntimeWorkflowNodeData<VideoGenerateNodeData>;
   const runtime = getWorkflowNodeRuntimeData(typed);
   const previewUrl = typed.runState.outputUrl ? getDisplayMediaUrl(typed.runState.outputUrl) : null;
   const summaryLines = getVideoGenerateNodeSummaryWithCapabilities(typed, runtime?.capabilityValidation);
+  // Read as the connection rules read the step: normalized, so a saved step without a mode
+  // gets the same default the rules apply.
+  const targetHandles = getVideoGenerateTargetHandles(
+    normalizeNodeData('video-generate', typed as Partial<WorkflowNodeData>) as VideoGenerateNodeData,
+  );
+  // Tall enough that the lowest drawn point stays on the card.
+  const handleFloor = Math.max(...targetHandles.filter((handle) => !handle.hidden).map((handle) => handle.top)) + 32;
+  const handleLayout = targetHandles.map((handle) => `${handle.id}@${handle.top}${handle.hidden ? '-' : '+'}`).join(' ');
+  const updateNodeInternals = useUpdateNodeInternals();
+  const measuredLayout = useRef(handleLayout);
+  // React Flow measures a node's points when the card mounts or resizes. A model switch can
+  // move them without resizing the card, and a new edge would then draw to the old spot.
+  // Not on mount: the canvas's first measurement is its own, and its first fit waits on it.
+  useEffect(() => {
+    if (measuredLayout.current === handleLayout) return;
+    measuredLayout.current = handleLayout;
+    updateNodeInternals(id);
+  }, [handleLayout, id, updateNodeInternals]);
 
   return (
     <NodeShell
@@ -953,22 +1070,19 @@ const VideoGenerateNode = memo(function VideoGenerateNode({ data, dragging }: No
       subtitle={getWorkflowModelDisplayName(VIDEO_MODELS, typed.model)}
       status={typed.runState.status}
       runtime={runtime}
-      minHeight={previewUrl ? undefined : 156}
+      minHeight={previewUrl ? handleFloor : Math.max(156, handleFloor)}
       preview={previewUrl ? (
         <PreviewMediaLink href={previewUrl} label="Open generated video" kind="video" generationId={typed.runState.generationId} disabled={dragging}>
           <WorkflowOutputThumbnail generationId={typed.runState.generationId} />
         </PreviewMediaLink>
       ) : undefined}
     >
-      <InputHandleLabel label="PROMPT" top={34} />
-      <InputHandleLabel label="START" top={68} />
-      <InputHandleLabel label="END" top={102} />
-      <TargetHandle id="prompt" top={34} />
-      <TargetHandle id="start-frame" top={68} />
-      <TargetHandle id="reference-image" top={68} hidden />
-      <TargetHandle id="end-frame" top={102} />
-      <TargetHandle id="image-reference" top={136} hidden />
-      <TargetHandle id="element-image" top={136} hidden />
+      {targetHandles.map((handle) => (handle.label ? (
+        <InputHandleLabel key={`label-${handle.id}`} label={handle.label} top={handle.top} />
+      ) : null))}
+      {targetHandles.map((handle) => (
+        <TargetHandle key={handle.id} id={handle.id} top={handle.top} hidden={handle.hidden} />
+      ))}
       <SourceHandle id="video" top={72} />
       <div className="mt-3 grid gap-2 text-[11px] text-zinc-400">
         {summaryLines.map((line) => (

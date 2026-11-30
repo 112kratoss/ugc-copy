@@ -322,4 +322,122 @@ test.describe('workflow builder smoke tests', () => {
     await videoGeneratorNode.click();
     await expect(page.getByRole('button', { name: 'Run node' })).toBeVisible();
   });
+
+  // Until 2026-11-30 a video step drew Prompt, Start and End only, and a Seedance 2 step, which
+  // refuses frames, could take nothing else: a video dropped on it was "not supported".
+  test('connects a picture and a video to a Seedance 2 step on its reference points, and saves them', async ({ context, page }) => {
+    const idle = { status: 'idle', generationId: null, outputUrl: null, error: null, cost: null, updatedAt: null };
+    const canvas = {
+      id: 'canvas-seedance-references',
+      title: 'Cosplay transition test',
+      created_at: BASE_TIMESTAMP,
+      updated_at: BASE_TIMESTAMP,
+      revision: 0,
+      graph: {
+        version: 1,
+        viewport: { x: 0, y: 0, zoom: 0.85 },
+        nodes: [
+          {
+            id: 'image-input-1',
+            type: 'image-input',
+            position: { x: 80, y: 40 },
+            draggable: true,
+            data: { title: 'Your photo', subtitle: 'Upload or connect image', imageUrl: null, storagePath: null, runState: idle },
+          },
+          {
+            id: 'video-input-1',
+            type: 'video-input',
+            position: { x: 80, y: 320 },
+            draggable: true,
+            data: { title: 'Transition video', subtitle: 'Upload or connect video', videoUrl: null, storagePath: null, runState: idle },
+          },
+          {
+            id: 'video-generate-1',
+            type: 'video-generate',
+            position: { x: 520, y: 120 },
+            draggable: true,
+            data: {
+              title: 'Video generator',
+              subtitle: 'Seedance 2',
+              model: 'seedance-2',
+              aspectRatio: '9:16',
+              duration: 5,
+              resolution: '480p',
+              sound: false,
+              runState: idle,
+            },
+          },
+        ],
+        edges: [],
+      },
+    };
+    const savedGraphs: Array<{ edges: Array<{ source: string; target: string; targetHandle: string | null }> }> = [];
+
+    await context.addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
+    await page.route('**/api/workflow-canvases', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          canvases: [{ id: canvas.id, title: canvas.title, updated_at: canvas.updated_at, revision: canvas.revision }],
+        }),
+      });
+    });
+    await page.route('**/api/workflow-canvases/*', async (route) => {
+      const method = route.request().method();
+      if (method === 'PATCH') {
+        const payload = route.request().postDataJSON() as { graph?: (typeof savedGraphs)[number] };
+        if (payload.graph) savedGraphs.push(payload.graph);
+        canvas.updated_at = UPDATED_TIMESTAMP;
+        canvas.revision += 1;
+      } else if (method !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ canvas }) });
+    });
+
+    await page.goto(`/create-workflow?canvas=${canvas.id}`);
+
+    const point = (nodeId: string, handleId: string) => page.locator(
+      `.react-flow__node[data-id="${nodeId}"] .react-flow__handle[data-handleid="${handleId}"]`,
+    );
+    const connect = async (from: ReturnType<typeof point>, to: ReturnType<typeof point>) => {
+      const start = await from.boundingBox();
+      const end = await to.boundingBox();
+      expect(start).not.toBeNull();
+      expect(end).not.toBeNull();
+      await page.mouse.move(start!.x + start!.width / 2, start!.y + start!.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(end!.x + end!.width / 2, end!.y + end!.height / 2, { steps: 12 });
+      await page.mouse.up();
+    };
+
+    // The step is drawn by the page's script alone, so its points are there only once it has hydrated.
+    const step = page.locator('.react-flow__node[data-id="video-generate-1"]');
+    await expect(step.getByText('IMAGES', { exact: true })).toBeVisible();
+    await expect(step.getByText('VIDEOS', { exact: true })).toBeVisible();
+    await expect(step.getByText('AUDIO', { exact: true })).toBeVisible();
+    await expect(point('video-generate-1', 'image-reference')).toHaveCSS('opacity', '1');
+    await expect(point('video-generate-1', 'reference-video')).toHaveCSS('opacity', '1');
+
+    await connect(point('video-input-1', 'video'), point('video-generate-1', 'reference-video'));
+    await expect(page.locator('.react-flow__edge[aria-label^="Edge from video-input-1 to video-generate-1"]')).toHaveCount(1);
+    await connect(point('image-input-1', 'image'), point('video-generate-1', 'image-reference'));
+    await expect(page.locator('.react-flow__edge[aria-label^="Edge from image-input-1 to video-generate-1"]')).toHaveCount(1);
+    await expect(page.getByText('That connection is not supported', { exact: false })).toHaveCount(0);
+
+    await page.getByRole('button', { name: /^save$/i }).click();
+    await expect.poll(() => savedGraphs.length).toBe(1);
+    expect(savedGraphs[0]?.edges.map(({ source, target, targetHandle }) => ({ source, target, targetHandle }))).toEqual(
+      expect.arrayContaining([
+        { source: 'video-input-1', target: 'video-generate-1', targetHandle: 'reference-video' },
+        { source: 'image-input-1', target: 'video-generate-1', targetHandle: 'image-reference' },
+      ]),
+    );
+  });
 });
