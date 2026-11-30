@@ -2459,6 +2459,20 @@ export interface WorkflowResolvedSubject {
   images: WorkflowResolvedSubjectImage[];
 }
 
+/**
+ * The @handle a subject picture's source carries: a picture input's or a picture step's own,
+ * or, through an approval gate (which has none of its own), the handle of the picture it gates.
+ */
+function getWorkflowSubjectSourceHandle(graph: WorkflowCanvasGraph, source: WorkflowCanvasNode, depth = 0): string | null {
+  if (source.type === 'approval-gate') {
+    if (depth >= 4) return null;
+    const gated = getIncomingEdges(graph, source.id).find((edge) => edge.sourceHandle === 'image');
+    const gatedSource = gated ? getNodeById(graph, gated.source) : undefined;
+    return gatedSource ? getWorkflowSubjectSourceHandle(graph, gatedSource, depth + 1) : null;
+  }
+  return getWorkflowSourceReferenceHandle(source);
+}
+
 /** A video step's named subjects, in the order their pictures were connected. */
 export function getResolvedWorkflowSubjects(graph: WorkflowCanvasGraph, nodeId: string): WorkflowResolvedSubject[] {
   const subjects: WorkflowResolvedSubject[] = [];
@@ -2467,7 +2481,7 @@ export function getResolvedWorkflowSubjects(graph: WorkflowCanvasGraph, nodeId: 
     .forEach((edge, index) => {
       const source = getNodeById(graph, edge.source);
       if (!source) return;
-      const handle = getWorkflowSourceReferenceHandle(source);
+      const handle = getWorkflowSubjectSourceHandle(graph, source);
       const sourceData = source.data as Partial<ImageInputNodeData>;
       const image: WorkflowResolvedSubjectImage = {
         edgeId: edge.id,
@@ -2779,7 +2793,7 @@ export function inspectWorkflowNodeCapabilities(
       ? subjects.flatMap((subject) => (subject.handle ? [subject.handle] : []))
       : [];
     handledReferenceHandles = [...handledReferenceHandles, ...handledVideoReferenceHandles, ...subjectHandles];
-    subjectCountOut = subjects.length;
+    subjectCountOut = subjectHandles.length;
     subjectPictureCountOut = subjectPictureCount;
     const videoElementSupport = getVideoElementSupport(data.model, {
       mode: data.mode,
@@ -2989,12 +3003,8 @@ export function inspectWorkflowNodeCapabilities(
           message: 'Named subjects replace frames and reference pictures in a run. Remove the frames and pictures, or the subjects.',
         });
       }
-      if (subjects.some((subject) => subject.images.some((image) => !image.url))) {
-        issues.push({
-          code: 'missing-element-sources',
-          message: 'A subject picture has no image yet. Run or upload its source before continuing.',
-        });
-      }
+      // A subject picture with no image yet is left to the dependency check, which waits for a
+      // step still making it and blocks an upload that has none (inspectWorkflowNodeDependencies).
     }
 
     // Kie caps the combined length of the reference clips it is sent, per model: 30 s on
@@ -3613,6 +3623,14 @@ function getPromptMentionBranchLabel(node: WorkflowCanvasNode): string {
   return `${data.title} (${VIDEO_MODELS[data.model].displayName})`;
 }
 
+/** Whether a video step is a Kling O3 step holding a named subject. */
+function hasWorkflowNamedSubjects(graph: WorkflowCanvasGraph, node: WorkflowCanvasNode): boolean {
+  if (node.type !== 'video-generate') return false;
+  const data = normalizeNodeData('video-generate', node.data as Partial<WorkflowNodeData>) as VideoGenerateNodeData;
+  return data.model === WORKFLOW_SUBJECTS_VIDEO_MODEL
+    && getResolvedWorkflowSubjects(graph, node.id).some((subject) => subject.handle);
+}
+
 function getPromptMentionableReferencesForNode(
   graph: WorkflowCanvasGraph,
   node: WorkflowCanvasNode
@@ -3633,6 +3651,30 @@ function getPromptMentionableReferencesForNode(
         issue.code === 'unsupported-elements-mode' || issue.code === 'frame-element-conflict')
     ) {
       return [];
+    }
+  }
+
+  // Kling O3's named subjects, each named in the prompt by its @handle; they replace its
+  // reference pictures, so a step with them offers them alone.
+  if (node.type === 'video-generate') {
+    const data = normalizeNodeData('video-generate', node.data as Partial<WorkflowNodeData>) as VideoGenerateNodeData;
+    const subjects = data.model === WORKFLOW_SUBJECTS_VIDEO_MODEL
+      ? getResolvedWorkflowSubjects(graph, node.id).filter((subject) => subject.handle)
+      : [];
+    if (subjects.length > 0) {
+      return subjects.map((subject) => ({
+        id: `subject:${subject.handle}`,
+        edgeId: subject.images[0]!.edgeId,
+        handle: subject.handle,
+        handleSource: 'source' as const,
+        displayName: `${subject.handle!.replace(/^@/, '')} (subject)`,
+        url: subject.images[0]!.url,
+        storagePath: subject.images[0]!.storagePath,
+        sourceGenerationId: null,
+        sourceNodeId: subject.images[0]!.sourceNodeId,
+        sourceTitle: subject.images[0]!.sourceTitle,
+        legacy: false,
+      }) satisfies WorkflowResolvedImageReference);
     }
   }
 
@@ -3694,7 +3736,8 @@ export function getWorkflowPromptMentionCandidates(
         continue;
       }
 
-      if (nextNode.type === 'video-generate') {
+      // A video step's prompt offers no mentions, but for Kling O3's named subjects.
+      if (nextNode.type === 'video-generate' && !hasWorkflowNamedSubjects(graph, nextNode)) {
         continue;
       }
 

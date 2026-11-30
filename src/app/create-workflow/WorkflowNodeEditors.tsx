@@ -1841,11 +1841,13 @@ function CapabilityLimitsCard({
       rows.push({ label: 'Audio refs', value: `${referenceAudioCount}/${audioLimit}` });
     }
     // Kling O3's named subjects, which stand in for its frames and reference pictures.
-    if (videoData.model === WORKFLOW_SUBJECTS_VIDEO_MODEL || (capabilityValidation.subjectPictureCount ?? 0) > 0) {
-      rows.push({ label: 'Subjects', value: `${capabilityValidation.subjectCount ?? 0}/${WORKFLOW_SUBJECTS_MAX}` });
+    // A subject picture left from Kling O3 counts against 0 on a model that takes none.
+    const takesSubjects = videoData.model === WORKFLOW_SUBJECTS_VIDEO_MODEL;
+    if (takesSubjects || (capabilityValidation.subjectPictureCount ?? 0) > 0) {
+      rows.push({ label: 'Subjects', value: `${capabilityValidation.subjectCount ?? 0}/${takesSubjects ? WORKFLOW_SUBJECTS_MAX : 0}` });
       rows.push({
         label: 'Subject pictures',
-        value: `${capabilityValidation.subjectPictureCount ?? 0}/${WORKFLOW_SUBJECTS_MAX * WORKFLOW_SUBJECT_IMAGES_MAX}`,
+        value: `${capabilityValidation.subjectPictureCount ?? 0}/${takesSubjects ? WORKFLOW_SUBJECTS_MAX * WORKFLOW_SUBJECT_IMAGES_MAX : 0}`,
       });
     }
     rows.push({
