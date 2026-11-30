@@ -2647,17 +2647,23 @@ export function inspectWorkflowNodeCapabilities(
     const handledReferenceCount = connectedElementCount + legacyElementCount;
     namedElementCount = handledReferenceCount + handledVideoReferenceHandles.length;
     namedElementLimit = isKlingVideoModel ? 3 : videoElementSupport.maxElements;
+    // Clips and tracks make a references run on every model that takes them, as the runner
+    // sends and prices the step (workflowVideoStepQuoteFacts), not on Kling alone.
+    const referenceMediaSupport = getVideoReferenceSupport(data.model);
+    const sendsClipsOrTracks = (referenceMediaSupport.videos > 0 && referenceVideoCount > 0)
+      || (referenceMediaSupport.audios > 0 && referenceAudioCount > 0);
     activeReferenceMode = data.isMultiShot
       ? (isKlingVideoModel && referenceVideoCount > 0 ? 'references' : 'frames')
       : isSeedance2Family
         ? (referenceImageCount > 0 || referenceVideoCount > 0 || referenceAudioCount > 0 ? 'references' : null)
-        : totalReferenceImageCount > 0 || (isKlingVideoModel && referenceVideoCount > 0)
+        : totalReferenceImageCount > 0 || sendsClipsOrTracks
           ? 'references'
           : (startFrameCount > 0 || endFrameCount > 0 ? 'frames' : null);
     isMultiShot = data.isMultiShot;
     multiPromptCount = data.multiPrompts.length;
     referenceImageLimit = data.isMultiShot ? 0 : videoElementSupport.maxElements;
-    referenceVideoLimit = (isSeedance2Family || isKlingVideoModel) ? 3 : referenceVideoLimit;
+    // Per model, as the connection rules count them: Seedance 2.5 takes ten clips, Wan five.
+    referenceVideoLimit = referenceMediaSupport.videos > 0 ? referenceMediaSupport.videos : referenceVideoLimit;
     referenceVideoDurationLimitSeconds = isSeedance2Family ? 15 : referenceVideoDurationLimitSeconds;
     unsupportedFeatureNotes = [
       isSeedance2Family
@@ -3016,6 +3022,17 @@ export function validateWorkflowConnectionForGraph(params: {
 
     if (targetNode.type === 'video-generate') {
       const data = normalizeNodeData('video-generate', targetNode.data as Partial<WorkflowNodeData>) as VideoGenerateNodeData;
+
+      // A canvas run refuses image references in multi-shot on every model
+      // (inspectWorkflowNodeCapabilities, `unsupported-elements-mode`), Kling O3 included,
+      // though the create page carries O3's named subjects across shots. A drop there is
+      // refused here rather than accepted and then blocked at the run.
+      if (data.isMultiShot) {
+        return {
+          valid: false,
+          message: 'Image references are not available while this video node is in multi-shot mode. Switch back to single-shot to add them.',
+        };
+      }
 
       // Whether a video node takes reusable image references is the model's own
       // capability, not a Seedance-family privilege — the old family gate rejected

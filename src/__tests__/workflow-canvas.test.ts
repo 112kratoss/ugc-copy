@@ -978,7 +978,8 @@ describe('workflow canvas helpers', () => {
   it('allows image-reference connections on non-Seedance models that publish capacity', () => {
     // wan-2.7 and minimax-h3 both declare reusable image references; the old
     // Seedance-only gate rejected them in the canvas while the create page accepted
-    // them. kling-o3 carries them even in multi-shot.
+    // them. On the canvas this holds in single-shot only: a canvas run refuses image
+    // references in multi-shot on every model, kling-o3 included (test below).
     for (const model of ['wan-2.7', 'kling-o3', 'minimax-h3'] as const) {
       const videoNode = createWorkflowNode('video-generate', { x: 240, y: 0 });
       // Spreading the node data widens it across the whole WorkflowNodeData union, so
@@ -1003,6 +1004,56 @@ describe('workflow canvas helpers', () => {
 
       expect(validation.valid, model).toBe(true);
     }
+  });
+
+  it('refuses an image reference on a multi-shot step, Kling O3 included, as a canvas run would', () => {
+    const videoNode = createWorkflowNode('video-generate', { x: 240, y: 0 });
+    videoNode.data = {
+      ...(videoNode.data as VideoGenerateNodeData),
+      model: 'kling-o3',
+      isMultiShot: true,
+    } satisfies VideoGenerateNodeData;
+    const sourceImage = createWorkflowNode('image-input', { x: 0, y: 0 });
+    const graph = normalizeWorkflowGraph({ nodes: [videoNode, sourceImage], edges: [] });
+
+    const validation = validateWorkflowConnectionForGraph({
+      graph,
+      sourceNodeId: sourceImage.id,
+      sourceHandle: 'image',
+      targetNodeId: videoNode.id,
+      targetHandle: 'image-reference',
+    });
+    expect(validation.valid).toBe(false);
+    expect(validation.message).toMatch(/multi-shot/i);
+
+    // The run's own check, which the drop now agrees with.
+    const connected = normalizeWorkflowGraph({
+      nodes: [videoNode, sourceImage],
+      edges: [{ id: 'o3-ref', source: sourceImage.id, target: videoNode.id, sourceHandle: 'image', targetHandle: 'image-reference' }],
+    });
+    const inspected = inspectWorkflowNodeCapabilities(connected, connected.nodes.find((node) => node.id === videoNode.id)!);
+    expect(inspected.issues.map((issue) => issue.code)).toContain('unsupported-elements-mode');
+  });
+
+  it('counts clips as references, with the model\'s own clip limit, on every model that takes them', () => {
+    const inspect = (model: VideoGenerateNodeData['model']) => {
+      const videoNode = createWorkflowNode('video-generate', { x: 240, y: 0 });
+      videoNode.data = { ...(videoNode.data as VideoGenerateNodeData), model } satisfies VideoGenerateNodeData;
+      const clip = createWorkflowNode('video-input', { x: 0, y: 0 });
+      const graph = normalizeWorkflowGraph({
+        nodes: [videoNode, clip],
+        edges: [{ id: 'clip', source: clip.id, target: videoNode.id, sourceHandle: 'video', targetHandle: 'reference-video' }],
+      });
+      return inspectWorkflowNodeCapabilities(graph, graph.nodes.find((node) => node.id === videoNode.id)!);
+    };
+
+    // A Wan 2.7 step given only a clip is sent as a references run, so it reads as one.
+    expect(inspect('wan-2.7')).toMatchObject({ activeReferenceMode: 'references', referenceVideoCount: 1, referenceVideoLimit: 5 });
+    expect(inspect('seedance-2-5')).toMatchObject({ activeReferenceMode: 'references', referenceVideoLimit: 10 });
+    expect(inspect('seedance-2')).toMatchObject({ referenceVideoLimit: 3 });
+    expect(inspect('kling-3.0-video')).toMatchObject({ activeReferenceMode: 'references', referenceVideoLimit: 3 });
+    // A model that takes no clips does not send one, so a leftover clip does not make it a references run.
+    expect(inspect('hailuo-2.3')).toMatchObject({ activeReferenceMode: null, referenceVideoLimit: null });
   });
 
   it('still allows start and end frame connections on workflow video nodes', () => {

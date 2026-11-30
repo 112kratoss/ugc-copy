@@ -357,7 +357,7 @@ describe('WorkflowCanvasNodes edge controls', () => {
     expect(screen.queryByText('START')).not.toBeInTheDocument();
   });
 
-  it('draws a Seedance 2 step its image, video and audio reference points, and keeps them on the card', () => {
+  it('draws a Seedance 2 step its image, video and audio reference points and no frames, and keeps them on the card', () => {
     const graph = createStarterGraph();
     const videoNode = graph.nodes.find((candidate) => candidate.type === 'video-generate');
     expect(videoNode).toBeTruthy();
@@ -375,11 +375,14 @@ describe('WorkflowCanvasNodes edge controls', () => {
     expect(screen.getByText('IMAGES')).toBeInTheDocument();
     expect(screen.getByText('VIDEOS')).toBeInTheDocument();
     expect(screen.getByText('AUDIO')).toBeInTheDocument();
-    expect(screen.getByTestId('workflow-handle-target-image-reference')).toHaveStyle({ top: '136px', opacity: '1' });
-    expect(screen.getByTestId('workflow-handle-target-reference-video')).toHaveStyle({ top: '170px', opacity: '1' });
-    expect(screen.getByTestId('workflow-handle-target-reference-audio')).toHaveStyle({ top: '204px', opacity: '1' });
+    expect(screen.getByTestId('workflow-handle-target-image-reference')).toHaveStyle({ top: '68px', opacity: '1' });
+    expect(screen.getByTestId('workflow-handle-target-reference-video')).toHaveStyle({ top: '102px', opacity: '1' });
+    expect(screen.getByTestId('workflow-handle-target-reference-audio')).toHaveStyle({ top: '136px', opacity: '1' });
     expect(screen.getByTestId('workflow-handle-target-reference-image')).toHaveStyle({ opacity: '0' });
-    expect(screen.getByText('IMAGES').closest('.workflow-canvas-node-shell')).toHaveStyle({ minHeight: '236px' });
+    // Seedance 2 refuses frames, so START and END stay hidden, kept only for older edges.
+    expect(screen.queryByText('START')).not.toBeInTheDocument();
+    expect(screen.getByTestId('workflow-handle-target-start-frame')).toHaveStyle({ opacity: '0' });
+    expect(screen.getByText('IMAGES').closest('.workflow-canvas-node-shell')).toHaveStyle({ minHeight: '168px' });
 
     // A model that takes no references keeps its points hidden, so an older edge still draws.
     rerender(
@@ -406,16 +409,19 @@ describe('WorkflowCanvasNodes edge controls', () => {
       <VideoGenerateNode id={videoNode?.id} data={{ ...videoNode?.data, model, title }} dragging={false} />
     );
 
+    // Not on mount: the canvas measures a new card itself, and its first fit waits on that.
     const { rerender } = render(renderWith('kling-3.0-video'));
-    expect(updateNodeInternals).toHaveBeenCalledTimes(1);
-    expect(updateNodeInternals).toHaveBeenLastCalledWith(videoNode?.id);
+    expect(updateNodeInternals).not.toHaveBeenCalled();
 
     rerender(renderWith('kling-3.0-video', 'Renamed step'));
-    expect(updateNodeInternals).toHaveBeenCalledTimes(1);
+    expect(updateNodeInternals).not.toHaveBeenCalled();
 
     rerender(renderWith('seedance-2'));
-    expect(updateNodeInternals).toHaveBeenCalledTimes(2);
+    expect(updateNodeInternals).toHaveBeenCalledTimes(1);
     expect(updateNodeInternals).toHaveBeenLastCalledWith(videoNode?.id);
+
+    rerender(renderWith('seedance-2', 'Renamed again'));
+    expect(updateNodeInternals).toHaveBeenCalledTimes(1);
   });
 
   it('renders a typed approval checkpoint and resumes an awaiting run from the node', () => {
