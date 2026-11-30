@@ -38,6 +38,15 @@ export type WorkflowAudioQuoteInput =
   | { kind: 'voiceover'; modelId: string; characters: number }
   | { kind: 'sound-effect'; modelId: string; durationSeconds: number };
 
+/**
+ * The route's answer: a price, and for a voiceover the run of billed character counts it holds
+ * for, which the canvas reuses for a text whose count stays inside it.
+ */
+export type WorkflowAudioQuoteAnswer = {
+  costCredits: number;
+  holdsFor?: { minCharacters: number; maxCharacters: number };
+};
+
 export type WorkflowAudioStepPricePlan =
   | { kind: 'audio-quote'; input: WorkflowAudioQuoteInput }
   | { kind: 'unavailable'; reason: string };
@@ -102,7 +111,7 @@ export async function requestWorkflowAudioQuote(
   accessToken?: string | null,
   signal?: AbortSignal,
   fetcher: typeof fetch = fetch,
-): Promise<{ costCredits: number }> {
+): Promise<WorkflowAudioQuoteAnswer> {
   const response = await fetcher(WORKFLOW_AUDIO_QUOTE_PATH, {
     method: 'POST',
     headers: {
@@ -112,7 +121,7 @@ export async function requestWorkflowAudioQuote(
     body: JSON.stringify(input),
     signal,
   });
-  const body = await readJsonResponse<{ costCredits?: unknown; error?: unknown }>(response, {
+  const body = await readJsonResponse<{ costCredits?: unknown; holdsFor?: unknown; error?: unknown }>(response, {
     unreadableSuccess: 'Could not calculate the cost of this step.',
   });
   if (!response.ok) {
@@ -121,5 +130,35 @@ export async function requestWorkflowAudioQuote(
   if (typeof body.costCredits !== 'number' || !Number.isFinite(body.costCredits)) {
     throw new Error('Could not calculate the cost of this step.');
   }
-  return { costCredits: body.costCredits };
+  const holdsFor = readHoldsFor(body.holdsFor);
+  return holdsFor ? { costCredits: body.costCredits, holdsFor } : { costCredits: body.costCredits };
+}
+
+function readHoldsFor(value: unknown): WorkflowAudioQuoteAnswer['holdsFor'] | null {
+  if (!value || typeof value !== 'object') return null;
+  const { minCharacters, maxCharacters } = value as Record<string, unknown>;
+  return Number.isInteger(minCharacters) && Number.isInteger(maxCharacters) && (minCharacters as number) <= (maxCharacters as number)
+    ? { minCharacters: minCharacters as number, maxCharacters: maxCharacters as number }
+    : null;
+}
+
+/**
+ * A price already answered for this voiceover's model whose run of character counts holds this
+ * one, so the canvas need not ask again while a text grows or shrinks inside it.
+ */
+export function workflowAudioPriceHolding(
+  input: WorkflowAudioQuoteInput,
+  answered: ReadonlyArray<{ input: WorkflowAudioQuoteInput; answer: WorkflowAudioQuoteAnswer }>,
+): number | null {
+  if (input.kind !== 'voiceover') return null;
+  for (const { input: priced, answer } of answered) {
+    if (
+      priced.kind === 'voiceover'
+      && priced.modelId === input.modelId
+      && answer.holdsFor
+      && input.characters >= answer.holdsFor.minCharacters
+      && input.characters <= answer.holdsFor.maxCharacters
+    ) return answer.costCredits;
+  }
+  return null;
 }

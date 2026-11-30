@@ -15,6 +15,7 @@ import {
   planWorkflowAudioStepPrice,
   readWorkflowAudioQuoteRequest,
   requestWorkflowAudioQuote,
+  workflowAudioPriceHolding,
 } from '@/lib/workflow-audio-step-quote';
 import {
   createCanvasEdge,
@@ -135,6 +136,14 @@ describe('the audio quote request', () => {
       body: JSON.stringify({ kind: 'sound-effect', modelId: 'sound-effect-v2', durationSeconds: 5 }),
     }));
 
+    // A voiceover's answer carries the run of counts its price holds for; a malformed one is dropped.
+    const ranged = vi.fn(async () => new Response(JSON.stringify({ costCredits: 5, holdsFor: { minCharacters: 667, maxCharacters: 833 } }), { status: 200 }));
+    await expect(requestWorkflowAudioQuote({ kind: 'voiceover', modelId: 'text-to-speech-turbo-2-5', characters: 740 }, null, undefined, ranged))
+      .resolves.toEqual({ costCredits: 5, holdsFor: { minCharacters: 667, maxCharacters: 833 } });
+    const badRange = vi.fn(async () => new Response(JSON.stringify({ costCredits: 5, holdsFor: { minCharacters: 900, maxCharacters: 1 } }), { status: 200 }));
+    await expect(requestWorkflowAudioQuote({ kind: 'voiceover', modelId: 'text-to-speech-turbo-2-5', characters: 740 }, null, undefined, badRange))
+      .resolves.toEqual({ costCredits: 5 });
+
     const refusing = vi.fn(async () => new Response(JSON.stringify({ code: 'RATE_LIMITED', error: 'Too many price checks. Try again shortly.' }), { status: 429 }));
     await expect(requestWorkflowAudioQuote({ kind: 'voiceover', modelId: 'text-to-speech-turbo-2-5', characters: 10 }, null, undefined, refusing))
       .rejects.toThrow('Too many price checks. Try again shortly.');
@@ -142,5 +151,23 @@ describe('the audio quote request', () => {
     const failing = vi.fn(async () => new Response('<html>Bad gateway</html>', { status: 502 }));
     await expect(requestWorkflowAudioQuote({ kind: 'voiceover', modelId: 'text-to-speech-turbo-2-5', characters: 10 }, null, undefined, failing))
       .rejects.toThrow('Could not calculate the cost of this step.');
+  });
+});
+
+describe('a voiceover price already answered', () => {
+  const answered = [
+    { input: { kind: 'voiceover' as const, modelId: 'text-to-speech-turbo-2-5', characters: 740 }, answer: { costCredits: 5, holdsFor: { minCharacters: 667, maxCharacters: 833 } } },
+    { input: { kind: 'sound-effect' as const, modelId: 'sound-effect-v2', durationSeconds: 5 }, answer: { costCredits: 2 } },
+  ];
+
+  it('prices a text of the same model whose count it holds for, and nothing else', () => {
+    expect(workflowAudioPriceHolding({ kind: 'voiceover', modelId: 'text-to-speech-turbo-2-5', characters: 667 }, answered)).toBe(5);
+    expect(workflowAudioPriceHolding({ kind: 'voiceover', modelId: 'text-to-speech-turbo-2-5', characters: 833 }, answered)).toBe(5);
+    expect(workflowAudioPriceHolding({ kind: 'voiceover', modelId: 'text-to-speech-turbo-2-5', characters: 666 }, answered)).toBeNull();
+    expect(workflowAudioPriceHolding({ kind: 'voiceover', modelId: 'text-to-speech-turbo-2-5', characters: 834 }, answered)).toBeNull();
+    // Another model bills another rate.
+    expect(workflowAudioPriceHolding({ kind: 'voiceover', modelId: 'text-to-speech-multilingual-v2', characters: 740 }, answered)).toBeNull();
+    // A sound effect is asked for each length.
+    expect(workflowAudioPriceHolding({ kind: 'sound-effect', modelId: 'sound-effect-v2', durationSeconds: 5 }, answered)).toBeNull();
   });
 });

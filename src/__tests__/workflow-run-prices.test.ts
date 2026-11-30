@@ -203,7 +203,12 @@ describe('useWorkflowRunPrices', () => {
       if (String(input) === '/api/workflow-canvases/audio-quote') {
         // Two credits per 100 billed characters, to tell texts apart.
         const audio = JSON.parse(String(init?.body)) as { characters?: number };
-        return new Response(JSON.stringify({ costCredits: Math.ceil((audio.characters ?? 0) / 50) }), { status: 200 });
+        const cost = Math.ceil((audio.characters ?? 0) / 50);
+        // The run of counts that price holds for, as the route answers it.
+        return new Response(JSON.stringify({
+          costCredits: cost,
+          holdsFor: { minCharacters: (cost - 1) * 50 + 1, maxCharacters: cost * 50 },
+        }), { status: 200 });
       }
       if (String(input) !== '/api/generation-models/quote') throw new Error(`Unexpected fetch ${String(input)}`);
       const body = JSON.parse(String(init?.body)) as { kind: string; modelId: string; settings?: { duration?: number } };
@@ -291,18 +296,59 @@ describe('useWorkflowRunPrices', () => {
     }));
     // The voiceover is priced by its own route, by its prompt's text.
     const promptText = String((prompt.data as { text?: string }).text ?? '').trim();
+    // Audio prices are asked once typing has paused a second.
     await waitFor(() => expect(result.current(voiceover.id, 'node')).toEqual({
       status: 'ready',
       costCredits: Math.ceil(promptText.length / 50),
       approximate: false,
-    }));
+    }), { timeout: 3000 });
   });
 
-  it('prices a voiceover by its prompt, asking again only when the billed text changes', async () => {
+  it('prices a voiceover by its prompt, asking again only once its price would change', async () => {
     const graph = createStarterGraph();
     const prompt = nodeOfType(graph, 'text-input');
     const voiceover = createWorkflowNode('voiceover-generate', { x: 0, y: 0 });
     const withVoiceover = (text: string): WorkflowCanvasGraph => ({
+      ...graph,
+      nodes: [
+        ...graph.nodes.map((node) => (node.id === prompt.id ? { ...node, data: { ...node.data, text } } as WorkflowCanvasNode : node)),
+        voiceover,
+      ],
+      edges: [...graph.edges, createCanvasEdge(prompt.id, 'text', voiceover.id, 'prompt')],
+    });
+    const audioPosts = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input) === '/api/workflow-canvases/audio-quote');
+    const ready = (costCredits: number) => ({ status: 'ready', costCredits, approximate: false });
+
+    const { result, rerender } = renderHook((props: { graph: WorkflowCanvasGraph }) => useWorkflowRunPrices({
+      graph: props.graph,
+      nodeIds: [voiceover.id],
+      catalogRevision: 'rev-1',
+      accessToken: 'token-1',
+      enabled: true,
+    }), { initialProps: { graph: withVoiceover('x'.repeat(100)) } });
+
+    await waitFor(() => expect(result.current(voiceover.id, 'node')).toEqual(ready(2)), { timeout: 3000 });
+    expect(audioPosts()).toHaveLength(1);
+    expect(JSON.parse(String(audioPosts()[0][1]?.body))).toEqual({ kind: 'voiceover', modelId: 'text-to-speech-turbo-2-5', characters: 100 });
+
+    // Spaces around the text are not billed, and 90 characters cost what 100 did (51 to 100
+    // hold the same price): nothing is asked again.
+    rerender({ graph: withVoiceover(`  ${'x'.repeat(100)}  `) });
+    expect(result.current(voiceover.id, 'node')).toEqual(ready(2));
+    rerender({ graph: withVoiceover('x'.repeat(90)) });
+    expect(result.current(voiceover.id, 'node')).toEqual(ready(2));
+
+    // A text past the run is asked for, once typing has paused.
+    rerender({ graph: withVoiceover('x'.repeat(250)) });
+    await waitFor(() => expect(result.current(voiceover.id, 'node')).toEqual(ready(5)), { timeout: 3000 });
+    expect(audioPosts()).toHaveLength(2);
+  });
+
+  it('asks for an audio price only once typing has paused, whatever was typed meanwhile', async () => {
+    const graph = createStarterGraph();
+    const prompt = nodeOfType(graph, 'text-input');
+    const voiceover = createWorkflowNode('voiceover-generate', { x: 0, y: 0 });
+    const withText = (text: string): WorkflowCanvasGraph => ({
       ...graph,
       nodes: [
         ...graph.nodes.map((node) => (node.id === prompt.id ? { ...node, data: { ...node.data, text } } as WorkflowCanvasNode : node)),
@@ -316,22 +362,18 @@ describe('useWorkflowRunPrices', () => {
       graph: props.graph,
       nodeIds: [voiceover.id],
       catalogRevision: 'rev-1',
-      accessToken: 'token-1',
+      accessToken: null,
       enabled: true,
-    }), { initialProps: { graph: withVoiceover('x'.repeat(100)) } });
+    }), { initialProps: { graph: withText('y'.repeat(60)) } });
 
-    await waitFor(() => expect(result.current(voiceover.id, 'node')).toEqual({ status: 'ready', costCredits: 2, approximate: false }));
+    // Keys typed 300 ms apart, each past the last one's price: none is asked for while typing goes on.
+    for (const length of [160, 260, 360, 460]) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      rerender({ graph: withText('y'.repeat(length)) });
+    }
+    expect(audioPosts()).toHaveLength(0);
+    await waitFor(() => expect(result.current(voiceover.id, 'node')).toEqual({ status: 'ready', costCredits: 10, approximate: false }), { timeout: 3000 });
     expect(audioPosts()).toHaveLength(1);
-    expect(JSON.parse(String(audioPosts()[0][1]?.body))).toEqual({ kind: 'voiceover', modelId: 'text-to-speech-turbo-2-5', characters: 100 });
-
-    // Spaces around the text are not billed, so nothing is asked again.
-    rerender({ graph: withVoiceover(`  ${'x'.repeat(100)}  `) });
-    await waitFor(() => expect(result.current(voiceover.id, 'node')).toEqual({ status: 'ready', costCredits: 2, approximate: false }));
-    expect(audioPosts()).toHaveLength(1);
-
-    rerender({ graph: withVoiceover('x'.repeat(250)) });
-    await waitFor(() => expect(result.current(voiceover.id, 'node')).toEqual({ status: 'ready', costCredits: 5, approximate: false }));
-    expect(audioPosts()).toHaveLength(2);
   });
 
   it('asks nothing while turned off', async () => {

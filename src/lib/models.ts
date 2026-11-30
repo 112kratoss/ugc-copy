@@ -1921,6 +1921,25 @@ export function getVoiceoverCostForCharacters(modelId: VoiceoverModelId, charact
     return Math.ceil((characterCount * VOICEOVER_MODELS[modelId].pricingPerThousandCharacters) / 1000);
 }
 
+/**
+ * The run of character counts a voiceover price holds for: every count from `minCharacters`
+ * to `maxCharacters` costs `costCredits` (whole credits per 1,000 characters, rounded up), so
+ * the canvas asks again only once a text leaves it.
+ */
+export function getVoiceoverCostRange(modelId: VoiceoverModelId, characterCount: number): {
+    costCredits: number;
+    minCharacters: number;
+    maxCharacters: number;
+} {
+    const rate = VOICEOVER_MODELS[modelId].pricingPerThousandCharacters;
+    const costCredits = getVoiceoverCostForCharacters(modelId, characterCount);
+    return {
+        costCredits,
+        minCharacters: costCredits === 0 ? 0 : Math.floor(((costCredits - 1) * 1000) / rate) + 1,
+        maxCharacters: Math.floor((costCredits * 1000) / rate),
+    };
+}
+
 /** Calculate credits for a sound-effect generation. */
 export function getSoundEffectCost(
     modelId: SoundEffectModelId,

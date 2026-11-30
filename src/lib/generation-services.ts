@@ -17,13 +17,11 @@ import {
   getImageCost,
   getImageResolutionOptions,
   getMotionCost,
-  getSoundEffectCost,
   getVideoCost,
   getVideoElementSupport,
   isValidImageResolution,
   isValidImageQualityMode,
   isValidVideoDuration,
-  getVoiceoverCost,
   IMAGE_MODELS,
   MOTION_MODELS,
   SOUND_EFFECT_MODELS,
@@ -185,6 +183,7 @@ import {
 } from '@/lib/generation-output-recording';
 import { toUsablePreviewSize, type PreviewSize } from '@/lib/preview-dimensions';
 import { normalizeVoiceoverDialogueTurns } from '@/lib/voiceover-dialogue-turns';
+import { SOUND_EFFECT_DEFAULT_DURATION_SECONDS, soundEffectStartCost, voiceoverStartCost } from '@/lib/audio-generation-billing';
 
 const PROVIDER_TASK_ATTACH_ATTEMPTS = 3;
 const START_FAILURE_SETTLEMENT_ATTEMPTS = 3;
@@ -4909,10 +4908,8 @@ export async function startVoiceoverGeneration(params: {
     throw new Error('Voiceover generation requires a prompt input.');
   }
 
-  const cost = getVoiceoverCost(model, {
-    text: trimmedText,
-    dialogueTurns: normalizedDialogueTurns,
-  });
+  // One billing rule with the workflow canvas's audio quote (audio-generation-billing.ts).
+  const cost = voiceoverStartCost(model, { text, dialogueTurns });
   let generationId: string | null = null;
   let predictionId: string | null = null;
 
@@ -5018,7 +5015,7 @@ export async function startSoundEffectGeneration(params: {
     clientRequestKeyHash = null,
     prompt,
     model = 'sound-effect-v2',
-    duration = 5,
+    duration = SOUND_EFFECT_DEFAULT_DURATION_SECONDS,
     loop = false,
     promptInfluence = 0.3,
     outputFormat = 'mp3',
@@ -5030,7 +5027,7 @@ export async function startSoundEffectGeneration(params: {
     throw new Error(`Unsupported sound-effect model: ${model}`);
   }
 
-  const cost = getSoundEffectCost(model, duration);
+  const cost = soundEffectStartCost(model, duration);
   let generationId: string | null = null;
   let predictionId: string | null = null;
 
