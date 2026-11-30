@@ -630,6 +630,16 @@ export const GENERATION_MODEL_QUOTE_RATE_LIMIT = {
 } as const;
 
 /**
+ * The workflow canvas's audio step prices (`/api/workflow-canvases/audio-quote`), counted
+ * apart from the catalog quotes: a voiceover is priced again as its prompt's text changes.
+ */
+export const WORKFLOW_AUDIO_QUOTE_RATE_LIMIT = {
+  scope: 'workflow:audio-quote',
+  limit: 240,
+  windowSeconds: 10 * 60,
+} as const;
+
+/**
  * The creators' price lists (`/api/generation-models/quotes`): one request prices a
  * model list or a settings panel, so it is counted apart from the single quote's 240,
  * which the price on Generate keeps to itself.

@@ -61,6 +61,9 @@ const GUEST_ROUTES = [
   '/api/template-runs/[id]/steps/[stepId]/retry',
   '/api/template-runs/[id]/approval-steps/[stepId]/approve',
   '/api/workflow-canvases',
+  // A Voiceover or Sound Effects step's price on the canvas. Like the catalog quote it reads
+  // no identity and is counted per client network.
+  '/api/workflow-canvases/audio-quote',
   '/api/workflow-canvases/[id]',
   '/api/workflow-canvases/[id]/run',
   '/api/workflow-canvases/[id]/runs/[runId]',

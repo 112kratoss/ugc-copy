@@ -440,4 +440,91 @@ test.describe('workflow builder smoke tests', () => {
       ]),
     );
   });
+
+  // A Voiceover step is priced before it runs, by the canvas's audio quote, from the prompt it
+  // is connected to. Until 2026-12-01 an audio step said it was priced when it started.
+  test('prices a voiceover step from its prompt before it runs', async ({ context, page }) => {
+    const idle = { status: 'idle', generationId: null, outputUrl: null, error: null, cost: null, updatedAt: null };
+    const promptText = 'A calm narrator welcomes everyone to the studio.';
+    const canvas = {
+      id: 'canvas-audio-price',
+      title: 'Audio price',
+      created_at: BASE_TIMESTAMP,
+      updated_at: BASE_TIMESTAMP,
+      revision: 0,
+      graph: {
+        version: 1,
+        viewport: { x: 0, y: 0, zoom: 0.8 },
+        nodes: [
+          {
+            id: 'text-input-1',
+            type: 'text-input',
+            position: { x: 40, y: 40 },
+            draggable: true,
+            data: { title: 'Script', subtitle: 'Prompt', text: promptText, runState: idle },
+          },
+          {
+            id: 'voiceover-1',
+            type: 'voiceover-generate',
+            position: { x: 480, y: 40 },
+            draggable: true,
+            data: {
+              title: 'Narration',
+              subtitle: 'ElevenLabs speech',
+              model: 'text-to-speech-turbo-2-5',
+              voice: 'Rachel',
+              languageCode: 'en',
+              stability: 0.4,
+              similarityBoost: 0.8,
+              style: 0,
+              speed: 1,
+              timestamps: false,
+              runState: idle,
+            },
+          },
+        ],
+        edges: [{ id: 'prompt-edge', source: 'text-input-1', target: 'voiceover-1', sourceHandle: 'text', targetHandle: 'prompt' }],
+      },
+    };
+    const audioQuotes: Array<Record<string, unknown>> = [];
+
+    await context.addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
+    await page.route('**/api/workflow-canvases', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          canvases: [{ id: canvas.id, title: canvas.title, updated_at: canvas.updated_at, revision: canvas.revision }],
+        }),
+      });
+    });
+    await page.route('**/api/workflow-canvases/*', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ canvas }) });
+    });
+    // Registered last, so it answers before the canvas routes above (the newest route is tried first).
+    await page.route('**/api/workflow-canvases/audio-quote', async (route) => {
+      audioQuotes.push(route.request().postDataJSON() as Record<string, unknown>);
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ costCredits: 7 }) });
+    });
+
+    await page.goto(`/create-workflow?canvas=${canvas.id}`);
+
+    // The card is drawn by the page's script alone, so it is there only once the page has hydrated.
+    const narration = page.locator('.react-flow__node[data-id="voiceover-1"]');
+    await expect(narration.getByText('Narration', { exact: true })).toBeVisible();
+    await narration.getByText('Narration', { exact: true }).click();
+    await page.getByRole('button', { name: 'Run node' }).click();
+
+    await expect(page.getByRole('button', { name: 'Run this step · 7 credits' })).toBeVisible();
+    await expect.poll(() => audioQuotes.length).toBeGreaterThan(0);
+    expect(audioQuotes[0]).toEqual({ kind: 'voiceover', modelId: 'text-to-speech-turbo-2-5', characters: promptText.length });
+  });
 });

@@ -24,6 +24,11 @@ import {
   workflowVideoStepQuoteFacts,
   workflowVideoStepReferenceMedia,
 } from '@/lib/workflow-video-step-quote';
+import {
+  planWorkflowAudioStepPrice,
+  requestWorkflowAudioQuote,
+  type WorkflowAudioQuoteInput,
+} from '@/lib/workflow-audio-step-quote';
 import type { WorkflowRunPrice } from './workflowCanvasUiTypes';
 
 const QUOTE_DELAY_MS = 250;
@@ -33,6 +38,8 @@ const UNQUOTED_STEP_REASON = 'Could not calculate the cost of this step.';
 export type WorkflowStepPricePlan =
   | { kind: 'free' }
   | { kind: 'quote'; input: GenerationModelQuoteInput; approximate: boolean }
+  // A Voiceover or Sound Effects step, priced by its own route (workflow-audio-step-quote.ts).
+  | { kind: 'audio-quote'; input: WorkflowAudioQuoteInput }
   | { kind: 'unavailable'; reason: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -166,15 +173,29 @@ export function planWorkflowStepPrice(graph: WorkflowCanvasGraph, node: Workflow
   if (node.type === 'music-generate') {
     return { kind: 'unavailable', reason: 'Music steps cannot run yet.' };
   }
-  // Voiceover and sound effects are priced by the server's audio tables, which
-  // no quote route serves.
-  return { kind: 'unavailable', reason: 'Audio steps are priced when they start.' };
+  // Voiceover and sound effects are priced by the server's audio tables, through the
+  // canvas's own audio quote, with what the runner sends: until 2026-12-01 they showed
+  // no price before they ran.
+  return planWorkflowAudioStepPrice(graph, node)
+    ?? { kind: 'unavailable', reason: 'This step is priced when it starts.' };
 }
 
 type QuoteAnswer = { status: 'ready'; costCredits: number } | { status: 'error'; reason: string };
 
 function quoteKey(input: GenerationModelQuoteInput, catalogRevision: string | null) {
   return JSON.stringify({ catalogRevision, input });
+}
+
+/** An audio step's price depends on no catalog release, so its key carries none. */
+function audioQuoteKey(input: WorkflowAudioQuoteInput) {
+  return JSON.stringify({ audio: input });
+}
+
+/** The answer a priced plan reads, or null for a plan that asks nothing. */
+function requestKeyOf(plan: WorkflowStepPricePlan, catalogRevision: string | null): string | null {
+  if (plan.kind === 'quote') return quoteKey(plan.input, catalogRevision);
+  if (plan.kind === 'audio-quote') return audioQuoteKey(plan.input);
+  return null;
 }
 
 /**
@@ -210,9 +231,10 @@ export function useWorkflowRunPrices({
     return result;
   }, [enabled, graph, nodeIdsKey]);
 
-  const requestKeysJoined = useMemo(() => [...new Set([...plans.values()].flatMap((plan) => (
-    plan.kind === 'quote' ? [quoteKey(plan.input, catalogRevision)] : []
-  )))].join('\n'), [catalogRevision, plans]);
+  const requestKeysJoined = useMemo(() => [...new Set([...plans.values()].flatMap((plan) => {
+    const key = requestKeyOf(plan, catalogRevision);
+    return key ? [key] : [];
+  }))].join('\n'), [catalogRevision, plans]);
 
   const [answers, setAnswers] = useState<Record<string, QuoteAnswer>>({});
   const requestedKeysRef = useRef(new Set<string>());
@@ -232,8 +254,11 @@ export function useWorkflowRunPrices({
     const timer = window.setTimeout(() => {
       for (const key of missing) {
         requestedKeys.add(key);
-        const { input } = JSON.parse(key) as { input: GenerationModelQuoteInput };
-        void requestWebGenerationQuote(input, accessToken, controller.signal)
+        const request = JSON.parse(key) as { input?: GenerationModelQuoteInput; audio?: WorkflowAudioQuoteInput };
+        const quoted = request.audio
+          ? requestWorkflowAudioQuote(request.audio, accessToken, controller.signal)
+          : requestWebGenerationQuote(request.input as GenerationModelQuoteInput, accessToken, controller.signal);
+        void quoted
           .then((quote) => {
             const cost = quote?.costCredits;
             settle(key, typeof cost === 'number' && Number.isFinite(cost)
@@ -272,14 +297,15 @@ export function useWorkflowRunPrices({
       }
       if (plan.kind === 'free') continue;
       if (plan.kind === 'unavailable') return { status: 'unavailable', reason: plan.reason };
-      const answer = answers[quoteKey(plan.input, catalogRevision)];
+      const key = requestKeyOf(plan, catalogRevision);
+      const answer = key ? answers[key] : undefined;
       if (!answer) {
         pending = true;
         continue;
       }
       if (answer.status === 'error') return { status: 'unavailable', reason: answer.reason };
       costCredits += answer.costCredits;
-      approximate ||= plan.approximate;
+      approximate ||= plan.kind === 'quote' && plan.approximate;
     }
     return pending ? { status: 'pending' } : { status: 'ready', costCredits, approximate };
   }, [answers, catalogRevision, enabled, graph, plans]);

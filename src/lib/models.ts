@@ -1909,7 +1909,16 @@ export function getVoiceoverCost(
         ? (options.dialogueTurns || []).reduce((total, turn) => total + turn.text.trim().length, 0)
         : (options.text || '').trim().length;
 
-    return Math.ceil((characterCount * model.pricingPerThousandCharacters) / 1000);
+    return getVoiceoverCostForCharacters(modelId, characterCount);
+}
+
+/**
+ * Credits for a voiceover of this many billed characters, as `getVoiceoverCost` counts them:
+ * what the workflow canvas's audio quote prices a step by before it runs
+ * (workflow-audio-quote-route-adapter-service.ts).
+ */
+export function getVoiceoverCostForCharacters(modelId: VoiceoverModelId, characterCount: number): number {
+    return Math.ceil((characterCount * VOICEOVER_MODELS[modelId].pricingPerThousandCharacters) / 1000);
 }
 
 /** Calculate credits for a sound-effect generation. */

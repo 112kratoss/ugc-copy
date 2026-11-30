@@ -184,6 +184,7 @@ import {
   removeUnrecordedGenerationOutputs,
 } from '@/lib/generation-output-recording';
 import { toUsablePreviewSize, type PreviewSize } from '@/lib/preview-dimensions';
+import { normalizeVoiceoverDialogueTurns } from '@/lib/voiceover-dialogue-turns';
 
 const PROVIDER_TASK_ATTACH_ATTEMPTS = 3;
 const START_FAILURE_SETTLEMENT_ATTEMPTS = 3;
@@ -1691,14 +1692,8 @@ function templateAssetScope(
     : undefined;
 }
 
-function normalizeDialogueTurns(dialogueTurns: DialogueTurnInput[] | undefined): DialogueTurnInput[] {
-  return (dialogueTurns || [])
-    .map((turn) => ({
-      text: turn.text.trim(),
-      voice: turn.voice.trim(),
-    }))
-    .filter((turn) => turn.text && turn.voice);
-}
+// The canvas's audio quote counts a dialogue by the same turns (voiceover-dialogue-turns.ts).
+const normalizeDialogueTurns = normalizeVoiceoverDialogueTurns;
 
 function buildVoicePromptPreview(model: VoiceoverModelId, text: string | undefined, dialogueTurns: DialogueTurnInput[]): string {
   if (model === 'text-to-dialogue-v3') {
