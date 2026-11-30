@@ -10,6 +10,7 @@ import { formatCompactCount } from '@/lib/home-view-model';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { ShareGlyph } from '@/lib/platform-glyphs';
 import { isRestingOnNote, noteIndexAtOffset } from '@/lib/reel-note-sets';
+import type { ReelScrollEvent } from '@/lib/reel-slide-build';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 
@@ -63,6 +64,7 @@ export const ReelNotesSlide = memo(function ReelNotesSlide({
   onCreatorOpen,
   onActionsOpen,
   onHorizontalScrollToggle,
+  onSidewaysScroll,
   onLayoutAsNeighbour,
   onChromeLayout,
 }: {
@@ -88,6 +90,11 @@ export const ReelNotesSlide = memo(function ReelNotesSlide({
   /** Opens the reel's actions sheet for the post, where there is no native menu. */
   onActionsOpen: (itemId: string) => void;
   onHorizontalScrollToggle?: (scrolling: boolean) => void;
+  /**
+   * The row's drag and momentum as they begin and end: let go, a card still
+   * snaps (Android: the reel builds nothing meanwhile, app/viewer.tsx).
+   */
+  onSidewaysScroll?: (event: ReelScrollEvent) => void;
   onLayoutAsNeighbour?: () => void;
   onChromeLayout?: () => void;
 }) {
@@ -137,6 +144,14 @@ export const ReelNotesSlide = memo(function ReelNotesSlide({
     onHorizontalScrollToggle?.(false);
     settleAt(event.nativeEvent.contentOffset.x);
   };
+  const onDragEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    onDragOrMomentumEnd(event);
+    onSidewaysScroll?.('dragEnded');
+  };
+  const onMomentumEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    onDragOrMomentumEnd(event);
+    onSidewaysScroll?.('momentumEnded');
+  };
 
   return (
     <View
@@ -162,9 +177,13 @@ export const ReelNotesSlide = memo(function ReelNotesSlide({
         scrollEventThrottle={32}
         showsHorizontalScrollIndicator={false}
         onScroll={onScroll}
-        onScrollBeginDrag={() => onHorizontalScrollToggle?.(true)}
-        onScrollEndDrag={onDragOrMomentumEnd}
-        onMomentumScrollEnd={onDragOrMomentumEnd}
+        onScrollBeginDrag={() => {
+          onHorizontalScrollToggle?.(true);
+          onSidewaysScroll?.('dragBegan');
+        }}
+        onScrollEndDrag={onDragEnd}
+        onMomentumScrollBegin={() => onSidewaysScroll?.('momentumBegan')}
+        onMomentumScrollEnd={onMomentumEnd}
         style={{ flexGrow: 0 }}
         // Each card is as tall as its note, so the row is centred on its middle.
         contentContainerStyle={{ paddingHorizontal: NOTE_CARD_SIDE, gap: NOTE_CARD_GAP, alignItems: 'center' }}

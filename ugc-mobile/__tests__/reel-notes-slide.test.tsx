@@ -171,6 +171,19 @@ describe('a page of notes in the reel', () => {
     expect(props.onHorizontalScrollToggle.mock.calls).toEqual([[true], [false]]);
   });
 
+  // Review of #979: on Android the reel builds its neighbours a step at a time
+  // while it is still, and the row let it build at the let-go, while the card
+  // still snapped. Android sends the row's momentum end once the card is still.
+  it('tells the reel when the row is dragged, let go, and its momentum begins and ends', () => {
+    const onSidewaysScroll = vi.fn();
+    const { tree } = render({ onSidewaysScroll });
+    send(tree, 'onScrollBeginDrag');
+    send(tree, 'onScrollEndDrag', scrolledTo(200));
+    send(tree, 'onMomentumScrollBegin');
+    send(tree, 'onMomentumScrollEnd', scrolledTo(332));
+    expect(onSidewaysScroll.mock.calls).toEqual([['dragBegan'], ['dragEnded'], ['momentumBegan'], ['momentumEnded']]);
+  });
+
   it('saves, comments on and shares the note its card belongs to', () => {
     const { tree, props } = render();
     renderer.act(() => (labelled(tree, 'Save Note n1').props.onPress as () => void)());

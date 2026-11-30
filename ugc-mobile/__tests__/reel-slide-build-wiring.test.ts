@@ -33,33 +33,66 @@ describe('the reel builds a slide entering its window in steps', () => {
   it('builds nothing while the reel moves, a sideways swipe settles, a sheet is up, a screen is over it or it closes', () => {
     expect(viewer).toContain('const reelHeldStill = isHorizontalScrolling || Boolean(overlayOpenItemId);');
     expect(viewer).toContain('if (!slidesStaged || !zoom.opened || !neighbourSlidesAllowed || !isFocused || leaving || reelHeldStill) return undefined;');
-    expect(viewer).toContain('if (reelMovingRef.current || reelSidewaysRef.current) return undefined;');
-    expect(viewer).toContain('if (reelMovingRef.current || reelSidewaysRef.current || closing.isClosing()) return;');
+    expect(viewer).toContain('if (!reelMotion.still() || rested === builds) return undefined;');
+    expect(viewer).toContain('if (!reelMotion.still() || closing.isClosing()) return;');
     expect(viewer).toContain('setSlideBuilds((current) => reelSlideRestBuilds({ builds: current, activeItemId, neighbourIds: slideNeighbourIds }));');
   });
 
   // Review of #979: a timer after each release marked a rest when no momentum
   // had begun within 100 ms, mid-drag or mid-snap. Android sends a momentum end
-  // once the last release has settled.
-  it('marks the reel moving from a drag until its momentum ends, and a rest once it does', () => {
-    expect(viewer).toMatch(/onScrollBeginDrag=\{\(\) => \{\s+if \(!slidesStaged\) return;\s+reelMovingRef\.current = true;/);
-    expect(viewer).toMatch(/onMomentumScrollBegin=\{\(\) => \{\s+reelMovingRef\.current = true;\s+\}\}/);
-    expect(viewer).toMatch(/onMomentumScrollEnd=\{\(event\) => \{\s+reelMovingRef\.current = false;\s+\/\/ iOS builds every slide whole[^\n]*\n\s+if \(slidesStaged\) setReelRestTick/);
+  // once the last release has settled. Re-review: that end can come with the
+  // finger still down, so the let-go is waited for too.
+  it('tells the reel when its list is dragged, let go, and its momentum begins and ends', () => {
+    expect(viewer).toContain('const [reelMotion] = useState(createReelMotion);');
+    expect(viewer).toMatch(/onScrollBeginDrag=\{\(event\) => \{\s+if \(!slidesStaged\) return;\s+reelMotion\.reel\('dragBegan'\);/);
+    expect(viewer).toMatch(/onScrollEndDrag=\{\(\) => \{\s+reelMotion\.reel\('dragEnded'\);\s+\}\}/);
+    expect(viewer).toMatch(/onMomentumScrollBegin=\{\(\) => \{\s+reelMotion\.reel\('momentumBegan'\);\s+\}\}/);
+    expect(viewer).toMatch(/onMomentumScrollEnd=\{\(event\) => \{\s+reelMotion\.reel\('momentumEnded'\);\s+\/\/ iOS builds every slide whole[^\n]*\n\s+if \(slidesStaged && reelMotion\.still\(\)\) markReelRest\(\);/);
     expect(viewer).not.toContain('reelMomentumRef');
+    expect(viewer).not.toContain('reelMovingRef');
+    expect(viewer).not.toContain('reelSidewaysRef');
   });
 
-  // Review of #979: released, a sideways swipe still snaps after `isHorizontalScrolling` has turned off.
-  it('holds the builds from a sideways drag until its page has settled', () => {
-    expect(viewer).toContain('onSidewaysMotion={slidesStaged ? onSidewaysMotion : undefined}');
-    expect(viewer).toMatch(/onScrollBeginDrag=\{\(\) => \{\s+onHorizontalScrollToggle\?\.\(true\);\s+onSidewaysMotion\?\.\(true\);\s+\}\}/);
-    expect(viewer).toMatch(/onHorizontalScrollToggle\?\.\(false\);\s+onSidewaysMotion\?\.\(false\);\s+\}\}/);
+  // Re-review of #979: every momentum end re-rendered the whole reel, a swipe
+  // that sprang back with nothing left to build too.
+  it('looks again at a rest only when something is left to build', () => {
+    expect(viewer).toContain('reelRestWorkRef.current = rested !== builds;');
+    expect(viewer).toMatch(/const markReelRest = useCallback\(\(\) => \{\s+if \(reelRestWorkRef\.current\) setReelRestTick\(\(tick\) => tick \+ 1\);\s+\}, \[\]\);/);
+    expect(viewer).toMatch(/reelMotion\.sideways\(event\);\s+if \(event === 'momentumEnded' && reelMotion\.still\(\)\) markReelRest\(\);/);
   });
 
-  // Review of #979: a second swipe begun while the first still settled brought the next post in bare.
+  // Review of #979: released, a sideways swipe still snaps after `isHorizontalScrolling`
+  // has turned off. Re-review: a page of notes let go of the reel at its let-go too.
+  // Review of #981: a page taken mid-snap sends its momentum end with the finger down.
+  it("tells the reel when a slide's pages or a page of notes are dragged, let go, and their momentum begins and ends", () => {
+    expect(viewer.match(/onSidewaysScroll=\{slidesStaged \? onSidewaysScroll : undefined\}/g)).toHaveLength(2);
+    expect(viewer).toMatch(/onScrollBeginDrag=\{\(\) => \{\s+onHorizontalScrollToggle\?\.\(true\);\s+onSidewaysScroll\?\.\('dragBegan'\);\s+\}\}/);
+    expect(viewer).toMatch(/onScrollEndDrag=\{\(\) => \{\s+onHorizontalScrollToggle\?\.\(false\);\s+onSidewaysScroll\?\.\('dragEnded'\);\s+\}\}/);
+    expect(viewer).toMatch(/onHorizontalScrollToggle\?\.\(false\);\s+onSidewaysScroll\?\.\('momentumEnded'\);\s+\}\}/);
+  });
+
+  // Re-review of #979: Back from Details scrolls the pages from code, 250 ms on
+  // Android, and a step left waiting under Details landed in that slide.
+  it('holds the builds while the pages scroll from code', () => {
+    expect(viewer).toContain("onMomentumScrollBegin={() => onSidewaysScroll?.('momentumBegan')}");
+    // Re-review of #981: Android's back gesture over Details takes the pages' touch without an end.
+    expect(viewer).toMatch(/const showMediaForActive = useCallback\(\(\) => \{\s+\/\/[^\n]*\n\s+reelMotion\.sidewaysTaken\(\);\s+activeSlideRef\.current\?\.showMedia\(\);\s+\}, \[reelMotion\]\);/);
+  });
+
+  // Review of #979: a second swipe begun while the first still settled brought the
+  // next post in bare. Re-review: begun before the half-page mark, a long one still could.
   it('gives the slides a drag can bring in their chrome at once, and posts that arrive mid-swipe theirs', () => {
-    expect(viewer).toContain('const dragIds = reelSlideIdsForDrag(items, activeIndex, handoffPage.page());');
+    expect(viewer).toContain('const dragIds = reelSlideIdsForDrag(items, activeIndex, event.nativeEvent.contentOffset.y / height);');
     expect(viewer).toContain("setSlideBuilds((current) => withReelSlidesBuilt(current, dragIds, 'chrome'));");
-    expect(viewer).toMatch(/if \(!slidesStaged \|\| !reelMovingRef\.current\) return;\s+setSlideBuilds\(\(current\) => withReelSlidesBuilt\(current, slideNeighbourIds, 'chrome'\)\);\s+\}, \[slideNeighbourIds, slidesStaged\]\);/);
+    expect(viewer).toMatch(/if \(!slidesStaged \|\| !reelMotion\.moving\(\)\) return;\s+setSlideBuilds\(\(current\) => withReelSlidesBuilt\(current, slideNeighbourIds, 'chrome'\)\);\s+\}, \[reelMotion, slideNeighbourIds, slidesStaged\]\);/);
+  });
+
+  // Re-review of #979: a quick back-and-forth brought a slide back whole from a
+  // record no rest had cleared yet (emulator: `build … full` as it remounted).
+  it('forgets what a slide built once it leaves the window, so it comes back a shell', () => {
+    expect(viewer).toContain('onLeaveWindow={slidesStaged ? forgetSlideBuild : undefined}');
+    expect(viewer).toContain('useEffect(() => () => onLeaveWindow?.(item.id), [item.id, onLeaveWindow]);');
+    expect(viewer).toMatch(/const forgetSlideBuild = useCallback\(\(itemId: string\) => \{\s+setSlideBuilds\(\(current\) => withoutReelSlideBuild\(current, itemId\)\);\s+\}, \[\]\);/);
   });
 
   it('draws a shell without chrome, and the details page by parts', () => {
