@@ -160,6 +160,27 @@ describe('the bar’s reach above its line', () => {
     expect(reelCaptionLastRow({ ...post, details: { remixCredit: {} } as never })).toBe('story');
   });
 
+  it('reads the caption’s rows in the order the chrome draws them: creator, remix credit, title and text', () => {
+    // The bar is drawn over the caption: were the credit drawn below the
+    // title, a caption read as ending in its title would hand the bar the
+    // credit's touches.
+    const source = readFileSync('components/reel-chrome.tsx', 'utf8');
+    const creator = source.indexOf('{...creatorProfilePress(item.creatorUsername');
+    const credit = source.indexOf('<RemixCreditLine');
+    const story = source.indexOf("accessibilityLabel={captionExpanded ? 'Collapse story' : 'Expand story'}");
+    expect(source.split('<RemixCreditLine').length).toBe(2);
+    expect(creator).toBeGreaterThan(-1);
+    expect(credit).toBeGreaterThan(creator);
+    expect(story).toBeGreaterThan(credit);
+  });
+
+  it('swells the line under a finger in the strip above it only once the finger scrubs', () => {
+    const source = readFileSync('components/reel-progress-bar.tsx', 'utf8');
+    expect(source).toContain('const onLine = touch.y >= tapInsetTop;');
+    expect(source).toContain('if (onLine) held.set(withTiming(1');
+    expect(source).toContain('if (!heldAtDown.get()) held.set(withTiming(1');
+  });
+
   it('holds the title to no touch area below itself, which the bar’s reach counts on', () => {
     const source = readFileSync('components/reel-chrome.tsx', 'utf8');
     const start = source.indexOf("accessibilityLabel={captionExpanded ? 'Collapse story' : 'Expand story'}");

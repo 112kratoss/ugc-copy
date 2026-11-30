@@ -168,6 +168,8 @@ export function ReelProgressBar({
   const startY = useSharedValue(0);
   const decided = useSharedValue(false);
   const dragging = useSharedValue(false);
+  // Whether the line swelled as the finger came down (on the line), or waits for a scrub (in the strip above it).
+  const heldAtDown = useSharedValue(false);
 
   // Everything the bar does with the player (`lib/reel-scrub-controller.ts`),
   // made once for this slide's store. It draws through the line below.
@@ -251,7 +253,11 @@ export function ReelProgressBar({
         startX.set(touch.absoluteX);
         startY.set(touch.absoluteY);
         decided.set(false);
-        held.set(withTiming(1, { duration: holdDuration, easing: Easing.out(Easing.quad) }));
+        // A finger on the line swells it at once. One in the strip above it,
+        // where a tap does nothing, swells it only once it scrubs.
+        const onLine = touch.y >= tapInsetTop;
+        heldAtDown.set(onLine);
+        if (onLine) held.set(withTiming(1, { duration: holdDuration, easing: Easing.out(Easing.quad) }));
       })
       .onTouchesMove((event, manager) => {
         'worklet';
@@ -270,6 +276,7 @@ export function ReelProgressBar({
       .onStart((event) => {
         'worklet';
         dragging.set(true);
+        if (!heldAtDown.get()) held.set(withTiming(1, { duration: holdDuration, easing: Easing.out(Easing.quad) }));
         cancelAnimation(progress);
         const fraction = reelScrubFraction(event.x - REEL_PROGRESS_END_SLOP, trackWidth.get());
         progress.set(fraction);
@@ -308,7 +315,7 @@ export function ReelProgressBar({
         runOnJS(controller.tapSeek)(fraction);
       });
     return Gesture.Race(pan, tap);
-  }, [controller, decided, dragging, held, holdDuration, interactive, progress, releaseDuration, startX, startY, tapInsetTop, trackWidth]);
+  }, [controller, decided, dragging, held, heldAtDown, holdDuration, interactive, progress, releaseDuration, startX, startY, tapInsetTop, trackWidth]);
 
   const onTrackLayout = useCallback((event: LayoutChangeEvent) => {
     trackWidth.set(event.nativeEvent.layout.width);
