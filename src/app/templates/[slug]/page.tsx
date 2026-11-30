@@ -104,11 +104,12 @@ export async function generateMetadata({ params, searchParams }: TemplatePagePro
 
 export default async function TemplateDetailPage({ params, searchParams }: TemplatePageProps) {
   const { slug } = await params;
-  const presetPage = await loadPresetPage(slug, await readVersionParam(searchParams));
+  const requestedVersion = await readVersionParam(searchParams);
+  const presetPage = await loadPresetPage(slug, requestedVersion);
   if (presetPage.kind === 'preset') {
     return (
       <OptionalAuth>
-        <PresetPageClient preset={presetPage.preset} />
+        <PresetPageClient preset={presetPage.preset} requestedVersion={requestedVersion} />
       </OptionalAuth>
     );
   }

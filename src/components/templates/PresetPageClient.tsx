@@ -31,6 +31,7 @@ import { supabase } from '@/lib/supabase';
 import { uploadMediaToTemporaryStorage } from '@/lib/temporary-media-upload';
 import {
   PRESET_CONSENT_LINE,
+  PRESET_NEW_RUN_WORDS,
   PRESET_SOUND_LINE,
   PRESET_UNCONFIRMED_WORDS,
   presetBoxesReady,
@@ -73,7 +74,7 @@ type RunState =
   | { phase: 'starting' }
   | { phase: 'running'; queued: boolean; cost: number; generationId: string | null; statusUrl: string }
   /** Started for sure, and no longer followed here (a long run, or reads that kept failing). */
-  | { phase: 'background'; generationId: string | null; statusUrl: string }
+  | { phase: 'background'; cost: number; generationId: string | null; statusUrl: string }
   | { phase: 'succeeded'; generationId: string | null; output: string }
   /** A refusal, or a run that failed (`generationId` then names it, and it was refunded). */
   | { phase: 'failed'; message: string; generationId?: string | null }
@@ -135,7 +136,14 @@ function DemoMedia({ media, label }: { media: PresetMedia; label: string }) {
   return <img src={media.url} alt={label} loading="lazy" decoding="async" className="h-full w-full object-cover" />;
 }
 
-export default function PresetPageClient({ preset }: { preset: PresetSummary }) {
+export default function PresetPageClient({
+  preset,
+  requestedVersion = null,
+}: {
+  preset: PresetSummary;
+  /** The version the address asked for (`?version=`), which sign-in brings the person back to. */
+  requestedVersion?: string | null;
+}) {
   const router = useRouter();
   const { session, credits } = useAuth();
   const userId = session?.user?.id ?? null;
@@ -149,6 +157,8 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
   const [run, setRun] = useState<RunState>({ phase: 'idle' });
   // The start this page sent and has no answer to, held in memory beside the tab's kept copy.
   const [heldStart, setHeldStart] = useState<PendingPresetStart | null>(null);
+  // What the server said to the last Check again, when it said nothing of the first attempt.
+  const [checkNote, setCheckNote] = useState<string | null>(null);
   const pollAbort = useRef<AbortController | null>(null);
   const previewUrls = useRef(new Set<string>());
 
@@ -159,7 +169,8 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
 
   const keptRaw = useSyncExternalStore(subscribePendingPresetStarts, () => readPendingPresetStartRaw(preset.slug), () => null);
   const keptStart = useMemo(() => parsePendingPresetStart(keptRaw, { slug: preset.slug, userId }), [keptRaw, preset.slug, userId]);
-  const pendingStart = heldStart ?? keptStart;
+  // Only the signed-in account's own: a start another account sent is never asked again under this one.
+  const pendingStart = (heldStart && heldStart.userId === userId ? heldStart : null) ?? keptStart;
 
   const filled = useMemo(() => new Set(Object.entries(boxes).filter(([, state]) => state.file).map(([key]) => key)), [boxes]);
   const anyProblem = Object.values(boxes).some((state) => state.error || state.measuring);
@@ -274,17 +285,21 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
         setRun((current) => (current.phase === 'running' ? { ...current, queued: data.queued === true } : current));
         await waitForNextGenerationStatusPoll(data.retryAfterMs, { signal: controller.signal });
       }
-      setRun({ phase: 'background', generationId, statusUrl });
+      setRun((current) => ({ phase: 'background', cost: current.phase === 'running' ? current.cost : 0, generationId, statusUrl }));
     } catch (error) {
       if (controller.signal.aborted || isGenerationStatusAbortError(error)) return;
       // The run goes on with its credits; Check again follows it here once more, and Studio shows it.
-      setRun({ phase: 'background', generationId, statusUrl });
+      setRun((current) => ({ phase: 'background', cost: current.phase === 'running' ? current.cost : 0, generationId, statusUrl }));
     }
   }, []);
 
-  /** Sends a start, or asks again with one kept, and acts on the answer by the shared rule. */
-  const send = useCallback(async (start: PendingPresetStart) => {
+  /**
+   * Sends a start, or asks again with one kept (`replay`), and acts on the answer by the shared
+   * rule: a Check again refused before the server looks its key up keeps the start.
+   */
+  const send = useCallback(async (start: PendingPresetStart, { replay }: { replay: boolean }) => {
     setRun({ phase: 'starting' });
+    setCheckNote(null);
     const settle = () => {
       clearPendingPresetStart(start.slug, start.idempotencyKey);
       setHeldStart(null);
@@ -317,8 +332,9 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
       void followRun(statusUrl, started.generationId);
       return;
     }
-    const outcome = isUnconfirmedOutcome(response, body) ? { kind: 'unconfirmed' as const } : presetStartOutcome(response.status, body);
+    const outcome = isUnconfirmedOutcome(response, body) ? { kind: 'unconfirmed' as const } : presetStartOutcome(response.status, body, { replay });
     if (outcome.kind === 'unconfirmed' || outcome.kind === 'unsent') {
+      setCheckNote(outcome.kind === 'unconfirmed' ? outcome.message ?? null : null);
       setRun({ phase: 'idle' });
       return;
     }
@@ -352,6 +368,9 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
         setRepriceKey(key);
         setQuote(outcome.credits !== null ? { key, credits: outcome.credits, error: null } : null);
         setRun({ phase: 'repriced', message: presetPriceChangedWords(outcome.credits) });
+        // The template's own price is read again, so a flat template keeps the new one whatever
+        // files come next, and after a reload.
+        router.refresh();
         return;
       }
       case 'reload':
@@ -373,10 +392,15 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
     }
   }, [boxes, credits, followRun, preset.boxes, preset.version, router, session?.access_token]);
 
+  const signIn = useCallback(() => {
+    const version = requestedVersion ?? (preset.staged ? String(preset.version) : null);
+    const returnUrl = `/templates/${preset.slug}${version ? `?version=${encodeURIComponent(version)}` : ''}`;
+    router.push(`/login?returnUrl=${encodeURIComponent(returnUrl)}`);
+  }, [preset.slug, preset.staged, preset.version, requestedVersion, router]);
+
   const generate = useCallback(async () => {
     if (!session?.access_token || !userId) {
-      const returnUrl = `/templates/${preset.slug}${preset.staged ? `?version=${preset.version}` : ''}`;
-      router.push(`/login?returnUrl=${encodeURIComponent(returnUrl)}`);
+      signIn();
       return;
     }
     if (!ready || busy || held || startPrice === null) return;
@@ -407,19 +431,27 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
     };
     setHeldStart(start);
     savePendingPresetStart(start);
-    await send(start);
-  }, [boxes, busy, held, preset.boxes, preset.slug, preset.staged, preset.version, ready, router, send, session?.access_token, startPrice, userId]);
+    await send(start, { replay: false });
+  }, [boxes, busy, held, preset.boxes, preset.slug, preset.version, ready, send, session?.access_token, signIn, startPrice, userId]);
 
   const checkAgain = useCallback(() => {
     if (pendingStart) {
-      void send(pendingStart);
+      void send(pendingStart, { replay: true });
       return;
     }
     if (run.phase === 'background') {
-      setRun({ phase: 'running', queued: false, cost: 0, generationId: run.generationId, statusUrl: run.statusUrl });
+      setRun({ phase: 'running', queued: false, cost: run.cost, generationId: run.generationId, statusUrl: run.statusUrl });
       void followRun(run.statusUrl, run.generationId);
     }
   }, [followRun, pendingStart, run, send]);
+
+  /** Gives up the kept start, as the creators let a person: the next press is a new run, charged again. */
+  const startOver = useCallback(() => {
+    if (pendingStart) clearPendingPresetStart(pendingStart.slug, pendingStart.idempotencyKey);
+    setHeldStart(null);
+    setCheckNote(null);
+    setRun({ phase: 'idle' });
+  }, [pendingStart]);
 
   const OutputIcon = preset.outputKind === 'video' ? Video : ImageIcon;
   const hasPhotoBox = preset.boxes.some((box) => box.kind === 'image');
@@ -508,7 +540,7 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
                 iconPosition="start"
                 disabled={session ? !ready || busy || startPrice === null : false}
                 pending={busy}
-                onClick={() => void generate()}
+                onClick={() => (session ? void generate() : signIn())}
               >
                 {session ? presetGenerateLabel(startPrice) : 'Sign in to generate'}
               </Button>
@@ -527,12 +559,18 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
                 />
               ) : null}
               {pendingStart && !busy ? (
-                <StatusCallout
-                  tone="warning"
-                  title="Did it start?"
-                  body={PRESET_UNCONFIRMED_WORDS}
-                  action={<Button href="/creations" variant="secondary">Open Studio</Button>}
-                />
+                <div className="grid gap-3">
+                  <StatusCallout
+                    tone="warning"
+                    title="Did it start?"
+                    body={checkNote ? `${checkNote} ${PRESET_UNCONFIRMED_WORDS}` : PRESET_UNCONFIRMED_WORDS}
+                    action={<Button href="/creations" variant="secondary">Open Studio</Button>}
+                  />
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Text variant="caption" as="span">{PRESET_NEW_RUN_WORDS}</Text>
+                    <Button variant="ghost" onClick={startOver}>Start a new run</Button>
+                  </div>
+                </div>
               ) : null}
               {run.phase === 'background' && !pendingStart ? (
                 <StatusCallout

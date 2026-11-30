@@ -290,3 +290,29 @@ test('a short balance opens the Top Up sheet on the page, and charges nothing', 
   await expect(page).toHaveURL(new RegExp(`/templates/${SLUG}$`));
   await expect(page.getByText('Not enough credits for this run')).toBeVisible();
 });
+
+// #988's recheck: a Check again refused before the server looks its key up said nothing of the
+// first attempt, and the page dropped it; a person can still give it up, as on the creators.
+test('a Check again refused before its key is looked up keeps the start, and Start a new run gives it up', async ({ page, context }) => {
+  await signIn(context);
+  const { started } = await answerRun(page, {
+    runs: (count) => (count === 1
+      ? { status: 504, contentType: 'text/html', body: '<html><body>Gateway Timeout</body></html>' }
+      : { status: 409, json: { code: 'PRESET_CHANGED', error: 'This template was just updated. Check it again, then generate.' } }),
+  });
+
+  await openTemplate(page);
+  await fillBoxes(page);
+  await page.getByRole('button', { name: 'Generate · 168 credits' }).click();
+  await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible(COLD_PAGE);
+
+  await page.getByRole('button', { name: 'Check again' }).click();
+  await expect(page.getByText(/This template was just updated/)).toBeVisible(COLD_PAGE);
+  await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
+  expect(started).toHaveLength(2);
+  expect(started[1].key).toBe(started[0].key);
+
+  await page.getByRole('button', { name: 'Start a new run' }).click();
+  await expect(page.getByRole('button', { name: 'Generate · 168 credits' })).toBeEnabled(COLD_PAGE);
+  await expect(page.getByText('Did it start?')).toHaveCount(0);
+});
