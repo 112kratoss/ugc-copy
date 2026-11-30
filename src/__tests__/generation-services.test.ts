@@ -728,6 +728,75 @@ describe('generation services', () => {
     }
   });
 
+  it('refuses before the provider when OpenAI moderation flags the request, and refunds the hold', async () => {
+    const moderate = vi.fn(async () => ({ outcome: 'refused' as const, category: 'sexual' as const, input: 'text' as const }));
+    vi.doMock('@/lib/generation-content-moderation', async (importOriginal) => ({
+      ...await importOriginal<typeof import('@/lib/generation-content-moderation')>(),
+      moderateGenerationContent: moderate,
+    }));
+    vi.resetModules();
+
+    try {
+      const { startImageGeneration } = await import('@/lib/generation-services');
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { supabase, generations, rpcCalls } = createSupabaseMock();
+
+      // The word gate lets this through; the model check is what refuses it.
+      await expect(startImageGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'a girl in a tiny bikini bending over',
+        model: 'seedream-5-pro',
+      })).rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
+
+      expect(moderate).toHaveBeenCalledWith(expect.objectContaining({
+        prompts: expect.arrayContaining(['a girl in a tiny bikini bending over']),
+      }));
+      expect(fetch).not.toHaveBeenCalled();
+      expect(rpcCalls).toEqual(expect.arrayContaining([
+        expect.objectContaining({ fn: 'start_generation' }),
+        expect.objectContaining({ fn: 'settle_generation_start_failed' }),
+      ]));
+      expect(generations[0]).toMatchObject({ status: 'failed', prediction_id: null });
+    } finally {
+      vi.doUnmock('@/lib/generation-content-moderation');
+      vi.resetModules();
+    }
+  });
+
+  it('goes ahead on the word gate alone when OpenAI moderation cannot answer', async () => {
+    vi.doMock('@/lib/generation-content-moderation', async (importOriginal) => ({
+      ...await importOriginal<typeof import('@/lib/generation-content-moderation')>(),
+      moderateGenerationContent: async () => ({ outcome: 'unchecked' as const, reason: 'aborted', checkedImages: 0, uncheckedImages: 0 }),
+    }));
+    vi.resetModules();
+
+    try {
+      const { startImageGeneration } = await import('@/lib/generation-services');
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        json: async () => ({ code: 200, data: { taskId: 'task-unchecked-1' } }),
+      } as Response);
+      const { supabase } = createSupabaseMock();
+
+      const result = await startImageGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'A lighthouse at dawn',
+        model: 'seedream-5-pro',
+      });
+
+      expect(result.predictionId).toBe('task-unchecked-1');
+    } finally {
+      vi.doUnmock('@/lib/generation-content-moderation');
+      vi.resetModules();
+    }
+  });
+
   it('stores voiceover generations as audio records', async () => {
     const { startVoiceoverGeneration } = await import('@/lib/generation-services');
     const fetchMock = vi.mocked(fetch);

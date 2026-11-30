@@ -8,11 +8,12 @@ export type GenerationStartFailureCode =
   | 'submission_pending'
   | 'prompt_blocked';
 
-/** Shown when `generation-prompt-safety` refuses a prompt; kept here so client
+/** Shown when `generation-prompt-safety` refuses a prompt, or
+ * `generation-content-moderation` a prompt or a picture; kept here so client
  * code can reuse the copy without bundling the rules. */
 export const GENERATION_PROMPT_BLOCKED_MESSAGE =
   'Magic Booklet can’t create this. We don’t make nude, undressed, see-through or sexual images of people, '
-  + 'or anything sexual involving minors. Edit your prompt and try again. No credits were used.';
+  + 'or anything sexual involving minors. Change your prompt or picture and try again. No credits were used.';
 
 /** Shown while a submission's outcome is unknown and its credits are confirmed
  * as still reserved. A run worker shows the same words on a step it links

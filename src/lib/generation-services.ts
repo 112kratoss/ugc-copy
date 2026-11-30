@@ -97,6 +97,10 @@ import {
   collectProviderPrompts,
   getGenerationPromptSafetyViolation,
 } from '@/lib/generation-prompt-safety';
+import {
+  collectProviderImageUrls,
+  moderateGenerationContent,
+} from '@/lib/generation-content-moderation';
 export { getPublicGenerationStartFailure };
 export type { GenerationStartFailureCode, PublicGenerationStartFailure };
 import {
@@ -378,12 +382,44 @@ async function createKieTask(
   options: { generationId?: string | null; modelId?: string | null } = {},
 ) {
   const task = prepareKieTask(body, endpoint, options);
+  await assertGenerationContentModerated(task);
   await admitProviderSubmission({
     generationId: options.generationId,
     model: options.modelId,
     mayQueue: false,
   });
   return postKieTask(task);
+}
+
+/**
+ * Asks OpenAI's moderation model about the prompts and pictures of a prepared
+ * task (`generation-content-moderation`), after the word gate and before the
+ * provider admission. A refusal is the same 422 `prompt_blocked` the word gate
+ * throws, which each start's catch refunds; nothing reached the provider. When
+ * OpenAI cannot answer, the task goes ahead on the word gate alone.
+ */
+async function assertGenerationContentModerated(task: PreparedKieTask): Promise<void> {
+  const verdict = await moderateGenerationContent({
+    prompts: collectProviderPrompts(task.body),
+    imageUrls: collectProviderImageUrls(task.body),
+  });
+  if (verdict.outcome === 'refused') {
+    // Category and model only, like the word gate: the prompt may describe abuse.
+    logBackendWarning('generation_content_moderation_refused', {
+      category: verdict.category,
+      input: verdict.input,
+      model: task.modelId,
+    });
+    throw new GenerationServiceError(GENERATION_PROMPT_BLOCKED_MESSAGE, 422, 'prompt_blocked');
+  }
+  if (verdict.outcome === 'unchecked' && verdict.reason !== 'not_configured') {
+    logBackendWarning('generation_content_moderation_unchecked', {
+      reason: verdict.reason,
+      checkedImages: verdict.checkedImages,
+      uncheckedImages: verdict.uncheckedImages,
+      model: task.modelId,
+    });
+  }
 }
 
 /**
@@ -410,6 +446,8 @@ async function submitOrQueueKieTask(
   options: { modelId?: string | null } = {},
 ): Promise<{ runId: string; queued: boolean }> {
   const task = prepareKieTask(body, endpoint, { generationId, modelId: options.modelId });
+  // Before the queue as well, so a queued run was checked when it was held.
+  await assertGenerationContentModerated(task);
   const verdict = await admitProviderSubmission({ generationId, model: options.modelId });
 
   if (verdict.allowed) {

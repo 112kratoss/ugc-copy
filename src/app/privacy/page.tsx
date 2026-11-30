@@ -17,7 +17,7 @@ export default function PrivacyPolicy() {
             <div className="max-w-4xl mx-auto px-6 py-16">
 
                 <h1 className="text-4xl font-bold mb-4">Privacy Policy</h1>
-                <p className="text-zinc-400 mb-12">Last updated: November 27, 2026</p>
+                <p className="text-zinc-400 mb-12">Last updated: November 30, 2026</p>
 
                 <div className="space-y-8 text-zinc-300">
                     <section>
@@ -118,6 +118,7 @@ export default function PrivacyPolicy() {
                             <li><strong>Payment Processing:</strong> Razorpay, Apple, Google, and RevenueCat - for secure payment and purchase verification</li>
                             <li><strong>Cloud Storage:</strong> Supabase - for file storage</li>
                             <li><strong>AI Processing:</strong> Kie.ai and the model makers listed in section 6 - for image, video, and motion generation and prompt enhancement</li>
+                            <li><strong>Safety Checks:</strong> OpenAI - to check prompts and reference pictures for sexual content before they are sent for generation</li>
                             <li><strong>Service Improvement:</strong> To understand how our Service is used and improve performance</li>
                         </ul>
                         <p className="mt-4">
@@ -152,6 +153,12 @@ export default function PrivacyPolicy() {
                                 <li key={maker}><strong>{maker}</strong>: {models}</li>
                             ))}
                         </ul>
+
+                        <p className="mt-4 mb-4">
+                            Before a request is sent, <strong>OpenAI</strong> checks its prompt and any pictures in it
+                            for sexual content, using its moderation service, which creates nothing. A request it flags
+                            is not sent, and no credits are used.
+                        </p>
 
                         <h3 className="text-xl font-medium text-white mb-3 mt-6">Why, and for how long</h3>
                         <p className="mb-4">

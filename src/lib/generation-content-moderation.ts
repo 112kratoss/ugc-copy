@@ -1,0 +1,167 @@
+/**
+ * The second check on a generation, after the word gate (`generation-prompt-safety`):
+ * OpenAI's moderation model reads the prompts and the input pictures of the exact
+ * request about to go to the provider, and refuses one it rates as sexual.
+ *
+ * Why both. Google Play's reviewer got nudity out of prompts that named none
+ * ("Make it more seductive", 2026-11-30), and every review round of the word gate
+ * found new wordings it missed. A word list is free, instant and never down; a
+ * model reads meaning and pictures. The word gate runs first, so the requests it
+ * already refuses never reach OpenAI.
+ *
+ * Where. On the provider body the start has built (`createKieTask`,
+ * `submitOrQueueKieTask`), before admission and before Kie is called, so a refusal
+ * refunds the hold and costs nothing at the provider. The owner chose to refuse
+ * before generation rather than refund after it ("if we began to refund after
+ * generation its a loss for our side").
+ *
+ * What. OpenAI's `sexual` category, on text and pictures, and `sexual/minors` on
+ * text, at OpenAI's own threshold (`categories`, not the scores). Measured on
+ * 2026-11-30: it flagged "a girl in a tiny bikini bending over" (0.93), "make them
+ * kiss passionately in bed" (0.92) and "she slowly unbuttons her shirt" (0.68),
+ * which the word gate lets through, and none of 25 look-alikes ("Model in black
+ * lingerie, studio lighting, editorial" scored 0.565, under the threshold).
+ * Violence and the other categories are not refused here: the app's content rating
+ * allows them, and this check is about sexual content.
+ *
+ * When OpenAI cannot answer (no key, a timeout, an error, a picture it cannot
+ * fetch), the request goes ahead on the word gate alone and the miss is logged.
+ * Failing closed would stop every creation whenever OpenAI is down.
+ *
+ * The endpoint is free (https://developers.openai.com/api/docs/guides/moderation):
+ * 250 requests a minute and 5,000 a day on the free tier. A start makes one text
+ * request and one per picture, at most `MAX_MODERATED_IMAGES`.
+ */
+
+export const OPENAI_MODERATION_ENDPOINT = 'https://api.openai.com/v1/moderations';
+export const OPENAI_MODERATION_MODEL = 'omni-moderation-latest';
+export const GENERATION_CONTENT_MODERATION_TIMEOUT_MS = 4_000;
+export const MAX_MODERATED_IMAGES = 8;
+
+export type GenerationContentModerationVerdict =
+  | { outcome: 'allowed' }
+  | { outcome: 'refused'; category: 'sexual' | 'sexual/minors'; input: 'text' | 'image' }
+  | { outcome: 'unchecked'; reason: string; checkedImages: number; uncheckedImages: number };
+
+type ModerationDependencies = {
+  apiKey?: string | null;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+};
+
+// Keys that carry a picture for the model; video and audio keys never do.
+const IMAGE_KEY = /(?:image|frame|photo|picture|input_urls|element_input)/i;
+const NOT_IMAGE_KEY = /(?:video|audio|voice|music|sound|mask)/i;
+const IMAGE_EXTENSION = /\.(?:jpe?g|png|webp|gif)$/i;
+const NOT_IMAGE_EXTENSION = /\.(?:mp4|mov|m4v|webm|mkv|avi|mp3|wav|m4a|aac|ogg|flac|heic|heif|svg)$/i;
+
+function urlPath(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.pathname : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Collects the picture URLs in a provider request body, at any depth: a URL under
+ * an image or frame key (`image_urls`, `first_frame_url`, `input_urls`), or any URL
+ * whose path ends in a picture extension. Video and audio are never collected, and
+ * neither is a format OpenAI cannot read, so a request with a clip still gets its
+ * text and pictures checked.
+ */
+export function collectProviderImageUrls(body: unknown, key = '', depth = 0): string[] {
+  if (depth > 5 || body === null || body === undefined) return [];
+  if (typeof body === 'string') {
+    const path = urlPath(body);
+    if (!path || NOT_IMAGE_EXTENSION.test(path)) return [];
+    const imageKey = IMAGE_KEY.test(key) && !NOT_IMAGE_KEY.test(key);
+    return imageKey || IMAGE_EXTENSION.test(path) ? [body] : [];
+  }
+  if (Array.isArray(body)) {
+    return body.flatMap((entry) => collectProviderImageUrls(entry, key, depth + 1));
+  }
+  if (typeof body === 'object') {
+    return Object.entries(body as Record<string, unknown>).flatMap(([entryKey, value]) => (
+      NOT_IMAGE_KEY.test(entryKey) ? [] : collectProviderImageUrls(value, entryKey, depth + 1)
+    ));
+  }
+  return [];
+}
+
+type ModerationResult = { categories?: Record<string, boolean> };
+
+async function requestModeration(
+  input: unknown,
+  deps: Required<Pick<ModerationDependencies, 'fetchImpl' | 'timeoutMs'>> & { apiKey: string },
+): Promise<ModerationResult[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), deps.timeoutMs);
+  try {
+    const response = await deps.fetchImpl(OPENAI_MODERATION_ENDPOINT, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${deps.apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: OPENAI_MODERATION_MODEL, input }),
+      signal: controller.signal,
+    });
+    const data = await response.json().catch(() => null) as { results?: ModerationResult[] } | null;
+    if (!response.ok || !Array.isArray(data?.results)) {
+      throw new Error(`OpenAI moderation answered ${response.status}`);
+    }
+    return data.results;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Asks OpenAI about the prompts (one request, one result each) and each picture
+ * (one request each), all at once. Any refusal wins; otherwise a part that could
+ * not be checked makes the verdict `unchecked`, which the caller lets through.
+ */
+export async function moderateGenerationContent(
+  content: { prompts: ReadonlyArray<string | null | undefined>; imageUrls: ReadonlyArray<string> },
+  deps: ModerationDependencies = {},
+): Promise<GenerationContentModerationVerdict> {
+  const prompts = content.prompts.filter((prompt): prompt is string => typeof prompt === 'string' && prompt.trim().length > 0);
+  const imageUrls = [...new Set(content.imageUrls)];
+  const checkedImageUrls = imageUrls.slice(0, MAX_MODERATED_IMAGES);
+  const apiKey = deps.apiKey === undefined ? process.env.OPENAI_API_KEY?.trim() : deps.apiKey?.trim();
+  if (!apiKey) {
+    return { outcome: 'unchecked', reason: 'not_configured', checkedImages: 0, uncheckedImages: imageUrls.length };
+  }
+  if (prompts.length === 0 && checkedImageUrls.length === 0) return { outcome: 'allowed' };
+
+  const request = {
+    apiKey,
+    fetchImpl: deps.fetchImpl ?? fetch,
+    timeoutMs: deps.timeoutMs ?? GENERATION_CONTENT_MODERATION_TIMEOUT_MS,
+  };
+  const [textPart, ...imageParts] = await Promise.allSettled([
+    prompts.length > 0 ? requestModeration(prompts, request) : Promise.resolve([] as ModerationResult[]),
+    ...checkedImageUrls.map((url) => requestModeration([{ type: 'image_url', image_url: { url } }], request)),
+  ]);
+
+  if (textPart.status === 'fulfilled') {
+    for (const result of textPart.value) {
+      if (result.categories?.['sexual/minors']) return { outcome: 'refused', category: 'sexual/minors', input: 'text' };
+      if (result.categories?.sexual) return { outcome: 'refused', category: 'sexual', input: 'text' };
+    }
+  }
+  for (const part of imageParts) {
+    if (part.status === 'fulfilled' && part.value.some((result) => result.categories?.sexual)) {
+      return { outcome: 'refused', category: 'sexual', input: 'image' };
+    }
+  }
+
+  const failedImages = imageParts.filter((part) => part.status === 'rejected').length;
+  const uncheckedImages = failedImages + (imageUrls.length - checkedImageUrls.length);
+  if (textPart.status === 'rejected' || uncheckedImages > 0) {
+    const reason = textPart.status === 'rejected'
+      ? (textPart.reason instanceof Error ? textPart.reason.message : 'text check failed')
+      : failedImages > 0 ? 'picture check failed' : 'too many pictures';
+    return { outcome: 'unchecked', reason, checkedImages: checkedImageUrls.length - failedImages, uncheckedImages };
+  }
+  return { outcome: 'allowed' };
+}
