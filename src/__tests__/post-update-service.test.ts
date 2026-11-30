@@ -773,7 +773,7 @@ describe('updateOwnerPostForRoute', () => {
       const updatePostWithResourceBundleAtomically = vi.fn(async () => ({
         postId: 'post-1', visibility: 'public' as const, bundleId: null, bundleStatus: null,
       }));
-      const checkPostContent = vi.fn(async () => ({ sexual, minors: false, checked: true }));
+      const checkPostContent = vi.fn(async () => ({ sexual, minors: false, checked: true, configured: true }));
       const result = await updateOwnerPostForRoute({
         adminSupabase: client,
         ownerUserId: 'user-1',
@@ -805,6 +805,40 @@ describe('updateOwnerPostForRoute', () => {
       expect(updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
         patch: expect.objectContaining({ is_nsfw: false }),
       }));
+    });
+
+    it('reads only the words of a retitled post already on show, and nothing of an untouched one', async () => {
+      const shown = { ...textPost, is_nsfw: false };
+      const retitled = await save({ title: 'Lighting notes, revised' }, false, shown);
+      expect(retitled.checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
+        texts: expect.arrayContaining(['Lighting notes, revised']),
+        media: [],
+      }));
+      const untouched = await save({ allowRemixes: true }, false, shown);
+      expect(untouched.checkPostContent).not.toHaveBeenCalled();
+    });
+
+    it('refuses a save OpenAI rates sexual about a minor', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { client } = createSupabaseMock({ post: { ...textPost, is_nsfw: false }, bundle: null });
+      const updatePostWithResourceBundleAtomically = vi.fn();
+      const result = await updateOwnerPostForRoute({
+        adminSupabase: client,
+        ownerUserId: 'user-1',
+        postId: 'post-1',
+        body: { title: 'x' },
+        dependencies: {
+          listSourceToolsCatalog: vi.fn(async () => sourceToolCatalog),
+          getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+          updatePostWithResourceBundleAtomically,
+          replacePostSourceTools: vi.fn(async () => undefined),
+          replacePostMediaItems: vi.fn(async () => undefined),
+          createPostMediaPreview: vi.fn(async () => null),
+          checkPostContent: vi.fn(async () => ({ sexual: true, minors: true, checked: true, configured: true })),
+        },
+      });
+      expect(result).toMatchObject({ ok: false, status: 400 });
+      expect(updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
     });
 
     it('asks nothing of a post that stays mature or private', async () => {

@@ -1,4 +1,4 @@
-import { checkPostContent, type PostModerationMedia } from '@/lib/post-content-moderation';
+import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE, type PostModerationMedia } from '@/lib/post-content-moderation';
 import 'server-only';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 
@@ -583,6 +583,7 @@ export async function publishPreparedPost({
     const contentCheck = await resolvedDependencies.checkPostContent({
       adminSupabase,
       texts: [submission.title, submission.description, submission.body],
+      context: { postId, userId: ownerUserId },
       media: persistedMediaItems.flatMap((item): PostModerationMedia[] => {
         if (item.mediaKind === 'image') {
           const storagePath = item.displayStoragePath ?? item.previewStoragePath ?? item.storagePath;
@@ -590,13 +591,19 @@ export async function publishPreparedPost({
         }
         if (item.mediaKind === 'video') {
           const storagePath = item.renditionStoragePath ?? item.storagePath;
-          return storagePath ? [{ storagePath, kind: 'video' }] : [];
+          return storagePath ? [{ storagePath, kind: 'video', durationSeconds: item.durationSeconds ?? null }] : [];
         }
         return [];
       }),
     });
-    if (contentCheck.minors) logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
-    isNsfw = contentCheck.sexual;
+    if (contentCheck.minors) {
+      // Never live, mature or not: the moderators read the log.
+      logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
+      await abortPreparedClaims();
+      await cleanupUploadedMedia();
+      return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
+    }
+    isNsfw = postNeedsCover(contentCheck);
   }
   let post: PostResourceBundleMutationResult;
   try {

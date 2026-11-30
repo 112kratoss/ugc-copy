@@ -1,4 +1,4 @@
-import { checkPostContent } from '@/lib/post-content-moderation';
+import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import { postMediaStorageBucket } from '@/lib/post-media-storage';
 import 'server-only';
 import { secureNsfwPostMedia } from '@/lib/nsfw-media-security';
@@ -1098,15 +1098,18 @@ export async function publishGenerationToShowcaseForRoute({
     ? await resolvedDependencies.checkPostContent({
       adminSupabase,
       texts: [resolvedTitle, sanitizedPublicContent.description, sanitizedPublicContent.body, generation.prompt],
+      context: { generationId, userId },
       media: generation.output_url && outputKind
         ? [{ storagePath: generation.output_url, kind: outputKind === 'image' ? 'image' : 'video' }]
         : [],
     })
     : null;
   if (contentCheck?.minors) {
+    // Never live, mature or not: the moderators read the log.
     logBackendError('post_content_moderation_minors', { generationId, userId });
+    return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
   }
-  const isNsfw = requestedNsfw || contentCheck?.sexual === true;
+  const isNsfw = requestedNsfw || (contentCheck !== null && postNeedsCover(contentCheck));
   if (isNsfw && existingRating.data) await secureNsfwPostMedia(adminSupabase, existingRating.data.id, userId);
   const updatePayload: { is_public: boolean; [key: string]: unknown } = {
     is_public: effectiveIsPublic && !isNsfw,

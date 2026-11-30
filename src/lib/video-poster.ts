@@ -87,13 +87,15 @@ export async function createVideoPosterBufferFromFile(inputPath: string, sourceL
 }
 
 /**
- * Frames across the opening seconds of a clip, for the post content check
- * (`post-content-moderation`): a clip can open clean and turn sexual later, as
- * Google Play's evidence video did at its third second. Each is a JPEG at most
- * 512 px on its longer side. A seek past the clip's end gives no frame and is
- * skipped; the first-frame fallback of the poster is not needed here.
+ * Frames of a clip at the given seconds, for the post content check
+ * (`post-content-moderation`, which spreads them across the clip's length): a
+ * clip can open clean and turn sexual later, as Google Play's evidence video did
+ * at its third second. Each is a JPEG at most 512 px on its longer side. A seek
+ * past the clip's end gives no frame and is skipped; the first-frame fallback
+ * of the poster is not needed here. The defaults reach 20 s, the longest clip
+ * the catalog makes, for a clip whose length is not known.
  */
-export const VIDEO_MODERATION_SEEK_SECONDS = [0.5, 1.5, 2.5, 3.5, 5, 7, 9] as const;
+export const VIDEO_MODERATION_SEEK_SECONDS = [0.5, 1.5, 2.5, 3.5, 5, 7, 9, 12, 15, 20] as const;
 
 export async function createVideoModerationFrames(
   body: Blob,

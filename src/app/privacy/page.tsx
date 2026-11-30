@@ -157,9 +157,10 @@ export default function PrivacyPolicy() {
                         <p className="mt-4 mb-4">
                             Before a request is sent, <strong>OpenAI</strong> checks its prompt and any pictures in it
                             for sexual content, using its moderation service, which creates nothing. A request it flags
-                            is not sent, and no credits are used. When you make a post public, OpenAI checks its text,
-                            pictures and frames of its videos the same way, and a post it flags is published as mature
-                            content.
+                            is not sent, and no credits are used. When you make a post or a template public, OpenAI checks
+                            its text, the prompt of the creation it shows, its pictures and frames of its videos the
+                            same way. A post it flags is published as mature content, and a template it flags is not
+                            published.
                         </p>
 
                         <h3 className="text-xl font-medium text-white mb-3 mt-6">Why, and for how long</h3>

@@ -1,4 +1,4 @@
-import { checkPostContent, type PostModerationMedia } from '@/lib/post-content-moderation';
+import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE, type PostModerationMedia } from '@/lib/post-content-moderation';
 import { postMediaStorageBucket, removePostMediaObjects } from '@/lib/post-media-storage';
 import 'server-only';
 import { secureNsfwPostMedia } from '@/lib/nsfw-media-security';
@@ -744,6 +744,7 @@ function postModerationMedia(items: ReadonlyArray<{
   displayStoragePath?: string | null;
   previewStoragePath?: string | null;
   renditionStoragePath?: string | null;
+  durationSeconds?: number | null;
 }>): PostModerationMedia[] {
   return items.flatMap((item): PostModerationMedia[] => {
     if (item.mediaKind === 'image') {
@@ -752,7 +753,7 @@ function postModerationMedia(items: ReadonlyArray<{
     }
     if (item.mediaKind === 'video') {
       const storagePath = item.renditionStoragePath ?? item.storagePath;
-      return storagePath ? [{ storagePath, kind: 'video' }] : [];
+      return storagePath ? [{ storagePath, kind: 'video', durationSeconds: item.durationSeconds ?? null }] : [];
     }
     return [];
   });
@@ -1822,30 +1823,45 @@ export async function updateOwnerPostForRoute({
       // Written only when sent (remix plan, phase 2): an older composer's save keeps the post's own.
       ...(typeof body.allowRemixes === 'boolean' ? { remixes_allowed: body.allowRemixes } : {}),
     };
-    // A post that stays out of private and OpenAI rates sexual stays mature,
-    // whatever the save asked (owner, 2026-11-30; `post-content-moderation`): a
-    // creator cannot uncover one, nor make a private one public uncovered. Read
-    // before the creation's showcase copy is made, which is private when mature.
-    if (nextVisibility !== 'private' && !nextIsNsfw) {
-      const storedMedia = post.output_url
-        ? [{
-          storagePath: post.output_url,
-          kind: normalizeGenerationShowcaseCategory(post.category) === 'image' ? 'image' as const : 'video' as const,
-        }]
-        : postModerationMedia((await loadOwnedPostMedia(adminSupabase, postId)).map((row) => ({
-          mediaKind: row.media_kind,
-          storagePath: row.storage_path,
-          displayStoragePath: row.display_storage_path,
-          previewStoragePath: row.preview_storage_path,
-          renditionStoragePath: row.rendition_storage_path,
-        })));
+    // A post that stays out of private and OpenAI rates sexual, or that it could
+    // not check, stays mature whatever the save asked (owner, 2026-11-30;
+    // `post-content-moderation`): a creator cannot uncover one, nor make a private
+    // one public uncovered. Read before the creation's showcase copy is made,
+    // which is private when mature. A save that only retitles a post already on
+    // show is read for its words alone, and one that changes nothing it shows is
+    // not read at all.
+    const startsShowing = normalizeVisibility(post.visibility) === 'private' && nextVisibility !== 'private';
+    const uncovering = post.is_nsfw === true && !nextIsNsfw;
+    const wordsChanged = ['title', 'description', 'body'].some((key) => Object.prototype.hasOwnProperty.call(body, key));
+    if (nextVisibility !== 'private' && !nextIsNsfw && (startsShowing || uncovering || wordsChanged)) {
+      const readsMedia = startsShowing || uncovering;
+      const storedMedia: PostModerationMedia[] = !readsMedia
+        ? []
+        : post.output_url
+          ? [{
+            storagePath: post.output_url,
+            kind: normalizeGenerationShowcaseCategory(post.category) === 'image' ? 'image' : 'video',
+          }]
+          : postModerationMedia((await loadOwnedPostMedia(adminSupabase, postId)).map((row) => ({
+            mediaKind: row.media_kind,
+            storagePath: row.storage_path,
+            displayStoragePath: row.display_storage_path,
+            previewStoragePath: row.preview_storage_path,
+            renditionStoragePath: row.rendition_storage_path,
+            durationSeconds: row.duration_seconds,
+          })));
       const contentCheck = await resolvedDependencies.checkPostContent({
         adminSupabase,
         texts: [nextTitle, nextDescription, nextBody, post.prompt],
         media: storedMedia,
+        context: { postId, userId: ownerUserId },
       });
-      if (contentCheck.minors) logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
-      if (contentCheck.sexual) {
+      if (contentCheck.minors) {
+        // Never live, mature or not: the moderators read the log.
+        logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
+        return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
+      }
+      if (postNeedsCover(contentCheck)) {
         nextIsNsfw = true;
         updatePayload.is_nsfw = true;
       }
@@ -2092,9 +2108,14 @@ export async function updateOwnerPostForRoute({
           adminSupabase,
           texts: [],
           media: postModerationMedia(preparedMedia.mediaItems),
+          context: { postId, userId: ownerUserId },
         });
-        if (contentCheck.minors) logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
-        if (contentCheck.sexual) {
+        if (contentCheck.minors) {
+          logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
+          await rollbackPreparedEditedPostMedia(adminSupabase, preparedMedia);
+          return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
+        }
+        if (postNeedsCover(contentCheck)) {
           nextIsNsfw = true;
           updatePayload.is_nsfw = true;
         }

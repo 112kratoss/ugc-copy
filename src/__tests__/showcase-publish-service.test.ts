@@ -491,7 +491,7 @@ describe('publishGenerationToShowcaseForRoute', () => {
 
     it('publishes a creation OpenAI rates sexual as mature, whatever was asked', async () => {
       const adminClient = createAdminClientMock(madeAsGuest, null, { linkedGuestIds: ['guest-1'] });
-      const checkPostContent = vi.fn(async () => ({ sexual: true, minors: false, checked: true }));
+      const checkPostContent = vi.fn(async () => ({ sexual: true, minors: false, checked: true, configured: true }));
       const dependencies = { ...publishDependencies(), checkPostContent };
 
       const result = await publishGenerationToShowcaseForRoute({
@@ -508,6 +508,30 @@ describe('publishGenerationToShowcaseForRoute', () => {
       expect(dependencies.publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
         post: expect.objectContaining({ is_nsfw: true }),
       }));
+    });
+
+    it('publishes a creation OpenAI could not check as mature, and refuses one rated sexual about a minor', async () => {
+      const unchecked = { ...publishDependencies(), checkPostContent: vi.fn(async () => ({ sexual: false, minors: false, checked: false, configured: true })) };
+      await publishGenerationToShowcaseForRoute({
+        adminSupabase: createAdminClientMock(madeAsGuest, null, { linkedGuestIds: ['guest-1'] }).client,
+        body: { generationId: 'gen-guest', visibility: 'public' },
+        userId: 'user-1',
+        dependencies: unchecked,
+      });
+      expect(unchecked.publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        post: expect.objectContaining({ is_nsfw: true }),
+      }));
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const minors = { ...publishDependencies(), checkPostContent: vi.fn(async () => ({ sexual: true, minors: true, checked: true, configured: true })) };
+      const refused = await publishGenerationToShowcaseForRoute({
+        adminSupabase: createAdminClientMock(madeAsGuest, null, { linkedGuestIds: ['guest-1'] }).client,
+        body: { generationId: 'gen-guest', visibility: 'public', isNsfw: false },
+        userId: 'user-1',
+        dependencies: minors,
+      });
+      expect(refused).toMatchObject({ ok: false, status: 400 });
+      expect(minors.publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
     });
 
     it('asks nothing of a post its creator already marked mature', async () => {
