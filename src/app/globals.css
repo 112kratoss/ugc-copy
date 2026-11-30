@@ -54,6 +54,8 @@
 @source "../components/BrandWordmark.tsx";
 @source "../components/ClaimConfetti.tsx";
 @source "../components/CreatorIdentity.tsx";
+@source "../components/CreditTopUpPanel.tsx";
+@source "../components/CreditTopUpSheet.tsx";
 @source "../components/DeferredAppShellAccount.tsx";
 @source "../components/DeferredGenerationNotifications.tsx";
 @source "../components/DeferredWelcomeCreditsPopup.tsx";

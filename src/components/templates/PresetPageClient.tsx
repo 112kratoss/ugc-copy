@@ -1,35 +1,46 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Image as ImageIcon, Loader2, RefreshCw, ShieldCheck, Sparkles, Video } from 'lucide-react';
 
 import { useAuth } from '@/components/AuthProvider';
+import { CreditTopUpHost } from '@/components/CreditTopUpSheet';
 import { Button, Kicker, MediaFrame, Pill, StatusCallout, Surface, Text } from '@/components/DesignSystem';
 import InlineMediaVideo from '@/components/InlineMediaVideo';
 import { TemplatePageShell, TemplateSlotUpload } from '@/components/templates/TemplatePrimitives';
+import { openCreditTopUp } from '@/lib/credit-top-up';
 import {
   announceGenerationStarted,
   fetchGenerationStatusWithRetry,
   isGenerationStatusAbortError,
+  useAnnounceRunOnPage,
   waitForNextGenerationStatusPoll,
 } from '@/lib/generation-status-client';
+import {
+  clearPendingPresetStart,
+  parsePendingPresetStart,
+  readPendingPresetStartRaw,
+  savePendingPresetStart,
+  subscribePendingPresetStarts,
+  type PendingPresetStart,
+} from '@/lib/preset-pending-start';
 import { isUnconfirmedOutcome, readJsonResponse } from '@/lib/read-json-response';
 import { supabase } from '@/lib/supabase';
 import { uploadMediaToTemporaryStorage } from '@/lib/temporary-media-upload';
 import {
-  INVALID_PRESET_INPUTS_CODE,
-  PRESET_CHANGED_CODE,
   PRESET_CONSENT_LINE,
-  PRESET_REFUSAL_WORDS,
   PRESET_SOUND_LINE,
+  PRESET_UNCONFIRMED_WORDS,
   presetBoxesReady,
   presetClipProblem,
   presetGenerateLabel,
+  presetPriceChangedWords,
   presetQuoteBody,
   presetShownPrice,
   presetStartBody,
+  presetStartOutcome,
   presetStartPrice,
   readPresetQuote,
   readPresetStartResponse,
@@ -60,11 +71,15 @@ type RunState =
   | { phase: 'idle' }
   | { phase: 'uploading' }
   | { phase: 'starting' }
-  | { phase: 'running'; queued: boolean; cost: number }
+  | { phase: 'running'; queued: boolean; cost: number; generationId: string | null; statusUrl: string }
+  /** Started for sure, and no longer followed here (a long run, or reads that kept failing). */
+  | { phase: 'background'; generationId: string | null; statusUrl: string }
   | { phase: 'succeeded'; generationId: string | null; output: string }
-  | { phase: 'failed'; message: string; refunded: boolean }
-  | { phase: 'short'; cost: number | null }
-  | { phase: 'background' };
+  /** A refusal, or a run that failed (`generationId` then names it, and it was refunded). */
+  | { phase: 'failed'; message: string; generationId?: string | null }
+  /** The price moved, with nothing held: the next press starts at the new price. */
+  | { phase: 'repriced'; message: string }
+  | { phase: 'short'; cost: number | null };
 
 const EMPTY_BOX: BoxState = { file: null, previewUrl: null, durationSeconds: null, measuring: false, error: null };
 
@@ -123,11 +138,17 @@ function DemoMedia({ media, label }: { media: PresetMedia; label: string }) {
 export default function PresetPageClient({ preset }: { preset: PresetSummary }) {
   const router = useRouter();
   const { session, credits } = useAuth();
+  const userId = session?.user?.id ?? null;
   const [boxes, setBoxes] = useState<Record<string, BoxState>>(() => Object.fromEntries(preset.boxes.map((box) => [box.key, EMPTY_BOX])));
-  // The quote of the clips' lengths it was asked for: kept by those lengths, so a change of clip
-  // drops it without a reset of its own.
+  // A quote of these files, kept by the version and the clips' lengths it was asked for, so a
+  // change of clip or of version drops it without a reset of its own.
   const [quote, setQuote] = useState<{ key: string; credits: number | null; error: string | null } | null>(null);
+  // Set when a start's refusal said the price moved: these files are priced again before a press.
+  const [repriceKey, setRepriceKey] = useState<string | null>(null);
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [run, setRun] = useState<RunState>({ phase: 'idle' });
+  // The start this page sent and has no answer to, held in memory beside the tab's kept copy.
+  const [heldStart, setHeldStart] = useState<PendingPresetStart | null>(null);
   const pollAbort = useRef<AbortController | null>(null);
   const previewUrls = useRef(new Set<string>());
 
@@ -136,48 +157,65 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
     for (const url of previewUrls.current) URL.revokeObjectURL(url);
   }, []);
 
+  const keptRaw = useSyncExternalStore(subscribePendingPresetStarts, () => readPendingPresetStartRaw(preset.slug), () => null);
+  const keptStart = useMemo(() => parsePendingPresetStart(keptRaw, { slug: preset.slug, userId }), [keptRaw, preset.slug, userId]);
+  const pendingStart = heldStart ?? keptStart;
+
   const filled = useMemo(() => new Set(Object.entries(boxes).filter(([, state]) => state.file).map(([key]) => key)), [boxes]);
   const anyProblem = Object.values(boxes).some((state) => state.error || state.measuring);
   const ready = presetBoxesReady(preset.boxes, filled) && !anyProblem;
-  // The price of the person's own clip, once every clip a length-priced template takes is measured.
   const lengths = useMemo(() => preset.boxes
-    .filter((box) => box.kind !== 'image')
+    .filter((box) => box.kind !== 'image' && boxes[box.key]?.file)
     .map((box) => ({ box: box.key, durationSeconds: boxes[box.key]?.durationSeconds ?? null })), [boxes, preset.boxes]);
-  const lengthsKey = preset.price?.followsLength && lengths.every((entry) => entry.durationSeconds !== null)
-    ? JSON.stringify(lengths)
+  const quoteKey = lengths.every((entry) => entry.durationSeconds !== null)
+    ? `${preset.version}|${JSON.stringify(lengths)}`
     : null;
-  const quotedCredits = quote && quote.key === lengthsKey ? quote.credits : null;
-  const quoteError = quote && quote.key === lengthsKey ? quote.error : null;
-  const startPrice = presetStartPrice(preset.price, quotedCredits);
+  // A length-priced template asks for its quote once every clip is measured; any template asks
+  // again after a start's refusal said its price moved.
+  const wantsQuote = quoteKey !== null && ready && (preset.price?.followsLength === true || repriceKey === quoteKey);
+  const quoteForFiles = quote && quote.key === quoteKey ? quote : null;
+  const quotedCredits = quoteForFiles?.credits ?? null;
+  const startPrice = wantsQuote && quotedCredits === null ? null : presetStartPrice(preset.price, quotedCredits);
   const shownPrice = presetShownPrice(preset.price, quotedCredits);
   const busy = run.phase === 'uploading' || run.phase === 'starting' || run.phase === 'running';
+  // While a start may have begun, or a run goes on unseen, the boxes and Generate wait: the button asks again.
+  const held = !busy && (pendingStart !== null || run.phase === 'background');
+
+  // The app-wide poller leaves a run this page shows to the page, and its end to the page's own words.
+  const shownRunId = run.phase === 'running' || run.phase === 'background' || run.phase === 'succeeded' || run.phase === 'failed'
+    ? run.generationId ?? null
+    : null;
+  useAnnounceRunOnPage(
+    shownRunId,
+    run.phase === 'running',
+    run.phase === 'succeeded' ? 'succeeded' : run.phase === 'failed' && run.generationId ? 'failed' : null,
+  );
 
   useEffect(() => {
-    if (!lengthsKey) return;
+    if (!wantsQuote || !quoteKey) return;
     const controller = new AbortController();
+    const key = quoteKey;
     fetch(`/api/presets/${encodeURIComponent(preset.slug)}/quote`, {
       method: 'POST',
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(presetQuoteBody(preset.version, JSON.parse(lengthsKey) as typeof lengths)),
+      body: JSON.stringify(presetQuoteBody(preset.version, lengths)),
     })
       .then(async (response) => {
         const body = await readJsonResponse(response);
         const answered = response.ok ? readPresetQuote(body) : null;
         setQuote(answered
-          ? { key: lengthsKey, credits: answered.costCredits, error: null }
-          : { key: lengthsKey, credits: null, error: 'The price could not be worked out. Try another clip.' });
+          ? { key, credits: answered.costCredits, error: null }
+          : { key, credits: null, error: 'The price could not be worked out.' });
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (controller.signal.aborted) return;
-        setQuote({ key: lengthsKey, credits: null, error: error instanceof Error ? error.message : 'The price could not be worked out.' });
+        setQuote({ key, credits: null, error: 'The price could not be worked out.' });
       });
     return () => controller.abort();
-  }, [lengthsKey, preset.slug, preset.version]);
-
-  const setBox = useCallback((key: string, next: Partial<BoxState>) => {
-    setBoxes((current) => ({ ...current, [key]: { ...(current[key] ?? EMPTY_BOX), ...next } }));
-  }, []);
+    // `lengths` is what `quoteKey` spells out; the key alone decides when to ask.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quoteKey, wantsQuote, quoteAttempt, preset.slug, preset.version]);
 
   const chooseFile = useCallback(async (box: PresetBox, file: File | null) => {
     const previous = boxes[box.key]?.previewUrl;
@@ -185,25 +223,31 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
       URL.revokeObjectURL(previous);
       previewUrls.current.delete(previous);
     }
-    if (run.phase === 'failed' || run.phase === 'succeeded') setRun({ phase: 'idle' });
+    if (run.phase === 'failed' || run.phase === 'succeeded' || run.phase === 'repriced' || run.phase === 'short') setRun({ phase: 'idle' });
     if (!file) {
-      setBox(box.key, EMPTY_BOX);
+      setBoxes((current) => ({ ...current, [box.key]: EMPTY_BOX }));
       return;
     }
     const previewUrl = URL.createObjectURL(file);
     previewUrls.current.add(previewUrl);
     if (box.kind === 'image') {
-      setBox(box.key, { file, previewUrl, durationSeconds: null, measuring: false, error: file.type.startsWith('image/') ? null : 'Choose a picture here.' });
+      const error = file.type.startsWith('image/') ? null : 'Choose a picture here.';
+      setBoxes((current) => ({ ...current, [box.key]: { file, previewUrl, durationSeconds: null, measuring: false, error } }));
       return;
     }
-    setBox(box.key, { file, previewUrl, durationSeconds: null, measuring: true, error: null });
+    setBoxes((current) => ({ ...current, [box.key]: { file, previewUrl, durationSeconds: null, measuring: true, error: null } }));
     const seconds = await measureMediaSeconds(file, box.kind);
-    setBox(box.key, {
-      measuring: false,
-      durationSeconds: seconds,
-      error: seconds === null ? 'This file\'s length could not be read. Try another clip.' : presetClipProblem(box, seconds),
-    });
-  }, [boxes, run.phase, setBox]);
+    // Only while the box still holds this file: a clip chosen since keeps its own length.
+    setBoxes((current) => (current[box.key]?.file !== file ? current : {
+      ...current,
+      [box.key]: {
+        ...current[box.key],
+        measuring: false,
+        durationSeconds: seconds,
+        error: seconds === null ? 'This file\'s length could not be read. Try another clip.' : presetClipProblem(box, seconds),
+      },
+    }));
+  }, [boxes, run.phase]);
 
   const followRun = useCallback(async (statusUrl: string, generationId: string | null) => {
     const controller = new AbortController();
@@ -224,27 +268,118 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
         if (data.status === 'failed') {
           // A failed run is refunded; the balance on screen is still the debited one.
           window.dispatchEvent(new Event('credits_updated'));
-          setRun({ phase: 'failed', message: data.error || 'The run failed. Your credits were returned.', refunded: true });
+          setRun({ phase: 'failed', message: data.error || 'The run failed. Your credits were returned.', generationId });
           return;
         }
         setRun((current) => (current.phase === 'running' ? { ...current, queued: data.queued === true } : current));
         await waitForNextGenerationStatusPoll(data.retryAfterMs, { signal: controller.signal });
       }
-      setRun({ phase: 'background' });
+      setRun({ phase: 'background', generationId, statusUrl });
     } catch (error) {
       if (controller.signal.aborted || isGenerationStatusAbortError(error)) return;
-      // The run goes on with its credits; Studio will show it.
-      setRun({ phase: 'background' });
+      // The run goes on with its credits; Check again follows it here once more, and Studio shows it.
+      setRun({ phase: 'background', generationId, statusUrl });
     }
   }, []);
 
-  const generate = useCallback(async () => {
-    if (!session?.access_token) {
-      router.push(`/login?returnUrl=${encodeURIComponent(`/templates/${preset.slug}`)}`);
+  /** Sends a start, or asks again with one kept, and acts on the answer by the shared rule. */
+  const send = useCallback(async (start: PendingPresetStart) => {
+    setRun({ phase: 'starting' });
+    const settle = () => {
+      clearPendingPresetStart(start.slug, start.idempotencyKey);
+      setHeldStart(null);
+    };
+    let response: Response;
+    try {
+      const accessToken = (await supabase.auth.getSession()).data.session?.access_token ?? session?.access_token ?? null;
+      response = await fetch(`/api/presets/${encodeURIComponent(start.slug)}/runs`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          'Idempotency-Key': start.idempotencyKey,
+        },
+        body: JSON.stringify(start.body),
+      });
+    } catch {
+      // No answer: the start is kept, and Check again asks with the same key and body.
+      setRun({ phase: 'idle' });
       return;
     }
-    if (!ready || busy) return;
-    const userId = session.user.id;
+    const body = await readJsonResponse(response);
+    const started = response.ok ? readPresetStartResponse(body) : null;
+    if (started) {
+      settle();
+      window.dispatchEvent(new CustomEvent('credits_updated', { detail: { credits: started.remainingCredits } }));
+      announceGenerationStarted();
+      const statusUrl = `${started.statusPath}?id=${encodeURIComponent(started.predictionId)}`;
+      setRun({ phase: 'running', queued: started.queued, cost: started.cost, generationId: started.generationId, statusUrl });
+      void followRun(statusUrl, started.generationId);
+      return;
+    }
+    const outcome = isUnconfirmedOutcome(response, body) ? { kind: 'unconfirmed' as const } : presetStartOutcome(response.status, body);
+    if (outcome.kind === 'unconfirmed' || outcome.kind === 'unsent') {
+      setRun({ phase: 'idle' });
+      return;
+    }
+    settle();
+    switch (outcome.kind) {
+      case 'short': {
+        const cost = typeof start.body.expectedCostCredits === 'number' ? start.body.expectedCostCredits : null;
+        // The server's balance decides, never the one this page last read. Nothing was held.
+        setRun({ phase: 'short', cost });
+        openCreditTopUp(cost !== null && credits !== null ? { cost, balance: credits } : null);
+        return;
+      }
+      case 'price': {
+        // Nothing was held. The measured lengths replace the page's, and the files are priced again.
+        if (outcome.lengths.length > 0) {
+          setBoxes((current) => {
+            const next = { ...current };
+            for (const { box, durationSeconds } of outcome.lengths) {
+              if (next[box]?.file) next[box] = { ...next[box], durationSeconds };
+            }
+            return next;
+          });
+        }
+        const measured = preset.boxes
+          .filter((box) => box.kind !== 'image' && boxes[box.key]?.file)
+          .map((box) => ({
+            box: box.key,
+            durationSeconds: outcome.lengths.find((length) => length.box === box.key)?.durationSeconds ?? boxes[box.key]?.durationSeconds ?? null,
+          }));
+        const key = `${preset.version}|${JSON.stringify(measured)}`;
+        setRepriceKey(key);
+        setQuote(outcome.credits !== null ? { key, credits: outcome.credits, error: null } : null);
+        setRun({ phase: 'repriced', message: presetPriceChangedWords(outcome.credits) });
+        return;
+      }
+      case 'reload':
+        router.refresh();
+        setRun({ phase: 'failed', message: outcome.message });
+        return;
+      case 'boxes':
+        setBoxes((current) => {
+          const next = { ...current };
+          for (const [box, problem] of Object.entries(outcome.problems)) {
+            if (next[box]) next[box] = { ...next[box], error: problem };
+          }
+          return next;
+        });
+        setRun({ phase: 'failed', message: outcome.message });
+        return;
+      case 'refused':
+        setRun({ phase: 'failed', message: outcome.message });
+    }
+  }, [boxes, credits, followRun, preset.boxes, preset.version, router, session?.access_token]);
+
+  const generate = useCallback(async () => {
+    if (!session?.access_token || !userId) {
+      const returnUrl = `/templates/${preset.slug}${preset.staged ? `?version=${preset.version}` : ''}`;
+      router.push(`/login?returnUrl=${encodeURIComponent(returnUrl)}`);
+      return;
+    }
+    if (!ready || busy || held || startPrice === null) return;
     setRun({ phase: 'uploading' });
     let files: PresetFilledBox[];
     try {
@@ -256,70 +391,35 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
           return { box: box.key, url: uploaded.signedUrl, storagePath: uploaded.storagePath, durationSeconds: state.durationSeconds };
         }));
     } catch (error) {
-      setRun({ phase: 'failed', message: error instanceof Error ? error.message : 'Your files could not be uploaded.', refunded: false });
+      setRun({ phase: 'failed', message: error instanceof Error ? error.message : 'Your files could not be uploaded.' });
       return;
     }
+    // One key per run, kept with the exact body before it is sent: asking again after a lost
+    // answer sends both unchanged, so the run starts, and is charged, once.
+    const start: PendingPresetStart = {
+      version: 1,
+      slug: preset.slug,
+      presetVersion: preset.version,
+      idempotencyKey: newIdempotencyKey(),
+      body: presetStartBody(preset.version, files, startPrice),
+      userId,
+      createdAt: new Date().toISOString(),
+    };
+    setHeldStart(start);
+    savePendingPresetStart(start);
+    await send(start);
+  }, [boxes, busy, held, preset.boxes, preset.slug, preset.staged, preset.version, ready, router, send, session?.access_token, startPrice, userId]);
 
-    setRun({ phase: 'starting' });
-    const accessToken = (await supabase.auth.getSession()).data.session?.access_token ?? session.access_token;
-    let response: Response;
-    try {
-      response = await fetch(`/api/presets/${encodeURIComponent(preset.slug)}/runs`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-          'Idempotency-Key': newIdempotencyKey(),
-        },
-        body: JSON.stringify(presetStartBody(preset.version, files, startPrice)),
-      });
-    } catch {
-      // Nobody can say whether the run began; Studio will show it if it did.
-      setRun({ phase: 'background' });
+  const checkAgain = useCallback(() => {
+    if (pendingStart) {
+      void send(pendingStart);
       return;
     }
-    const body = await readJsonResponse(response);
-    if (!response.ok && isUnconfirmedOutcome(response, body)) {
-      // The answer says nothing of whether the run began: it is followed in Studio, never re-sent here.
-      setRun({ phase: 'background' });
-      return;
+    if (run.phase === 'background') {
+      setRun({ phase: 'running', queued: false, cost: 0, generationId: run.generationId, statusUrl: run.statusUrl });
+      void followRun(run.statusUrl, run.generationId);
     }
-    if (!response.ok) {
-      const record = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
-      const code = typeof record.code === 'string' ? record.code : '';
-      const message = typeof record.error === 'string' ? record.error : 'The run could not start.';
-      if (code === 'insufficient_credits' || response.status === 402) {
-        // The server's balance decides, never the one this page last read. Nothing was held.
-        setRun({ phase: 'short', cost: startPrice });
-        return;
-      }
-      if (code === 'REFERENCE_DURATION_CHANGED' && typeof record.costCredits === 'number') {
-        if (lengthsKey) setQuote({ key: lengthsKey, credits: record.costCredits, error: null });
-        setRun({ phase: 'failed', message: `Your clip runs longer than it first read: the price is now ${record.costCredits} credits. Generate again to go on.`, refunded: false });
-        return;
-      }
-      if (code === PRESET_CHANGED_CODE) {
-        router.refresh();
-      }
-      if (code === INVALID_PRESET_INPUTS_CODE && record.fieldErrors && typeof record.fieldErrors === 'object') {
-        for (const [field, problem] of Object.entries(record.fieldErrors as Record<string, unknown>)) {
-          const key = field.replace(/^inputs\./, '');
-          if (typeof problem === 'string' && key in boxes) setBox(key, { error: problem });
-        }
-      }
-      setRun({ phase: 'failed', message: PRESET_REFUSAL_WORDS[code] ?? message, refunded: false });
-      return;
-    }
-    const started = readPresetStartResponse(body);
-    if (!started) {
-      setRun({ phase: 'background' });
-      return;
-    }
-    window.dispatchEvent(new CustomEvent('credits_updated', { detail: { credits: started.remainingCredits } }));
-    announceGenerationStarted();
-    setRun({ phase: 'running', queued: started.queued, cost: started.cost });
-    void followRun(`${started.statusPath}?id=${encodeURIComponent(started.predictionId)}`, started.generationId);
-  }, [boxes, busy, followRun, lengthsKey, preset.boxes, preset.slug, preset.version, ready, router, session, setBox, startPrice]);
+  }, [followRun, pendingStart, run, send]);
 
   const OutputIcon = preset.outputKind === 'video' ? Video : ImageIcon;
   const hasPhotoBox = preset.boxes.some((box) => box.kind === 'image');
@@ -365,11 +465,11 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
                 return (
                   <TemplateSlotUpload
                     key={box.key}
-                    slot={{ key: box.key, kind: box.kind === 'image' ? 'image' : 'video', label: box.label, description: box.tip ?? undefined, required: true }}
+                    slot={{ key: box.key, kind: box.kind === 'image' ? 'image' : 'video', label: box.label, description: box.tip ?? undefined, required: box.required }}
                     file={state.file}
                     previewUrl={state.previewUrl}
                     stored={false}
-                    disabled={busy}
+                    disabled={busy || held}
                     validating={state.measuring}
                     error={state.error}
                     requirements={presetBoxRequirements(box)}
@@ -387,19 +487,32 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
               {shownPrice ? <Pill accent="neutral">{shownPrice}</Pill> : null}
-              {quoteError ? <Text variant="caption" as="span">{quoteError}</Text> : null}
+              {quoteForFiles?.error ? (
+                <>
+                  <Text variant="caption" as="span">{quoteForFiles.error}</Text>
+                  <Button variant="ghost" icon={RefreshCw} iconPosition="start" onClick={() => setQuoteAttempt((count) => count + 1)}>
+                    Try again
+                  </Button>
+                </>
+              ) : null}
             </div>
-            <Button
-              variant="primary"
-              className="mt-4 w-full"
-              icon={busy ? Loader2 : OutputIcon}
-              iconPosition="start"
-              disabled={session ? !ready || busy || startPrice === null : false}
-              pending={busy}
-              onClick={() => void generate()}
-            >
-              {session ? presetGenerateLabel(startPrice) : 'Sign in to generate'}
-            </Button>
+            {held ? (
+              <Button variant="primary" className="mt-4 w-full" icon={RefreshCw} iconPosition="start" onClick={checkAgain}>
+                Check again
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                className="mt-4 w-full"
+                icon={busy ? Loader2 : OutputIcon}
+                iconPosition="start"
+                disabled={session ? !ready || busy || startPrice === null : false}
+                pending={busy}
+                onClick={() => void generate()}
+              >
+                {session ? presetGenerateLabel(startPrice) : 'Sign in to generate'}
+              </Button>
+            )}
             {preset.outputKind === 'video' ? <Text variant="caption" className="mt-2">{PRESET_SOUND_LINE}</Text> : null}
 
             <div className="mt-6" aria-live="polite">
@@ -413,11 +526,19 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
                   body={`${run.cost} credits held. It lands in Studio when it is done, and you are told even if you leave.`}
                 />
               ) : null}
-              {run.phase === 'background' ? (
+              {pendingStart && !busy ? (
+                <StatusCallout
+                  tone="warning"
+                  title="Did it start?"
+                  body={PRESET_UNCONFIRMED_WORDS}
+                  action={<Button href="/creations" variant="secondary">Open Studio</Button>}
+                />
+              ) : null}
+              {run.phase === 'background' && !pendingStart ? (
                 <StatusCallout
                   tone="info"
                   title="Still working"
-                  body="It goes on without this page. It lands in Studio when it is done, and you are told."
+                  body="It goes on without this page. It lands in Studio when it is done, and you are told. Check again to follow it here."
                   action={<Button href="/creations" variant="secondary">Open Studio</Button>}
                 />
               ) : null}
@@ -428,8 +549,18 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
                   body={run.cost !== null && credits !== null
                     ? `It costs ${run.cost} credits and you have ${credits}. Nothing was charged.`
                     : 'Nothing was charged.'}
-                  action={<Button href="/pricing" variant="primary">Buy credits</Button>}
+                  action={(
+                    <Button
+                      variant="primary"
+                      onClick={() => openCreditTopUp(run.cost !== null && credits !== null ? { cost: run.cost, balance: credits } : null)}
+                    >
+                      Top Up Credits
+                    </Button>
+                  )}
                 />
+              ) : null}
+              {run.phase === 'repriced' ? (
+                <StatusCallout tone="info" title="The price changed" body={run.message} />
               ) : null}
               {run.phase === 'failed' ? (
                 <StatusCallout tone="danger" title="It did not work" body={run.message} />
@@ -457,6 +588,8 @@ export default function PresetPageClient({ preset }: { preset: PresetSummary }) 
           </Surface>
         </section>
       </div>
+      {/* The page's own top-up sheet: a short balance buys credits here (owner, 2026-11-02). */}
+      <CreditTopUpHost />
     </TemplatePageShell>
   );
 }

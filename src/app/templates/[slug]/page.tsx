@@ -81,7 +81,11 @@ export async function generateMetadata({ params, searchParams }: TemplatePagePro
     });
   }
   const access = await loadTemplatePageAccess(slug);
-  if (access.kind === 'missing') return { title: 'Template not found' };
+  // A one-tap template whose read failed is not a missing page: no "not found" for a blip.
+  if (access.kind === 'missing' && presetPage.kind !== 'unread') return { title: 'Template not found' };
+  if (access.kind === 'missing') {
+    return createMetadata({ title: 'Template', description: 'Make it yours in one tap on Magic Booklet.', path });
+  }
   if (access.kind === 'unread') {
     return createMetadata({
       title: 'Media Template',
@@ -109,8 +113,13 @@ export default async function TemplateDetailPage({ params, searchParams }: Templ
     );
   }
   // Before anything is drawn, so the answer is a real 404 and not a 200 page
-  // that says the template is unavailable.
-  if ((await loadTemplatePageAccess(slug)).kind === 'missing') notFound();
+  // that says the template is unavailable. A one-tap template's address whose
+  // read failed is no canvas template's either, and is not missing: it draws
+  // the error page, with Retry, and a crawler is never told to drop it.
+  if ((await loadTemplatePageAccess(slug)).kind === 'missing') {
+    if (presetPage.kind === 'unread') throw new Error('This template could not be read.');
+    notFound();
+  }
   return (
     <OptionalAuth>
       <TemplateDetailClient slug={slug} />

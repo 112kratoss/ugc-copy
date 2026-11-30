@@ -184,6 +184,19 @@ describe('template detail page (server render)', () => {
     presetMocks.loadPresetPage.mockResolvedValue({ kind: 'none' });
   });
 
+  // #992's review: a failed preset read once fell through to the canvas lookup and answered 404.
+  it('draws the error page, never a 404, when a one-tap template\'s read failed and no canvas template holds the address', async () => {
+    presetMocks.loadPresetPage.mockResolvedValue({ kind: 'unread' });
+    mocks.loadMediaTemplateRow.mockResolvedValue(null);
+
+    await expect(TemplateDetailPage(params())).rejects.toThrow('This template could not be read.');
+    expect(mocks.notFound).not.toHaveBeenCalled();
+    const metadata = await generateMetadata(params());
+    expect(metadata.title).not.toBe('Template not found');
+    expect(metadata.robots).toBeUndefined();
+    presetMocks.loadPresetPage.mockResolvedValue({ kind: 'none' });
+  });
+
   it('says a missing template was not found and leads back to the catalog', () => {
     render(<TemplateNotFound />);
 

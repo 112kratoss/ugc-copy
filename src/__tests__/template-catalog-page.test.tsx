@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   listActiveMediaTemplates: vi.fn(),
   catalogProps: vi.fn(),
   templatesLive: false,
-  livePresets: [] as unknown[],
+  livePresets: [] as unknown[] | null,
 }));
 
 // The one-tap templates the page lists above the community formats (generation-preset-pages.ts).
@@ -129,6 +129,19 @@ describe('TemplatesPage server bootstrap', () => {
     render(await TemplatesPage());
     expect(mocks.catalogProps).toHaveBeenCalledWith(expect.objectContaining({ presets: [preset] }));
     expect((await generateMetadata()).robots).toBeUndefined();
+    mocks.livePresets = [];
+  });
+
+  // #992's review: a failed preset read turned an empty canvas list into a noindex for five minutes.
+  it('leaves an empty catalog indexable when the one-tap templates could not be read', async () => {
+    mocks.livePresets = null;
+    mocks.createServiceClient.mockReturnValue({ source: 'service-client' });
+    mocks.listActiveMediaTemplates.mockResolvedValue([]);
+    const { default: TemplatesPage, generateMetadata } = await import('@/app/templates/page');
+
+    expect((await generateMetadata()).robots).toBeUndefined();
+    render(await TemplatesPage());
+    expect(mocks.catalogProps).toHaveBeenCalledWith(expect.objectContaining({ presets: [] }));
     mocks.livePresets = [];
   });
 

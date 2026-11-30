@@ -54,7 +54,8 @@ export async function generateMetadata(): Promise<Metadata> {
       'AI video templates',
       'AI image templates',
     ],
-    noIndex: presets.length === 0 && initialPage !== undefined && initialPage.templates.length === 0,
+    // Both reads must have answered "none": a failed one says nothing about the catalog.
+    noIndex: presets !== null && presets.length === 0 && initialPage !== undefined && initialPage.templates.length === 0,
   });
 }
 
@@ -63,7 +64,7 @@ export default async function TemplatesPage() {
 
   const listedTemplates = [
     // One-tap templates first, as the page draws them (generation-preset-pages.ts).
-    ...presets.map((preset) => ({ name: preset.name, slug: preset.slug })),
+    ...(presets ?? []).map((preset) => ({ name: preset.name, slug: preset.slug })),
     ...(initialPage?.templates ?? [])
       .filter((template): template is MediaTemplate & { slug: string } => Boolean(template.slug)),
   ];
@@ -91,7 +92,7 @@ export default async function TemplatesPage() {
       <TemplateCatalogClient
         initialTemplates={initialPage?.templates}
         initialNextCursor={initialPage?.nextCursor ?? null}
-        presets={presets}
+        presets={presets ?? []}
       />
     </OptionalAuth>
   );

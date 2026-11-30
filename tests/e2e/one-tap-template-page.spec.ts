@@ -110,9 +110,29 @@ test('a visitor sees the template, its price and its boxes, and nothing of how i
   expect(html).not.toContain('imageReferences');
 });
 
-test('a clip shorter than the template takes holds Generate, and a fitting one starts the run and shows the result', async ({ page, context }) => {
-  await signIn(context);
-  const started: Array<{ body: unknown; key: string | undefined }> = [];
+type Answer = { status?: number; json?: unknown; body?: string; contentType?: string };
+
+const STARTED = (cost: number) => ({
+  json: {
+    success: true,
+    predictionId: 'kie-task-e2e',
+    generationId: 'e2e00009-0000-4000-8000-0000000000a9',
+    status: 'processing',
+    remainingCredits: 500 - cost,
+    cost,
+    preset: { slug: SLUG, version: 3 },
+    statusPath: '/api/generate-video',
+  },
+});
+
+/**
+ * Answers the run's requests: the upload's sign, finalize and read link, the template's start
+ * (`runs`, by how many starts came before) and quote (`quote`), and the status route the start
+ * names. Every start and quote the page sent is kept, with its key.
+ */
+async function answerRun(page: Page, { runs, quote }: { runs: (count: number) => Answer; quote?: (count: number) => Answer }) {
+  const started: Array<{ body: Record<string, unknown>; key: string | undefined }> = [];
+  const quoted: unknown[] = [];
   await page.route('**/api/**', async (route) => {
     const request = route.request();
     const { pathname, search } = new URL(request.url());
@@ -141,21 +161,12 @@ test('a clip shorter than the template takes holds Generate, and a fitting one s
       return route.fulfill({ json: { success: true, signedUrl: `https://example.supabase.co/storage/v1/object/sign/uploads/${storagePath}?token=read`, expiresInSeconds: 600 } });
     }
     if (pathname === `/api/presets/${SLUG}/runs`) {
-      started.push({ body: request.postDataJSON(), key: request.headers()['idempotency-key'] });
-      return route.fulfill({
-        json: {
-          success: true,
-          predictionId: 'kie-task-e2e',
-          generationId: 'e2e00009-0000-4000-8000-0000000000a9',
-          status: 'processing',
-          remainingCredits: 332,
-          cost: 168,
-          catalogRevision: 'code',
-          modelId: 'gemini-omni-video',
-          preset: { slug: SLUG, version: 3 },
-          statusPath: '/api/generate-video',
-        },
-      });
+      started.push({ body: request.postDataJSON() as Record<string, unknown>, key: request.headers()['idempotency-key'] });
+      return route.fulfill(runs(started.length));
+    }
+    if (pathname === `/api/presets/${SLUG}/quote` && quote) {
+      quoted.push(request.postDataJSON());
+      return route.fulfill(quote(quoted.length));
     }
     if (pathname === '/api/generate-video' && search === '?id=kie-task-e2e') {
       return route.fulfill({ json: { status: 'succeeded', output: 'https://example.supabase.co/storage/v1/object/public/generated/result.png' } });
@@ -164,6 +175,17 @@ test('a clip shorter than the template takes holds Generate, and a fitting one s
     delete headers.authorization;
     return route.continue({ headers });
   });
+  return { started, quoted };
+}
+
+async function fillBoxes(page: Page) {
+  await page.locator('#template-input-photo').setInputFiles(PHOTO);
+  await page.locator('#template-input-clip').setInputFiles(CLIP);
+}
+
+test('a clip shorter than the template takes holds Generate, and a fitting one starts the run and shows the result', async ({ page, context }) => {
+  await signIn(context);
+  const { started } = await answerRun(page, { runs: () => STARTED(168) });
 
   await openTemplate(page);
   const generate = page.getByRole('button', { name: 'Generate · 168 credits' });
@@ -198,4 +220,73 @@ test('a clip shorter than the template takes holds Generate, and a fitting one s
     ],
     expectedCostCredits: 168,
   });
+});
+
+// #992's review: after a lost answer Generate came back, and its press sent a new key, a second paid run.
+test('a start whose answer is lost is asked again under the same key and body, through a reload too', async ({ page, context }) => {
+  await signIn(context);
+  const { started } = await answerRun(page, {
+    runs: (count) => (count === 1 ? { status: 504, contentType: 'text/html', body: '<html><body>Gateway Timeout</body></html>' } : STARTED(168)),
+  });
+
+  await openTemplate(page);
+  await fillBoxes(page);
+  await page.getByRole('button', { name: 'Generate · 168 credits' }).click();
+
+  const checkAgain = page.getByRole('button', { name: 'Check again' });
+  await expect(page.getByText('Did it start?')).toBeVisible(COLD_PAGE);
+  await expect(checkAgain).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Generate/ })).toHaveCount(0);
+  await expect(page.locator('#template-input-clip')).toBeDisabled();
+
+  // The tab keeps the start: a reload still asks again with it, and never offers Generate.
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible(COLD_PAGE);
+  await page.getByRole('button', { name: 'Check again' }).click();
+
+  await expect(page.getByRole('link', { name: 'Post' })).toBeVisible(COLD_PAGE);
+  expect(started).toHaveLength(2);
+  expect(started[1].key).toBe(started[0].key);
+  expect(started[1].body).toEqual(started[0].body);
+  await expect(page.getByRole('button', { name: 'Check again' })).toHaveCount(0);
+});
+
+// #992's review: a refusal for a price that rose was answered with the same old price on every press.
+test('a price that rose since the page drew it is asked again, and the next press starts at the new price', async ({ page, context }) => {
+  await signIn(context);
+  const { started, quoted } = await answerRun(page, {
+    runs: (count) => (count === 1
+      ? { status: 409, json: { code: 'cost_changed', error: 'The price of this run changed. Check the updated cost and generate again.' } }
+      : STARTED(190)),
+    quote: () => ({ json: { version: 3, costCredits: 190 } }),
+  });
+
+  await openTemplate(page);
+  await fillBoxes(page);
+  await page.getByRole('button', { name: 'Generate · 168 credits' }).click();
+
+  await expect(page.getByText('The price changed')).toBeVisible(COLD_PAGE);
+  const generate = page.getByRole('button', { name: 'Generate · 190 credits' });
+  await expect(generate).toBeEnabled(COLD_PAGE);
+  expect(quoted).toHaveLength(1);
+  await generate.click();
+
+  await expect(page.getByRole('link', { name: 'Post' })).toBeVisible(COLD_PAGE);
+  expect(started).toHaveLength(2);
+  expect(started[1].body.expectedCostCredits).toBe(190);
+  // The refused start held nothing, so the next press is a run of its own.
+  expect(started[1].key).not.toBe(started[0].key);
+});
+
+test('a short balance opens the Top Up sheet on the page, and charges nothing', async ({ page, context }) => {
+  await signIn(context);
+  await answerRun(page, { runs: () => ({ status: 402, json: { code: 'insufficient_credits', error: 'Insufficient credits.' } }) });
+
+  await openTemplate(page);
+  await fillBoxes(page);
+  await page.getByRole('button', { name: 'Generate · 168 credits' }).click();
+
+  await expect(page.getByRole('dialog', { name: 'Top up credits' })).toBeVisible(COLD_PAGE);
+  await expect(page).toHaveURL(new RegExp(`/templates/${SLUG}$`));
+  await expect(page.getByText('Not enough credits for this run')).toBeVisible();
 });
