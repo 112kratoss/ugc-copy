@@ -63,7 +63,7 @@ describe('checkPostContent', () => {
     }, { moderate, createGrid })).resolves.toEqual({ sexual: true, minors: false, checked: true, configured: true });
 
     expect(moderate).toHaveBeenCalledWith({
-      prompts: ['Steamy night', 'a caption'],
+      prompts: ['Steamy night', 'a caption', 'Steamy night\na caption'],
       imageUrls: [
         `https://signed.example.com/generated_images/${USER}/photo.jpg?token=t`,
         `data:image/jpeg;base64,${Buffer.from('grid').toString('base64')}`,
@@ -160,8 +160,10 @@ describe('checkPostContent', () => {
       expect(apply).not.toHaveBeenCalled();
 
       process.env.ADMIN_REVIEWER_USER_ID = '11111111-1111-4111-8111-111111111111';
-      const applied = vi.fn(async () => ({}));
+      const applied = vi.fn(async () => ({ status: 'applied' }));
       await expect(hidePostRatedAboutMinors(storageMock().client, 'post-1', {}, applied as never)).resolves.toBe(true);
+      const refused = vi.fn(async () => ({ status: 'invalid' }));
+      await expect(hidePostRatedAboutMinors(storageMock().client, 'post-1', {}, refused as never)).resolves.toBe(false);
       expect(applied).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
         postId: 'post-1', reviewerId: '11111111-1111-4111-8111-111111111111', action: 'hide',
       }));
@@ -178,4 +180,13 @@ describe('checkPostContent', () => {
     expect(postNeedsCover({ sexual: false, minors: false, checked: false, configured: false })).toBe(false);
   });
 
+  it('reads a post as one text too, and refuses a minor named in one field and sex in another', async () => {
+    const moderate = vi.fn(async () => ({ outcome: 'allowed' as const }));
+    await expect(checkPostContent({
+      adminSupabase: storageMock().client,
+      texts: ['a 14-year-old girl', 'posing seductively in lingerie on the bed'],
+      media: [],
+    }, { moderate })).resolves.toEqual({ sexual: true, minors: true, checked: true, configured: true });
+    expect(moderate).not.toHaveBeenCalled();
+  });
 });

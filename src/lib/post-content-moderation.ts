@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 import { moderateGenerationContent } from '@/lib/generation-content-moderation';
+import { getGenerationPromptSafetyViolation } from '@/lib/generation-prompt-safety';
 import { applyPostModerationAction } from '@/lib/moderation-ops';
 import { postMediaStorageBucket } from '@/lib/post-media-storage';
 import { getCanonicalStoredMediaLocation } from '@/lib/storage-ownership';
@@ -125,7 +126,14 @@ export async function checkPostContent(
   }
   const moderate = dependencies.moderate ?? moderateGenerationContent;
   const createGrid = dependencies.createGrid ?? createVideoModerationGrid;
-  const texts = params.texts.filter((text): text is string => typeof text === 'string' && text.trim().length > 0);
+  const fields = params.texts.filter((text): text is string => typeof text === 'string' && text.trim().length > 0);
+  // The post is read as one text too, so a minor named in its title and a sexual
+  // body are one post (OpenAI rates each input alone), at no extra request; the
+  // word gate reads its fields together for the same reason.
+  const texts = fields.length > 1 ? [...fields, fields.join('\n')] : fields;
+  if (getGenerationPromptSafetyViolation(fields) === 'minor_sexualization') {
+    return { sexual: true, minors: true, checked: true, configured: true };
+  }
 
   if (params.minorsOnly) {
     if (texts.length === 0) return { sexual: false, minors: false, checked: true, configured: true };
@@ -179,14 +187,16 @@ export async function hidePostRatedAboutMinors(
     return false;
   }
   try {
-    await apply(adminSupabase, {
+    const result = await apply(adminSupabase, {
       postId,
       reviewerId,
       action: 'hide',
       reason: 'Automatic: the content check rated this post sexual content involving a minor (post-content-moderation).',
       idempotencyKey: `content-check-minors:${postId}:${new Date().toISOString().slice(0, 13)}`,
     });
-    return true;
+    if (result.status === 'applied' || result.status === 'already_applied') return true;
+    logBackendError('post_content_moderation_minors_not_hidden', { ...context, postId, reason: result.status });
+    return false;
   } catch (error) {
     logBackendError('post_content_moderation_minors_not_hidden', { ...context, postId, error });
     return false;

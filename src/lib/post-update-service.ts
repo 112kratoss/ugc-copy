@@ -1861,7 +1861,8 @@ export async function updateOwnerPostForRoute({
         // Never live, mature or not: the moderators read the log, and a post
         // already on show is hidden rather than left as it was.
         logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
-        if (normalizeVisibility(post.visibility) !== 'private' && !post.archived_at) {
+        // Unlisted counts as on show here: anyone with its link can open it.
+        if (post.visibility !== 'private' && !post.archived_at) {
           await hidePostRatedAboutMinors(adminSupabase, postId, { userId: ownerUserId });
         }
         return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
