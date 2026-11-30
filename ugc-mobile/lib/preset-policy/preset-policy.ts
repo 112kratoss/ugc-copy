@@ -408,6 +408,45 @@ export const PRESET_UNCONFIRMED_WORDS = 'We could not confirm that your run star
 /** Said when the start never left the device: nothing began. */
 export const PRESET_UNSENT_WORDS = 'Could not reach Magic Booklet. Nothing was charged. Try again.';
 
+/**
+ * A Check again the server could not answer for: the template, its boxes or the key's request
+ * changed since the run was sent, so nothing says whether it started. Check again cannot settle
+ * it; Studio, or a new run, can.
+ */
+export const PRESET_CHECK_UNANSWERED_WORDS = 'The template changed since this run was sent, so Check again cannot answer for it. Open Studio to see whether it started, or start a new run.';
+
+/** What a template's main button does (`presetMainAction`). */
+export type PresetMainAction = 'sign-in' | 'check-again' | 'top-up' | 'generate';
+
+/**
+ * What a template's main button does: sign in; ask again while a start may have begun or a run
+ * goes on unseen; and, once the files are in and their price is known, sell credits in Generate's
+ * place when the balance this client knows is short of it (owner, 2026-11-02: "wherever a
+ * creator's balance is short of the run, the main button is Top Up Credits"), so nobody uploads a
+ * clip to learn they are short. The server's balance still decides a start: a stale balance only
+ * offers the sheet, and a 402 opens it too.
+ */
+export function presetMainAction({
+  signedIn,
+  held,
+  busy,
+  ready,
+  startPrice,
+  balance,
+}: {
+  signedIn: boolean;
+  held: boolean;
+  busy: boolean;
+  ready: boolean;
+  startPrice: number | null;
+  balance: number | null;
+}): PresetMainAction {
+  if (!signedIn) return 'sign-in';
+  if (held) return 'check-again';
+  if (!busy && ready && startPrice !== null && balance !== null && balance < startPrice) return 'top-up';
+  return 'generate';
+}
+
 /** Beside the choice to give up a start whose outcome is unknown, as the creators offer it. */
 export const PRESET_NEW_RUN_WORDS = 'Your last run may already be under way: check Studio first. A new run is charged again.';
 
@@ -475,9 +514,11 @@ export function presetStartOutcome(
   const code = typeof record.code === 'string' ? record.code : '';
   const error = typeof record.error === 'string' && record.error.trim() ? record.error : null;
   if (replay && (PRESET_BEFORE_KEY_CODES.has(code) || code.startsWith('IDEMPOTENCY_KEY_') || status === 401 || status === 429)) {
-    // A key bound to another request is the server's bookkeeping, not words for a person.
-    const message = code.startsWith('IDEMPOTENCY_KEY_') ? null : PRESET_REFUSAL_WORDS[code] ?? error;
-    return message ? { kind: 'unconfirmed', message } : { kind: 'unconfirmed' };
+    // Words for the check itself, never a first start's ("check the boxes marked below"), which
+    // ask for steps a page holding its start does not offer (#992's second recheck).
+    if (status === 401 || code === 'UNAUTHORIZED') return { kind: 'unconfirmed', message: 'Sign in again, then check again.' };
+    if (status === 429 || code === 'RATE_LIMITED') return { kind: 'unconfirmed', message: 'Too many checks at once. Wait a minute, then check again.' };
+    return { kind: 'unconfirmed', message: PRESET_CHECK_UNANSWERED_WORDS };
   }
   if (status === 402 || code === 'insufficient_credits') return { kind: 'short' };
   if (PRESET_PRICE_REFUSAL_CODES.has(code)) {
