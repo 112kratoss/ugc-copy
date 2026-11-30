@@ -29,15 +29,15 @@
       "$note": "Built from main d1c02ad68 (EAS build 8ec419e1, store run 43088144204; its alpha submit was run locally after the run's artifact step failed on GitHub 502s). Alpha 81 was approved on 2026-11-13, promoted to production with full rollout, and production was approved by Google on 2026-11-14 (managed publishing is off); the public Play listing serves 0.1.9. Builds 79 and 80 (2e3dec080, 18dd86e36) went to testers only and carry the same runtime 121d6980, so every update published at this fingerprint reaches them too. Phones still on 0.1.8 (76/77, 02b8fe85) are reached by no update from main; they move by the store update."
     },
     "ios": {
-      "fingerprint": "e2115703292ae0e76719c9eccc21ad8e3e73cd87",
-      "appVersion": "0.1.9",
-      "buildNumber": 62,
-      "shipped": "2026-11-12",
+      "fingerprint": "b15a04bb89b605fb7c0d6ee486913e1ecc88dd19",
+      "appVersion": "0.1.10",
+      "buildNumber": 63,
+      "shipped": "2026-11-30",
       "tracks": [
         "appstore",
         "testflight"
       ],
-      "$note": "Build 62 (EAS build f623bfd9 from main d1c02ad68, store run 43088144204) was approved and released to the App Store on 2026-11-12 03:47 IST (2026-11-11 22:17 UTC) as version 0.1.9, named Magic Booklet, released on approval to all users. Builds 60 and 61 (2e3dec080, 18dd86e36) went to TestFlight only and carry the same runtime e2115703, so every update published at this fingerprint reaches the App Store and TestFlight alike. Phones still on 0.1.8 (58/59, 4babc8b4) are reached by no update from main; they move by the store update."
+      "$note": "Build 63 (EAS build d59f30c4 from main 99ed11489, store run 46362611034) was approved and released to the App Store on 2026-11-30 22:26 IST (16:56 UTC) as version 0.1.10, released automatically on approval; the same build is on TestFlight. Its runtime b15a04bb is the one EAS recorded for the build, so every update published at this fingerprint reaches the App Store and TestFlight alike. Phones still on 0.1.9 (60-62, e2115703) are reached by no update from main; they move by the store update."
     }
   }
 }
