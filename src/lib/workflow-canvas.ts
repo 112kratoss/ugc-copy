@@ -24,6 +24,8 @@ import {
   type VideoModelId,
 } from '@/lib/client-generation-models';
 import { isSeedance2VideoModelId } from '@/lib/seedance-assets';
+import { getVideoInputAffordances } from '@/lib/generation-model-affordances';
+import { videoInputSides, type VideoInputSides } from '@/lib/creator-video-inputs';
 
 type VoiceoverModelId = 'text-to-speech-turbo-2-5' | 'text-to-speech-multilingual-v2' | 'text-to-dialogue-v3';
 type SoundEffectModelId = 'sound-effect-v2';
@@ -110,6 +112,45 @@ export function isSeedance2VideoModel(modelId: VideoModelId): boolean {
   // with the server about which models are Seedance 2 (it previously excluded
   // seedance-2-mini, silently dropping its multimodal reference UI).
   return isSeedance2VideoModelId(modelId);
+}
+
+/**
+ * A video step's two sides, frames or references, as the video creator reads them before its
+ * catalog arrives (`getVideoInputAffordances` with no descriptor, which
+ * generation-model-affordances.test.ts holds to every model's published slots, themselves
+ * `VIDEO_INPUT_LIMITS`). `frames` says which of Start and End the model takes (none for
+ * Gemini Omni Video; Start alone for Hailuo 2.3, Kling O3, Vidu Q4 and the other start-only
+ * models; no End in multi-shot); `references.keepsStart` marks the two models whose reference
+ * run keeps a start frame beside its references (Wan 2.7, Grok Imagine Video 1.5).
+ *
+ * The canvas used to decide frames by a list of its own (Start for every model but the
+ * Seedance 2 family, End also not for Grok Imagine Video): an end frame was accepted on seven
+ * start-only models whose start then refused the step, and the Seedance 2 family's frame pair,
+ * which its start sends, could not be drawn.
+ */
+export function getWorkflowVideoStepInputSides(
+  data: Pick<VideoGenerateNodeData, 'model' | 'mode' | 'isMultiShot'>,
+): VideoInputSides {
+  return videoInputSides(
+    getVideoInputAffordances(null, data.model, { mode: data.mode, isMultiShot: data.isMultiShot }),
+    { isMultiShot: data.isMultiShot },
+  );
+}
+
+/** A video step's sides in words, as its inspector heads its limits with them. */
+export function describeWorkflowVideoStepSides(modelName: string, sides: VideoInputSides): string {
+  const { frames, references } = sides;
+  const framesWords = frames?.end ? 'a Start frame, and an End frame to land on' : 'a Start frame';
+  if (!frames && !references) return `${modelName} runs from its prompt alone here.`;
+  if (!frames) return `${modelName} takes no frames: connect references instead.`;
+  if (!references) {
+    return frames.end
+      ? 'Connect a Start frame, and an End frame when the video should land on a second picture.'
+      : `${modelName} takes a start frame only.`;
+  }
+  return references.keepsStart
+    ? `A run uses ${framesWords}, or references. ${modelName} keeps its start frame beside references.`
+    : `A run uses ${framesWords}, or references, not both.`;
 }
 
 export interface TextInputNodeData extends BaseWorkflowNodeData {
@@ -2007,7 +2048,9 @@ type WorkflowCapabilityIssueCode =
   | 'frame-element-conflict'
   | 'unsupported-elements-mode'
   | 'unsupported-multi-shot'
+  | 'start-frame-not-supported'
   | 'end-frame-not-supported'
+  | 'end-frame-needs-start'
   | 'unknown-element-handles'
   | 'missing-shot-prompts';
 
@@ -2627,7 +2670,6 @@ export function inspectWorkflowNodeCapabilities(
     const model = VIDEO_MODELS[data.model];
     const isSeedance2Family = isSeedance2VideoModel(data.model);
     const isKlingVideoModel = data.model === 'kling-3.0-video';
-    const isGrokVideoModel = data.model === 'grok-imagine-video';
     const connectedVideoReferences = isKlingVideoModel
       ? getResolvedWorkflowVideoReferences(graph, node.id)
       : [];
@@ -2652,13 +2694,17 @@ export function inspectWorkflowNodeCapabilities(
     const referenceMediaSupport = getVideoReferenceSupport(data.model);
     const sendsClipsOrTracks = (referenceMediaSupport.videos > 0 && referenceVideoCount > 0)
       || (referenceMediaSupport.audios > 0 && referenceAudioCount > 0);
+    // Frames or references, as the video creator offers them (getWorkflowVideoStepInputSides).
+    const sides = getWorkflowVideoStepInputSides(data);
+    const keepsStartBesideReferences = Boolean(sides.references?.keepsStart);
+    // What the start sends as references, which it will not send beside frames. Kling 3.0's
+    // clips are named elements, which ride beside its frames.
+    const sendsReferences = totalReferenceImageCount > 0 || (sendsClipsOrTracks && !isKlingVideoModel);
     activeReferenceMode = data.isMultiShot
       ? (isKlingVideoModel && referenceVideoCount > 0 ? 'references' : 'frames')
-      : isSeedance2Family
-        ? (referenceImageCount > 0 || referenceVideoCount > 0 || referenceAudioCount > 0 ? 'references' : null)
-        : totalReferenceImageCount > 0 || sendsClipsOrTracks
-          ? 'references'
-          : (startFrameCount > 0 || endFrameCount > 0 ? 'frames' : null);
+      : totalReferenceImageCount > 0 || sendsClipsOrTracks
+        ? 'references'
+        : (startFrameCount > 0 || endFrameCount > 0 ? 'frames' : null);
     isMultiShot = data.isMultiShot;
     multiPromptCount = data.multiPrompts.length;
     referenceImageLimit = data.isMultiShot ? 0 : videoElementSupport.maxElements;
@@ -2666,11 +2712,10 @@ export function inspectWorkflowNodeCapabilities(
     referenceVideoLimit = referenceMediaSupport.videos > 0 ? referenceMediaSupport.videos : referenceVideoLimit;
     referenceVideoDurationLimitSeconds = isSeedance2Family ? 15 : referenceVideoDurationLimitSeconds;
     unsupportedFeatureNotes = [
-      isSeedance2Family
-        ? 'Seedance 2 workflows use image, video, and audio references instead of start and end frames.'
-        : isKlingVideoModel
-          ? 'Kling 3.0 Video can use Start and End frames plus named video references connected through Video refs.'
-        : 'Workflow video nodes use the graph-connected Start frame and End frame handles for new authoring.',
+      // Every other model's sides head its inspector (describeWorkflowVideoStepSides).
+      isKlingVideoModel
+        ? 'Kling 3.0 Video can use Start and End frames plus named video references connected through Video refs.'
+        : null,
       data.isMultiShot
         ? 'Multi-shot owns its shot prompts locally and ignores any connected upstream prompt text.'
         : 'Single-shot video uses the shared upstream prompt text unless you switch into multi-shot.',
@@ -2680,15 +2725,13 @@ export function inspectWorkflowNodeCapabilities(
           ? 'Mention connected video references in prompts with their generated @handles.'
         : data.isMultiShot
           ? 'Multi-shot allows an optional start frame only. End frames stay disabled in this mode.'
-          : totalReferenceImageCount > 0
-            ? 'This node still has legacy general image references attached. New workflow video nodes should use Start frame and End frame instead.'
-            : 'Connect Start frame for first-frame guidance, then add End frame when you want the video to land on a second frame.',
-    ];
+          : null,
+    ].filter((note): note is string => Boolean(note));
 
-    if (isSeedance2Family && (startFrameCount > 0 || endFrameCount > 0)) {
+    if (startFrameCount > 0 && !sides.frames?.start) {
       issues.push({
-        code: 'unsupported-elements-mode',
-        message: 'Seedance 2 workflows use reference images, video clips, and audio clips instead of start and end frames.',
+        code: 'start-frame-not-supported',
+        message: `${model.displayName} takes no frames. Connect the picture to Images as a reference instead.`,
       });
     }
 
@@ -2706,10 +2749,22 @@ export function inspectWorkflowNodeCapabilities(
       });
     }
 
-    if (isGrokVideoModel && endFrameCount > 0) {
+    // Multi-shot's own check below says why a multi-shot step takes no end frame.
+    if (!data.isMultiShot && endFrameCount > 0 && !sides.frames?.end) {
       issues.push({
         code: 'end-frame-not-supported',
-        message: 'Grok Imagine Video takes no end frame. Remove the end-frame connection or use the Start frame input.',
+        message: sides.frames?.start
+          ? `${model.displayName} takes a start frame only. Remove the end-frame connection.`
+          : `${model.displayName} takes no frames. Remove the end-frame connection.`,
+      });
+    }
+
+    // The start reads frames by place and refuses an end frame alone (MiniMax H3 aside), rather
+    // than start the video on the picture it was meant to end on.
+    if (!data.isMultiShot && sides.frames?.end && endFrameCount > 0 && startFrameCount === 0 && data.model !== 'minimax-h3') {
+      issues.push({
+        code: 'end-frame-needs-start',
+        message: 'Add a start frame to use an end frame with this model.',
       });
     }
 
@@ -2811,10 +2866,15 @@ export function inspectWorkflowNodeCapabilities(
       });
     }
 
-    if (totalReferenceImageCount > 0 && (startFrameCount > 0 || endFrameCount > 0)) {
+    // One side per run, as the start sends it: references win and frames beside them are left
+    // out, or refused (pictures), so a step holding both is said to before it runs. Wan 2.7 and
+    // Grok Imagine Video 1.5 keep a start frame beside their references, never an end frame.
+    if (sendsReferences && (endFrameCount > 0 || (startFrameCount > 0 && !keepsStartBesideReferences))) {
       issues.push({
         code: 'frame-element-conflict',
-        message: 'Image references cannot run together with start or end frames in the same video node. Keep one mode active at a time.',
+        message: keepsStartBesideReferences
+          ? `${model.displayName} keeps only a start frame beside references. Remove the end frame, or the references.`
+          : 'Frames cannot run together with reference pictures, clips or audio in the same video step. Keep the frames or the references.',
       });
     }
 
@@ -3075,24 +3135,34 @@ export function validateWorkflowConnectionForGraph(params: {
 
   if (targetNode.type === 'video-generate') {
     const data = normalizeNodeData('video-generate', targetNode.data as Partial<WorkflowNodeData>) as VideoGenerateNodeData;
-    const isSeedance2Family = isSeedance2VideoModel(data.model);
+    // Frames or references, as the video creator offers them (getWorkflowVideoStepInputSides).
+    const sides = getWorkflowVideoStepInputSides(data);
+    const displayName = (VIDEO_MODELS[data.model] as { displayName?: string } | undefined)?.displayName ?? data.model;
+    const incomingCount = (handle: WorkflowHandleType) => countIncomingEdgesForTargetHandle(graph, targetNodeId, handle);
+    // What the step already sends as references, as the runner sends them: its pictures, and
+    // its clips and tracks once the model takes either kind (workflowVideoStepSendsReferenceMedia).
+    // Kling 3.0's clips are named elements, which ride beside its frames.
+    const mediaSupport = getVideoReferenceSupport(data.model);
+    const sendsClipsAndTracks = data.model !== 'kling-3.0-video' && mediaSupport.videos + mediaSupport.audios > 0;
+    const holdsReferences = incomingCount('image-reference') + data.elements.length > 0
+      || (sendsClipsAndTracks && incomingCount('reference-video') + incomingCount('reference-audio') > 0);
 
     if (normalizedTargetHandle === 'start-frame') {
-      if (isSeedance2Family) {
+      if (!sides.frames?.start) {
         return {
           valid: false,
-          message: 'Seedance 2 workflows use reference images, video clips, and audio clips instead of Start frame.',
+          message: `${displayName} takes no frames. Connect the picture to Images as a reference.`,
         };
       }
 
-      if (countIncomingEdgesForTargetHandle(graph, targetNodeId, 'image-reference') + data.elements.length > 0) {
+      if (holdsReferences && !sides.references?.keepsStart) {
         return {
           valid: false,
-          message: 'This video node already has connected image references. Remove them before adding a start frame.',
+          message: 'This video step already has references. Remove them before adding a start frame.',
         };
       }
 
-      const currentCount = countIncomingEdgesForTargetHandle(graph, targetNodeId, 'start-frame');
+      const currentCount = incomingCount('start-frame');
       if (currentCount >= 1) {
         return {
           valid: false,
@@ -3102,35 +3172,27 @@ export function validateWorkflowConnectionForGraph(params: {
     }
 
     if (normalizedTargetHandle === 'end-frame') {
-      if (isSeedance2Family) {
+      if (!sides.frames?.end) {
         return {
           valid: false,
-          message: 'Seedance 2 workflows use reference images, video clips, and audio clips instead of End frame.',
+          message: data.isMultiShot
+            ? 'End frames are not available while this video node is in multi-shot mode.'
+            : sides.frames?.start
+              ? `${displayName} takes a start frame only.`
+              : `${displayName} takes no frames.`,
         };
       }
 
-      if (data.model === 'grok-imagine-video') {
+      if (holdsReferences) {
         return {
           valid: false,
-          message: 'Grok Imagine Video takes no end frame. Use Start frame for image-to-video.',
+          message: sides.references?.keepsStart
+            ? `${displayName} keeps only a start frame beside references. Remove the references before adding an end frame.`
+            : 'This video step already has references. Remove them before adding an end frame.',
         };
       }
 
-      if (countIncomingEdgesForTargetHandle(graph, targetNodeId, 'image-reference') + data.elements.length > 0) {
-        return {
-          valid: false,
-          message: 'This video node already has connected image references. Remove them before adding an end frame.',
-        };
-      }
-
-      if (data.isMultiShot) {
-        return {
-          valid: false,
-          message: 'End frames are not available while this video node is in multi-shot mode.',
-        };
-      }
-
-      const currentCount = countIncomingEdgesForTargetHandle(graph, targetNodeId, 'end-frame');
+      const currentCount = incomingCount('end-frame');
       if (currentCount >= 1) {
         return {
           valid: false,
@@ -3175,6 +3237,22 @@ export function validateWorkflowConnectionForGraph(params: {
         return {
           valid: false,
           message: `${VIDEO_MODELS[data.model].displayName} supports up to ${referenceSupport.audios} reference audio tracks per node.`,
+        };
+      }
+    }
+
+    // A reference dropped on a step with frames: the start would send the references and leave
+    // the frames out, or refuse the pair. Only Wan 2.7 and Grok 1.5 keep a start frame beside them.
+    const dropsReference = normalizedTargetHandle === 'image-reference'
+      || (sendsClipsAndTracks && (normalizedTargetHandle === 'reference-video' || normalizedTargetHandle === 'reference-audio'));
+    if (dropsReference) {
+      const keepsStart = Boolean(sides.references?.keepsStart);
+      if (incomingCount('end-frame') > 0 || (incomingCount('start-frame') > 0 && !keepsStart)) {
+        return {
+          valid: false,
+          message: keepsStart
+            ? `${displayName} keeps only a start frame beside references. Remove the end frame before adding references.`
+            : 'This video step has a start or end frame. Remove it before adding references.',
         };
       }
     }

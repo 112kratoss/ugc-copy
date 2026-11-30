@@ -1765,3 +1765,142 @@ describe('workflow template graph helpers', () => {
     })).toMatchObject({ valid: false, message: expect.stringMatching(/cycle/i) });
   });
 });
+
+describe('a video step takes the frames its model takes, one side at a time', () => {
+  type Kind = 'start-frame' | 'end-frame' | 'image-reference' | 'reference-video' | 'reference-audio';
+  const SOURCE: Record<Kind, { type: 'image-input' | 'video-input' | 'audio-input'; handle: 'image' | 'video' | 'audio' }> = {
+    'start-frame': { type: 'image-input', handle: 'image' },
+    'end-frame': { type: 'image-input', handle: 'image' },
+    'image-reference': { type: 'image-input', handle: 'image' },
+    'reference-video': { type: 'video-input', handle: 'video' },
+    'reference-audio': { type: 'audio-input', handle: 'audio' },
+  };
+
+  /** A video step with each given kind already connected from an uploaded source. */
+  function stepWith(model: string, kinds: Kind[], settings: Partial<VideoGenerateNodeData> = {}) {
+    const step = createWorkflowNode('video-generate', { x: 480, y: 0 });
+    step.data = normalizeNodeData('video-generate', { ...step.data, model, ...settings } as never);
+    const sources = kinds.map((kind, index) => {
+      const source = createWorkflowNode(SOURCE[kind].type, { x: 0, y: index * 120 });
+      const url = `https://example.com/${kind}-${index}`;
+      source.data = {
+        ...source.data,
+        ...(SOURCE[kind].type === 'image-input' ? { imageUrl: url } : SOURCE[kind].type === 'video-input' ? { videoUrl: url, durationSeconds: 4 } : { audioUrl: url }),
+      } as never;
+      return source;
+    });
+    const graph = normalizeWorkflowGraph({
+      nodes: [step, ...sources],
+      edges: kinds.map((kind, index) => ({
+        id: `${kind}-${index}`,
+        source: sources[index].id,
+        target: step.id,
+        sourceHandle: SOURCE[kind].handle,
+        targetHandle: kind,
+      })),
+    });
+    return { graph, step: graph.nodes.find((node) => node.id === step.id)! };
+  }
+
+  function drop(model: string, held: Kind[], kind: Kind, settings: Partial<VideoGenerateNodeData> = {}) {
+    const { graph, step } = stepWith(model, held, settings);
+    const source = createWorkflowNode(SOURCE[kind].type, { x: -200, y: 0 });
+    return validateWorkflowConnectionForGraph({
+      graph: { ...graph, nodes: [...graph.nodes, source] },
+      sourceNodeId: source.id,
+      sourceHandle: SOURCE[kind].handle,
+      targetNodeId: step.id,
+      targetHandle: kind,
+    });
+  }
+
+  function issueCodes(model: string, held: Kind[], settings: Partial<VideoGenerateNodeData> = {}) {
+    const { graph, step } = stepWith(model, held, settings);
+    return inspectWorkflowNodeCapabilities(graph, step).issues.map((issue) => issue.code);
+  }
+
+  const START_ONLY = ['kling-3.0-turbo', 'happyhorse-1.1', 'hailuo-2.3', 'kling-o3', 'pixverse-v6-max', 'vidu-q4', 'kling-4.0-flash'];
+
+  it('gives the Seedance 2 family the frame pair its start sends, as a frames run', () => {
+    for (const model of ['seedance-2', 'seedance-2-fast', 'seedance-2-mini', 'seedance-2-5']) {
+      expect(drop(model, [], 'start-frame'), model).toMatchObject({ valid: true });
+      expect(drop(model, ['start-frame'], 'end-frame'), model).toMatchObject({ valid: true });
+
+      const { graph, step } = stepWith(model, ['start-frame', 'end-frame']);
+      const inspected = inspectWorkflowNodeCapabilities(graph, step);
+      expect(inspected.issues, model).toEqual([]);
+      expect(inspected.activeReferenceMode, model).toBe('frames');
+      expect(resolveNodeInputs(graph, step.id)).toMatchObject({
+        startFrameUrl: 'https://example.com/start-frame-0',
+        endFrameUrl: 'https://example.com/end-frame-1',
+        imageReferences: [],
+      });
+    }
+  });
+
+  it('refuses an end frame on the seven models whose start takes a start frame only', () => {
+    for (const model of START_ONLY) {
+      expect(drop(model, [], 'start-frame'), model).toMatchObject({ valid: true });
+      expect(drop(model, ['start-frame'], 'end-frame'), model)
+        .toMatchObject({ valid: false, message: expect.stringMatching(/takes a start frame only/) });
+      // A step saved before the rule still holds its end edge: the run check names it.
+      expect(issueCodes(model, ['start-frame', 'end-frame']), model).toContain('end-frame-not-supported');
+    }
+  });
+
+  it('gives Gemini Omni Video no frames, which it has no slot for', () => {
+    expect(drop('gemini-omni-video', [], 'start-frame'))
+      .toMatchObject({ valid: false, message: expect.stringMatching(/takes no frames/) });
+    expect(drop('gemini-omni-video', [], 'end-frame'))
+      .toMatchObject({ valid: false, message: expect.stringMatching(/takes no frames/) });
+    expect(issueCodes('gemini-omni-video', ['start-frame'])).toContain('start-frame-not-supported');
+    expect(drop('gemini-omni-video', [], 'image-reference')).toMatchObject({ valid: true });
+  });
+
+  it('keeps frames and references apart, as the start sends one side', () => {
+    // Pictures, clips and tracks are references; a frame beside them is refused at the drop either way round.
+    expect(drop('seedance-2', ['start-frame'], 'image-reference'))
+      .toMatchObject({ valid: false, message: expect.stringMatching(/Remove it before adding references/) });
+    expect(drop('seedance-2', ['end-frame'], 'reference-video')).toMatchObject({ valid: false });
+    expect(drop('seedance-2', ['start-frame'], 'reference-audio')).toMatchObject({ valid: false });
+    expect(drop('seedance-2', ['reference-video'], 'start-frame'))
+      .toMatchObject({ valid: false, message: expect.stringMatching(/already has references/) });
+    expect(drop('minimax-h3', ['reference-audio'], 'end-frame')).toMatchObject({ valid: false });
+    // A step saved holding both is named before it runs: the start would leave the frames out.
+    expect(issueCodes('seedance-2', ['start-frame', 'reference-video'])).toContain('frame-element-conflict');
+    expect(issueCodes('wan-3.0', ['end-frame', 'image-reference'])).toContain('frame-element-conflict');
+  });
+
+  it('lets Wan 2.7 and Grok Imagine Video 1.5 keep a start frame beside their references, never an end frame', () => {
+    for (const model of ['wan-2.7', 'grok-imagine-video-1.5']) {
+      expect(drop(model, ['image-reference'], 'start-frame'), model).toMatchObject({ valid: true });
+      expect(drop(model, ['start-frame'], 'image-reference'), model).toMatchObject({ valid: true });
+      expect(issueCodes(model, ['start-frame', 'image-reference']), model).toEqual([]);
+      expect(drop(model, ['image-reference'], 'end-frame'), model)
+        .toMatchObject({ valid: false, message: expect.stringMatching(/keeps only a start frame beside references/) });
+      expect(drop(model, ['start-frame', 'end-frame'], 'image-reference'), model)
+        .toMatchObject({ valid: false, message: expect.stringMatching(/Remove the end frame/) });
+      expect(issueCodes(model, ['start-frame', 'end-frame', 'image-reference']), model).toContain('frame-element-conflict');
+    }
+    // Wan 2.7's start frame also stays beside a clip.
+    expect(drop('wan-2.7', ['reference-video'], 'start-frame')).toMatchObject({ valid: true });
+  });
+
+  it('keeps Kling 3.0 video elements beside its frames, which its start sends together', () => {
+    expect(drop('kling-3.0-video', ['start-frame', 'end-frame'], 'reference-video')).toMatchObject({ valid: true });
+    expect(drop('kling-3.0-video', ['reference-video'], 'start-frame')).toMatchObject({ valid: true });
+    expect(issueCodes('kling-3.0-video', ['start-frame', 'end-frame', 'reference-video'])).not.toContain('frame-element-conflict');
+  });
+
+  it('names an end frame with no start frame, which the start refuses on every model but MiniMax H3', () => {
+    expect(issueCodes('seedance-2', ['end-frame'])).toContain('end-frame-needs-start');
+    expect(issueCodes('veo-3.1', ['end-frame'])).toContain('end-frame-needs-start');
+    expect(issueCodes('minimax-h3', ['end-frame'])).not.toContain('end-frame-needs-start');
+  });
+
+  it('still gives a multi-shot step its optional start frame and no end frame', () => {
+    expect(drop('kling-o3', [], 'start-frame', { isMultiShot: true })).toMatchObject({ valid: true });
+    expect(drop('kling-3.0-video', ['start-frame'], 'end-frame', { isMultiShot: true }))
+      .toMatchObject({ valid: false, message: expect.stringMatching(/multi-shot/) });
+  });
+});

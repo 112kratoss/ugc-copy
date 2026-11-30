@@ -9,6 +9,7 @@ import {
   getVideoGenerateTargetHandles,
 } from '@/app/create-workflow/WorkflowCanvasNodes';
 import { VIDEO_MODELS } from '@/lib/client-generation-models';
+import { getVideoInputLimits } from '@/lib/generation-model-catalog';
 import type {
   ImageGenerateNodeData,
   MotionGenerateNodeData,
@@ -241,10 +242,17 @@ describe('a video step summary with references', () => {
     unsupportedFeatureNotes: [],
   });
 
-  it('reads a Seedance 2 step as references, never frames, which it refuses', () => {
-    expect(getVideoGenerateNodeSummary(step('seedance-2')).at(-1)).toBe('References mode');
+  it('reads a step on a model with no frames as references, and any other as frames until it is given a reference', () => {
+    // Gemini Omni Video takes no frame, so its step is a references step from the start.
+    expect(getVideoGenerateNodeSummary(step('gemini-omni-video', { resolution: '720p' })).at(-1)).toBe('References mode');
+    expect(getVideoGenerateNodeSummaryWithCapabilities(
+      step('gemini-omni-video', { resolution: '720p' }),
+      capabilities({ images: 0, videos: 0, audios: 0, imageLimit: 7, videoLimit: 1 }),
+    )).toEqual(['9:16 • 4s', '720p', 'References mode', 'Image refs 0/7 • Video refs 0/1']);
+    // The Seedance 2 family takes a frame pair or references, as the video creator offers it.
+    expect(getVideoGenerateNodeSummary(step('seedance-2')).at(-1)).toBe('Frames mode');
     expect(getVideoGenerateNodeSummaryWithCapabilities(step('seedance-2'), capabilities({ images: 0, videos: 0, audios: 0 })))
-      .toEqual(['9:16 • 5s', '480p • Silent', 'References mode', 'Image refs 0/5 • Video refs 0/3']);
+      .toEqual(['9:16 • 5s', '480p • Silent', 'Frames mode', 'Frames: none']);
   });
 
   it('counts the picture, the video and the audio a step was given', () => {
@@ -352,22 +360,40 @@ describe('video step connection points', () => {
     expect(hiddenFlags.indexOf(true)).toBeGreaterThan(hiddenFlags.lastIndexOf(false));
   });
 
-  it('draws Seedance 2 its image, video and audio references and no frames, which it refuses', () => {
+  it('draws Seedance 2 its frame pair beside its image, video and audio references, as the video creator offers them', () => {
     expect(drawnRows('seedance-2')).toEqual([
       { id: 'prompt', label: 'PROMPT', top: 34 },
-      { id: 'image-reference', label: 'IMAGES', top: 68 },
-      { id: 'reference-video', label: 'VIDEOS', top: 102 },
-      { id: 'reference-audio', label: 'AUDIO', top: 136 },
+      { id: 'start-frame', label: 'START', top: 68 },
+      { id: 'end-frame', label: 'END', top: 102 },
+      { id: 'image-reference', label: 'IMAGES', top: 136 },
+      { id: 'reference-video', label: 'VIDEOS', top: 170 },
+      { id: 'reference-audio', label: 'AUDIO', top: 204 },
     ]);
+    // Seedance reads `reference-image` as an image reference, so its edge draws on IMAGES.
     const hidden = handlesOf('seedance-2').filter((handle) => handle.hidden);
-    // Seedance reads `reference-image` as an image reference, so its edge draws on IMAGES;
-    // a frame edge left from another model draws on a row of its own.
-    expect(hidden.find((handle) => handle.id === 'reference-image')).toMatchObject({ top: 68 });
-    expect(hidden.find((handle) => handle.id === 'start-frame')).toMatchObject({ top: 170 });
-    expect(hidden.find((handle) => handle.id === 'end-frame')).toMatchObject({ top: 170 });
+    expect(hidden.find((handle) => handle.id === 'reference-image')).toMatchObject({ top: 136 });
+    expect(hidden.map((handle) => handle.id)).not.toContain('start-frame');
+    expect(hidden.map((handle) => handle.id)).not.toContain('end-frame');
   });
 
-  it('draws Kling 3.0 its video references only, Hailuo 2.3 no references, and Grok Imagine Video no end frame', () => {
+  it('draws each video model the frames its start takes, as the server publishes them', () => {
+    // Every model in the registry: Start where the model has a start-frame slot, End where it
+    // has an end-frame slot and the step is single-shot (VIDEO_INPUT_LIMITS, the slots both
+    // creators draw). Until the canvas read this rule, End was drawn on seven start-only
+    // models whose start refused the step, and the Seedance 2 family had no frames at all.
+    for (const model of Object.keys(VIDEO_MODELS) as Array<keyof typeof VIDEO_MODELS>) {
+      const limits = getVideoInputLimits(model);
+      for (const isMultiShot of VIDEO_MODELS[model].supportsMultiShot ? [false, true] : [false]) {
+        const labels = handlesOf(model, { isMultiShot }).filter((handle) => !handle.hidden).map((handle) => handle.label);
+        expect({ model, isMultiShot, start: labels.includes('START') })
+          .toEqual({ model, isMultiShot, start: limits.startFrame });
+        expect({ model, isMultiShot, end: labels.includes('END') })
+          .toEqual({ model, isMultiShot, end: limits.endFrame && !isMultiShot });
+      }
+    }
+  });
+
+  it('draws Kling 3.0 its video references only, Hailuo 2.3 no references or end frame, and Grok Imagine Video no end frame', () => {
     expect(drawnRows('kling-3.0-video')).toEqual([
       { id: 'prompt', label: 'PROMPT', top: 34 },
       { id: 'start-frame', label: 'START', top: 68 },
@@ -376,7 +402,10 @@ describe('video step connection points', () => {
     ]);
     // An image or audio edge left on a Kling 3.0 step draws below VIDEOS, not into it.
     expect(handlesOf('kling-3.0-video').find((handle) => handle.id === 'image-reference')).toMatchObject({ hidden: true, top: 170 });
-    expect(drawnRows('hailuo-2.3').map((row) => row.label)).toEqual(['PROMPT', 'START', 'END']);
+    // Hailuo 2.3 animates one start image: no end frame, no references.
+    expect(drawnRows('hailuo-2.3').map((row) => row.label)).toEqual(['PROMPT', 'START']);
+    // Gemini Omni Video takes references only.
+    expect(drawnRows('gemini-omni-video').map((row) => row.label)).toEqual(['PROMPT', 'IMAGES', 'VIDEOS']);
     // Every model but Seedance 2 reads `reference-image` as its start frame.
     expect(handlesOf('hailuo-2.3').find((handle) => handle.id === 'reference-image')).toMatchObject({ hidden: true, top: 68 });
     expect(drawnRows('grok-imagine-video').map((row) => row.label)).not.toContain('END');
