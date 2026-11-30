@@ -2887,7 +2887,11 @@ export function inspectWorkflowNodeCapabilities(
     if (sendsReferenceMedia && referenceVideoSecondsCap !== null) {
       const referenceVideoSeconds = getIncomingEdges(graph, node.id)
         .filter((edge) => edge.targetHandle === 'reference-video')
-        .map((edge) => getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, edge.source)))
+        .map((edge) => getNodeById(graph, edge.source))
+        // A motion step's clip is as long as its own reference clip, which only its run
+        // measures, so it is left out here rather than guessed; the quote measures every file.
+        .filter((source) => source?.type !== 'motion-generate')
+        .map((source) => getKnownWorkflowSourceVideoDurationSeconds(source))
         .filter((duration): duration is number => typeof duration === 'number' && duration > 0)
         .reduce((total, duration) => total + duration, 0);
       if (referenceVideoSeconds > referenceVideoSecondsCap) {
@@ -2939,7 +2943,7 @@ export function inspectWorkflowNodeCapabilities(
     if (!data.isMultiShot && runDurationCaps?.references !== undefined && sendsReferences && data.duration > runDurationCaps.references) {
       issues.push({
         code: 'duration-too-long-for-run',
-        message: `${model.displayName} reference runs may be at most ${runDurationCaps.references} seconds. Shorten the step, or run it from frames.`,
+        message: `${model.displayName} reference runs may be at most ${runDurationCaps.references} seconds. Shorten the step, or remove its references to run it from frames.`,
       });
     }
     if (!data.isMultiShot && runDurationCaps?.framePair !== undefined && endFrameCount > 0 && data.duration > runDurationCaps.framePair) {

@@ -27,8 +27,8 @@ import {
   type VideoGenerateNodeData,
   type WorkflowCanvasEdge,
 } from '@/lib/workflow-canvas';
-import { WAN_3_REFERENCE_MAX_DURATION_SECONDS, WAN_REFERENCE_MAX_DURATION_SECONDS } from '@/lib/generation-model-runtime';
-import { GEMINI_OMNI_1_2_FRAME_PAIR_MAX_DURATION_SECONDS } from '@/lib/models';
+import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runtime';
+import { getVideoInputAffordances } from '@/lib/generation-model-affordances';
 
 function createImageReferenceGraph(count: number, model: 'nano-banana-2' | 'nano-banana-pro' | 'gpt-image-2' = 'nano-banana-2') {
   const imageNode = createWorkflowNode('image-generate', { x: 240, y: 0 });
@@ -2020,12 +2020,76 @@ describe('a video step takes the frames its model takes, one side at a time', ()
         .not.toContain('reference-image-required');
     });
 
-    it('keeps those lengths equal to the quote\'s and the start\'s own', () => {
-      expect(WORKFLOW_VIDEO_RUN_DURATION_CAPS).toEqual({
-        'wan-2.7': { references: WAN_REFERENCE_MAX_DURATION_SECONDS },
-        'wan-3.0': { references: WAN_3_REFERENCE_MAX_DURATION_SECONDS },
-        'wan-3.0-prime': { references: WAN_3_REFERENCE_MAX_DURATION_SECONDS },
-        'gemini-omni-1.2-flash': { framePair: GEMINI_OMNI_1_2_FRAME_PAIR_MAX_DURATION_SECONDS },
+    it('leaves a motion step\'s clip out of the clips\' combined length, as only its run knows it', () => {
+      // A motion clip is as long as its own reference clip; the quote measures the real files.
+      const step = createWorkflowNode('video-generate', { x: 480, y: 0 });
+      step.data = normalizeNodeData('video-generate', { ...step.data, model: 'wan-3.0' } as never);
+      const motions = [0, 1].map((index) => createWorkflowNode('motion-generate', { x: 0, y: index * 160 }));
+      const graph = normalizeWorkflowGraph({
+        nodes: [step, ...motions],
+        edges: motions.map((motion, index) => ({
+          id: `motion-${index}`, source: motion.id, target: step.id, sourceHandle: 'video', targetHandle: 'reference-video',
+        })),
+      });
+      expect(inspectWorkflowNodeCapabilities(graph, graph.nodes.find((node) => node.id === step.id)!).issues.map((issue) => issue.code))
+        .not.toContain('reference-video-too-long');
+    });
+
+    describe('held to the quote\'s own rules, so a model that gains one fails here first', () => {
+      const videoOperations = buildCodeGenerationModelOperations().filter((operation) => operation.kind === 'video');
+      type QuoteRule = {
+        type: string;
+        key?: string;
+        max?: number;
+        field?: string;
+        slotKeys?: string[];
+        weights?: Record<string, number>;
+        conditions?: Array<{ source: string; key: string; operator: string; value: unknown }>;
+      };
+      const rulesOf = (modelId: string) => (
+        (videoOperations.find((operation) => operation.modelId === modelId)?.validationConfig as { rules?: QuoteRule[] } | undefined)?.rules ?? []
+      );
+      const videoModelIds = videoOperations.map((operation) => operation.modelId as VideoGenerateNodeData['model']);
+
+      it('the output lengths a reference run or a frame pair is held to', () => {
+        const fromQuote: Record<string, { references?: number; framePair?: number }> = {};
+        for (const modelId of videoModelIds) {
+          for (const rule of rulesOf(modelId)) {
+            const onReferences = rule.conditions?.some((condition) => condition.key === 'referenceMode' && condition.value === 'elements');
+            if (rule.type === 'control-range' && rule.key === 'duration' && onReferences && typeof rule.max === 'number') {
+              fromQuote[modelId] = { ...fromQuote[modelId], references: rule.max };
+            }
+            const withEndFrame = rule.conditions?.some((condition) => condition.source === 'inputCount' && condition.key === 'endFrame');
+            const durationOver = rule.conditions?.find((condition) => condition.key === 'duration' && condition.operator === 'greaterThan');
+            if (rule.type === 'forbidden-combination' && withEndFrame && typeof durationOver?.value === 'number') {
+              fromQuote[modelId] = { ...fromQuote[modelId], framePair: durationOver.value };
+            }
+          }
+        }
+        expect(WORKFLOW_VIDEO_RUN_DURATION_CAPS).toEqual(fromQuote);
+      });
+
+      it('the reference clips\' combined length and the count references share', () => {
+        const kindOf: Record<string, 'pictures' | 'clips' | 'tracks' | 'characters'> = {
+          images: 'pictures', imageReferences: 'pictures', videos: 'clips', videoReferences: 'clips',
+          audios: 'tracks', audioReferences: 'tracks', characters: 'characters',
+        };
+        expect(videoModelIds.length).toBeGreaterThanOrEqual(25);
+        for (const modelId of videoModelIds) {
+          const rules = rulesOf(modelId);
+          const affordances = getVideoInputAffordances(null, modelId, {});
+          const clipSeconds = rules.find((rule) => rule.type === 'combined-duration' && rule.slotKeys?.includes('videoReferences'));
+          expect(affordances.referenceVideos.maxDurationSeconds, `${modelId} clips' combined length`).toBe(clipSeconds?.max ?? null);
+
+          const shared = rules.find((rule) => rule.type === 'weighted-slot-count' && rule.field === 'references');
+          const budget = affordances.inputChoice.referencesBudget;
+          expect(budget?.max ?? null, `${modelId} shared reference count`).toBe(shared?.max ?? null);
+          if (shared && budget) {
+            for (const [key, weight] of Object.entries(shared.weights ?? {})) {
+              expect(budget.weights[kindOf[key]], `${modelId} ${key} weight`).toBe(weight);
+            }
+          }
+        }
       });
     });
   });
