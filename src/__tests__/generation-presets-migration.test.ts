@@ -17,7 +17,8 @@ describe('one-tap templates migration (20261130190651)', () => {
   it('runs as one transaction that locks generations before anything else', () => {
     const statements = sql.replace(/--[^\n]*\n/g, '').trim();
     // The CLI opens no transaction for a file: a LOCK outside one fails the replay (25P01).
-    expect(statements).toMatch(/^BEGIN;\s+LOCK TABLE public\.generations IN ACCESS EXCLUSIVE MODE;/);
+    // The lock waits five seconds at most (#988's review), as the repo's other locks of generations do.
+    expect(statements).toMatch(/^BEGIN;\s+SET LOCAL lock_timeout = '5s';\s+LOCK TABLE public\.generations IN ACCESS EXCLUSIVE MODE;/);
     expect(statements.endsWith('COMMIT;')).toBe(true);
     expect(statements.match(/\bCOMMIT;/g)).toHaveLength(1);
   });
@@ -41,11 +42,13 @@ describe('one-tap templates migration (20261130190651)', () => {
     expect(sql).toContain("CHECK (status <> 'live' OR live_version_id IS NOT NULL)");
   });
 
-  it('records the version a run ran on generations, added without a long lock', () => {
-    expect(sql).toContain('ADD COLUMN preset_version_id uuid;');
-    expect(sql).toMatch(/FOREIGN KEY \(preset_version_id\)\s+REFERENCES public\.generation_preset_versions \(id\)\s+ON DELETE RESTRICT\s+NOT VALID;/);
-    expect(sql).toContain('VALIDATE CONSTRAINT generations_preset_version_fk;');
-    expect(sql).toMatch(/CREATE INDEX generations_preset_version_id_idx\s+ON public\.generations \(preset_version_id\)\s+WHERE preset_version_id IS NOT NULL;/);
+  it('records the version a run ran on generations, reading none of its rows under the lock', () => {
+    const statements = sql.replace(/--[^\n]*\n/g, '');
+    // Declared with the column, which has no default, the key is valid with no check of existing rows.
+    expect(statements).toMatch(/ADD COLUMN preset_version_id uuid\s+CONSTRAINT generations_preset_version_fk\s+REFERENCES public\.generation_preset_versions \(id\)\s+ON DELETE RESTRICT;/);
+    // Neither a validation nor an index build, each a scan of all of generations under the lock.
+    expect(statements).not.toMatch(/VALIDATE CONSTRAINT|NOT VALID/);
+    expect(statements).not.toMatch(/CREATE (UNIQUE )?INDEX[^;]+ON public\.generations\b/);
   });
 
   it('keeps the demo media in a public bucket of pictures and mp4 clips', () => {

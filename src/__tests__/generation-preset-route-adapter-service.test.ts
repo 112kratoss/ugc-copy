@@ -151,13 +151,14 @@ describe('the preset run route', () => {
     version: 3,
     statusPath: '/api/generate-video',
     startBody: { kind: 'video', modelId: 'gemini-omni-video', catalogRevision: 'rev-1', prompt: 'hidden', settings: {}, inputs: [] },
+    inputBoxes: ['photo', 'clip'],
   };
 
   it('runs the creators\' start with the body the server built, inside the preset\'s scope', async () => {
     const seen: Array<{ body: unknown; version: string | null }> = [];
     const postUnifiedGenerationForRoute = vi.fn(async (input: { readRequestBody?: () => Promise<unknown> }) => {
       seen.push({ body: await input.readRequestBody?.(), version: currentGenerationPresetVersionId() });
-      return { ok: true as const, body: { success: true, generationId: 'gen-1', cost: 168 } };
+      return { ok: true as const, body: { success: true, generationId: 'gen-1', cost: 168, modelId: 'gemini-omni-video', catalogRevision: 'rev-1' } };
     });
     const result = await startPresetRunForRoute(operationInput({ version: 3, inputs: [], idempotencyKey: 'body-key' }), 'cosplay-transition', {
       preparePresetStart: vi.fn(async () => prepared),
@@ -172,13 +173,32 @@ describe('the preset run route', () => {
     expect(currentGenerationPresetVersionId()).toBeNull();
   });
 
-  it('passes the start\'s own refusals through unchanged', async () => {
-    const refusal = { ok: false as const, status: 409, body: { code: 'REFERENCE_DURATION_CHANGED', error: 'Your reference media runs longer…' } };
-    const result = await startPresetRunForRoute(operationInput({ version: 3, inputs: [] }), 'cosplay-transition', {
+  it('passes the start\'s own refusals through, naming the page\'s boxes where it named the run\'s slots', async () => {
+    const short = { ok: false as const, status: 402, body: { code: 'insufficient_credits', error: 'Insufficient credits.' } };
+    expect(await startPresetRunForRoute(operationInput({ version: 3, inputs: [] }), 'cosplay-transition', {
       preparePresetStart: vi.fn(async () => prepared),
-      postUnifiedGenerationForRoute: vi.fn(async () => refusal) as never,
+      postUnifiedGenerationForRoute: vi.fn(async () => short) as never,
+    })).toEqual(short);
+
+    const longer = {
+      ok: false as const,
+      status: 409,
+      body: {
+        code: 'REFERENCE_DURATION_CHANGED',
+        error: 'Your reference media runs longer…',
+        costCredits: 299,
+        quotedCostCredits: 276,
+        inputs: [{ index: 1, slot: 'videoReferences', durationSeconds: 13.1 }],
+      },
+    };
+    expect(await startPresetRunForRoute(operationInput({ version: 3, inputs: [] }), 'cosplay-transition', {
+      preparePresetStart: vi.fn(async () => prepared),
+      postUnifiedGenerationForRoute: vi.fn(async () => longer) as never,
+    })).toEqual({
+      ok: false,
+      status: 409,
+      body: { ...longer.body, inputs: [{ box: 'clip', durationSeconds: 13.1 }] },
     });
-    expect(result).toBe(refusal);
   });
 
   it('answers 401 with no account, 404 for an address that cannot be a template, and a preset refusal with its code', async () => {

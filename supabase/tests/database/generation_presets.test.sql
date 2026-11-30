@@ -38,6 +38,12 @@ select ok(
   'the service role publishes and disables presets, and never deletes one'
 );
 
+select ok(
+  (select convalidated from pg_constraint where conname = 'generations_preset_version_fk'
+     and conrelid = 'public.generations'::regclass),
+  'the key from generations to a version is valid, added with no check of existing rows'
+);
+
 -- ─── Fixtures ───────────────────────────────────────────────────────────────
 insert into auth.users (id, email, aud, role, is_anonymous, created_at) values
   ('c8000001-0000-4000-8000-000000000001', 'preset-runner@example.invalid', 'authenticated', 'authenticated', false, now());
@@ -83,6 +89,11 @@ select throws_ok(
   $$insert into public.generation_presets (slug) values ('Not A Slug')$$,
   '23514', null,
   'a slug is lower-case words joined by single hyphens'
+);
+select throws_ok(
+  $$insert into public.generation_presets (slug) values ('8a60820c-8d43-4e10-9260-a8331added9f')$$,
+  '23514', null,
+  'a slug never has an id''s shape, which opens a canvas template'
 );
 
 -- ─── start_generation ───────────────────────────────────────────────────────
@@ -137,8 +148,16 @@ select is(
   1,
   'no ten-argument overload is left beside the new one'
 );
+-- A tester's run of a version that is not live: no preset points at it, so only
+-- the run's own key can keep it (the live version is held by its preset's key too).
+select is(
+  public.start_generation('c8000001-0000-4000-8000-000000000001', 5, 'seedance-2', null, 'video', 10, null, null,
+    '{}'::jsonb, null, 'c8000021-0000-4000-8000-000000000021')->>'status',
+  'started',
+  'a run of a version that is not live starts too'
+);
 select throws_ok(
-  $$delete from public.generation_preset_versions where id = 'c8000011-0000-4000-8000-000000000011'$$,
+  $$delete from public.generation_preset_versions where id = 'c8000021-0000-4000-8000-000000000021'$$,
   '23503', null,
   'a version a run ran cannot be removed'
 );

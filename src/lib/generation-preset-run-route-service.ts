@@ -50,6 +50,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * A refusal of the creators' start as a template's page reads it: the measured
+ * lengths of `REFERENCE_DURATION_CHANGED` name the page's boxes, not the
+ * server-built run's slots and indexes.
+ */
+function presetRefusalBody(body: Record<string, unknown>, inputBoxes: readonly string[]): Record<string, unknown> {
+  if (body.code !== 'REFERENCE_DURATION_CHANGED' || !Array.isArray(body.inputs)) return body;
+  const inputs = body.inputs.flatMap((input: unknown) => {
+    if (!isRecord(input) || typeof input.index !== 'number' || typeof input.durationSeconds !== 'number') return [];
+    const box = inputBoxes[input.index];
+    return box ? [{ box, durationSeconds: input.durationSeconds }] : [];
+  });
+  return { ...body, inputs };
+}
+
+/**
  * The start's operation, which the route hands to the creators' route wrapper
  * (`postGenerationRouteResponse`): `src/app/api/presets/[slug]/runs/route.ts`.
  */
@@ -89,8 +104,12 @@ export async function startPresetRunForRoute(
         readRequestBody: async () => startBody,
       })
     ));
-    if (!result.ok) return result;
-    return { ok: true, body: { ...result.body, preset: { slug, version: prepared.version }, statusPath: prepared.statusPath } };
+    if (!result.ok) return { ...result, body: presetRefusalBody(result.body, prepared.inputBoxes) };
+    // The creators' answer names the run's model and catalog revision; a template's never does.
+    const answer: Record<string, unknown> = { ...result.body };
+    delete answer.modelId;
+    delete answer.catalogRevision;
+    return { ok: true, body: { ...answer, preset: { slug, version: prepared.version }, statusPath: prepared.statusPath } };
   } catch (error) {
     if (error instanceof PresetRequestError) {
       return refused(error.status, {

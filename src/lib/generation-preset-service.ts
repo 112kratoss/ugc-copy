@@ -15,9 +15,9 @@ import {
 import type { PresetVersionRecord } from '@/lib/generation-preset-manifest';
 import {
   buildPresetRunRequest,
-  presetPriceFromSamples,
   presetPublicSummary,
   presetSampleInputs,
+  presetSamplePriceWith,
   presetStartRequestBody,
   PresetRequestError,
   readPresetRunBody,
@@ -106,18 +106,10 @@ export function presetSamplePrice(
   quoteModel: typeof quoteGenerationModel = quoteGenerationModel,
 ): PresetPrice | null {
   try {
-    const options = { descriptor, catalogRevision: snapshot.catalog.revision };
-    const sample = presetSampleInputs(version, descriptor);
-    const credits = quoteRun(snapshot, buildPresetRunRequest(version, sample.inputs, options), quoteModel);
-    let shifted: number | null = null;
-    if (sample.sampleSeconds !== null) {
-      const longer = presetSampleInputs(version, descriptor, 2);
-      shifted = quoteRun(snapshot, buildPresetRunRequest(version, longer.inputs, options), quoteModel);
-    }
-    return presetPriceFromSamples(credits, shifted, sample.sampleSeconds);
+    return presetSamplePriceWith(version, descriptor, snapshot.catalog.revision, (run) => quoteRun(snapshot, run, quoteModel));
   } catch (error) {
-    // A preset its model's release no longer quotes shows no price and no
-    // Generate; the catalog publish disables it (`reviewLivePresetsForCatalog`).
+    // A preset its model's release no longer quotes shows no price and no Generate, and a catalog
+    // publish disables it (`reviewLivePresetsForCatalog`, which quotes each live preset's sample run).
     logBackendError('generation_preset_sample_quote_failed', { slug: version.slug, version: version.version, error });
     return null;
   }
@@ -228,12 +220,15 @@ export async function quotePresetForRoute({
   const snapshot = await catalogFor(viewer.platform, dependencies);
   const descriptor = descriptorFor(snapshot, found.version);
   if (!descriptor) throw notFound();
-  // A page asks once its clip is measured, naming what it has: a box it does not name is priced
-  // as the sample run's (a picture, or a clip of the sample length), as the price before it was.
+  // A page asks once its clip is measured, naming what it has: a required box it does not name yet
+  // is priced as the sample run's (a picture, or a clip of the sample length), as the price before
+  // it was, since the start will need it. A box that is not required and not named is priced empty,
+  // as the start runs it (every box is required for now: `parsePresetManifest`).
   const named = new Set(parsed.inputs.map((input) => input.box));
+  const required = new Set(found.version.boxes.filter((box) => box.required).map((box) => box.key));
   const inputs = [
     ...parsed.inputs,
-    ...presetSampleInputs(found.version, descriptor).inputs.filter((input) => !named.has(input.box)),
+    ...presetSampleInputs(found.version, descriptor).inputs.filter((input) => !named.has(input.box) && required.has(input.box)),
   ];
   const run = runFor(snapshot, found, inputs);
   return { version: found.version.version, costCredits: quoteRun(snapshot, run, dependencies.quoteModel ?? quoteGenerationModel) };
@@ -256,15 +251,25 @@ export async function preparePresetStart({
   viewer: PresetViewer & { userId: string };
   body: unknown;
   dependencies?: PresetServiceDependencies;
-}): Promise<{ presetVersionId: string; version: number; statusPath: string; startBody: Record<string, unknown> }> {
+}): Promise<{
+  presetVersionId: string;
+  version: number;
+  statusPath: string;
+  startBody: Record<string, unknown>;
+  /** The box each of the start body's inputs came from, by index: a refusal names a box, never a slot. */
+  inputBoxes: string[];
+}> {
   const parsed = readPresetRunBody(body, { forStart: true });
   const found = await presetForRun(client, slug, viewer, parsed.version);
   const snapshot = await catalogFor(viewer.platform, dependencies);
   const run = runFor(snapshot, found, parsed.inputs);
+  const named = new Set(parsed.inputs.map((input) => input.box));
   return {
     presetVersionId: found.version.id,
     version: found.version.version,
     statusPath: PRESET_STATUS_PATHS[found.version.modelKind],
     startBody: presetStartRequestBody(run, parsed.expectedCostCredits),
+    // `buildPresetRunRequest` puts each named box's file on the run in the version's box order.
+    inputBoxes: found.version.boxes.filter((box) => named.has(box.key)).map((box) => box.key),
   };
 }

@@ -4296,7 +4296,7 @@
       "headers": {
         "Idempotency-Key": "a UUID made once per press of Generate and sent with every retry of it"
       },
-      "note": "The creators' start (POST /api/generations) with a body the server builds from the template, followed on the creators' status route it names (statusPath, ?id= the predictionId): the same price check, queue, hold, refund and refusal codes (startGeneration), plus the three below. The creation records the template version and no prompt, and cannot be remixed: Remix answers TEMPLATE_RESULT_NOT_REMIXABLE.",
+      "note": "The creators' start (POST /api/generations) with a body the server builds from the template, followed on the creators' status route it names (statusPath, ?id= the predictionId): the same price check, queue, hold, refund and refusal codes (startGeneration), plus the three below. expectedCostCredits is required: the price the page showed, never exceeded (cost_changed when the price rose, with nothing held: quote again). The answer never names the run's model or catalog revision, and REFERENCE_DURATION_CHANGED names the page's boxes. The creation records the template version and no prompt, and cannot be remixed: Remix answers TEMPLATE_RESULT_NOT_REMIXABLE.",
       "request": {
         "version": 3,
         "inputs": [
@@ -4321,8 +4321,6 @@
         "status": "processing",
         "remainingCredits": 832,
         "cost": 168,
-        "catalogRevision": "catalog-rev-1",
-        "modelId": "gemini-omni-video",
         "preset": {
           "slug": "cosplay-transition",
           "version": 3
@@ -4338,8 +4336,6 @@
           "queued": true,
           "remainingCredits": 832,
           "cost": 168,
-          "catalogRevision": "catalog-rev-1",
-          "modelId": "gemini-omni-video",
           "preset": {
             "slug": "cosplay-transition",
             "version": 3
@@ -4370,6 +4366,21 @@
             "fieldErrors": {
               "inputs.clip": "Use a clip of 30 seconds or less."
             }
+          }
+        },
+        "referenceDurationChanged": {
+          "status": 409,
+          "body": {
+            "code": "REFERENCE_DURATION_CHANGED",
+            "error": "Your reference media runs longer than the length this price was based on. Check the updated cost, then generate again.",
+            "costCredits": 299,
+            "quotedCostCredits": 276,
+            "inputs": [
+              {
+                "box": "clip",
+                "durationSeconds": 13.1
+              }
+            ]
           }
         }
       }

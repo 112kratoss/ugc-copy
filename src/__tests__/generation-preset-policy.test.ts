@@ -6,7 +6,9 @@ import {
   PRESET_CHANGED_CODE,
   PRESET_CONSENT_LINE,
   PRESET_NOT_FOUND_CODE,
+  PRESET_PRICE_REFUSAL_CODES,
   PRESET_REFUSAL_WORDS,
+  presetPriceChangedWords,
   presetBoxAction,
   presetBoxesReady,
   presetClipProblem,
@@ -17,6 +19,7 @@ import {
   presetShownPrice,
   presetStartBody,
   presetStartPrice,
+  isPresetSlug,
   readPresetList,
   readPresetQuote,
   readPresetStartResponse,
@@ -125,10 +128,22 @@ describe('one-tap templates: the shared rules both clients read', () => {
   it('reads a quote, and has words for every refusal a preset route answers', () => {
     expect(readPresetQuote(endpoints.quotePreset.response)).toEqual({ version: 3, costCredits: 168 });
     expect(readPresetQuote({ version: 3, costCredits: 1.5 })).toBeNull();
+    // Every refusal the start can answer has words, or is a price refusal the page answers by asking again.
     for (const error of Object.values(endpoints.startPresetRun.errors)) {
-      expect(PRESET_REFUSAL_WORDS[error.body.code]).toEqual(expect.any(String));
+      const answered = PRESET_REFUSAL_WORDS[error.body.code] !== undefined || PRESET_PRICE_REFUSAL_CODES.has(error.body.code);
+      expect(answered).toBe(true);
     }
     expect([PRESET_NOT_FOUND_CODE, PRESET_CHANGED_CODE, INVALID_PRESET_INPUTS_CODE].sort())
       .toEqual(Object.keys(PRESET_REFUSAL_WORDS).sort());
+    expect([...PRESET_PRICE_REFUSAL_CODES].sort()).toEqual(['CATALOG_CHANGED', 'REFERENCE_DURATION_CHANGED', 'cost_changed']);
+    expect(presetPriceChangedWords(299)).toBe('The price is now 299 credits. Generate again to go on.');
+    expect(presetPriceChangedWords(null)).toBe('The price of this run changed. Getting the new price…');
+  });
+
+  it('takes a slug of words, never an id, which opens a canvas template at the same address', () => {
+    expect(isPresetSlug('cosplay-transition')).toBe(true);
+    expect(isPresetSlug('8a60820c-8d43-4e10-9260-a8331added9f')).toBe(false);
+    expect(isPresetSlug('Not-A-Slug')).toBe(false);
+    expect(isPresetSlug('ab')).toBe(false);
   });
 });
