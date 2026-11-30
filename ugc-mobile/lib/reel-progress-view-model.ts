@@ -51,6 +51,20 @@ export function reelCaptionBottom(bottomInset: number): number {
   return Math.max(cleanInset(bottomInset) + REEL_CAPTION_BOTTOM_LIFT, MIN_HIT_TARGET_PT + REEL_CAPTION_SLOP_BELOW);
 }
 
+/** The caption's last row (`components/reel-chrome.tsx`): its title and text, the remix credit line, or the creator row. */
+export type ReelCaptionLastRow = 'story' | 'remixCredit' | 'creator';
+
+/**
+ * How far the touch areas of the caption's last row reach below the caption
+ * block. The title and text have none of their own; the remix credit line and
+ * the creator row (with its Follow pill) are lifted to 44pt with slop.
+ */
+export function reelCaptionSlopBelow(lastRow: ReelCaptionLastRow): number {
+  if (lastRow === 'story') return 0;
+  if (lastRow === 'remixCredit') return verticalHitSlop(REEL_REMIX_CREDIT_ROW_HEIGHT).bottom;
+  return Math.max(REEL_FOLLOW_PILL_HIT_SLOP, verticalHitSlop(REEL_CREATOR_ROW_HEIGHT).bottom);
+}
+
 export type ReelProgressFrame = {
   /** The touch area's distance from the bottom of the slide. */
   bottom: number;
@@ -60,22 +74,44 @@ export type ReelProgressFrame = {
   lineCenter: number;
   /** The touch area's distance from each side of the slide: the line and its end slop, nothing wider. */
   side: number;
+  /** How much of the top of the touch area takes a drag only: a tap seeks in the 44pt below it. */
+  tapInsetTop: number;
 };
 
 /**
- * The bar's touch area and line, from the slide's bottom inset. The area ends
- * below the lowest reach of the caption's touch areas, so it takes no touch
- * from them, and runs down into the inset for its 44pt; the line sits just
+ * The bar's touch area and line, from the slide's bottom inset and how far the
+ * caption's last row reaches below it (the most any row does, when not told).
+ * The area runs down into the inset and up to the lowest reach of the
+ * caption's touch areas, so it takes no touch from them; the line sits just
  * above the inset, inside it.
+ *
+ * Above a title, which has no touch area below itself, that is up to the
+ * caption's edge: 18pt over the line on a phone with a home indicator. The
+ * area once stopped 4pt over the line whatever the caption ended with, and a
+ * thumb aimed at the line and landing just above it dragged the slide instead:
+ * Details opened, or the reel closed (owner's recording, 2026-11-30). A tap
+ * still seeks only in the 44pt the area always had, so one that misses the
+ * title does not move the clip.
  */
-export function reelProgressFrame(bottomInset: number): ReelProgressFrame {
+export function reelProgressFrame(bottomInset: number, captionSlopBelow: number = REEL_CAPTION_SLOP_BELOW): ReelProgressFrame {
   const inset = cleanInset(bottomInset);
-  const height = MIN_HIT_TARGET_PT;
-  const top = reelCaptionBottom(inset) - REEL_CAPTION_SLOP_BELOW;
-  const bottom = Math.max(0, top - height);
+  const slop = Number.isFinite(captionSlopBelow)
+    ? Math.min(REEL_CAPTION_SLOP_BELOW, Math.max(0, captionSlopBelow))
+    : REEL_CAPTION_SLOP_BELOW;
+  const captionBottom = reelCaptionBottom(inset);
+  // Where the area always ended, under every row's reach: the line is placed inside this part.
+  const tapTop = captionBottom - REEL_CAPTION_SLOP_BELOW;
+  const bottom = Math.max(0, tapTop - MIN_HIT_TARGET_PT);
+  const height = captionBottom - slop - bottom;
   const halfLine = REEL_PROGRESS_LINE_HELD_HEIGHT / 2;
-  const line = Math.min(bottom + height - halfLine, Math.max(bottom + halfLine, inset + REEL_PROGRESS_LINE_LIFT));
-  return { bottom, height, lineCenter: line - bottom, side: REEL_PROGRESS_SIDE_INSET - REEL_PROGRESS_END_SLOP };
+  const line = Math.min(tapTop - halfLine, Math.max(bottom + halfLine, inset + REEL_PROGRESS_LINE_LIFT));
+  return {
+    bottom,
+    height,
+    lineCenter: line - bottom,
+    side: REEL_PROGRESS_SIDE_INSET - REEL_PROGRESS_END_SLOP,
+    tapInsetTop: Math.max(0, height - MIN_HIT_TARGET_PT),
+  };
 }
 
 /** A finger needs this much sideways travel before the bar takes the touch. */

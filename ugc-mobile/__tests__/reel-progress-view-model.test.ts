@@ -16,6 +16,7 @@ import {
   formatReelClock,
   reelAccessibilityStepSeconds,
   reelCaptionBottom,
+  reelCaptionSlopBelow,
   reelProgressAccessibilityText,
   reelProgressFraction,
   reelProgressFrame,
@@ -27,6 +28,7 @@ import {
   reelSeekSeconds,
   spokenReelClock,
 } from '@/lib/reel-progress-view-model';
+import { reelCaptionLastRow } from '@/lib/reel-overlay-view-model';
 import { appTheme } from '@/lib/theme';
 
 /** The remix credit line's row (`components/remix-credit-line.tsx`): the caption's last row on a remix with no title or text. */
@@ -87,6 +89,105 @@ describe('the caption and the bar under it', () => {
     const frame = reelProgressFrame(34);
     expect(frame.side).toBe(REEL_PROGRESS_SIDE_INSET - REEL_PROGRESS_END_SLOP);
     expect(frame.side).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * A thumb aimed at a 2pt line lands above it as often as on it. The touch area
+ * once stopped 4pt above the line and ran 40pt below it, into the home
+ * indicator's strip, so a drag begun just above the line was the slide's: it
+ * opened Details or closed the reel (owner's recording, iPhone, 2026-11-30).
+ */
+describe('the bar’s reach above its line', () => {
+  it('says how far each last row of the caption reaches below it', () => {
+    expect(reelCaptionSlopBelow('story')).toBe(0);
+    expect(reelCaptionSlopBelow('creator')).toBe(Math.max(REEL_FOLLOW_PILL_HIT_SLOP, verticalHitSlop(REEL_CREATOR_ROW_HEIGHT).bottom));
+    expect(reelCaptionSlopBelow('remixCredit')).toBe(verticalHitSlop(remixCreditRowHeight).bottom);
+    for (const row of ['story', 'creator', 'remixCredit'] as const) {
+      expect(reelCaptionSlopBelow(row)).toBeLessThanOrEqual(REEL_CAPTION_SLOP_BELOW);
+    }
+  });
+
+  for (const inset of [0, 20, 34, 48, 80]) {
+    it(`reaches up to the caption’s title with a ${inset}pt inset`, () => {
+      const frame = reelProgressFrame(inset, reelCaptionSlopBelow('story'));
+      // The title has no touch area below itself, so the bar's begins where the caption ends.
+      expect(frame.bottom + frame.height).toBe(reelCaptionBottom(inset));
+      // The line is drawn where it was.
+      expect(frame.bottom + frame.lineCenter).toBe(reelProgressFrame(inset).bottom + reelProgressFrame(inset).lineCenter);
+      expect(frame.bottom).toBe(reelProgressFrame(inset).bottom);
+    });
+
+    for (const row of ['story', 'creator', 'remixCredit'] as const) {
+      it(`takes no touch from a caption ending in its ${row} row, with a ${inset}pt inset`, () => {
+        const frame = reelProgressFrame(inset, reelCaptionSlopBelow(row));
+        expect(frame.bottom + frame.height).toBeLessThanOrEqual(reelCaptionBottom(inset) - reelCaptionSlopBelow(row));
+        expect(frame.height).toBeGreaterThanOrEqual(MIN_HIT_TARGET_PT);
+      });
+    }
+  }
+
+  it('gives a thumb aimed at the line room above it on a phone with a home indicator or a navigation bar', () => {
+    for (const inset of [34, 48]) {
+      const frame = reelProgressFrame(inset, reelCaptionSlopBelow('story'));
+      expect(frame.height - frame.lineCenter).toBeGreaterThanOrEqual(18);
+    }
+  });
+
+  it('seeks on a tap only near the line, so a tap that misses the title does not move the clip', () => {
+    for (const inset of [0, 34, 48]) {
+      const frame = reelProgressFrame(inset, reelCaptionSlopBelow('story'));
+      expect(frame.height - frame.tapInsetTop).toBe(MIN_HIT_TARGET_PT);
+      expect(reelProgressFrame(inset).tapInsetTop).toBe(0);
+    }
+  });
+
+  it('never reaches past the caption, whatever it is told', () => {
+    expect(reelProgressFrame(34, -20)).toEqual(reelProgressFrame(34, 0));
+    expect(reelProgressFrame(34, Number.NaN)).toEqual(reelProgressFrame(34));
+    expect(reelProgressFrame(34, 99)).toEqual(reelProgressFrame(34));
+  });
+
+  it('reads the caption’s last row from the post', () => {
+    const post = { title: 'Trending', displayText: '', previewKind: undefined, details: undefined };
+    expect(reelCaptionLastRow(post)).toBe('story');
+    expect(reelCaptionLastRow({ ...post, title: '', displayText: 'A dance at dusk' })).toBe('story');
+    // A text slide prints its own title and body: its overlay ends with the creator row.
+    expect(reelCaptionLastRow({ ...post, previewKind: 'text' as const })).toBe('creator');
+    expect(reelCaptionLastRow({ ...post, title: '' })).toBe('creator');
+    expect(reelCaptionLastRow({ ...post, title: '', details: { remixCredit: {} } as never })).toBe('remixCredit');
+    // With a title under it, the credit is not the last row.
+    expect(reelCaptionLastRow({ ...post, details: { remixCredit: {} } as never })).toBe('story');
+  });
+
+  it('reads the caption’s rows in the order the chrome draws them: creator, remix credit, title and text', () => {
+    // The bar is drawn over the caption: were the credit drawn below the
+    // title, a caption read as ending in its title would hand the bar the
+    // credit's touches.
+    const source = readFileSync('components/reel-chrome.tsx', 'utf8');
+    const creator = source.indexOf('{...creatorProfilePress(item.creatorUsername');
+    const credit = source.indexOf('<RemixCreditLine');
+    const story = source.indexOf("accessibilityLabel={captionExpanded ? 'Collapse story' : 'Expand story'}");
+    expect(source.split('<RemixCreditLine').length).toBe(2);
+    expect(creator).toBeGreaterThan(-1);
+    expect(credit).toBeGreaterThan(creator);
+    expect(story).toBeGreaterThan(credit);
+  });
+
+  it('swells the line under a finger in the strip above it only once the finger scrubs', () => {
+    const source = readFileSync('components/reel-progress-bar.tsx', 'utf8');
+    expect(source).toContain('const onLine = touch.y >= tapInsetTop;');
+    expect(source).toContain('if (onLine) held.set(withTiming(1');
+    expect(source).toContain('if (!heldAtDown.get()) held.set(withTiming(1');
+  });
+
+  it('holds the title to no touch area below itself, which the bar’s reach counts on', () => {
+    const source = readFileSync('components/reel-chrome.tsx', 'utf8');
+    const start = source.indexOf("accessibilityLabel={captionExpanded ? 'Collapse story' : 'Expand story'}");
+    expect(start).toBeGreaterThan(-1);
+    const opening = source.slice(source.lastIndexOf('<Pressable', start), source.indexOf('\n          >', start));
+    expect(opening).toContain('onPress={onToggleCaption}');
+    expect(opening).not.toContain('hitSlop');
   });
 });
 
