@@ -33,7 +33,9 @@ import { useAppTheme } from '@/lib/theme-context';
 /**
  * The reel's progress bar: a thin coral line under the caption of the video
  * playing on a slide. A sideways drag scrubs the clip, a tap seeks it, and a
- * swipe up or down that starts on it still moves the reel. Drawn with the
+ * swipe up or down that starts on it still moves the reel. A drag is taken
+ * from the caption's edge down, since a thumb aimed at the line lands above it
+ * as often as on it (`reelProgressFrame`). Drawn with the
  * slide's chrome (`app/viewer.tsx`), so it slides away to Details with the
  * rail and caption; the playing page hands it its player through
  * `ReelScrubberContext` (`lib/reel-scrubber-store.ts`).
@@ -137,7 +139,16 @@ const THUMB_SIZE = 14;
 const LINE_BOX_HEIGHT = REEL_PROGRESS_LINE_HELD_HEIGHT;
 const SCRUB_ACCESSIBILITY_ACTIONS = [{ name: 'increment' }, { name: 'decrement' }, { name: 'activate' }];
 
-export function ReelProgressBar({ store, bottomInset }: { store: ReelVideoScrubberStore; bottomInset: number }) {
+export function ReelProgressBar({
+  store,
+  bottomInset,
+  captionSlopBelow,
+}: {
+  store: ReelVideoScrubberStore;
+  bottomInset: number;
+  /** How far the caption's last row reaches below it (`reelCaptionSlopBelow`): the bar's touch area begins under that. */
+  captionSlopBelow?: number;
+}) {
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
   const screenReader = useScreenReaderRunning();
@@ -146,7 +157,8 @@ export function ReelProgressBar({ store, bottomInset }: { store: ReelVideoScrubb
   // Whole seconds only: what the scrub label and a screen reader say.
   const [clockSeconds, setClockSeconds] = useState(0);
   const interactive = Boolean(player) && durationSeconds > 0;
-  const frame = reelProgressFrame(bottomInset);
+  const frame = reelProgressFrame(bottomInset, captionSlopBelow);
+  const tapInsetTop = frame.tapInsetTop;
 
   const progress = useSharedValue(0);
   const held = useSharedValue(0);
@@ -284,6 +296,9 @@ export function ReelProgressBar({ store, bottomInset }: { store: ReelVideoScrubb
       .enabled(interactive)
       .maxDuration(400)
       .maxDistance(REEL_SCRUB_ACTIVATE_DISTANCE)
+      // The touch area reaches up to the caption for a drag; a tap seeks only
+      // in the 44pt around the line (a negative slop takes the top off).
+      .hitSlop({ top: -tapInsetTop })
       .onEnd((event, success) => {
         'worklet';
         if (!success) return;
@@ -293,7 +308,7 @@ export function ReelProgressBar({ store, bottomInset }: { store: ReelVideoScrubb
         runOnJS(controller.tapSeek)(fraction);
       });
     return Gesture.Race(pan, tap);
-  }, [controller, decided, dragging, held, holdDuration, interactive, progress, releaseDuration, startX, startY, trackWidth]);
+  }, [controller, decided, dragging, held, holdDuration, interactive, progress, releaseDuration, startX, startY, tapInsetTop, trackWidth]);
 
   const onTrackLayout = useCallback((event: LayoutChangeEvent) => {
     trackWidth.set(event.nativeEvent.layout.width);
@@ -327,7 +342,7 @@ export function ReelProgressBar({ store, bottomInset }: { store: ReelVideoScrubb
       {/* The rail and caption fade with their shade while the bar is dragged,
           so the time sits on a shade of its own. */}
       {scrubbing ? (
-        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: frame.height + 8, alignItems: 'center' }}>
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: frame.height - tapInsetTop + 8, alignItems: 'center' }}>
           <View style={{ borderRadius: appTheme.radii.pill, backgroundColor: mediaColors.mediaChip, paddingHorizontal: 12, paddingVertical: 4 }}>
             <AppText variant="button" color={mediaColors.onMedia} style={{ fontVariant: ['tabular-nums'] }}>
               {reelScrubLabel(clockSeconds, durationSeconds)}

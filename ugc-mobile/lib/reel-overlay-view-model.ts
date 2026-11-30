@@ -1,5 +1,6 @@
 import type { ImmersivePreviewItem } from './immersive-preview-view-model';
 import { isPlaceholderTitle } from './placeholder-title';
+import type { ReelCaptionLastRow } from './reel-progress-view-model';
 import type { CreatorFollowAttribution } from './types';
 
 export interface ReelCaption {
@@ -27,6 +28,22 @@ export function buildReelCaption(item: Pick<ImmersivePreviewItem, 'title' | 'dis
     title,
     caption: normalize(caption) === normalize(rawTitle) || isPlaceholderTitle(caption) ? '' : caption,
   };
+}
+
+/**
+ * Which row the reel's caption ends with (`components/reel-chrome.tsx`), for
+ * the progress bar under it: the bar's touch area reaches up to that row's own
+ * (`reelCaptionSlopBelow`). A text slide prints its title and body itself, so
+ * its overlay ends with the creator row; a credit that the line then does not
+ * draw only leaves the bar the reach it always had.
+ */
+export function reelCaptionLastRow(
+  item: Pick<ImmersivePreviewItem, 'title' | 'displayText' | 'previewKind' | 'details'>,
+): ReelCaptionLastRow {
+  if (item.previewKind === 'text') return 'creator';
+  const { title, caption } = buildReelCaption(item);
+  if (title || caption) return 'story';
+  return item.details?.remixCredit ? 'remixCredit' : 'creator';
 }
 
 export interface ReelFollowTarget {

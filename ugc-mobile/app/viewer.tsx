@@ -68,7 +68,7 @@ import {
   useReelScrubbingFor,
 } from '@/components/reel-progress-bar';
 import { wasVideoMovedByReader } from '@/lib/reader-video-moves';
-import { createReelWatchVisit } from '@/lib/reel-progress-view-model';
+import { createReelWatchVisit, reelCaptionSlopBelow } from '@/lib/reel-progress-view-model';
 import { ZoomPostChrome } from '@/components/zoom-post-chrome';
 import {
   getImmersiveInitialIndex,
@@ -113,7 +113,7 @@ import {
   isImmersiveDetailsSlidePageIndex,
   type ImmersiveSlidePage,
 } from '@/lib/immersive-slide-pages';
-import { getReelFollowAttribution, getReelFollowTarget } from '@/lib/reel-overlay-view-model';
+import { getReelFollowAttribution, getReelFollowTarget, reelCaptionLastRow } from '@/lib/reel-overlay-view-model';
 import { announceRecipeUnlocked } from '@/lib/recipe-unlocked-notice';
 import { launchShowcaseRemix, showcaseRemixCreateHref, startShowcaseRemix } from '@/lib/remix-start';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
@@ -2620,6 +2620,8 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   // Joins the progress bar in this slide's chrome to the video playing on one
   // of its media pages (components/reel-progress-bar.tsx).
   const scrubber = useReelScrubberStore();
+  // The bar's touch area reaches up to the touch areas of the caption's last row.
+  const captionSlopBelow = reelCaptionSlopBelow(reelCaptionLastRow(item));
   const horizontalRef = useRef<FlatList<ImmersiveSlidePage>>(null);
   // The chrome and the pages take closures over this item; they are made once
   // per item here, so the memoised slide hands its children stable functions.
@@ -2808,7 +2810,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
             sits on a chip of its own). It has nothing to draw until a video on
             this slide plays. */}
         <MediaZoomChrome>
-          <ReelProgressBar store={scrubber} bottomInset={bottomInset} />
+          <ReelProgressBar store={scrubber} bottomInset={bottomInset} captionSlopBelow={captionSlopBelow} />
         </MediaZoomChrome>
       </Animated.View>
       <DoubleTapSaveHeart
