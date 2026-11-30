@@ -3908,6 +3908,472 @@
         "costCredits": 8
       }
     },
+    "listPresets": {
+      "method": "GET",
+      "path": "/api/presets",
+      "auth": "optional",
+      "query": {
+        "platform": "web or mobile; the x-magicbooklet-client header decides when it is left out"
+      },
+      "cacheControl": "private, no-store",
+      "cacheControlWithoutToken": "public, s-maxage=60, stale-while-revalidate=300",
+      "vary": "Authorization",
+      "rateLimit": {
+        "scope": "generation-preset:read",
+        "limit": 300,
+        "windowSeconds": 600
+      },
+      "note": "Only templates live on the platform whose model that platform's catalog offers. Never a model, setting, prompt or slot.",
+      "response": {
+        "presets": [
+          {
+            "slug": "cosplay-transition",
+            "version": 3,
+            "name": "Cosplay transition",
+            "tagline": "Your face in any cosplay transition",
+            "description": null,
+            "outputKind": "video",
+            "aspectRatio": "9:16",
+            "demo": {
+              "before": [
+                {
+                  "kind": "image",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-1.jpg",
+                  "posterUrl": null
+                },
+                {
+                  "kind": "video",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2.mp4",
+                  "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2-poster.jpg"
+                }
+              ],
+              "after": {
+                "kind": "video",
+                "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after.mp4",
+                "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after-poster.jpg"
+              }
+            },
+            "boxes": [
+              {
+                "key": "photo",
+                "kind": "image",
+                "label": "Your photo",
+                "tip": "A clear head-and-shoulders photo, facing the camera.",
+                "required": true,
+                "minSeconds": null,
+                "maxSeconds": null
+              },
+              {
+                "key": "clip",
+                "kind": "video",
+                "label": "Transition video",
+                "tip": "Up to 30 seconds; the first 10 seconds are used.",
+                "required": true,
+                "minSeconds": 4,
+                "maxSeconds": 30
+              }
+            ],
+            "price": {
+              "credits": 168,
+              "followsLength": false,
+              "sampleSeconds": null
+            },
+            "staged": false
+          },
+          {
+            "slug": "dance-swap",
+            "version": 3,
+            "name": "Dance swap",
+            "tagline": "Your face in any cosplay transition",
+            "description": null,
+            "outputKind": "video",
+            "aspectRatio": "9:16",
+            "demo": {
+              "before": [
+                {
+                  "kind": "image",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-1.jpg",
+                  "posterUrl": null
+                },
+                {
+                  "kind": "video",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2.mp4",
+                  "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2-poster.jpg"
+                }
+              ],
+              "after": {
+                "kind": "video",
+                "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after.mp4",
+                "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after-poster.jpg"
+              }
+            },
+            "boxes": [
+              {
+                "key": "photo",
+                "kind": "image",
+                "label": "Your photo",
+                "tip": "A clear head-and-shoulders photo, facing the camera.",
+                "required": true,
+                "minSeconds": null,
+                "maxSeconds": null
+              },
+              {
+                "key": "clip",
+                "kind": "video",
+                "label": "Transition video",
+                "tip": "Up to 30 seconds; the first 10 seconds are used.",
+                "required": true,
+                "minSeconds": 4,
+                "maxSeconds": 15
+              }
+            ],
+            "price": {
+              "credits": 230,
+              "followsLength": true,
+              "sampleSeconds": 10
+            },
+            "staged": false
+          }
+        ]
+      },
+      "responseVariants": {
+        "none": {
+          "presets": []
+        }
+      }
+    },
+    "getPreset": {
+      "method": "GET",
+      "path": "/api/presets/:slug",
+      "auth": "optional",
+      "query": {
+        "version": "a staged version's number, shown only to the template's testers",
+        "platform": "web or mobile, as listPresets"
+      },
+      "cacheControl": "private, no-store",
+      "cacheControlWithoutToken": "public, s-maxage=60, stale-while-revalidate=300",
+      "vary": "Authorization",
+      "rateLimit": {
+        "scope": "generation-preset:read",
+        "limit": 300,
+        "windowSeconds": 600
+      },
+      "response": {
+        "preset": {
+          "slug": "cosplay-transition",
+          "version": 3,
+          "name": "Cosplay transition",
+          "tagline": "Your face in any cosplay transition",
+          "description": null,
+          "outputKind": "video",
+          "aspectRatio": "9:16",
+          "demo": {
+            "before": [
+              {
+                "kind": "image",
+                "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-1.jpg",
+                "posterUrl": null
+              },
+              {
+                "kind": "video",
+                "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2.mp4",
+                "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2-poster.jpg"
+              }
+            ],
+            "after": {
+              "kind": "video",
+              "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after.mp4",
+              "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after-poster.jpg"
+            }
+          },
+          "boxes": [
+            {
+              "key": "photo",
+              "kind": "image",
+              "label": "Your photo",
+              "tip": "A clear head-and-shoulders photo, facing the camera.",
+              "required": true,
+              "minSeconds": null,
+              "maxSeconds": null
+            },
+            {
+              "key": "clip",
+              "kind": "video",
+              "label": "Transition video",
+              "tip": "Up to 30 seconds; the first 10 seconds are used.",
+              "required": true,
+              "minSeconds": 4,
+              "maxSeconds": 30
+            }
+          ],
+          "price": {
+            "credits": 168,
+            "followsLength": false,
+            "sampleSeconds": null
+          },
+          "staged": false
+        }
+      },
+      "responseVariants": {
+        "stagedForTester": {
+          "preset": {
+            "slug": "cosplay-transition",
+            "version": 4,
+            "name": "Cosplay transition",
+            "tagline": "Your face in any cosplay transition",
+            "description": null,
+            "outputKind": "video",
+            "aspectRatio": "9:16",
+            "demo": {
+              "before": [
+                {
+                  "kind": "image",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-1.jpg",
+                  "posterUrl": null
+                },
+                {
+                  "kind": "video",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2.mp4",
+                  "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2-poster.jpg"
+                }
+              ],
+              "after": {
+                "kind": "video",
+                "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after.mp4",
+                "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after-poster.jpg"
+              }
+            },
+            "boxes": [
+              {
+                "key": "photo",
+                "kind": "image",
+                "label": "Your photo",
+                "tip": "A clear head-and-shoulders photo, facing the camera.",
+                "required": true,
+                "minSeconds": null,
+                "maxSeconds": null
+              },
+              {
+                "key": "clip",
+                "kind": "video",
+                "label": "Transition video",
+                "tip": "Up to 30 seconds; the first 10 seconds are used.",
+                "required": true,
+                "minSeconds": 4,
+                "maxSeconds": 30
+              }
+            ],
+            "price": {
+              "credits": 168,
+              "followsLength": false,
+              "sampleSeconds": null
+            },
+            "staged": true
+          }
+        },
+        "priceFollowsLength": {
+          "preset": {
+            "slug": "dance-swap",
+            "version": 3,
+            "name": "Dance swap",
+            "tagline": "Your face in any cosplay transition",
+            "description": null,
+            "outputKind": "video",
+            "aspectRatio": "9:16",
+            "demo": {
+              "before": [
+                {
+                  "kind": "image",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-1.jpg",
+                  "posterUrl": null
+                },
+                {
+                  "kind": "video",
+                  "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2.mp4",
+                  "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/before-2-poster.jpg"
+                }
+              ],
+              "after": {
+                "kind": "video",
+                "url": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after.mp4",
+                "posterUrl": "https://project.supabase.co/storage/v1/object/public/preset_media/cosplay-transition/v3/after-poster.jpg"
+              }
+            },
+            "boxes": [
+              {
+                "key": "photo",
+                "kind": "image",
+                "label": "Your photo",
+                "tip": "A clear head-and-shoulders photo, facing the camera.",
+                "required": true,
+                "minSeconds": null,
+                "maxSeconds": null
+              },
+              {
+                "key": "clip",
+                "kind": "video",
+                "label": "Transition video",
+                "tip": "Up to 30 seconds; the first 10 seconds are used.",
+                "required": true,
+                "minSeconds": 4,
+                "maxSeconds": 15
+              }
+            ],
+            "price": {
+              "credits": 230,
+              "followsLength": true,
+              "sampleSeconds": 10
+            },
+            "staged": false
+          }
+        }
+      },
+      "errors": {
+        "notFound": {
+          "status": 404,
+          "body": {
+            "code": "PRESET_NOT_FOUND",
+            "error": "This template is not available."
+          }
+        }
+      }
+    },
+    "quotePreset": {
+      "method": "POST",
+      "path": "/api/presets/:slug/quote",
+      "auth": "optional",
+      "cacheControl": "private, no-store",
+      "rateLimit": {
+        "scope": "generation-preset:quote",
+        "limit": 240,
+        "windowSeconds": 600
+      },
+      "request": {
+        "version": 3,
+        "inputs": [
+          {
+            "box": "clip",
+            "durationSeconds": 12.4
+          }
+        ]
+      },
+      "response": {
+        "version": 3,
+        "costCredits": 168
+      },
+      "errors": {
+        "notFound": {
+          "status": 404,
+          "body": {
+            "code": "PRESET_NOT_FOUND",
+            "error": "This template is not available."
+          }
+        },
+        "changed": {
+          "status": 409,
+          "body": {
+            "code": "PRESET_CHANGED",
+            "error": "This template was just updated. Check it again, then generate."
+          }
+        },
+        "invalidInputs": {
+          "status": 422,
+          "body": {
+            "code": "INVALID_PRESET_INPUTS",
+            "error": "Check the template's boxes, then try again.",
+            "fieldErrors": {
+              "inputs.clip": "Use a clip of 30 seconds or less."
+            }
+          }
+        }
+      }
+    },
+    "startPresetRun": {
+      "method": "POST",
+      "path": "/api/presets/:slug/runs",
+      "auth": "required",
+      "cacheControl": "private, no-store",
+      "headers": {
+        "Idempotency-Key": "a UUID made once per press of Generate and sent with every retry of it"
+      },
+      "note": "The creators' start (POST /api/generations) with a body the server builds from the template, followed on the creators' status route it names (statusPath, ?id= the predictionId): the same price check, queue, hold, refund and refusal codes (startGeneration), plus the three below. The creation records the template version and no prompt, and cannot be remixed: Remix answers TEMPLATE_RESULT_NOT_REMIXABLE.",
+      "request": {
+        "version": 3,
+        "inputs": [
+          {
+            "box": "photo",
+            "url": "https://project.supabase.co/storage/v1/object/sign/uploads/user-1/photo.jpg?token=signed",
+            "storagePath": "user-1/photo.jpg"
+          },
+          {
+            "box": "clip",
+            "url": "https://project.supabase.co/storage/v1/object/sign/uploads/user-1/clip.mp4?token=signed",
+            "storagePath": "user-1/clip.mp4",
+            "durationSeconds": 12.4
+          }
+        ],
+        "expectedCostCredits": 168
+      },
+      "response": {
+        "success": true,
+        "predictionId": "kie-task-1",
+        "generationId": "33333333-3333-4333-8333-333333333333",
+        "status": "processing",
+        "remainingCredits": 832,
+        "cost": 168,
+        "catalogRevision": "catalog-rev-1",
+        "modelId": "gemini-omni-video",
+        "preset": {
+          "slug": "cosplay-transition",
+          "version": 3
+        },
+        "statusPath": "/api/generate-video"
+      },
+      "responseVariants": {
+        "queued": {
+          "success": true,
+          "predictionId": "33333333-3333-4333-8333-333333333333",
+          "generationId": "33333333-3333-4333-8333-333333333333",
+          "status": "waiting",
+          "queued": true,
+          "remainingCredits": 832,
+          "cost": 168,
+          "catalogRevision": "catalog-rev-1",
+          "modelId": "gemini-omni-video",
+          "preset": {
+            "slug": "cosplay-transition",
+            "version": 3
+          },
+          "statusPath": "/api/generate-video"
+        }
+      },
+      "errors": {
+        "notFound": {
+          "status": 404,
+          "body": {
+            "code": "PRESET_NOT_FOUND",
+            "error": "This template is not available."
+          }
+        },
+        "changed": {
+          "status": 409,
+          "body": {
+            "code": "PRESET_CHANGED",
+            "error": "This template was just updated. Check it again, then generate."
+          }
+        },
+        "invalidInputs": {
+          "status": 422,
+          "body": {
+            "code": "INVALID_PRESET_INPUTS",
+            "error": "Check the template's boxes, then try again.",
+            "fieldErrors": {
+              "inputs.clip": "Use a clip of 30 seconds or less."
+            }
+          }
+        }
+      }
+    },
     "startGeneration": {
       "method": "POST",
       "path": "/api/generations",

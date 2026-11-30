@@ -15,6 +15,7 @@ import {
 import { remixCreatePathForCategory } from '@/lib/remix-tools';
 import { isUserRelationshipBlocked } from '@/lib/moderation-service';
 import { findPublicPostReferenceByIdOrGenerationId } from '@/lib/posts-server';
+import type { PresetRunLink } from '@/lib/preset-result';
 import type { TemplateRunLink } from '@/lib/template-result';
 
 type PostReference = {
@@ -24,7 +25,7 @@ type PostReference = {
   category?: string | null;
 };
 
-type GenerationRow = TemplateRunLink & {
+type GenerationRow = TemplateRunLink & PresetRunLink & {
   id?: string | null;
   user_id?: string | null;
   is_public?: boolean | null;
@@ -160,7 +161,7 @@ export async function remixShowcasePostForRoute({
   // remix-enabled recipe on it is unlocked, and nobody for a template's result.
   const { data: generation, error: generationError } = await serviceClient
     .from('generations')
-    .select('id, user_id, is_public, share_input_media_for_remix, category, creation_mode, model, prompt, workflow_settings, template_run_id, template_run_step_id, remix_recipe_mode')
+    .select('id, user_id, is_public, share_input_media_for_remix, category, creation_mode, model, prompt, workflow_settings, template_run_id, template_run_step_id, preset_version_id, remix_recipe_mode')
     .eq('id', post.generation_id)
     .maybeSingle();
 
@@ -182,6 +183,7 @@ export async function remixShowcasePostForRoute({
       share_input_media_for_remix: generationRow.share_input_media_for_remix ?? null,
       template_run_id: generationRow.template_run_id ?? null,
       template_run_step_id: generationRow.template_run_step_id ?? null,
+      preset_version_id: generationRow.preset_version_id ?? null,
       remix_recipe_mode: generationRow.remix_recipe_mode ?? null,
     },
     requestedPostId: post.id,

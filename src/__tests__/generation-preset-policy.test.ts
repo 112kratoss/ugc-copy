@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+
+import mobileApiContract from '../../contracts/mobile-api-v1.json';
+import {
+  INVALID_PRESET_INPUTS_CODE,
+  PRESET_CHANGED_CODE,
+  PRESET_CONSENT_LINE,
+  PRESET_NOT_FOUND_CODE,
+  PRESET_REFUSAL_WORDS,
+  presetBoxAction,
+  presetBoxesReady,
+  presetClipProblem,
+  presetCreditWords,
+  presetGenerateLabel,
+  presetPriceLine,
+  presetQuoteBody,
+  presetShownPrice,
+  presetStartBody,
+  presetStartPrice,
+  readPresetList,
+  readPresetQuote,
+  readPresetStartResponse,
+  readPresetSummary,
+} from '../../ugc-mobile/lib/preset-policy/preset-policy';
+import { remixInputSlotAction } from '../../ugc-mobile/lib/remix-input-slots/remix-input-slots';
+
+const endpoints = mobileApiContract.endpoints;
+
+describe('one-tap templates: the shared rules both clients read', () => {
+  it('reads the contract\'s list and template answers whole', () => {
+    const presets = readPresetList(endpoints.listPresets.response);
+    expect(presets.map((preset) => preset.slug)).toEqual(['cosplay-transition', 'dance-swap']);
+    expect(presets[0]).toMatchObject({
+      version: 3,
+      outputKind: 'video',
+      aspectRatio: '9:16',
+      price: { credits: 168, followsLength: false, sampleSeconds: null },
+      staged: false,
+    });
+    expect(presets[0].boxes.map((box) => [box.key, box.kind, box.minSeconds, box.maxSeconds]))
+      .toEqual([['photo', 'image', null, null], ['clip', 'video', 4, 30]]);
+    expect(presets[0].demo.before).toHaveLength(2);
+    expect(presets[0].demo.after?.posterUrl).toMatch(/after-poster\.jpg$/);
+    expect(readPresetList(endpoints.listPresets.responseVariants.none)).toEqual([]);
+    expect(readPresetSummary(endpoints.getPreset.responseVariants.stagedForTester.preset)?.staged).toBe(true);
+  });
+
+  it('leaves out what does not hold together: a bad address, no boxes, no name', () => {
+    const preset = endpoints.getPreset.response.preset;
+    expect(readPresetSummary({ ...preset, slug: 'Bad Slug' })).toBeNull();
+    expect(readPresetSummary({ ...preset, boxes: [] })).toBeNull();
+    expect(readPresetSummary({ ...preset, boxes: [{ key: 'photo', kind: 'pdf', label: 'x' }] })).toBeNull();
+    expect(readPresetSummary({ ...preset, name: '  ' })).toBeNull();
+    expect(readPresetSummary({ ...preset, price: { credits: -1 } })?.price).toBeNull();
+    expect(readPresetList({ presets: [preset, { slug: 'x' }] })).toHaveLength(1);
+  });
+
+  it('says the price as the creators say a price, and what a sample clip costs where length decides it', () => {
+    expect(presetCreditWords(1)).toBe('1 credit');
+    expect(presetPriceLine({ credits: 168, followsLength: false, sampleSeconds: null })).toBe('168 credits');
+    expect(presetPriceLine({ credits: 230, followsLength: true, sampleSeconds: 10 }))
+      .toBe('About 230 credits for a 10-second clip');
+    expect(presetPriceLine(null)).toBeNull();
+    expect(presetShownPrice({ credits: 230, followsLength: true, sampleSeconds: 10 }, 276)).toBe('276 credits');
+    expect(presetGenerateLabel(168)).toBe('Generate · 168 credits');
+    expect(presetGenerateLabel(null)).toBe('Generate');
+  });
+
+  it('starts at a known price only: the flat one, or the quote of the person\'s own clip', () => {
+    const flat = { credits: 168, followsLength: false, sampleSeconds: null };
+    const byLength = { credits: 230, followsLength: true, sampleSeconds: 10 };
+    expect(presetStartPrice(flat, null)).toBe(168);
+    expect(presetStartPrice(byLength, null)).toBeNull();
+    expect(presetStartPrice(byLength, 276)).toBe(276);
+    expect(presetStartPrice(null, null)).toBeNull();
+  });
+
+  it('holds a clip to its box\'s bounds, in words, and never a picture', () => {
+    const clip = { kind: 'video' as const, minSeconds: 4, maxSeconds: 30 };
+    expect(presetClipProblem(clip, 12)).toBeNull();
+    expect(presetClipProblem(clip, 31)).toBe('Use a clip of 30 seconds or less.');
+    expect(presetClipProblem(clip, 3.2)).toBe('Use a clip of at least 4 seconds.');
+    // A file measured a hair over its bound is the bound.
+    expect(presetClipProblem(clip, 30.04)).toBeNull();
+    expect(presetClipProblem({ kind: 'audio', minSeconds: null, maxSeconds: 15 }, 20)).toBe('Use a track of 15 seconds or less.');
+    expect(presetClipProblem({ kind: 'image', minSeconds: null, maxSeconds: null }, 99)).toBeNull();
+    expect(presetClipProblem(clip, null)).toBeNull();
+  });
+
+  it('waits for every required box, and calls each empty one as the remix boxes do', () => {
+    const boxes = [{ key: 'photo', required: true }, { key: 'clip', required: true }, { key: 'music', required: false }];
+    expect(presetBoxesReady(boxes, new Set(['photo']))).toBe(false);
+    expect(presetBoxesReady(boxes, new Set(['photo', 'clip']))).toBe(true);
+    expect(presetBoxAction({ kind: 'image' })).toBe(remixInputSlotAction({ kind: 'image', role: 'reference_image' }));
+    expect(presetBoxAction({ kind: 'video' })).toBe('Add your video');
+    expect(PRESET_CONSENT_LINE).toBe('Use a photo of yourself, or of someone who agreed.');
+  });
+
+  it('builds the two requests exactly as the contract pins them', () => {
+    expect(presetQuoteBody(3, [{ box: 'clip', durationSeconds: 12.4 }])).toEqual(endpoints.quotePreset.request);
+    const [photo, clip] = endpoints.startPresetRun.request.inputs;
+    expect(presetStartBody(3, [
+      { box: 'photo', url: photo.url, storagePath: photo.storagePath },
+      { box: 'clip', url: clip.url, storagePath: clip.storagePath, durationSeconds: 12.4 },
+    ], 168)).toEqual(endpoints.startPresetRun.request);
+    expect(presetStartBody(3, [], null)).toEqual({ version: 3, inputs: [] });
+  });
+
+  it('reads a start\'s answer, queued or sent, and nothing that names a status route it does not know', () => {
+    expect(readPresetStartResponse(endpoints.startPresetRun.response)).toEqual({
+      predictionId: 'kie-task-1',
+      generationId: '33333333-3333-4333-8333-333333333333',
+      status: 'processing',
+      queued: false,
+      cost: 168,
+      remainingCredits: 832,
+      statusPath: '/api/generate-video',
+      preset: { slug: 'cosplay-transition', version: 3 },
+    });
+    expect(readPresetStartResponse(endpoints.startPresetRun.responseVariants.queued)).toMatchObject({ status: 'waiting', queued: true });
+    expect(readPresetStartResponse({ ...endpoints.startPresetRun.response, statusPath: 'https://evil.test/x' })).toBeNull();
+    expect(readPresetStartResponse({ ...endpoints.startPresetRun.response, success: false })).toBeNull();
+  });
+
+  it('reads a quote, and has words for every refusal a preset route answers', () => {
+    expect(readPresetQuote(endpoints.quotePreset.response)).toEqual({ version: 3, costCredits: 168 });
+    expect(readPresetQuote({ version: 3, costCredits: 1.5 })).toBeNull();
+    for (const error of Object.values(endpoints.startPresetRun.errors)) {
+      expect(PRESET_REFUSAL_WORDS[error.body.code]).toEqual(expect.any(String));
+    }
+    expect([PRESET_NOT_FOUND_CODE, PRESET_CHANGED_CODE, INVALID_PRESET_INPUTS_CODE].sort())
+      .toEqual(Object.keys(PRESET_REFUSAL_WORDS).sort());
+  });
+});

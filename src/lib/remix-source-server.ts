@@ -53,9 +53,10 @@ import {
 } from '@/lib/storage-ownership';
 import type { ShowcaseItemCategory } from '@/lib/showcase';
 import { loadProfileHandle } from '@/lib/profile-server';
+import type { PresetRunLink } from '@/lib/preset-result';
 import type { TemplateRunLink } from '@/lib/template-result';
 
-type RemixSourceGenerationRow = TemplateRunLink & {
+type RemixSourceGenerationRow = TemplateRunLink & PresetRunLink & {
   id: string;
   user_id: string | null;
   is_public: boolean | null;
@@ -77,7 +78,7 @@ type ResultGenerationRow = Pick<
 >;
 
 const GENERATION_SELECT =
-  'id, user_id, is_public, share_input_media_for_remix, output_url, showcase_asset_path, category, creation_mode, model, prompt, title, workflow_settings, template_run_id, template_run_step_id, remix_recipe_mode';
+  'id, user_id, is_public, share_input_media_for_remix, output_url, showcase_asset_path, category, creation_mode, model, prompt, title, workflow_settings, template_run_id, template_run_step_id, preset_version_id, remix_recipe_mode';
 
 // The proxy's answer to a guest on a registered-only path, word for word: the
 // app already reads this code as "sign in to do that".
@@ -366,6 +367,7 @@ export async function loadRemixSourceBundle(
       share_input_media_for_remix: typedGeneration.share_input_media_for_remix ?? null,
       template_run_id: typedGeneration.template_run_id ?? null,
       template_run_step_id: typedGeneration.template_run_step_id ?? null,
+      preset_version_id: typedGeneration.preset_version_id ?? null,
       remix_recipe_mode: typedGeneration.remix_recipe_mode ?? null,
     },
     requestedPostId: options?.postId ?? null,

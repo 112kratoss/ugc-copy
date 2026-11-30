@@ -104,6 +104,7 @@ import {
   providerBodyHasMediaInputs,
 } from '@/lib/generation-content-moderation';
 import { currentGenerationSafetySurface } from '@/lib/generation-safety-surface';
+import { currentGenerationPresetVersionId, withoutPromptSettings } from '@/lib/generation-preset-scope';
 export { getPublicGenerationStartFailure };
 export type { GenerationStartFailureCode, PublicGenerationStartFailure };
 import {
@@ -605,6 +606,12 @@ async function startGenerationRecord(
   if (typeof record.model === 'string' && isRetiredGenerationModel(record.model)) {
     throw new CatalogError('This model is no longer available.', 'MODEL_UNAVAILABLE', 409);
   }
+  // A one-tap template's run (`generation-preset-scope.ts`) records the version it ran and keeps
+  // the template's prompt off its row: nothing read from the row later can give it out.
+  const presetVersionId = currentGenerationPresetVersionId();
+  if (presetVersionId && templateContext) {
+    throw new GenerationServiceError('A template step cannot run as a preset.', 500);
+  }
   const rpcName = templateContext ? 'start_template_generation' : 'start_generation';
   const rpcArgs = templateContext
     ? {
@@ -623,13 +630,17 @@ async function startGenerationRecord(
         p_user_id: record.user_id,
         p_cost: record.cost,
         p_model: record.model,
-        p_prompt: record.prompt ?? null,
+        p_prompt: presetVersionId ? null : record.prompt ?? null,
         p_category: record.category ?? null,
         p_duration: record.duration ?? null,
         p_creation_mode: record.creation_mode ?? null,
         p_source_generation_id: record.source_generation_id ?? null,
-        p_workflow_settings: record.workflow_settings ?? null,
+        p_workflow_settings: presetVersionId
+          ? withoutPromptSettings(record.workflow_settings)
+          : record.workflow_settings ?? null,
         p_client_request_key_hash: record.client_request_key_hash ?? null,
+        // Named only for a preset's run, so every other start calls the function as before.
+        ...(presetVersionId ? { p_preset_version_id: presetVersionId } : {}),
       };
   const { data, error } = await supabase.rpc(rpcName, rpcArgs);
 

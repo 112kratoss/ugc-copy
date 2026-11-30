@@ -100,6 +100,7 @@
     "model": "nano-banana-2",
     "template_run_id": null,
     "template_run_step_id": null,
+    "preset_version_id": null,
     "setup_model": "nano-banana-2",
     "setup_aspect_ratio": "9:16",
     "setup_resolution": "1K",

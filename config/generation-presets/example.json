@@ -1,0 +1,41 @@
+{
+  "manifestVersion": 1,
+  "slug": "example-transition",
+  "name": "Example transition",
+  "tagline": "Your face in any transition video",
+  "description": "The shape of a one-tap template manifest. Real manifests hold the hidden prompt, so they are never committed: keep them in the non-git UGC copy/presets/ folder and stage them with npm run ops:presets.",
+  "output": "video",
+  "model": { "kind": "video", "id": "gemini-omni-video" },
+  "settings": { "aspectRatio": "9:16", "resolution": "720p", "referenceMode": "elements" },
+  "prompt": "PLACEHOLDER: the hidden prompt goes here. It may name the photo by its handle, @me.",
+  "boxes": [
+    {
+      "key": "photo",
+      "kind": "image",
+      "slot": "imageReferences",
+      "handle": "@me",
+      "label": "Your photo",
+      "tip": "A clear head-and-shoulders photo, facing the camera.",
+      "required": true
+    },
+    {
+      "key": "clip",
+      "kind": "video",
+      "slot": "videoReferences",
+      "label": "Transition video",
+      "tip": "Up to 30 seconds; the first 10 seconds are used.",
+      "required": true,
+      "sampleSeconds": 10
+    }
+  ],
+  "rules": { "lengthFromBox": "clip" },
+  "demo": {
+    "before": [
+      { "file": "./example-transition/before-photo.jpg" },
+      { "file": "./example-transition/before-clip.mp4", "poster": "./example-transition/before-clip.jpg" }
+    ],
+    "after": { "file": "./example-transition/after.mp4", "poster": "./example-transition/after.jpg" }
+  },
+  "availability": { "web": true, "mobile": false },
+  "sortOrder": 10
+}
