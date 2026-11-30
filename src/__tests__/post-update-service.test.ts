@@ -8,6 +8,9 @@ const cacheMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/showcase-feed-cache', () => cacheMocks);
+// Moving a post's media to the private bucket is its own module's business; these
+// tests read what the save writes.
+vi.mock('@/lib/nsfw-media-security', () => ({ secureNsfwPostMedia: vi.fn(async () => new Map<string, string>()) }));
 
 import {
   getCanonicalPostMediaStoragePath,
@@ -738,6 +741,111 @@ describe('updateOwnerPostForRoute', () => {
 
         expect(result.ok).toBe(true);
       });
+    });
+  });
+
+  // Owner, 2026-11-30 (`post-content-moderation`): a creator cannot uncover a post
+  // OpenAI rates sexual, nor make a private one public uncovered.
+  describe('the post content check', () => {
+    const textPost = {
+      id: 'post-1',
+      user_id: 'user-1',
+      generation_id: null,
+      visibility: 'public',
+      title: 'Lighting notes',
+      description: null,
+      prompt: null,
+      body: 'Soft key light from the left.',
+      category: 'text',
+      post_format: 'text',
+      source_tool: null,
+      source_tool_slug: null,
+      source_kind: 'manual',
+      archived_at: null,
+      showcase_asset_path: null,
+      output_url: null,
+      review_status: 'visible',
+      is_nsfw: true,
+    };
+
+    async function save(body: Record<string, unknown>, sexual: boolean, post: Record<string, unknown> = textPost) {
+      const { client } = createSupabaseMock({ post, bundle: null });
+      const updatePostWithResourceBundleAtomically = vi.fn(async () => ({
+        postId: 'post-1', visibility: 'public' as const, bundleId: null, bundleStatus: null,
+      }));
+      const checkPostContent = vi.fn(async () => ({ sexual, minors: false, checked: true, configured: true }));
+      const result = await updateOwnerPostForRoute({
+        adminSupabase: client,
+        ownerUserId: 'user-1',
+        postId: 'post-1',
+        body,
+        dependencies: {
+          listSourceToolsCatalog: vi.fn(async () => sourceToolCatalog),
+          getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+          updatePostWithResourceBundleAtomically,
+          replacePostSourceTools: vi.fn(async () => undefined),
+          replacePostMediaItems: vi.fn(async () => undefined),
+          createPostMediaPreview: vi.fn(async () => null),
+          checkPostContent,
+        },
+      });
+      return { result, checkPostContent, updatePostWithResourceBundleAtomically };
+    }
+
+    it('keeps a sexual post mature when its creator turns mature off', async () => {
+      const { result, updatePostWithResourceBundleAtomically } = await save({ isNsfw: false }, true);
+      expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+      expect(updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        patch: expect.objectContaining({ is_nsfw: true }),
+      }));
+    });
+
+    it('lets a creator turn mature off a post that is not sexual', async () => {
+      const { updatePostWithResourceBundleAtomically } = await save({ isNsfw: false }, false);
+      expect(updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        patch: expect.objectContaining({ is_nsfw: false }),
+      }));
+    });
+
+    it('reads only the words of a retitled post already on show, and nothing of an untouched one', async () => {
+      const shown = { ...textPost, is_nsfw: false };
+      const retitled = await save({ title: 'Lighting notes, revised' }, false, shown);
+      expect(retitled.checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
+        texts: expect.arrayContaining(['Lighting notes, revised']),
+        media: [],
+      }));
+      const untouched = await save({ allowRemixes: true }, false, shown);
+      expect(untouched.checkPostContent).not.toHaveBeenCalled();
+    });
+
+    it('refuses a save OpenAI rates sexual about a minor', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { client } = createSupabaseMock({ post: { ...textPost, is_nsfw: false }, bundle: null });
+      const updatePostWithResourceBundleAtomically = vi.fn();
+      const result = await updateOwnerPostForRoute({
+        adminSupabase: client,
+        ownerUserId: 'user-1',
+        postId: 'post-1',
+        body: { title: 'x' },
+        dependencies: {
+          listSourceToolsCatalog: vi.fn(async () => sourceToolCatalog),
+          getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+          updatePostWithResourceBundleAtomically,
+          replacePostSourceTools: vi.fn(async () => undefined),
+          replacePostMediaItems: vi.fn(async () => undefined),
+          createPostMediaPreview: vi.fn(async () => null),
+          checkPostContent: vi.fn(async () => ({ sexual: true, minors: true, checked: true, configured: true })),
+        },
+      });
+      expect(result).toMatchObject({ ok: false, status: 400 });
+      expect(updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+    });
+
+    it('reads a retitled mature post for minors alone, and nothing of a private one', async () => {
+      const mature = await save({ title: 'Lighting notes, revised' }, true);
+      expect(mature.checkPostContent).toHaveBeenCalledWith(expect.objectContaining({ minorsOnly: true, media: [] }));
+      expect((await save({ visibility: 'private', isNsfw: false }, true, { ...textPost, visibility: 'private' })).checkPostContent)
+        .not.toHaveBeenCalled();
     });
   });
 

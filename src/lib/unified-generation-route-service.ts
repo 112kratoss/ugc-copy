@@ -1,3 +1,4 @@
+import { generationSafetySurfaceForRequest, withGenerationSafetySurface } from '@/lib/generation-safety-surface';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isGuestUser } from '@/lib/account-identity';
@@ -330,14 +331,16 @@ export async function postUnifiedGenerationForRoute(
     // limits the run is queued and answers at once, in place of failing
     // (provider-admission.ts). Run steps start elsewhere, with their own retry,
     // and are never queued.
-    const payload = await withProviderSubmissionQueue(() => startUnifiedGenerationForRoute({
+    // The apps' sexual-content rules follow the client (generation-safety-surface.ts).
+    const safetySurface = generationSafetySurfaceForRequest(input.request);
+    const payload = await withProviderSubmissionQueue(() => withGenerationSafetySurface(safetySurface, () => startUnifiedGenerationForRoute({
       request: input.request,
       body,
       userId: user.id,
       callerIsGuest: isGuestUser(user),
       supabase,
       adminSupabase: input.createAdminSupabase() as SupabaseClient,
-    }));
+    })));
 
     // A queued run is sent by whatever serves the queue next. The request that
     // queued it serves it first and longest, once it has answered: it goes on

@@ -1,3 +1,4 @@
+import { generationSafetySurfaceForRequest, withGenerationSafetySurface } from '@/lib/generation-safety-surface';
 import { resolveRunHandleStatus } from '@/lib/generation-run-handle-status';
 import { getVerifiedAuthUserResult } from '@/lib/server-auth-user';
 import { isGuestUser } from '@/lib/account-identity';
@@ -103,14 +104,18 @@ export async function postMotionGenerationForRoute(
 
   try {
     const body = await readRequestBody(input);
-    const payload = await startMotionGenerationForRoute({
-      request: input.request,
-      body,
-      userId: user.id,
-      callerIsGuest: isGuestUser(user),
-      supabase,
-      adminSupabase: input.createAdminSupabase() as MotionRouteSupabaseClient,
-    });
+    // The apps' sexual-content rules follow the client (generation-safety-surface.ts).
+    const payload = await withGenerationSafetySurface(
+      generationSafetySurfaceForRequest(input.request),
+      () => startMotionGenerationForRoute({
+        request: input.request,
+        body,
+        userId: user.id,
+        callerIsGuest: isGuestUser(user),
+        supabase,
+        adminSupabase: input.createAdminSupabase() as MotionRouteSupabaseClient,
+      }),
+    );
 
     return { ok: true, body: payload };
   } catch (error) {

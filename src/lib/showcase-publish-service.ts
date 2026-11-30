@@ -1,3 +1,4 @@
+import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import { postMediaStorageBucket } from '@/lib/post-media-storage';
 import 'server-only';
 import { secureNsfwPostMedia } from '@/lib/nsfw-media-security';
@@ -178,6 +179,8 @@ export type ShowcasePublishServiceDependencies = {
   ensureDurableGenerationMedia: typeof ensureDurableGenerationMedia;
   fetchWithProviderTimeout: typeof fetchWithProviderTimeout;
   openAllowlistedRemoteMedia: typeof openAllowlistedRemoteMedia;
+  /** Whether a post going public is sexual, and so published mature (`post-content-moderation`). */
+  checkPostContent: typeof checkPostContent;
   /** Which of the creation's saved inputs join the recipe, before any byte moves. */
   planGenerationReferenceCopies: typeof planGenerationReferenceCopies;
   /** Their files, copied once every check has passed, right before the write. */
@@ -253,6 +256,7 @@ function resolveDependencies(
     fetchWithProviderTimeout: dependencies?.fetchWithProviderTimeout ?? fetchWithProviderTimeout,
     openAllowlistedRemoteMedia:
       dependencies?.openAllowlistedRemoteMedia ?? openAllowlistedRemoteMedia,
+    checkPostContent: dependencies?.checkPostContent ?? checkPostContent,
     planGenerationReferenceCopies: dependencies?.planGenerationReferenceCopies ?? planGenerationReferenceCopies,
     copyPlannedGenerationReferences: dependencies?.copyPlannedGenerationReferences ?? copyPlannedGenerationReferences,
     loadGenerationInputOrigins: dependencies?.loadGenerationInputOrigins ?? loadGenerationInputOrigins,
@@ -1085,7 +1089,34 @@ export async function publishGenerationToShowcaseForRoute({
       body: { error: CREATION_RECIPE_REQUIRED, code: CREATION_RECIPE_REQUIRED_CODE, field: 'resourceBundle' },
     };
   }
-  const isNsfw = requestBody.isNsfw ?? existingRating.data?.is_nsfw ?? existingPost?.is_nsfw ?? false;
+  const requestedNsfw = requestBody.isNsfw ?? existingRating.data?.is_nsfw ?? existingPost?.is_nsfw ?? false;
+  // A post going public that OpenAI rates sexual is published mature, whatever
+  // was asked (owner, 2026-11-30; `post-content-moderation`): the apps' feeds
+  // show every post, and the website's generation is open.
+  const outputKind = detectedCategory ?? normalizeGenerationShowcaseCategory(generation.category);
+  const contentCheck = shouldExposePost
+    ? await resolvedDependencies.checkPostContent({
+      // Marked mature by its creator: its words, for minors alone.
+      minorsOnly: requestedNsfw,
+      adminSupabase,
+      texts: [resolvedTitle, sanitizedPublicContent.description, sanitizedPublicContent.body, generation.prompt],
+      context: { generationId, userId },
+      media: generation.output_url && outputKind
+        ? [{ storagePath: generation.output_url, kind: outputKind === 'image' ? 'image' : 'video' }]
+        : [],
+    })
+    : null;
+  if (contentCheck?.minors) {
+    // Never live, mature or not: the moderators read the log, and a post of this
+    // creation already on show is hidden, not left as it was.
+    logBackendError('post_content_moderation_minors', { generationId, userId });
+    const livePost = existingRating.data;
+    if (livePost?.id && livePost.visibility !== 'private' && !livePost.archived_at) {
+      await hidePostRatedAboutMinors(adminSupabase, livePost.id, { generationId, userId });
+    }
+    return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
+  }
+  const isNsfw = requestedNsfw || (contentCheck !== null && postNeedsCover(contentCheck));
   if (isNsfw && existingRating.data) await secureNsfwPostMedia(adminSupabase, existingRating.data.id, userId);
   const updatePayload: { is_public: boolean; [key: string]: unknown } = {
     is_public: effectiveIsPublic && !isNsfw,

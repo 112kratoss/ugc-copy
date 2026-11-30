@@ -1,3 +1,4 @@
+import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE, type PostModerationMedia } from '@/lib/post-content-moderation';
 import { postMediaStorageBucket, removePostMediaObjects } from '@/lib/post-media-storage';
 import 'server-only';
 import { secureNsfwPostMedia } from '@/lib/nsfw-media-security';
@@ -279,6 +280,8 @@ type CreationRecipeSource = {
 
 export type PostUpdateDependencies = {
   getMarketplaceQualityErrorForPostBundle?: typeof getMarketplaceQualityErrorForPostBundle;
+  /** Whether a post that stays out of private is sexual, and so kept mature (`post-content-moderation`). */
+  checkPostContent?: typeof checkPostContent;
   /** Which of the creation's saved inputs join the recipe, before any byte moves. */
   planGenerationReferenceCopies?: typeof planGenerationReferenceCopies;
   /** Their files, copied once every check has passed, right before the write. */
@@ -360,6 +363,7 @@ function resolveDependencies(dependencies: PostUpdateDependencies | undefined): 
   return {
     getMarketplaceQualityErrorForPostBundle:
       dependencies?.getMarketplaceQualityErrorForPostBundle ?? getMarketplaceQualityErrorForPostBundle,
+    checkPostContent: dependencies?.checkPostContent ?? checkPostContent,
     planGenerationReferenceCopies: dependencies?.planGenerationReferenceCopies ?? planGenerationReferenceCopies,
     copyPlannedGenerationReferences: dependencies?.copyPlannedGenerationReferences ?? copyPlannedGenerationReferences,
     loadCreationRecipeSource: dependencies?.loadCreationRecipeSource ?? loadCreationRecipeSource,
@@ -731,6 +735,27 @@ function buildStoredBundleForQualityCheck(row: BundleStatusRow): PostResourceBun
       items: Array.isArray(row.resource_items) ? row.resource_items : [],
     } as NonNullable<PostResourceBundleInput['resources']>,
   };
+}
+
+/** The pictures and clips of a post, as the post content check reads them (`post-content-moderation`). */
+function postModerationMedia(items: ReadonlyArray<{
+  mediaKind: string | null | undefined;
+  storagePath: string | null | undefined;
+  displayStoragePath?: string | null;
+  previewStoragePath?: string | null;
+  renditionStoragePath?: string | null;
+}>): PostModerationMedia[] {
+  return items.flatMap((item): PostModerationMedia[] => {
+    if (item.mediaKind === 'image') {
+      const storagePath = item.displayStoragePath ?? item.previewStoragePath ?? item.storagePath;
+      return storagePath ? [{ storagePath, kind: 'image' }] : [];
+    }
+    if (item.mediaKind === 'video') {
+      const storagePath = item.renditionStoragePath ?? item.storagePath;
+      return storagePath ? [{ storagePath, kind: 'video' }] : [];
+    }
+    return [];
+  });
 }
 
 async function loadOwnedPostMedia(
@@ -1784,7 +1809,7 @@ export async function updateOwnerPostForRoute({
     if (body.isNsfw !== undefined && typeof body.isNsfw !== 'boolean') {
       return { ok: false, status: 400, body: { error: 'isNsfw must be a boolean.' } };
     }
-    const nextIsNsfw = typeof body.isNsfw === 'boolean' ? body.isNsfw : post.is_nsfw === true;
+    let nextIsNsfw = typeof body.isNsfw === 'boolean' ? body.isNsfw : post.is_nsfw === true;
     const updatePayload: Record<string, unknown> = {
       // Each written only when the save names it (review, 2026-11-17): the update keeps the stored
       // value of a key left out, so a save that names neither never puts back what another device
@@ -1797,6 +1822,56 @@ export async function updateOwnerPostForRoute({
       // Written only when sent (remix plan, phase 2): an older composer's save keeps the post's own.
       ...(typeof body.allowRemixes === 'boolean' ? { remixes_allowed: body.allowRemixes } : {}),
     };
+    // A post that stays out of private and OpenAI rates sexual, or that it could
+    // not check, stays mature whatever the save asked (owner, 2026-11-30;
+    // `post-content-moderation`): a creator cannot uncover one, nor make a private
+    // one public uncovered. Read before the creation's showcase copy is made,
+    // which is private when mature. A save that only retitles a post already on
+    // show is read for its words alone, and one that changes nothing it shows is
+    // not read at all.
+    const startsShowing = normalizeVisibility(post.visibility) === 'private' && nextVisibility !== 'private';
+    const uncovering = post.is_nsfw === true && !nextIsNsfw;
+    const wordsChanged = ['title', 'description', 'body'].some((key) => Object.prototype.hasOwnProperty.call(body, key));
+    if (nextVisibility !== 'private' && (startsShowing || uncovering || wordsChanged)) {
+      // A post staying mature is read from its words, for minors alone.
+      const minorsOnly = nextIsNsfw;
+      const readsMedia = !minorsOnly && (startsShowing || uncovering);
+      const storedMedia: PostModerationMedia[] = !readsMedia
+        ? []
+        : post.output_url
+          ? [{
+            storagePath: post.output_url,
+            kind: normalizeGenerationShowcaseCategory(post.category) === 'image' ? 'image' : 'video',
+          }]
+          : postModerationMedia((await loadOwnedPostMedia(adminSupabase, postId)).map((row) => ({
+            mediaKind: row.media_kind,
+            storagePath: row.storage_path,
+            displayStoragePath: row.display_storage_path,
+            previewStoragePath: row.preview_storage_path,
+            renditionStoragePath: row.rendition_storage_path,
+          })));
+      const contentCheck = await resolvedDependencies.checkPostContent({
+        adminSupabase,
+        texts: [nextTitle, nextDescription, nextBody, post.prompt],
+        media: storedMedia,
+        context: { postId, userId: ownerUserId },
+        minorsOnly,
+      });
+      if (contentCheck.minors) {
+        // Never live, mature or not: the moderators read the log, and a post
+        // already on show is hidden rather than left as it was.
+        logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
+        // Unlisted counts as on show here: anyone with its link can open it.
+        if (post.visibility !== 'private' && !post.archived_at) {
+          await hidePostRatedAboutMinors(adminSupabase, postId, { userId: ownerUserId });
+        }
+        return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
+      }
+      if (!minorsOnly && postNeedsCover(contentCheck)) {
+        nextIsNsfw = true;
+        updatePayload.is_nsfw = true;
+      }
+    }
 
     if (Object.prototype.hasOwnProperty.call(body, 'title') || titleReplacedForRecipe) {
       updatePayload.title = nextTitle;
@@ -2033,6 +2108,24 @@ export async function updateOwnerPostForRoute({
         return preparedResult.error;
       }
       preparedMedia = preparedResult.prepared;
+      // New pictures or clips in the save are checked too, before the write.
+      if (preparedMedia && nextVisibility !== 'private' && !nextIsNsfw) {
+        const contentCheck = await resolvedDependencies.checkPostContent({
+          adminSupabase,
+          texts: [],
+          media: postModerationMedia(preparedMedia.mediaItems),
+          context: { postId, userId: ownerUserId },
+        });
+        if (contentCheck.minors) {
+          logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
+          await rollbackPreparedEditedPostMedia(adminSupabase, preparedMedia);
+          return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
+        }
+        if (postNeedsCover(contentCheck)) {
+          nextIsNsfw = true;
+          updatePayload.is_nsfw = true;
+        }
+      }
     }
 
     try {

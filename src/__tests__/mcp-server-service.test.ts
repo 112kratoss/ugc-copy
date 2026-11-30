@@ -775,6 +775,19 @@ describe('create_media', () => {
     expect(text(result)).toContain('nothing new was charged');
   });
 
+  it('starts an agent\'s run under the apps\' safety rules, whatever its request says', async () => {
+    const { currentGenerationSafetySurface } = await import('@/lib/generation-safety-surface');
+    const { context, services } = harness();
+    let surface: string | null = null;
+    const start = services.postUnifiedGenerationForRoute;
+    vi.mocked(start).mockImplementationOnce(async (...args: unknown[]) => {
+      surface = currentGenerationSafetySurface();
+      return (start as unknown as (...a: unknown[]) => Promise<unknown>)(...args) as never;
+    });
+    await tool('create_media').handle(run, context);
+    expect(surface).toBe('app');
+  });
+
   it('answers a drifted price COST_CHANGED with the fresh quote, and starts once the agent confirms it', async () => {
     const postUnifiedGenerationForRoute = vi.fn()
       .mockResolvedValueOnce({ ok: false, status: 409, body: { code: 'cost_changed', error: 'The price of this run changed.' } })

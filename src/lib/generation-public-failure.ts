@@ -8,11 +8,18 @@ export type GenerationStartFailureCode =
   | 'submission_pending'
   | 'prompt_blocked';
 
-/** Shown when `generation-prompt-safety` refuses a prompt; kept here so client
+/** Shown when `generation-prompt-safety` refuses a prompt, or
+ * `generation-content-moderation` a prompt or a picture; kept here so client
  * code can reuse the copy without bundling the rules. */
 export const GENERATION_PROMPT_BLOCKED_MESSAGE =
   'Magic Booklet can’t create this. We don’t make nude, undressed, see-through or sexual images of people, '
-  + 'or anything sexual involving minors. Edit your prompt and try again. No credits were used.';
+  + 'or anything sexual involving minors. Change your prompt or picture and try again. No credits were used.';
+
+/** Shown when `generation-content-moderation` could not check a picture, which
+ * is never let through unchecked. Answered as `invalid_input_media`. */
+export const GENERATION_PICTURE_UNCHECKED_MESSAGE =
+  'We couldn’t check one of your pictures. Try again in a moment, or use a JPEG, PNG or WebP picture. '
+  + 'No credits were used.';
 
 /** Shown while a submission's outcome is unknown and its credits are confirmed
  * as still reserved. A run worker shows the same words on a step it links
@@ -336,6 +343,10 @@ export function getPublicGenerationStartFailure(error: unknown): PublicGeneratio
 
   if (code === 'prompt blocked') {
     return { code: 'prompt_blocked', message: GENERATION_PROMPT_BLOCKED_MESSAGE };
+  }
+  // Before the words are read: "try again in a moment" must not read as a busy provider.
+  if (errorMessage(error).trim() === GENERATION_PICTURE_UNCHECKED_MESSAGE) {
+    return { code: 'invalid_input_media', message: GENERATION_PICTURE_UNCHECKED_MESSAGE };
   }
 
   // Read by its code alone, before any words: they carry a label the creator chose, and

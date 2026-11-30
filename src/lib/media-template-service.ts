@@ -1,3 +1,4 @@
+import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import 'server-only';
 
 import path from 'node:path';
@@ -682,7 +683,13 @@ async function copyFixedAssets(params: {
   }
 }
 
-export async function publishMediaTemplate(client: SupabaseClient, userId: string, templateId: string, body: unknown) {
+export async function publishMediaTemplate(
+  client: SupabaseClient,
+  userId: string,
+  templateId: string,
+  body: unknown,
+  dependencies: { checkContent?: typeof checkPostContent } = {},
+) {
   const template = await loadOwnedTemplate(client, templateId, userId);
   // Before any asset is copied; activation checks again under the row lock.
   assertTemplateNotTakenDown(template);
@@ -716,6 +723,28 @@ export async function publishMediaTemplate(client: SupabaseClient, userId: strin
       || (testRun.catalog_revision ?? null) !== (compiled.catalogRevision ?? null)
       || !testRun.result_url) {
     throw new MediaTemplateError('Run a successful test of this exact workflow revision before publishing.', 409, 'TEST_REQUIRED');
+  }
+
+  // A template's example is shown to everyone on Templates, in the apps too
+  // (owner, 2026-11-30; `post-content-moderation`). One rated sexual, or that
+  // could not be read, is not published: a template has no mature cover.
+  const demoCheck = await (dependencies.checkContent ?? checkPostContent)({
+    adminSupabase: client,
+    texts: [template.name, template.description],
+    media: testRun.result_url && (compiled.outputKind === 'image' || compiled.outputKind === 'video')
+      ? [{ storagePath: testRun.result_url, kind: compiled.outputKind }]
+      : [],
+    context: { templateId: template.id, userId },
+  });
+  if (demoCheck.minors) {
+    logBackendError('post_content_moderation_minors', { templateId: template.id, userId });
+    throw new MediaTemplateError(POST_CONTENT_REFUSED_MESSAGE, 400, 'TEMPLATE_CONTENT_REFUSED');
+  }
+  if (demoCheck.sexual) {
+    throw new MediaTemplateError('This template’s example shows sexual content, so it can’t be published as a template.', 400, 'TEMPLATE_CONTENT_REFUSED');
+  }
+  if (postNeedsCover(demoCheck)) {
+    throw new MediaTemplateError('We couldn’t check this template’s example. Try again in a moment.', 503, 'TEMPLATE_CONTENT_UNCHECKED');
   }
 
   const versionId = randomUUID();

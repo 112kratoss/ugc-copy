@@ -92,6 +92,7 @@ import { enhancePromptForUser } from '@/lib/prompt-enhancement-service';
 import { getPromptEnhancementCost } from '@/lib/prompt-enhancer';
 import { publishGenerationToShowcaseForRoute } from '@/lib/showcase-publish-service';
 import { postUnifiedGenerationForRoute } from '@/lib/unified-generation-route-service';
+import { withGenerationSafetySurface } from '@/lib/generation-safety-surface';
 import {
   buildUnifiedGenerationQuoteInput,
   parseUnifiedGenerationRequest,
@@ -791,14 +792,16 @@ const createMediaTool = defineTool({
       idempotencyKey,
     };
 
-    const result = await services.postUnifiedGenerationForRoute({
+    // An agent's start keeps the apps' rules (generation-safety-surface.ts): the
+    // agent's own request carries no app header, and would read as the website.
+    const result = await withGenerationSafetySurface('app', () => services.postUnifiedGenerationForRoute({
       request: context.request,
       readRequestBody: async () => body,
       createUserSupabase: context.createUserSupabase,
       createAdminSupabase: context.createAdminSupabase,
       kieApiKey: context.kieApiKey,
       runAfterResponse: context.runAfterResponse,
-    });
+    }));
 
     if (result.ok) {
       const payload = result.body;

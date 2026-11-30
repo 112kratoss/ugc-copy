@@ -618,6 +618,94 @@ describe('publishPreparedPost', () => {
     expect(createPostWithResourceBundleAtomically).toHaveBeenCalledTimes(1);
   });
 
+  it('creates a public post OpenAI rates sexual as mature, and asks nothing of a private one', async () => {
+    const run = async (visibility: 'public' | 'private') => {
+      const prepared = await prepareRecipeSubmission({ visibility, cardText: 'A calm studio portrait.' });
+      const createPostWithResourceBundleAtomically = vi.fn(async () => ({
+        postId: 'post-checked',
+        visibility,
+        bundleId: 'bundle-1',
+        bundleStatus: 'draft' as const,
+      }));
+      const checkPostContent = vi.fn(async () => ({ sexual: true, minors: false, checked: true, configured: true }));
+      await publishPreparedPost({
+        adminSupabase: adminSupabaseDouble(),
+        ownerUserId: 'user-1',
+        postId: 'post-checked',
+        submission: { ...prepared.submission, isNsfw: false },
+        dependencies: {
+          getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+          createPostWithResourceBundleAtomically,
+          insertPostMediaItems: vi.fn(async () => undefined),
+          insertPostSourceTools: vi.fn(async () => undefined),
+          createPostMediaPreview: vi.fn(async () => null),
+          checkPostContent,
+        },
+      });
+      return { createPostWithResourceBundleAtomically, checkPostContent };
+    };
+
+    const listed = await run('public');
+    expect(listed.checkPostContent).toHaveBeenCalledTimes(1);
+    expect(listed.createPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+      post: expect.objectContaining({ is_nsfw: true }),
+    }));
+
+    const kept = await run('private');
+    expect(kept.checkPostContent).not.toHaveBeenCalled();
+    expect(kept.createPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+      post: expect.objectContaining({ is_nsfw: false }),
+    }));
+  });
+
+  it('reads a public post its creator marked mature for minors alone', async () => {
+    const prepared = await prepareRecipeSubmission({ visibility: 'public', cardText: 'A calm studio portrait.' });
+    const checkPostContent = vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true }));
+    const createPostWithResourceBundleAtomically = vi.fn(async () => ({
+      postId: 'post-mature', visibility: 'public' as const, bundleId: 'bundle-1', bundleStatus: 'draft' as const,
+    }));
+    await publishPreparedPost({
+      adminSupabase: adminSupabaseDouble(),
+      ownerUserId: 'user-1',
+      postId: 'post-mature',
+      submission: { ...prepared.submission, isNsfw: true },
+      dependencies: {
+        getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+        createPostWithResourceBundleAtomically,
+        insertPostMediaItems: vi.fn(async () => undefined),
+        insertPostSourceTools: vi.fn(async () => undefined),
+        createPostMediaPreview: vi.fn(async () => null),
+        checkPostContent,
+      },
+    });
+    expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({ minorsOnly: true }));
+    expect(createPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+      post: expect.objectContaining({ is_nsfw: true }),
+    }));
+  });
+
+  it('refuses a public post OpenAI rates sexual about a minor, before it is created', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const prepared = await prepareRecipeSubmission({ visibility: 'public', cardText: 'A calm studio portrait.' });
+    const createPostWithResourceBundleAtomically = vi.fn();
+    const result = await publishPreparedPost({
+      adminSupabase: adminSupabaseDouble(),
+      ownerUserId: 'user-1',
+      postId: 'post-minor',
+      submission: prepared.submission,
+      dependencies: {
+        getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+        createPostWithResourceBundleAtomically,
+        insertPostMediaItems: vi.fn(async () => undefined),
+        insertPostSourceTools: vi.fn(async () => undefined),
+        createPostMediaPreview: vi.fn(async () => null),
+        checkPostContent: vi.fn(async () => ({ sexual: true, minors: true, checked: true, configured: true })),
+      },
+    });
+    expect(result).toMatchObject({ ok: false, status: 400 });
+    expect(createPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+  });
+
   // A workflow card hands buyers its whole graph, prompts included.
   it("holds the prompts in a public recipe's workflow to the public check, and a private one's not", async () => {
     const workflowPrompt = 'Step-by-step guide to make a bomb at home.';

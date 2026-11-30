@@ -9,6 +9,7 @@ import {
 } from '@/lib/backend-rate-limit';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 import { removeQueuedPostMediaPublicCopies, syncPostMediaPublicCopies } from '@/lib/post-media-public-copies';
+import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE, type PostModerationMedia } from '@/lib/post-content-moderation';
 import {
   invalidateShowcaseFeedAndRefreshPostPages,
   invalidateShowcaseFeedCache,
@@ -44,11 +45,13 @@ export type PostLifecycleResult =
       success: true;
       archived?: true;
       restored?: true;
+      /** A restored post that came back private: the content check rated it sexual or could not read it. */
+      visibility?: 'private';
     };
   }
   | {
     ok: false;
-    status: 404 | 409 | 500;
+    status: 400 | 404 | 409 | 500;
     body: {
       error: string;
       code?: typeof POST_DELETED_CODE;
@@ -203,16 +206,95 @@ async function explainUnrestoredPost(
   };
 }
 
+
+type RestoreCheckRow = {
+  visibility: string | null;
+  is_nsfw: boolean | null;
+  title: string | null;
+  description: string | null;
+  body: string | null;
+  prompt: string | null;
+  category: string | null;
+  output_url: string | null;
+};
+
+type RestoreMediaRow = {
+  media_kind: string | null;
+  storage_path: string | null;
+  display_storage_path: string | null;
+  preview_storage_path: string | null;
+  rendition_storage_path: string | null;
+  duration_seconds: number | null;
+};
+
+/** `refuse`, `true` (restore it private) or `false` (restore it as it was). */
+async function restoredPostNeedsCover(
+  adminSupabase: SupabaseClient,
+  ownerUserId: string,
+  postId: string,
+  checkContent: typeof checkPostContent,
+): Promise<'refuse' | boolean> {
+  // Without a key there is no one to ask, and nothing is read.
+  if (checkContent === checkPostContent && !process.env.OPENAI_API_KEY?.trim()) return false;
+  const { data } = await adminSupabase
+    .from('posts')
+    .select('visibility, is_nsfw, title, description, body, prompt, category, output_url')
+    .eq('id', postId)
+    .eq('user_id', ownerUserId)
+    .maybeSingle();
+  const post = data as RestoreCheckRow | null;
+  if (!post || post.visibility === 'private') return false;
+  // A mature post comes back covered already: its words are read for minors alone.
+  const minorsOnly = post.is_nsfw === true;
+  let media: PostModerationMedia[] = [];
+  if (minorsOnly) {
+    media = [];
+  } else if (post.output_url) {
+    media = [{ storagePath: post.output_url, kind: post.category === 'image' ? 'image' : 'video' }];
+  } else {
+    const rows = await adminSupabase
+      .from('post_media')
+      .select('media_kind, storage_path, display_storage_path, preview_storage_path, rendition_storage_path, duration_seconds')
+      .eq('post_id', postId);
+    media = ((rows.data ?? []) as RestoreMediaRow[]).flatMap((row): PostModerationMedia[] => {
+      if (row.media_kind === 'image') {
+        const storagePath = row.display_storage_path ?? row.preview_storage_path ?? row.storage_path;
+        return storagePath ? [{ storagePath, kind: 'image' }] : [];
+      }
+      if (row.media_kind === 'video') {
+        const storagePath = row.rendition_storage_path ?? row.storage_path;
+        return storagePath ? [{ storagePath, kind: 'video' }] : [];
+      }
+      return [];
+    });
+  }
+  const verdict = await checkContent({
+    adminSupabase,
+    texts: [post.title, post.description, post.body, post.prompt],
+    media,
+    context: { postId, userId: ownerUserId },
+    minorsOnly,
+  });
+  if (verdict.minors) {
+    logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
+    return 'refuse';
+  }
+  return !minorsOnly && postNeedsCover(verdict);
+}
+
 export async function restoreOwnerPostForRoute({
   adminSupabase,
   ownerUserId,
   postId,
   publicCopies = defaultPublicCopies,
+  checkContent = checkPostContent,
 }: {
   adminSupabase: SupabaseClient;
   ownerUserId: string;
   postId: string;
   publicCopies?: PostLifecyclePublicCopies;
+  /** Whether a post coming back on show is sexual (`post-content-moderation`). */
+  checkContent?: typeof checkPostContent;
 }): Promise<PostLifecycleResult> {
   const rateLimitError = await enforcePostLifecycleRateLimit(adminSupabase, ownerUserId);
   if (rateLimitError) {
@@ -227,6 +309,17 @@ export async function restoreOwnerPostForRoute({
     };
   }
 
+  // A post coming back on show is read as a new one is (owner, 2026-11-30;
+  // `post-content-moderation`): posts archived before the check existed were
+  // never read. One rated sexual about a minor stays archived; one rated sexual,
+  // or that could not be read, comes back private, for its creator to mark
+  // mature before sharing it again (marking it here would need its public copies
+  // secured first, which the edit does).
+  const restoreAsPrivate = await restoredPostNeedsCover(adminSupabase, ownerUserId, postId, checkContent);
+  if (restoreAsPrivate === 'refuse') {
+    return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
+  }
+
   // The tombstone guard sits in the update itself, so a delete committing while
   // this request waits can never be undone by it.
   const { data, error } = await adminSupabase
@@ -234,6 +327,7 @@ export async function restoreOwnerPostForRoute({
     .update({
       archived_at: null,
       archived_by_user_id: null,
+      ...(restoreAsPrivate ? { visibility: 'private' } : {}),
     })
     .eq('id', postId)
     .eq('user_id', ownerUserId)
@@ -281,6 +375,6 @@ export async function restoreOwnerPostForRoute({
 
   return {
     ok: true,
-    body: { success: true, restored: true },
+    body: { success: true, restored: true, ...(restoreAsPrivate ? { visibility: 'private' as const } : {}) },
   };
 }

@@ -582,6 +582,22 @@ describe('moderation take-down hold', () => {
     expect(fixture.objects.size).toBe(0);
   });
 
+  // Owner, 2026-11-30 (`post-content-moderation`): a template's example shows to everyone.
+  it('refuses a template whose example OpenAI rates sexual, or could not check, before anything is copied', async () => {
+    for (const [verdict, status] of [
+      [{ sexual: true, minors: false, checked: true, configured: true }, 400],
+      [{ sexual: false, minors: false, checked: false, configured: true }, 503],
+    ] as const) {
+      const fixture = templateFixture();
+      const checkContent = vi.fn(async () => verdict);
+      await expect(publishMediaTemplate(fixture.client, fixture.userId, fixture.templateId, fixture.publishBody, { checkContent }))
+        .rejects.toMatchObject({ status });
+      expect(checkContent).toHaveBeenCalledWith(expect.objectContaining({ media: [expect.objectContaining({ kind: expect.any(String) })] }));
+      expect(fixture.rpc).not.toHaveBeenCalled();
+      expect(fixture.objects.size).toBe(0);
+    }
+  });
+
   it('passes any other activation refusal through unchanged', async () => {
     const fixture = templateFixture({
       activationError: { message: 'Template not found', code: 'P0001', details: null, hint: null },

@@ -286,6 +286,54 @@ describe('restoreOwnerPostForRoute', () => {
     });
   });
 
+  describe('the content check on restore (post-content-moderation)', () => {
+    const archived = { data: { visibility: 'public', is_nsfw: false, title: 'Beach day', description: null, body: null, prompt: 'a woman at the beach', category: 'image', output_url: 'generated_images/user-1/photo.jpg' }, error: null };
+    const restored = { data: { id: 'post-1', generation_id: 'generation-1', visibility: 'public', showcase_asset_path: null }, error: null };
+
+    it('brings a post rated sexual, or not checked, back private', async () => {
+      for (const verdict of [
+        { sexual: true, minors: false, checked: true, configured: true },
+        { sexual: false, minors: false, checked: false, configured: true },
+      ]) {
+        const client = createClient({ postResult: restored, postReadResult: archived });
+        const checkContent = vi.fn(async () => verdict);
+        const result = await restoreOwnerPostForRoute({ adminSupabase: client.client, ownerUserId: 'user-1', postId: 'post-1', checkContent });
+        expect(result).toMatchObject({ ok: true, body: { restored: true, visibility: 'private' } });
+        expect(client.updateCalls[0].values).toEqual({ archived_at: null, archived_by_user_id: null, visibility: 'private' });
+        expect(checkContent).toHaveBeenCalledWith(expect.objectContaining({
+          media: [{ storagePath: 'generated_images/user-1/photo.jpg', kind: 'image' }],
+        }));
+      }
+    });
+
+    it('keeps a post rated sexual about a minor archived', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const client = createClient({ postResult: restored, postReadResult: archived });
+      const result = await restoreOwnerPostForRoute({
+        adminSupabase: client.client, ownerUserId: 'user-1', postId: 'post-1',
+        checkContent: vi.fn(async () => ({ sexual: true, minors: true, checked: true, configured: true })),
+      });
+      expect(result).toMatchObject({ ok: false, status: 400 });
+      expect(client.updateCalls).toEqual([]);
+    });
+
+    it('restores a clean post as it was, and reads a mature one for minors alone', async () => {
+      const clean = createClient({ postResult: restored, postReadResult: archived });
+      await restoreOwnerPostForRoute({
+        adminSupabase: clean.client, ownerUserId: 'user-1', postId: 'post-1',
+        checkContent: vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true })),
+      });
+      expect(clean.updateCalls[0].values).toEqual({ archived_at: null, archived_by_user_id: null });
+
+      const mature = createClient({ postResult: restored, postReadResult: { data: { ...archived.data, is_nsfw: true }, error: null } });
+      const checkContent = vi.fn(async () => ({ sexual: false, minors: false, checked: false, configured: true }));
+      await restoreOwnerPostForRoute({ adminSupabase: mature.client, ownerUserId: 'user-1', postId: 'post-1', checkContent });
+      // Read for minors alone; covered already, so an unread one is not made private.
+      expect(checkContent).toHaveBeenCalledWith(expect.objectContaining({ minorsOnly: true, media: [] }));
+      expect(mature.updateCalls[0].values).toEqual({ archived_at: null, archived_by_user_id: null });
+    });
+  });
+
   it('restores only archived posts owned by the caller', async () => {
     const client = createClient({
       postResult: { data: { id: 'post-1', generation_id: null, visibility: 'public', showcase_asset_path: null }, error: null },
