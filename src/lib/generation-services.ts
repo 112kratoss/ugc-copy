@@ -1172,9 +1172,10 @@ export function trimPrompt(prompt: string, errorMessage: string): string {
 }
 
 /**
- * Refuses prompts that ask for nudity, undressing, see-through clothing or
- * anything sexual involving a minor (`generation-prompt-safety`). Start paths
- * call it before any credit hold, so a refusal costs the user nothing.
+ * Refuses prompts that ask for nudity, undressing, see-through clothing, sexual
+ * content, or anything sexual involving a minor (`generation-prompt-safety`).
+ * Start paths call it before any credit hold or provider call, so a refusal
+ * costs the user and Magic Booklet nothing.
  */
 function assertGenerationPromptsAllowed(
   prompts: ReadonlyArray<string | null | undefined>,
