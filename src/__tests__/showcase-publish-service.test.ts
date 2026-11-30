@@ -489,6 +489,39 @@ describe('publishGenerationToShowcaseForRoute', () => {
       } satisfies Partial<ShowcasePublishServiceDependencies>;
     }
 
+    it('publishes a creation OpenAI rates sexual as mature, whatever was asked', async () => {
+      const adminClient = createAdminClientMock(madeAsGuest, null, { linkedGuestIds: ['guest-1'] });
+      const checkPostContent = vi.fn(async () => ({ sexual: true, minors: false, checked: true }));
+      const dependencies = { ...publishDependencies(), checkPostContent };
+
+      const result = await publishGenerationToShowcaseForRoute({
+        adminSupabase: adminClient.client,
+        body: { generationId: 'gen-guest', visibility: 'public', isNsfw: false },
+        userId: 'user-1',
+        dependencies,
+      });
+
+      expect(result).toMatchObject({ ok: true });
+      expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
+        media: [expect.objectContaining({ storagePath: madeAsGuest.output_url })],
+      }));
+      expect(dependencies.publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        post: expect.objectContaining({ is_nsfw: true }),
+      }));
+    });
+
+    it('asks nothing of a post its creator already marked mature', async () => {
+      const adminClient = createAdminClientMock(madeAsGuest, null, { linkedGuestIds: ['guest-1'] });
+      const checkPostContent = vi.fn();
+      await publishGenerationToShowcaseForRoute({
+        adminSupabase: adminClient.client,
+        body: { generationId: 'gen-guest', visibility: 'public', isNsfw: true },
+        userId: 'user-1',
+        dependencies: { ...publishDependencies(), checkPostContent },
+      });
+      expect(checkPostContent).not.toHaveBeenCalled();
+    });
+
     it("publishes it for the account the guest was linked to, as the account's own post", async () => {
       const adminClient = createAdminClientMock(madeAsGuest, null, { linkedGuestIds: ['guest-1'] });
       const dependencies = publishDependencies();

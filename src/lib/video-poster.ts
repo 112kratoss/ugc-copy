@@ -86,6 +86,72 @@ export async function createVideoPosterBufferFromFile(inputPath: string, sourceL
   }
 }
 
+/**
+ * Frames across the opening seconds of a clip, for the post content check
+ * (`post-content-moderation`): a clip can open clean and turn sexual later, as
+ * Google Play's evidence video did at its third second. Each is a JPEG at most
+ * 512 px on its longer side. A seek past the clip's end gives no frame and is
+ * skipped; the first-frame fallback of the poster is not needed here.
+ */
+export const VIDEO_MODERATION_SEEK_SECONDS = [0.5, 1.5, 2.5, 3.5, 5, 7, 9] as const;
+
+export async function createVideoModerationFrames(
+  body: Blob,
+  seekSeconds: readonly number[] = VIDEO_MODERATION_SEEK_SECONDS,
+): Promise<Buffer[]> {
+  // The input is sealed once written, as the poster's is; each frame is written
+  // to a workspace of its own, sized for one frame.
+  const workspace = await createMediaScratchWorkspace(body.size);
+  const inputPath = path.join(workspace.mediaDirectory, 'input-video');
+  try {
+    await pipeline(
+      Readable.fromWeb(body.stream() as NodeReadableStream<Uint8Array>),
+      createWriteStream(inputPath, { flags: 'wx' }),
+    );
+    await workspace.seal();
+    const frames: Buffer[] = [];
+    for (const seconds of seekSeconds) {
+      try {
+        frames.push(await createVideoModerationFrameFromFile(inputPath, formatSeekTime(seconds), workspace.readerLeaseFd));
+      } catch (error) {
+        if (error instanceof MediaOutputLimitError) throw error;
+        // Past the end of a short clip, or an undecodable frame: the others still count.
+      }
+    }
+    return frames;
+  } finally {
+    await workspace.cleanup();
+  }
+}
+
+async function createVideoModerationFrameFromFile(inputPath: string, seekTime: string, sourceLeaseFd: number): Promise<Buffer> {
+  const workspace = await createMediaScratchWorkspace(VIDEO_POSTER_MAX_OUTPUT_BYTES);
+  const framePath = path.join(workspace.mediaDirectory, 'frame.jpg');
+  try {
+    await runVideoPosterFfmpeg(inputPath, framePath, seekTime, sourceLeaseFd, workspace.readerLeaseFd);
+    if ((await stat(framePath)).size >= VIDEO_POSTER_MAX_OUTPUT_BYTES) {
+      throw new MediaOutputLimitError(VIDEO_POSTER_MAX_OUTPUT_BYTES);
+    }
+    const frame = await readFile(framePath);
+    return await sharp(frame)
+      .rotate()
+      .resize({ width: 512, height: 512, fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 80 })
+      .toBuffer();
+  } finally {
+    await workspace.cleanup();
+  }
+}
+
+function formatSeekTime(seconds: number): string {
+  const whole = Math.floor(seconds);
+  const milliseconds = Math.round((seconds - whole) * 1000);
+  const hh = String(Math.floor(whole / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((whole % 3600) / 60)).padStart(2, '0');
+  const ss = String(whole % 60).padStart(2, '0');
+  return `${hh}:${mm}:${ss}.${String(milliseconds).padStart(3, '0')}`;
+}
+
 export function buildVideoPosterArgs(inputPath: string, framePath: string, seekTime: string): string[] {
   return [
     '-y',

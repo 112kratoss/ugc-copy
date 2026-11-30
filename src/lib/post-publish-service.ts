@@ -1,3 +1,4 @@
+import { checkPostContent, type PostModerationMedia } from '@/lib/post-content-moderation';
 import 'server-only';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 
@@ -84,6 +85,8 @@ export type PostPublishDependencies = {
   createPostMediaPreview?: typeof createPostMediaPreview;
   createPostMediaRendition?: typeof createPostMediaRendition;
   syncPostMediaPublicCopies?: typeof syncPostMediaPublicCopies;
+  /** Whether a post going public is sexual, and so published mature (`post-content-moderation`). */
+  checkPostContent?: typeof checkPostContent;
 };
 
 type ResolvedPostPublishDependencies = Required<PostPublishDependencies>;
@@ -125,6 +128,7 @@ function resolveDependencies(dependencies: PostPublishDependencies | undefined):
     createPostMediaPreview: dependencies?.createPostMediaPreview ?? createPostMediaPreview,
     createPostMediaRendition: dependencies?.createPostMediaRendition ?? createPostMediaRendition,
     syncPostMediaPublicCopies: dependencies?.syncPostMediaPublicCopies ?? syncPostMediaPublicCopies,
+    checkPostContent: dependencies?.checkPostContent ?? checkPostContent,
   };
 }
 
@@ -571,6 +575,29 @@ export async function publishPreparedPost({
   // a public post existed with no media rows. Nothing here is visible until
   // everything it needs exists.
   const requestedVisibility = submission.visibility;
+  // A post going public that OpenAI rates sexual is created mature, whatever was
+  // asked (owner, 2026-11-30; `post-content-moderation`): the apps' feeds show
+  // every post, uploads made elsewhere included.
+  let isNsfw = submission.isNsfw === true;
+  if (!isNsfw && requestedVisibility !== 'private') {
+    const contentCheck = await resolvedDependencies.checkPostContent({
+      adminSupabase,
+      texts: [submission.title, submission.description, submission.body],
+      media: persistedMediaItems.flatMap((item): PostModerationMedia[] => {
+        if (item.mediaKind === 'image') {
+          const storagePath = item.displayStoragePath ?? item.previewStoragePath ?? item.storagePath;
+          return storagePath ? [{ storagePath, kind: 'image' }] : [];
+        }
+        if (item.mediaKind === 'video') {
+          const storagePath = item.renditionStoragePath ?? item.storagePath;
+          return storagePath ? [{ storagePath, kind: 'video' }] : [];
+        }
+        return [];
+      }),
+    });
+    if (contentCheck.minors) logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
+    isNsfw = contentCheck.sexual;
+  }
   let post: PostResourceBundleMutationResult;
   try {
     post = await resolvedDependencies.createPostWithResourceBundleAtomically({
@@ -579,7 +606,7 @@ export async function publishPreparedPost({
         id: postId,
         user_id: ownerUserId,
         visibility: 'private',
-        is_nsfw: submission.isNsfw === true,
+        is_nsfw: isNsfw,
         category: submission.category,
         title: submission.title,
         description: submission.description,

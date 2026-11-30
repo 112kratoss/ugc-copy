@@ -118,7 +118,7 @@ export default function PrivacyPolicy() {
                             <li><strong>Payment Processing:</strong> Razorpay, Apple, Google, and RevenueCat - for secure payment and purchase verification</li>
                             <li><strong>Cloud Storage:</strong> Supabase - for file storage</li>
                             <li><strong>AI Processing:</strong> Kie.ai and the model makers listed in section 6 - for image, video, and motion generation and prompt enhancement</li>
-                            <li><strong>Safety Checks:</strong> OpenAI - to check prompts and reference pictures for sexual content before they are sent for generation</li>
+                            <li><strong>Safety Checks:</strong> OpenAI - to check prompts and reference pictures for sexual content before they are sent for generation, and the text, pictures and video frames of posts you make public</li>
                             <li><strong>Service Improvement:</strong> To understand how our Service is used and improve performance</li>
                         </ul>
                         <p className="mt-4">
@@ -157,7 +157,9 @@ export default function PrivacyPolicy() {
                         <p className="mt-4 mb-4">
                             Before a request is sent, <strong>OpenAI</strong> checks its prompt and any pictures in it
                             for sexual content, using its moderation service, which creates nothing. A request it flags
-                            is not sent, and no credits are used.
+                            is not sent, and no credits are used. When you make a post public, OpenAI checks its text,
+                            pictures and frames of its videos the same way, and a post it flags is published as mature
+                            content.
                         </p>
 
                         <h3 className="text-xl font-medium text-white mb-3 mt-6">Why, and for how long</h3>
