@@ -1,6 +1,6 @@
 # Workflow canvas: every tool the app offers (audit and plan, 2026-11-30)
 
-Status: audit done, plan proposed to the owner 2026-11-30. Step 1 (frames follow each model) is PR #987, which adds this file; step 2 (the run check reads the start's rules) is the PR stacked on it (2026-12-01); steps 3 to 8 are not started, and steps 4 to 6 wait for the owner's answers in §5.
+Status: audit done, plan proposed to the owner 2026-11-30. Step 1 (frames follow each model) is PR #987, which adds this file; step 2 (the run check reads the start's rules) is PR #989, stacked on it; step 3 (audio steps priced on the canvas) is PR #993, off main (2026-12-01); steps 4 to 8 are not started, and steps 4 to 6 wait for the owner's answers in §5.
 
 Owner's goal (2026-11-30): "the canvas should be available for many things, like all the tools that's possible should also be included in it". Two tracks were split that day: the canvas becomes the power tool (this plan), and one-tap templates are built as code presets on the generation path by a sibling session ("Templates as code-based presets"). The canvas stays the lab where a preset's recipe is tried first. Nothing here touches the presets' tables, screens or the `/templates` pages.
 
