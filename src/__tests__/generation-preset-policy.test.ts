@@ -175,4 +175,23 @@ describe('one-tap templates: the shared rules both clients read', () => {
     expect(presetStartOutcome(409, { code: 'IDEMPOTENCY_KEY_CONFLICT', error: 'Key reused.' })).toEqual({ kind: 'refused', message: 'Key reused.' });
     expect(presetStartOutcome(429, { code: 'RATE_LIMITED', error: 'Slow down.' })).toEqual({ kind: 'refused', message: 'Slow down.' });
   });
+
+  // #988's recheck: a Check again's refusal was read as the first attempt's end.
+  it('keeps the start when a Check again is refused before the server looks its key up', () => {
+    const errors = endpoints.startPresetRun.errors;
+    const replay = { replay: true };
+    expect(presetStartOutcome(errors.changed.status, errors.changed.body, replay))
+      .toEqual({ kind: 'unconfirmed', message: PRESET_REFUSAL_WORDS.PRESET_CHANGED });
+    expect(presetStartOutcome(errors.notFound.status, errors.notFound.body, replay)).toMatchObject({ kind: 'unconfirmed' });
+    expect(presetStartOutcome(errors.invalidInputs.status, errors.invalidInputs.body, replay)).toMatchObject({ kind: 'unconfirmed' });
+    expect(presetStartOutcome(409, { code: 'IDEMPOTENCY_KEY_REUSED', error: 'This idempotency key was already used for a different generation request.' }, replay))
+      .toMatchObject({ kind: 'unconfirmed' });
+    expect(presetStartOutcome(401, { code: 'UNAUTHORIZED', error: 'Unauthorized.' }, replay)).toMatchObject({ kind: 'unconfirmed' });
+    expect(presetStartOutcome(429, { code: 'RATE_LIMITED', error: 'Slow down.' }, replay)).toMatchObject({ kind: 'unconfirmed' });
+    expect(presetStartOutcome(0, null, { sent: false, replay: true })).toEqual({ kind: 'unconfirmed' });
+    // Refusals the start makes inside the key's lock still end it: no run holds the key.
+    expect(presetStartOutcome(402, { code: 'insufficient_credits', error: 'Insufficient credits.' }, replay)).toEqual({ kind: 'short' });
+    expect(presetStartOutcome(409, { code: 'cost_changed', error: 'The price changed.' }, replay)).toMatchObject({ kind: 'price' });
+    expect(presetStartOutcome(422, { code: 'prompt_blocked', error: 'This photo cannot be used.' }, replay)).toEqual({ kind: 'refused', message: 'This photo cannot be used.' });
+  });
 });

@@ -4,6 +4,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { logBackendError } from '@/lib/backend-logger';
 import {
+  GenerationStartIdempotencyError,
+  hashGenerationStartIdempotencyKey,
+} from '@/lib/generation-start-idempotency';
+import { readQueuedProviderSubmission } from '@/lib/generation-submission-queue-store';
+import {
   quoteGenerationModel,
   type CatalogPlatform,
   type GenerationModelDescriptor,
@@ -271,5 +276,78 @@ export async function preparePresetStart({
     startBody: presetStartRequestBody(run, parsed.expectedCostCredits),
     // `buildPresetRunRequest` puts each named box's file on the run in the version's box order.
     inputBoxes: found.version.boxes.filter((box) => named.has(box.key)).map((box) => box.key),
+  };
+}
+
+const STARTING_STATUSES: ReadonlySet<string> = new Set(['pending', 'waiting', 'processing']);
+
+/**
+ * A preset start this account already made under this key, answered before anything about the
+ * template or the catalog is read again (#988's recheck). The creators' start replays an accepted
+ * attempt before its mutable checks; a preset's start body is rebuilt from the template and the
+ * catalog as they are now, so a release or a new version between a lost answer and Check again
+ * made the same key answer `IDEMPOTENCY_KEY_REUSED` or `PRESET_CHANGED`, and the page started,
+ * and charged, a second run. Null when no preset run holds the key: the start goes on as a first.
+ */
+export async function replayPresetStart(
+  client: SupabaseClient,
+  { userId, idempotencyKey }: { userId: string; idempotencyKey: string },
+): Promise<Record<string, unknown> | null> {
+  const keyHash = hashGenerationStartIdempotencyKey(userId, idempotencyKey);
+  const { data, error } = await client
+    .from('generations')
+    .select('id, prediction_id, status, cost, preset_version_id')
+    .eq('user_id', userId)
+    .eq('client_request_key_hash', keyHash)
+    .maybeSingle();
+  if (error) throw error;
+  const row = data as { id: string; prediction_id: string | null; status: string | null; cost: number | null; preset_version_id: string | null } | null;
+  if (!row?.preset_version_id) return null;
+
+  const { data: versionData, error: versionError } = await client
+    .from('generation_preset_versions')
+    .select('version, model_kind, preset_id')
+    .eq('id', row.preset_version_id)
+    .maybeSingle();
+  if (versionError) throw versionError;
+  const version = versionData as { version: number; model_kind: PresetVersionRecord['modelKind']; preset_id: string } | null;
+  if (!version) return null;
+  const { data: presetData, error: presetError } = await client
+    .from('generation_presets')
+    .select('slug')
+    .eq('id', version.preset_id)
+    .maybeSingle();
+  if (presetError) throw presetError;
+  const slug = (presetData as { slug: string } | null)?.slug;
+  if (!slug) return null;
+
+  // As the creators' replay reads a run (`loadExistingGeneration`): a queued run answers by its
+  // own id, one still being sent says so, and any other is followed by its task, or by its own id
+  // once it ended without one (the status checks take a generation's id as its handle).
+  let queued = false;
+  if (!row.prediction_id) {
+    queued = row.status === 'pending' && Boolean(await readQueuedProviderSubmission(client, row.id));
+    if (!queued && STARTING_STATUSES.has(row.status ?? '')) {
+      throw new GenerationStartIdempotencyError(
+        'A generation with this idempotency key is already starting. Retry shortly.',
+        409,
+        'GENERATION_START_IN_PROGRESS',
+      );
+    }
+  }
+  const { data: profile, error: profileError } = await client.from('profiles').select('credits').eq('id', userId).maybeSingle();
+  if (profileError) throw profileError;
+  const credits = (profile as { credits: number | null } | null)?.credits;
+  return {
+    success: true,
+    predictionId: row.prediction_id ?? row.id,
+    generationId: row.id,
+    status: queued ? 'waiting' : 'processing',
+    ...(queued ? { queued: true } : {}),
+    remainingCredits: typeof credits === 'number' ? credits : 0,
+    cost: typeof row.cost === 'number' ? row.cost : 0,
+    idempotentReplay: true,
+    preset: { slug, version: version.version },
+    statusPath: PRESET_STATUS_PATHS[version.model_kind],
   };
 }
