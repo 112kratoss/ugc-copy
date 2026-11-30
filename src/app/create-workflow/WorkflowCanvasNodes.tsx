@@ -727,8 +727,12 @@ export function getVideoGenerateNodeSummaryWithCapabilities(
   };
 
   if (capabilityValidation) {
+    // Kling 3.0's clips are named video elements, which ride beside its frames on a frames run.
+    const klingClips = data.model === 'kling-3.0-video' && capabilityValidation.referenceVideoCount > 0
+      ? ` • Video refs ${capabilityValidation.referenceVideoCount}/${capabilityValidation.referenceVideoLimit ?? 0}`
+      : '';
     if (capabilityValidation.isMultiShot) {
-      summary.push(`Frames: start${capabilityValidation.endFrameCount > 0 ? '/end' : ''}`);
+      summary.push(`Frames: start${capabilityValidation.endFrameCount > 0 ? '/end' : ''}${klingClips}`);
     } else if (usesReferences) {
       // Each kind the step takes or was given, counted against its limit, as the motion step does
       // and the inspector's limits read them: a clip left from a model that took one counts
@@ -752,7 +756,7 @@ export function getVideoGenerateNodeSummaryWithCapabilities(
       }
     } else {
       const frameLabel = capabilityValidation.endFrameCount > 0 ? 'start/end' : capabilityValidation.startFrameCount > 0 ? 'start' : 'none';
-      summary.push(`Frames: ${frameLabel}`);
+      summary.push(`Frames: ${frameLabel}${klingClips}`);
     }
   }
 

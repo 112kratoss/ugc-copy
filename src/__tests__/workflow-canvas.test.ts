@@ -1051,7 +1051,9 @@ describe('workflow canvas helpers', () => {
     expect(inspect('wan-2.7')).toMatchObject({ activeReferenceMode: 'references', referenceVideoCount: 1, referenceVideoLimit: 5 });
     expect(inspect('seedance-2-5')).toMatchObject({ activeReferenceMode: 'references', referenceVideoLimit: 10 });
     expect(inspect('seedance-2')).toMatchObject({ referenceVideoLimit: 3 });
-    expect(inspect('kling-3.0-video')).toMatchObject({ activeReferenceMode: 'references', referenceVideoLimit: 3 });
+    // Kling 3.0's clips are named elements, which its start sends on a frames run: the quote
+    // reads the step as frames (workflowVideoStepQuoteFacts), and so does its check.
+    expect(inspect('kling-3.0-video')).toMatchObject({ activeReferenceMode: 'frames', referenceVideoLimit: 3 });
     // A model that takes no clips does not send one, so a leftover clip does not make it a references run.
     expect(inspect('hailuo-2.3')).toMatchObject({ activeReferenceMode: null, referenceVideoLimit: null });
   });
@@ -1853,8 +1855,52 @@ describe('a video step takes the frames its model takes, one side at a time', ()
       .toMatchObject({ valid: false, message: expect.stringMatching(/takes no frames/) });
     expect(drop('gemini-omni-video', [], 'end-frame'))
       .toMatchObject({ valid: false, message: expect.stringMatching(/takes no frames/) });
-    expect(issueCodes('gemini-omni-video', ['start-frame'])).toContain('start-frame-not-supported');
     expect(drop('gemini-omni-video', [], 'image-reference')).toMatchObject({ valid: true });
+    // A start frame saved on it before the frames followed each model is left out of the run,
+    // as its start has always left it out: said in a note, not refused, so a canvas or a
+    // published template that runs today keeps running.
+    const { graph, step } = stepWith('gemini-omni-video', ['start-frame'], { resolution: '720p' });
+    const inspected = inspectWorkflowNodeCapabilities(graph, step);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.unsupportedFeatureNotes).toContainEqual(expect.stringMatching(/start frame is left out of the run/));
+  });
+
+  it('reads a Kling 3.0 step with frames and a named clip as a frames run, as its quote does', () => {
+    const { graph, step } = stepWith('kling-3.0-video', ['start-frame', 'end-frame', 'reference-video']);
+    const inspected = inspectWorkflowNodeCapabilities(graph, step);
+    expect(inspected.activeReferenceMode).toBe('frames');
+    expect(inspected.issues.map((issue) => issue.code)).not.toContain('frame-element-conflict');
+    // A multi-shot run sends no references, whatever it holds.
+    const multiShot = stepWith('kling-3.0-video', ['start-frame', 'reference-video'], { isMultiShot: true });
+    expect(inspectWorkflowNodeCapabilities(multiShot.graph, multiShot.step).activeReferenceMode).toBe('frames');
+  });
+
+  it('never tells a Kling 3.0 step to remove its frames for a @handle it does not know', () => {
+    const { graph, step } = stepWith('kling-3.0-video', ['start-frame']);
+    const text = createWorkflowNode('text-input', { x: -400, y: 0 });
+    text.data = normalizeNodeData('text-input', { ...text.data, text: 'A dancer spins toward @ghost' } as never);
+    const withPrompt = normalizeWorkflowGraph({
+      nodes: [...graph.nodes, text],
+      edges: [...graph.edges, { id: 'prompt', source: text.id, target: step.id, sourceHandle: 'text', targetHandle: 'prompt' }],
+    });
+    const issue = inspectWorkflowNodeCapabilities(withPrompt, withPrompt.nodes.find((node) => node.id === step.id)!)
+      .issues.find((candidate) => candidate.code === 'unknown-element-handles');
+    expect(issue?.message).toMatch(/@ghost/);
+    expect(issue?.message).not.toMatch(/Remove the frame connections/);
+  });
+
+  it('counts clips and tracks as the runner sends them, and names a track on a model that takes clips alone', () => {
+    // Gemini Omni 1.1 Flash takes one clip and no audio; a track left from another model is
+    // sent with the step all the same (workflowVideoStepSendsReferenceMedia), and refused.
+    const { graph, step } = stepWith('gemini-omni-1.1-flash', ['reference-audio'], { resolution: '720p' });
+    const inspected = inspectWorkflowNodeCapabilities(graph, step);
+    expect(inspected.activeReferenceMode).toBe('references');
+    expect(inspected.issues).toContainEqual(expect.objectContaining({
+      code: 'too-many-reference-audios',
+      message: expect.stringMatching(/takes no reference audio/),
+    }));
+    // Beside a start frame it makes a references run the frame cannot join.
+    expect(issueCodes('gemini-omni-1.1-flash', ['start-frame', 'reference-audio'], { resolution: '720p' })).toContain('frame-element-conflict');
   });
 
   it('keeps frames and references apart, as the start sends one side', () => {

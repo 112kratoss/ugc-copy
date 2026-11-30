@@ -270,6 +270,17 @@ describe('a video step summary with references', () => {
       .toBe('Video refs 1/3');
   });
 
+  it('shows a Kling 3.0 frames run its named clips beside its frames', () => {
+    // Its clips are named video elements, which ride beside its frames on a frames run.
+    const lines = getVideoGenerateNodeSummaryWithCapabilities(step('kling-3.0-video'), {
+      ...capabilities({ images: 0, videos: 1, audios: 0, imageLimit: 0 }),
+      activeReferenceMode: 'frames',
+      startFrameCount: 1,
+      endFrameCount: 1,
+    });
+    expect(lines.slice(-2)).toEqual(['Frames mode', 'Frames: start/end • Video refs 1/3']);
+  });
+
   it('counts a clip left from another model against 0 on a model that takes none, as the inspector does', () => {
     // Hailuo 2.3 takes no clip, so its check has no clip limit; the card read "1/1" for a clip it would refuse.
     expect(getVideoGenerateNodeSummaryWithCapabilities(

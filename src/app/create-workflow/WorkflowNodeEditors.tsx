@@ -58,6 +58,7 @@ import type {
   SeedanceAssetStatus,
 } from '@/lib/workflow-canvas';
 import {
+  countIncomingEdgesForTargetHandle,
   getResolvedWorkflowImageReferences,
   getIncomingEdges,
   getNodeById,
@@ -1217,6 +1218,9 @@ function getSeedanceAssetSummaryItems(
 ): SeedanceReferenceSummaryItem[] {
   return getIncomingEdges(graph, nodeId)
     .filter((edge) => edge.sourceHandle === 'image' || edge.sourceHandle === 'video' || edge.sourceHandle === 'audio')
+    // A frame pair goes as frames (first_frame_url, last_frame_url), never as a reference or
+    // a prepared asset, so it is not one of the step's Seedance references.
+    .filter((edge) => edge.targetHandle !== 'start-frame' && edge.targetHandle !== 'end-frame')
     .map((edge) => {
       const source = getNodeById(graph, edge.source);
       if (!source) {
@@ -1341,8 +1345,9 @@ function buildPromptEnhancementRequest(
 
   const resolvedInputs = resolveNodeInputs(graph, node.id);
   const referenceImageCount = resolvedInputs.imageReferences.length;
-  const legacyStartFrameConnectionCount = countIncomingHandleConnections(graph, node.id, 'reference-image');
-  const startFrameConnectionCount = countIncomingHandleConnections(graph, node.id, 'start-frame') + legacyStartFrameConnectionCount;
+  // Counted as the step reads its edges: a legacy `reference-image` edge is a start frame on a
+  // video step, but a reference picture on a Seedance 2 or image step.
+  const startFrameConnectionCount = countIncomingEdgesForTargetHandle(graph, node.id, 'start-frame');
   const endFrameConnectionCount = countIncomingHandleConnections(graph, node.id, 'end-frame');
   const hasStartImage = startFrameConnectionCount > 0 || Boolean(resolvedInputs.startFrameUrl);
   const hasEndImage = endFrameConnectionCount > 0 || Boolean(resolvedInputs.endFrameUrl);
@@ -1988,9 +1993,12 @@ function NodeEditorContent({
     ? (() => {
         const edge = getIncomingEdges(graph, node.id).find((candidate) => {
           const source = getNodeById(graph, candidate.source);
+          // `reference-image` is the start frame to every model but the Seedance 2 family,
+          // which reads it as an image reference (getNormalizedIncomingTargetHandle).
           return candidate.sourceHandle === 'image'
             && source
-            && (candidate.targetHandle === 'start-frame' || candidate.targetHandle === 'reference-image');
+            && (candidate.targetHandle === 'start-frame'
+              || (candidate.targetHandle === 'reference-image' && !isSeedance2Family));
         });
         const source = edge ? getNodeById(graph, edge.source) : null;
         return source?.data?.title || null;

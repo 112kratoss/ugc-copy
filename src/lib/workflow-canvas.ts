@@ -2039,6 +2039,7 @@ export function validateWorkflowTemplateAuthoringGraph(params: {
 type WorkflowCapabilityIssueCode =
   | 'too-many-reference-images'
   | 'too-many-reference-videos'
+  | 'too-many-reference-audios'
   | 'reference-video-too-long'
   | 'too-many-start-frames'
   | 'too-many-end-frames'
@@ -2048,7 +2049,6 @@ type WorkflowCapabilityIssueCode =
   | 'frame-element-conflict'
   | 'unsupported-elements-mode'
   | 'unsupported-multi-shot'
-  | 'start-frame-not-supported'
   | 'end-frame-not-supported'
   | 'end-frame-needs-start'
   | 'unknown-element-handles'
@@ -2689,22 +2689,26 @@ export function inspectWorkflowNodeCapabilities(
     const handledReferenceCount = connectedElementCount + legacyElementCount;
     namedElementCount = handledReferenceCount + handledVideoReferenceHandles.length;
     namedElementLimit = isKlingVideoModel ? 3 : videoElementSupport.maxElements;
-    // Clips and tracks make a references run on every model that takes them, as the runner
-    // sends and prices the step (workflowVideoStepQuoteFacts), not on Kling alone.
+    // Clips and tracks make a references run as the runner sends and prices the step
+    // (workflowVideoStepSendsReferenceMedia, workflowVideoStepQuoteFacts): every one connected,
+    // once the model takes either kind, so a track left on a model that takes clips alone is
+    // sent, and refused. Kling 3.0's clips are named elements, which ride beside its frames.
     const referenceMediaSupport = getVideoReferenceSupport(data.model);
-    const sendsClipsOrTracks = (referenceMediaSupport.videos > 0 && referenceVideoCount > 0)
-      || (referenceMediaSupport.audios > 0 && referenceAudioCount > 0);
+    const sendsReferenceMedia = !isKlingVideoModel && referenceMediaSupport.videos + referenceMediaSupport.audios > 0;
+    const sendsClipsOrTracks = sendsReferenceMedia && referenceVideoCount + referenceAudioCount > 0;
     // Frames or references, as the video creator offers them (getWorkflowVideoStepInputSides).
     const sides = getWorkflowVideoStepInputSides(data);
     const keepsStartBesideReferences = Boolean(sides.references?.keepsStart);
-    // What the start sends as references, which it will not send beside frames. Kling 3.0's
-    // clips are named elements, which ride beside its frames.
-    const sendsReferences = totalReferenceImageCount > 0 || (sendsClipsOrTracks && !isKlingVideoModel);
+    // What the start sends as references, which it will not send beside frames.
+    const sendsReferences = totalReferenceImageCount > 0 || sendsClipsOrTracks;
+    // The side the run takes, as its quote reads it (workflowVideoStepQuoteFacts). Multi-shot
+    // runs (Kling 3.0 and Kling O3) send no references, and Kling 3.0's clips are named
+    // elements on a frames run, with frames or without.
     activeReferenceMode = data.isMultiShot
-      ? (isKlingVideoModel && referenceVideoCount > 0 ? 'references' : 'frames')
-      : totalReferenceImageCount > 0 || sendsClipsOrTracks
+      ? 'frames'
+      : sendsReferences
         ? 'references'
-        : (startFrameCount > 0 || endFrameCount > 0 ? 'frames' : null);
+        : (startFrameCount > 0 || endFrameCount > 0 || (isKlingVideoModel && referenceVideoCount > 0) ? 'frames' : null);
     isMultiShot = data.isMultiShot;
     multiPromptCount = data.multiPrompts.length;
     referenceImageLimit = data.isMultiShot ? 0 : videoElementSupport.maxElements;
@@ -2726,14 +2730,13 @@ export function inspectWorkflowNodeCapabilities(
         : data.isMultiShot
           ? 'Multi-shot allows an optional start frame only. End frames stay disabled in this mode.'
           : null,
+      // Gemini Omni Video's request has no frame field, so its start has always run without a
+      // start frame drawn on it before the frames followed each model. Said, not refused, so a
+      // canvas or published template that runs today keeps running.
+      startFrameCount > 0 && !sides.frames?.start
+        ? `${model.displayName} takes no frames, so the connected start frame is left out of the run. Connect the picture to Images as a reference instead.`
+        : null,
     ].filter((note): note is string => Boolean(note));
-
-    if (startFrameCount > 0 && !sides.frames?.start) {
-      issues.push({
-        code: 'start-frame-not-supported',
-        message: `${model.displayName} takes no frames. Connect the picture to Images as a reference instead.`,
-      });
-    }
 
     if (startFrameCount > 1) {
       issues.push({
@@ -2811,12 +2814,26 @@ export function inspectWorkflowNodeCapabilities(
     }
 
     // Per model, not a literal: Seedance 2.5 takes ten clips where the rest of the
-    // family and Kling's video elements stop at three.
-    const referenceVideoCap = getVideoReferenceSupport(data.model).videos;
-    if ((isSeedance2Family || isKlingVideoModel) && referenceVideoCount > referenceVideoCap) {
+    // family and Kling's video elements stop at three. A step sends every clip and track it
+    // holds once its model takes either kind (sendsReferenceMedia), so one past the model's
+    // count, a track on Gemini Omni 1.1 Flash say, is named here rather than refused once the
+    // step has started.
+    const referenceVideoCap = referenceMediaSupport.videos;
+    if ((sendsReferenceMedia || isKlingVideoModel) && referenceVideoCount > referenceVideoCap) {
       issues.push({
         code: 'too-many-reference-videos',
-        message: `${model.displayName} supports at most ${referenceVideoCap} reference video${referenceVideoCap === 1 ? '' : 's'} in a workflow node.`,
+        message: referenceVideoCap === 0
+          ? `${model.displayName} takes no reference videos. Remove the video connection to run this step.`
+          : `${model.displayName} supports at most ${referenceVideoCap} reference video${referenceVideoCap === 1 ? '' : 's'} in a workflow node.`,
+      });
+    }
+
+    if (sendsReferenceMedia && referenceAudioCount > referenceMediaSupport.audios) {
+      issues.push({
+        code: 'too-many-reference-audios',
+        message: referenceMediaSupport.audios === 0
+          ? `${model.displayName} takes no reference audio. Remove the audio connection to run this step.`
+          : `${model.displayName} supports at most ${referenceMediaSupport.audios} reference audio clip${referenceMediaSupport.audios === 1 ? '' : 's'} in a workflow node.`,
       });
     }
 
@@ -2888,7 +2905,9 @@ export function inspectWorkflowNodeCapabilities(
           handles: unknownHandles,
           validHandles: handledReferenceHandles,
           mediumLabel: 'video',
-          referenceMode: activeReferenceMode ?? undefined,
+          // Kling 3.0's named clips answer @handles beside its frames, so its frames are never
+          // what stands in a handle's way.
+          referenceMode: isKlingVideoModel ? undefined : activeReferenceMode ?? undefined,
           isMultiShot: data.isMultiShot,
           multiShotReferencesEnabled: isKlingVideoModel && referenceVideoCount > 0,
         }),
