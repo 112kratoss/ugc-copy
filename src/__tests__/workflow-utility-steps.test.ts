@@ -1,0 +1,352 @@
+// @vitest-environment node
+// Node's Blob, which an output is uploaded through: jsdom's has no stream().
+import { spawnSync } from 'node:child_process';
+import { closeSync, openSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import sharp from 'sharp';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { MEDIA_EDIT_MAX_INPUT_SECONDS, probeMediaEditInput } from '@/lib/media-edit';
+import { getFfmpegPath } from '@/lib/video-poster';
+import {
+  createCanvasEdge,
+  createWorkflowNode,
+  normalizeWorkflowGraph,
+  WORKFLOW_UTILITY_MAX_INPUT_SECONDS,
+  type VideoFrameNodeData,
+  type VideoInputNodeData,
+  type VideoTrimNodeData,
+  type WorkflowCanvasGraph,
+  type WorkflowNodeKind,
+} from '@/lib/workflow-canvas';
+import {
+  executeWorkflowUtilityNode,
+  WORKFLOW_OUTPUT_FILE_PREFIX,
+  workflowUtilityOutputPath,
+} from '@/lib/workflow-utility-steps';
+
+// The clip is staged as staged-remote-media stages any (its tests fetch through it); here it is a fixture.
+const stagedRemoteMedia = vi.hoisted(() => ({ stageAllowlistedRemoteMedia: vi.fn() }));
+vi.mock('@/lib/staged-remote-media', () => stagedRemoteMedia);
+
+let directory: string;
+let redThenBlue = '';
+let tooLong = '';
+
+function encode(file: string, args: string[]) {
+  const result = spawnSync(getFfmpegPath(), ['-hide_banner', '-loglevel', 'error', ...args, '-y', file], { encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(`Could not encode the fixture ${file}: ${result.stderr}`);
+}
+
+beforeAll(async () => {
+  directory = await mkdtemp(path.join(os.tmpdir(), 'workflow-utility-steps-test-'));
+  redThenBlue = path.join(directory, 'red-then-blue.mp4');
+  encode(redThenBlue, [
+    '-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=10:d=1',
+    '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:r=10:d=1',
+    '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]',
+    '-map', '[v]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+  ]);
+  tooLong = path.join(directory, 'too-long.mp4');
+  encode(tooLong, ['-f', 'lavfi', '-i', `color=c=black:s=32x18:r=1:d=${MEDIA_EDIT_MAX_INPUT_SECONDS + 15}`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p']);
+}, 60_000);
+
+afterAll(async () => {
+  await rm(directory, { recursive: true, force: true });
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+/** The fixture as the stager hands a clip over: a file and the lease that holds it open. */
+function stages(file: string) {
+  const cleanup = vi.fn();
+  stagedRemoteMedia.stageAllowlistedRemoteMedia.mockImplementationOnce(async () => {
+    const fd = openSync(file, 'r');
+    return {
+      filePath: file,
+      readerLeaseFd: fd,
+      contentLength: null,
+      contentType: 'video/mp4',
+      sourceName: path.basename(file),
+      cleanup: async () => { cleanup(); closeSync(fd); },
+    };
+  });
+  return cleanup;
+}
+
+type Upload = { bucket: string; filePath: string; bytes: Buffer; options: Record<string, unknown> };
+
+/** Storage with the clip in it: what the step reads, links, and keeps; and the account's count of edits. */
+function storage(options: { uploadError?: { message: string }; rateLimited?: boolean } = {}) {
+  const calls: string[] = [];
+  const uploads: Upload[] = [];
+  const counted: Array<Record<string, unknown>> = [];
+  const supabase = {
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      if (name !== 'check_backend_rate_limit') throw new Error(`Unexpected RPC ${name}`);
+      counted.push(args);
+      return {
+        data: options.rateLimited
+          ? { allowed: false, limit: 40, remaining: 0, retryAfterSeconds: 150, resetAt: '2026-12-02T10:10:00.000Z' }
+          : { allowed: true, limit: 40, remaining: 39, retryAfterSeconds: 0, resetAt: '2026-12-02T10:10:00.000Z' },
+        error: null,
+      };
+    },
+    storage: {
+      from: (bucket: string) => ({
+        info: async (filePath: string) => {
+          calls.push(`info ${bucket}/${filePath}`);
+          return { data: { size: 4096 }, error: null };
+        },
+        createSignedUrl: async (filePath: string) => {
+          calls.push(`sign ${bucket}/${filePath}`);
+          return { data: { signedUrl: `https://project.supabase.co/storage/v1/object/sign/${bucket}/${filePath}?token=t` }, error: null };
+        },
+        upload: async (filePath: string, body: Blob, uploadOptions: Record<string, unknown>) => {
+          calls.push(`upload ${bucket}/${filePath}`);
+          if (options.uploadError) return { data: null, error: options.uploadError };
+          uploads.push({ bucket, filePath, bytes: Buffer.from(await body.arrayBuffer()), options: uploadOptions });
+          return { data: { path: filePath }, error: null };
+        },
+      }),
+    },
+  } as unknown as SupabaseClient;
+  return { supabase, calls, uploads, counted };
+}
+
+/** An uploaded clip into one step of `kind`, set as `data` says. */
+function graphWith(kind: Extract<WorkflowNodeKind, 'video-frame' | 'video-trim'>, data: Partial<VideoFrameNodeData & VideoTrimNodeData> = {}, clip: Partial<VideoInputNodeData> = {}) {
+  const input = createWorkflowNode('video-input', { x: 0, y: 0 });
+  const step = createWorkflowNode(kind, { x: 300, y: 0 });
+  const graph = normalizeWorkflowGraph({
+    nodes: [
+      {
+        ...input,
+        data: {
+          ...(input.data as VideoInputNodeData),
+          storagePath: 'generated_videos/user-1/workflow-input-1-clip.mp4',
+          videoUrl: 'https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/workflow-input-1-clip.mp4?token=t',
+          durationSeconds: 2,
+          ...clip,
+        },
+      },
+      { ...step, data: { ...step.data, ...data } },
+    ],
+    edges: [createCanvasEdge(input.id, 'video', step.id, 'video')],
+  });
+  return { graph, node: graph.nodes.find((node) => node.id === step.id)!, input: graph.nodes.find((node) => node.id === input.id)! };
+}
+
+function run(params: { supabase: SupabaseClient; graph: WorkflowCanvasGraph; nodeId: string }) {
+  return executeWorkflowUtilityNode({
+    supabase: params.supabase,
+    userId: 'user-1',
+    runId: 'run-1',
+    node: params.graph.nodes.find((node) => node.id === params.nodeId)!,
+    graph: params.graph,
+  });
+}
+
+async function middleColour(picture: Buffer): Promise<[number, number, number]> {
+  const { data, info } = await sharp(picture).raw().toBuffer({ resolveWithObject: true });
+  const offset = (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * info.channels;
+  return [data[offset]!, data[offset + 1]!, data[offset + 2]!];
+}
+
+describe('executeWorkflowUtilityNode', () => {
+  it('holds the canvas to the cap the server holds a run to', () => {
+    expect(WORKFLOW_UTILITY_MAX_INPUT_SECONDS).toBe(MEDIA_EDIT_MAX_INPUT_SECONDS);
+  });
+
+  it('keeps a step’s output in the account’s folder, named for its run and its step', () => {
+    expect(workflowUtilityOutputPath({ userId: 'user-1', runId: 'run-1', nodeId: 'video-frame-ab12', extension: 'jpg' }))
+      .toBe(`user-1/${WORKFLOW_OUTPUT_FILE_PREFIX}run-1-video-frame-ab12.jpg`);
+    // Nothing a node id holds can leave the file name.
+    expect(workflowUtilityOutputPath({ userId: 'user-1', runId: 'run-1', nodeId: '../../user-2/x', extension: 'mp4' }))
+      .toBe(`user-1/${WORKFLOW_OUTPUT_FILE_PREFIX}run-1-______user-2_x.mp4`);
+  });
+
+  it('takes the clip’s last frame and keeps it as a picture of the account’s', async () => {
+    const { supabase, calls, uploads } = storage();
+    const cleanup = stages(redThenBlue);
+    const { graph, node, input } = graphWith('video-frame', { position: 'last' });
+
+    const result = await run({ supabase, graph, nodeId: node.id });
+
+    const filePath = `user-1/${WORKFLOW_OUTPUT_FILE_PREFIX}run-1-${node.id}.jpg`;
+    expect(result).toEqual({
+      status: 'succeeded',
+      input_snapshot: { sourceNodeId: input.id, position: 'last' },
+      output_snapshot: {
+        outputUrl: `generated_images/${filePath}`,
+        outputKind: 'image',
+        bytes: uploads[0]!.bytes.length,
+        clipSeconds: 2,
+      },
+    });
+    // The clip is read by its stored name, never by the link the canvas holds.
+    expect(calls).toEqual([
+      'info generated_videos/user-1/workflow-input-1-clip.mp4',
+      'sign generated_videos/user-1/workflow-input-1-clip.mp4',
+      `upload generated_images/${filePath}`,
+    ]);
+    expect(uploads[0]).toMatchObject({ bucket: 'generated_images', filePath, options: { contentType: 'image/jpeg', upsert: true } });
+    const [r, g, b] = await middleColour(uploads[0]!.bytes);
+    expect(b > 180 && r < 80 && g < 80).toBe(true);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes a frame at a time into the clip', async () => {
+    const { supabase, uploads } = storage();
+    stages(redThenBlue);
+    const { graph, node } = graphWith('video-frame', { position: 'at', atSeconds: 0.5 });
+
+    const result = await run({ supabase, graph, nodeId: node.id });
+
+    expect(result).toMatchObject({ status: 'succeeded', input_snapshot: { position: 'at', atSeconds: 0.5 } });
+    const [r, g, b] = await middleColour(uploads[0]!.bytes);
+    expect(r > 180 && g < 80 && b < 80).toBe(true);
+  });
+
+  it('cuts a part of the clip and keeps it as a clip of the account’s, with its length', async () => {
+    const { supabase, uploads } = storage();
+    stages(redThenBlue);
+    const { graph, node } = graphWith('video-trim', { startSeconds: 0.5, endSeconds: 1.5 });
+
+    const result = await run({ supabase, graph, nodeId: node.id });
+
+    const filePath = `user-1/${WORKFLOW_OUTPUT_FILE_PREFIX}run-1-${node.id}.mp4`;
+    expect(result).toMatchObject({
+      status: 'succeeded',
+      input_snapshot: { startSeconds: 0.5, endSeconds: 1.5 },
+      output_snapshot: { outputUrl: `generated_videos/${filePath}`, outputKind: 'video', clipSeconds: 2, durationSeconds: 1 },
+    });
+    expect(uploads[0]).toMatchObject({ bucket: 'generated_videos', filePath, options: { contentType: 'video/mp4', upsert: true } });
+    const copy = path.join(directory, 'uploaded-cut.mp4');
+    await writeFile(copy, uploads[0]!.bytes);
+    const fd = openSync(copy, 'r');
+    try {
+      expect((await probeMediaEditInput({ path: copy, leaseFd: fd })).durationSeconds).toBeCloseTo(1, 1);
+    } finally {
+      closeSync(fd);
+    }
+  });
+
+  it('keeps a trim that runs past the clip to the clip’s end', async () => {
+    const { supabase } = storage();
+    stages(redThenBlue);
+    const { graph, node } = graphWith('video-trim', { startSeconds: 1, endSeconds: 5 });
+
+    expect(await run({ supabase, graph, nodeId: node.id })).toMatchObject({
+      status: 'succeeded',
+      output_snapshot: { durationSeconds: 1 },
+    });
+  });
+
+  it('ends a step whose time or range is outside the clip, measured, in words for the creator', async () => {
+    for (const [kind, data, message] of [
+      ['video-frame', { position: 'at', atSeconds: 5 }, 'The clip is 2 s long. Pick a time inside it.'],
+      ['video-trim', { startSeconds: 3, endSeconds: null }, 'The clip is 2 s long. Start the trim inside it.'],
+    ] as const) {
+      const { supabase, uploads } = storage();
+      stages(redThenBlue);
+      // The canvas thought the clip longer: the server reads it.
+      const { graph, node } = graphWith(kind, data, { durationSeconds: 30 });
+      expect(await run({ supabase, graph, nodeId: node.id })).toEqual({
+        status: 'failed',
+        input_snapshot: expect.any(Object),
+        error_message: message,
+      });
+      expect(uploads).toEqual([]);
+    }
+  });
+
+  it('refuses a clip longer than the cap by its measured length', async () => {
+    const { supabase, uploads } = storage();
+    stages(tooLong);
+    const { graph, node } = graphWith('video-trim', { startSeconds: 0, endSeconds: 5 }, { durationSeconds: 5 });
+
+    expect(await run({ supabase, graph, nodeId: node.id })).toMatchObject({
+      status: 'failed',
+      error_message: `Clips of up to ${MEDIA_EDIT_MAX_INPUT_SECONDS} s can be edited; this one is ${MEDIA_EDIT_MAX_INPUT_SECONDS + 15} s.`,
+    });
+    expect(uploads).toEqual([]);
+  });
+
+  it('never reads a clip that is not the account’s own', async () => {
+    const { supabase, calls } = storage();
+    const { graph, node } = graphWith('video-frame', {}, {
+      storagePath: 'generated_videos/user-2/workflow-input-1-clip.mp4',
+      videoUrl: 'https://project.supabase.co/storage/v1/object/sign/generated_videos/user-2/workflow-input-1-clip.mp4?token=t',
+    });
+
+    expect(await run({ supabase, graph, nodeId: node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'This clip is not one of your files. Connect a clip you uploaded or made.',
+    });
+    expect(calls).toEqual([]);
+    expect(stagedRemoteMedia.stageAllowlistedRemoteMedia).not.toHaveBeenCalled();
+  });
+
+  it('says what it is missing when no clip, or a clip with no video yet, is connected', async () => {
+    const { supabase, calls } = storage();
+    const lone = normalizeWorkflowGraph({ nodes: [createWorkflowNode('video-trim', { x: 0, y: 0 })], edges: [] });
+    expect(await run({ supabase, graph: lone, nodeId: lone.nodes[0]!.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'The connected clip has no video yet. Run or upload it first.',
+    });
+
+    const { graph, node } = graphWith('video-frame', {}, { storagePath: null, videoUrl: null });
+    expect(await run({ supabase, graph, nodeId: node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'Video input has no video yet. Run or upload it first.',
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it('reads a made clip by the stored name its step ended with', async () => {
+    const { supabase, calls } = storage();
+    stages(redThenBlue);
+    const render = createWorkflowNode('video-generate', { x: 0, y: 0 });
+    const frame = createWorkflowNode('video-frame', { x: 300, y: 0 });
+    const graph = normalizeWorkflowGraph({
+      nodes: [
+        { ...render, data: { ...render.data, runState: { ...render.data.runState, status: 'succeeded', outputUrl: 'generated_videos/user-1/render-1.mp4' } } },
+        frame,
+      ],
+      edges: [createCanvasEdge(render.id, 'video', frame.id, 'video')],
+    });
+
+    expect(await run({ supabase, graph, nodeId: frame.id })).toMatchObject({ status: 'succeeded' });
+    expect(calls[0]).toBe('info generated_videos/user-1/render-1.mp4');
+  });
+
+  it('counts each cut against the account’s edits, and says when to run it again past the limit', async () => {
+    const allowed = storage();
+    stages(redThenBlue);
+    const { graph, node } = graphWith('video-frame');
+    await run({ supabase: allowed.supabase, graph, nodeId: node.id });
+    expect(allowed.counted).toEqual([{ p_scope: 'workflow:utility-step', p_subject_key: 'user-1', p_limit: 40, p_window_seconds: 600 }]);
+
+    const limited = storage({ rateLimited: true });
+    expect(await run({ supabase: limited.supabase, graph, nodeId: node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'You have made 40 edits in the last 10 minutes. Run this step again in 3 minutes.',
+    });
+    // Nothing of the clip is read past the limit.
+    expect(limited.calls).toEqual([]);
+  });
+
+  it('leaves a step storage could not keep to the worker’s next try', async () => {
+    const { supabase } = storage({ uploadError: { message: 'upstream connect error' } });
+    stages(redThenBlue);
+    const { graph, node } = graphWith('video-frame');
+
+    await expect(run({ supabase, graph, nodeId: node.id })).rejects.toThrow('The step\'s output could not be stored: upstream connect error');
+  });
+});

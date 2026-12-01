@@ -26,6 +26,7 @@ import {
 import { isDefinitiveSupabaseMutationRejection } from '@/lib/upload-byte-admission';
 import {
   listWorkflowInputUploads,
+  listWorkflowStepOutputs,
   removeUnreadWorkflowUploads,
 } from '@/lib/workflow-upload-cleanup';
 
@@ -192,7 +193,15 @@ export async function deleteWorkflowCanvasForRoute({
         .eq('user_id', userId)
         .single();
       const uploads = listWorkflowInputUploads((canvas as { graph?: unknown } | null)?.graph, userId);
-      if (uploads.length > 0) cleanup = { client: createCleanupClient(), uploads };
+      const client = createCleanupClient();
+      // What its utility steps made is named by its run steps, which go with it. A failed read
+      // keeps those files, and still lets the input files go.
+      const outputs = await listWorkflowStepOutputs(client, { userId, canvasId }).catch((error: unknown) => {
+        logBackendError('failed_to_list_workflow_step_outputs', { error });
+        return [];
+      });
+      const files = [...uploads, ...outputs];
+      if (files.length > 0) cleanup = { client, uploads: files };
     } catch (error) {
       logBackendError('failed_to_prepare_workflow_upload_cleanup', { error });
     }

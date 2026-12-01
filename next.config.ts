@@ -276,6 +276,13 @@ const nextConfig: NextConfig = {
     "/api/showcase/publish": [...FFMPEG_TRACE, ...SHARP_TRACE],
     // Template publish derives the catalog poster frame from the demo video.
     "/api/templates/*/publish": [...FFMPEG_TRACE, ...SHARP_TRACE],
+    // The run worker cuts a canvas utility step's clip with ffmpeg (workflow-utility-steps.ts)
+    // wherever it advances a run: the fast path of the run start and of the run poll, the Kie
+    // callback, and the run-steps cron (backend-jobs, above, has it already).
+    "/api/workflow-canvases/*/run": [...FFMPEG_TRACE, ...SHARP_TRACE],
+    "/api/workflow-canvases/*/runs/*": [...FFMPEG_TRACE, ...SHARP_TRACE],
+    "/api/webhooks/kie": [...FFMPEG_TRACE, ...SHARP_TRACE],
+    "/api/cron/workflow-run-steps": [...FFMPEG_TRACE, ...SHARP_TRACE],
   },
   outputFileTracingExcludes: {
     "**/*": [

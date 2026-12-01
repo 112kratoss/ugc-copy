@@ -1,0 +1,422 @@
+// @vitest-environment node
+// Node's Blob and fetch, which an output is uploaded through: jsdom's Blob has no stream().
+import { spawnSync } from 'node:child_process';
+import { closeSync, openSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import sharp from 'sharp';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import {
+  assertMediaEditInput,
+  buildEdgeCapScaleFilter,
+  buildFrameArgs,
+  buildTrimArgs,
+  MEDIA_EDIT_MAX_EDGE,
+  MEDIA_EDIT_MAX_INPUT_BYTES,
+  MEDIA_EDIT_MAX_INPUT_SECONDS,
+  MediaEditInputError,
+  mediaEditOutputBlob,
+  parseMediaEditProbe,
+  probeMediaEditInput,
+  takeVideoFrame,
+  trimVideo,
+  withOwnedStoredClip,
+  type MediaEditInput,
+} from '@/lib/media-edit';
+import { LOCAL_VIDEO_INPUT_OPTIONS } from '@/lib/media-demuxers';
+import { RemoteMediaSecurityError } from '@/lib/remote-media-security';
+import { getFfmpegPath } from '@/lib/video-poster';
+
+// The remote half is staged-remote-media's own (its tests fetch through it); here it stages fixtures.
+const stagedRemoteMedia = vi.hoisted(() => ({ stageAllowlistedRemoteMedia: vi.fn() }));
+vi.mock('@/lib/staged-remote-media', () => stagedRemoteMedia);
+
+let directory: string;
+const fixtures = {
+  /** 2 s at 10 fps, 160×90: red for the first second, blue for the second, with a tone. */
+  redThenBlue: '',
+  /** 3 s of green at 64×36 and no sound. */
+  silent: '',
+  /** One second longer than a step takes. */
+  tooLong: '',
+  /** 2400×1350, wider than the long-edge cap. */
+  wide: '',
+  /** Not a clip at all. */
+  garbage: '',
+};
+
+function encode(file: string, args: string[]) {
+  const result = spawnSync(getFfmpegPath(), ['-hide_banner', '-loglevel', 'error', ...args, '-y', file], { encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(`Could not encode the fixture ${file}: ${result.stderr}`);
+}
+
+/** Opens the fixture for the length of `work`, as a staged clip is held open by its lease. */
+async function withInput<T>(file: string, work: (input: MediaEditInput) => Promise<T>): Promise<T> {
+  const fd = openSync(file, 'r');
+  try {
+    return await work({ path: file, leaseFd: fd });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The colour at the middle of a picture, as [r, g, b]. */
+async function middleColour(picture: Buffer): Promise<[number, number, number]> {
+  const { data, info } = await sharp(picture).raw().toBuffer({ resolveWithObject: true });
+  const offset = (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * info.channels;
+  return [data[offset]!, data[offset + 1]!, data[offset + 2]!];
+}
+
+function isRed([r, g, b]: [number, number, number]) { return r > 180 && g < 80 && b < 80; }
+function isBlue([r, g, b]: [number, number, number]) { return b > 180 && r < 80 && g < 80; }
+
+async function probeFile(file: string) {
+  return withInput(file, (input) => probeMediaEditInput(input));
+}
+
+beforeAll(async () => {
+  directory = await mkdtemp(path.join(os.tmpdir(), 'media-edit-test-'));
+  fixtures.redThenBlue = path.join(directory, 'red-then-blue.mp4');
+  encode(fixtures.redThenBlue, [
+    '-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=10:d=1',
+    '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:r=10:d=1',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2',
+    '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]',
+    '-map', '[v]', '-map', '2:a',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
+  ]);
+  fixtures.silent = path.join(directory, 'silent.mp4');
+  encode(fixtures.silent, ['-f', 'lavfi', '-i', 'color=c=green:s=64x36:r=10:d=3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p']);
+  fixtures.tooLong = path.join(directory, 'too-long.mp4');
+  encode(fixtures.tooLong, [
+    '-f', 'lavfi', '-i', `color=c=black:s=32x18:r=1:d=${MEDIA_EDIT_MAX_INPUT_SECONDS + 1}`,
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+  ]);
+  fixtures.wide = path.join(directory, 'wide.mp4');
+  encode(fixtures.wide, ['-f', 'lavfi', '-i', 'color=c=red:s=2400x1350:r=2:d=1', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p']);
+  fixtures.garbage = path.join(directory, 'garbage.mp4');
+  await writeFile(fixtures.garbage, Buffer.from('this is not a video file at all, only words'.repeat(40)));
+}, 60_000);
+
+afterAll(async () => {
+  await rm(directory, { recursive: true, force: true });
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('media-edit argument builders', () => {
+  it('reads only a local file in a clip container, for every operation', () => {
+    for (const args of [
+      buildFrameArgs('/in.mp4', '/out.jpg', { at: 'first' }),
+      buildFrameArgs('/in.mp4', '/out.jpg', { at: 'last' }),
+      buildFrameArgs('/in.mp4', '/out.jpg', { at: 'seconds', seconds: 2.5 }),
+      buildTrimArgs('/in.mp4', '/out.mp4', { startSeconds: 1, endSeconds: 3 }),
+    ]) {
+      const input = args.indexOf('-i');
+      expect(args.slice(input - LOCAL_VIDEO_INPUT_OPTIONS.length, input)).toEqual([...LOCAL_VIDEO_INPUT_OPTIONS]);
+      expect(args[input + 1]).toBe('/in.mp4');
+      expect(args).toContain('-nostdin');
+    }
+  });
+
+  it('seeks a frame before reading the clip, from its end for the last one', () => {
+    const at = buildFrameArgs('/in.mp4', '/out.jpg', { at: 'seconds', seconds: 2.5 });
+    expect(at.indexOf('-ss')).toBeLessThan(at.indexOf('-i'));
+    expect(at[at.indexOf('-ss') + 1]).toBe('2.500');
+    expect(at).toEqual(expect.arrayContaining(['-frames:v', '1']));
+
+    const last = buildFrameArgs('/in.mp4', '/out.jpg', { at: 'last' });
+    expect(last.slice(last.indexOf('-sseof'), last.indexOf('-sseof') + 2)).toEqual(['-sseof', '-3']);
+    expect(last).toEqual(expect.arrayContaining(['-update', '1']));
+    expect(last).not.toContain('-frames:v');
+
+    const first = buildFrameArgs('/in.mp4', '/out.jpg', { at: 'first' });
+    expect(first).not.toContain('-ss');
+    expect(first).not.toContain('-sseof');
+  });
+
+  it('re-encodes a cut so it falls on the exact frame, keeping any sound, inside the long-edge cap', () => {
+    const args = buildTrimArgs('/in.mp4', '/out.mp4', { startSeconds: 1.25, endSeconds: 3.5 });
+    expect(args.indexOf('-ss')).toBeLessThan(args.indexOf('-i'));
+    expect(args[args.indexOf('-ss') + 1]).toBe('1.250');
+    expect(args[args.indexOf('-t') + 1]).toBe('2.250');
+    expect(args).toEqual(expect.arrayContaining(['-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-c:a', 'aac']));
+    expect(args).not.toContain('copy');
+    expect(args[args.indexOf('-vf') + 1]).toBe(buildEdgeCapScaleFilter());
+    expect(buildEdgeCapScaleFilter()).toContain(`min(${MEDIA_EDIT_MAX_EDGE},iw)`);
+
+    const toTheEnd = buildTrimArgs('/in.mp4', '/out.mp4', { startSeconds: 0, endSeconds: null });
+    expect(toTheEnd).not.toContain('-ss');
+    expect(toTheEnd).not.toContain('-t');
+  });
+});
+
+describe('media-edit on real clips', () => {
+  it('reads a clip’s length, size and sound', async () => {
+    const withSound = await probeFile(fixtures.redThenBlue);
+    expect(withSound).toMatchObject({ width: 160, height: 90, hasVideo: true, hasAudio: true });
+    expect(withSound.durationSeconds).toBeCloseTo(2, 1);
+
+    const silent = await probeFile(fixtures.silent);
+    expect(silent).toMatchObject({ width: 64, height: 36, hasVideo: true, hasAudio: false });
+
+    const garbage = await probeFile(fixtures.garbage);
+    expect(garbage.hasVideo).toBe(false);
+  });
+
+  it('keeps a clip within the caps, and says why another is not', async () => {
+    expect(assertMediaEditInput(await probeFile(fixtures.redThenBlue))).toBeCloseTo(2, 1);
+    const tooLong = (() => { try { assertMediaEditInput(parseMediaEditProbe('')); } catch (error) { return error; } })();
+    expect(tooLong).toBeInstanceOf(MediaEditInputError);
+
+    const longProbe = await probeFile(fixtures.tooLong);
+    expect(() => assertMediaEditInput(longProbe)).toThrow(MediaEditInputError);
+    expect(() => assertMediaEditInput(longProbe)).toThrow(`Clips of up to ${MEDIA_EDIT_MAX_INPUT_SECONDS} s can be edited; this one is 61 s.`);
+    const garbageProbe = await probeFile(fixtures.garbage);
+    expect(() => assertMediaEditInput(garbageProbe)).toThrow('could not be read');
+  });
+
+  it('takes the first, the last, and a timed frame', async () => {
+    const frame = (position: Parameters<typeof takeVideoFrame>[1]) => withInput(
+      fixtures.redThenBlue,
+      (input) => takeVideoFrame(input, position, async (made) => {
+        expect(made).toMatchObject({ contentType: 'image/jpeg', extension: 'jpg' });
+        expect(made.bytes).toBeGreaterThan(0);
+        return readFile(made.path);
+      }),
+    );
+
+    const first = await frame({ at: 'first' });
+    expect((await sharp(first).metadata())).toMatchObject({ format: 'jpeg', width: 160, height: 90 });
+    expect(isRed(await middleColour(first))).toBe(true);
+    expect(isBlue(await middleColour(await frame({ at: 'last' })))).toBe(true);
+    expect(isRed(await middleColour(await frame({ at: 'seconds', seconds: 0.5 })))).toBe(true);
+    expect(isBlue(await middleColour(await frame({ at: 'seconds', seconds: 1.5 })))).toBe(true);
+  });
+
+  it('says nothing was found at a time past the clip’s end', async () => {
+    await expect(withInput(fixtures.redThenBlue, (input) => takeVideoFrame(
+      input,
+      { at: 'seconds', seconds: 5 },
+      async () => 'never',
+    ))).rejects.toMatchObject({ name: 'MediaEditInputError', problem: 'out-of-range' });
+  });
+
+  it('cuts a part of the clip to the frame, keeping its sound', async () => {
+    const cut = await withInput(fixtures.redThenBlue, (input) => trimVideo(
+      input,
+      { startSeconds: 0.5, endSeconds: 1.5 },
+      async (made) => {
+        expect(made).toMatchObject({ contentType: 'video/mp4', extension: 'mp4' });
+        const copy = path.join(directory, 'cut.mp4');
+        await writeFile(copy, await readFile(made.path));
+        return copy;
+      },
+    ));
+    const probe = await probeFile(cut);
+    expect(probe.durationSeconds).toBeCloseTo(1, 1);
+    expect(probe).toMatchObject({ width: 160, height: 90, hasAudio: true });
+    const frameOf = (position: Parameters<typeof takeVideoFrame>[1]) => withInput(cut, (input) => takeVideoFrame(input, position, (made) => readFile(made.path)));
+    expect(isRed(await middleColour(await frameOf({ at: 'first' })))).toBe(true);
+    expect(isBlue(await middleColour(await frameOf({ at: 'last' })))).toBe(true);
+  });
+
+  it('cuts to the clip’s end, and a clip with no sound', async () => {
+    const rest = await withInput(fixtures.redThenBlue, (input) => trimVideo(
+      input,
+      { startSeconds: 1, endSeconds: null },
+      async (made) => {
+        const copy = path.join(directory, 'rest.mp4');
+        await writeFile(copy, await readFile(made.path));
+        return copy;
+      },
+    ));
+    expect((await probeFile(rest)).durationSeconds).toBeCloseTo(1, 1);
+    const restFirst = await withInput(rest, (input) => takeVideoFrame(input, { at: 'first' }, (made) => readFile(made.path)));
+    expect(isBlue(await middleColour(restFirst))).toBe(true);
+
+    const silentCut = await withInput(fixtures.silent, (input) => trimVideo(
+      input,
+      { startSeconds: 1, endSeconds: 2 },
+      async (made) => {
+        const copy = path.join(directory, 'silent-cut.mp4');
+        await writeFile(copy, await readFile(made.path));
+        return copy;
+      },
+    ));
+    expect(await probeFile(silentCut)).toMatchObject({ hasVideo: true, hasAudio: false });
+  });
+
+  it('brings a clip larger than the long edge down to it, and never scales one up', async () => {
+    const cut = await withInput(fixtures.wide, (input) => trimVideo(input, { startSeconds: 0, endSeconds: null }, async (made) => {
+      const copy = path.join(directory, 'wide-cut.mp4');
+      await writeFile(copy, await readFile(made.path));
+      return copy;
+    }));
+    expect(await probeFile(cut)).toMatchObject({ width: 1920, height: 1080 });
+  });
+
+  it('says a file ffmpeg cannot read is unreadable, in words for the creator', async () => {
+    await expect(withInput(fixtures.garbage, (input) => trimVideo(
+      input,
+      { startSeconds: 0, endSeconds: 1 },
+      async () => 'never',
+    ))).rejects.toMatchObject({ name: 'MediaEditInputError', problem: 'unreadable' });
+  });
+
+  it('uploads an output from its file through supabase-js, byte for byte', async () => {
+    const sent: Uint8Array[] = [];
+    const client = createClient('http://storage.test', 'service-key', {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
+          sent.push(new Uint8Array(await new Response(init?.body).arrayBuffer()));
+          return new Response(JSON.stringify({ Key: 'generated_videos/user-1/out.mp4', Id: 'id-1' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      },
+    });
+    const original = await readFile(fixtures.redThenBlue);
+    await withInput(fixtures.redThenBlue, (input) => trimVideo(input, { startSeconds: 0, endSeconds: null }, async (made) => {
+      const bytes = await readFile(made.path);
+      const { error } = await client.storage.from('generated_videos').upload('user-1/out.mp4', await mediaEditOutputBlob(made), {
+        contentType: made.contentType,
+        upsert: true,
+      });
+      expect(error).toBeNull();
+      expect(sent).toHaveLength(1);
+      // The request carries the file's bytes whole, whatever wraps them.
+      expect(Buffer.from(sent[0]!).indexOf(bytes)).toBeGreaterThanOrEqual(0);
+      expect(Buffer.from(sent[0]!).indexOf(original)).toBe(-1);
+    }));
+  });
+});
+
+describe('withOwnedStoredClip', () => {
+  const OWNED = 'generated_videos/user-1/workflow-input-1-clip.mp4';
+
+  function storage(options: { size?: number; infoError?: { message: string; status?: number }; signError?: boolean } = {}) {
+    const calls: string[] = [];
+    const supabase = {
+      storage: {
+        from: (bucket: string) => ({
+          info: async (filePath: string) => {
+            calls.push(`info ${bucket}/${filePath}`);
+            return options.infoError
+              ? { data: null, error: options.infoError }
+              : { data: { size: options.size ?? 1024 }, error: null };
+          },
+          createSignedUrl: async (filePath: string, seconds: number) => {
+            calls.push(`sign ${bucket}/${filePath} ${seconds}`);
+            return options.signError
+              ? { data: null, error: { message: 'down' } }
+              : { data: { signedUrl: `https://project.supabase.co/storage/v1/object/sign/${bucket}/${filePath}?token=t` }, error: null };
+          },
+        }),
+      },
+    } as unknown as SupabaseClient;
+    return { supabase, calls };
+  }
+
+  function stages(file: string) {
+    const cleanup = vi.fn(async () => {});
+    const fd = openSync(file, 'r');
+    stagedRemoteMedia.stageAllowlistedRemoteMedia.mockResolvedValueOnce({
+      filePath: file,
+      readerLeaseFd: fd,
+      contentLength: null,
+      contentType: 'video/mp4',
+      sourceName: 'clip.mp4',
+      cleanup: async () => { await cleanup(); closeSync(fd); },
+    });
+    return cleanup;
+  }
+
+  it('stages a clip of the account’s own through a short link from its own storage, and lets it go after', async () => {
+    const { supabase, calls } = storage();
+    const cleanup = stages(fixtures.redThenBlue);
+    const probe = await withOwnedStoredClip(
+      { supabase, userId: 'user-1', link: OWNED, allowedBuckets: ['generated_videos'] },
+      (input) => probeMediaEditInput(input),
+    );
+    expect(probe.hasVideo).toBe(true);
+    expect(calls).toEqual([
+      'info generated_videos/user-1/workflow-input-1-clip.mp4',
+      'sign generated_videos/user-1/workflow-input-1-clip.mp4 600',
+    ]);
+    expect(stagedRemoteMedia.stageAllowlistedRemoteMedia).toHaveBeenCalledWith({
+      url: 'https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/workflow-input-1-clip.mp4?token=t',
+      kind: 'video',
+    });
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads a signed link of the account’s own file as that file', async () => {
+    const { supabase, calls } = storage();
+    stages(fixtures.silent);
+    await withOwnedStoredClip({
+      supabase,
+      userId: 'user-1',
+      link: 'https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/render.mp4?token=old',
+      allowedBuckets: ['generated_videos'],
+    }, async () => null);
+    expect(calls[0]).toBe('info generated_videos/user-1/render.mp4');
+  });
+
+  it('never reads another account’s file, a bucket it was not given, or a link from elsewhere', async () => {
+    for (const link of [
+      'generated_videos/user-2/clip.mp4',
+      'post_media/user-1/clip.mp4',
+      'https://example.com/clip.mp4',
+      'generated_videos/user-1/../user-2/clip.mp4',
+    ]) {
+      const { supabase, calls } = storage();
+      await expect(withOwnedStoredClip({ supabase, userId: 'user-1', link, allowedBuckets: ['generated_videos'] }, async () => null))
+        .rejects.toMatchObject({ name: 'MediaEditInputError', problem: 'not-owned' });
+      expect(calls).toEqual([]);
+    }
+    expect(stagedRemoteMedia.stageAllowlistedRemoteMedia).not.toHaveBeenCalled();
+  });
+
+  it('refuses a clip larger than an upload may be before reading a byte of it', async () => {
+    const { supabase, calls } = storage({ size: MEDIA_EDIT_MAX_INPUT_BYTES + 1 });
+    await expect(withOwnedStoredClip({ supabase, userId: 'user-1', link: OWNED, allowedBuckets: ['generated_videos'] }, async () => null))
+      .rejects.toMatchObject({ problem: 'too-large' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('says a clip gone from storage is gone, and leaves anything else storage says to be tried again', async () => {
+    const missing = storage({ infoError: { message: 'Object not found', status: 404 } });
+    await expect(withOwnedStoredClip({ supabase: missing.supabase, userId: 'user-1', link: OWNED, allowedBuckets: ['generated_videos'] }, async () => null))
+      .rejects.toMatchObject({ problem: 'unreadable' });
+
+    const down = storage({ infoError: { message: 'upstream connect error', status: 503 } });
+    const error = await withOwnedStoredClip({ supabase: down.supabase, userId: 'user-1', link: OWNED, allowedBuckets: ['generated_videos'] }, async () => null)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(MediaEditInputError);
+
+    const unsigned = storage({ signError: true });
+    await expect(withOwnedStoredClip({ supabase: unsigned.supabase, userId: 'user-1', link: OWNED, allowedBuckets: ['generated_videos'] }, async () => null))
+      .rejects.not.toBeInstanceOf(MediaEditInputError);
+  });
+
+  it('tells a staging refusal of the file from storage answering busy', async () => {
+    const { supabase } = storage();
+    stagedRemoteMedia.stageAllowlistedRemoteMedia.mockRejectedValueOnce(new RemoteMediaSecurityError('Remote media exceeds the allowed size.'));
+    await expect(withOwnedStoredClip({ supabase, userId: 'user-1', link: OWNED, allowedBuckets: ['generated_videos'] }, async () => null))
+      .rejects.toMatchObject({ problem: 'too-large' });
+
+    stagedRemoteMedia.stageAllowlistedRemoteMedia.mockRejectedValueOnce(new RemoteMediaSecurityError('Remote media request failed with status 503.', { status: 503 }));
+    const busy = await withOwnedStoredClip({ supabase, userId: 'user-1', link: OWNED, allowedBuckets: ['generated_videos'] }, async () => null)
+      .catch((caught: unknown) => caught);
+    expect(busy).toBeInstanceOf(RemoteMediaSecurityError);
+  });
+});

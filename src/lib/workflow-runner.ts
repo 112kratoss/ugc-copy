@@ -44,6 +44,7 @@ import {
   isApprovalGateNode,
   isSeedance2VideoModel,
   isRunnableNode,
+  isWorkflowUtilityNode,
   normalizeNodeData,
   normalizeWorkflowGraph,
   resolveNodeInputs,
@@ -93,6 +94,7 @@ import { probeMediaDurationSeconds } from '@/lib/video-rendition';
 import { workflowVideoStepQuoteFacts, workflowVideoStepSendsReferenceMedia } from '@/lib/workflow-video-step-quote';
 import { catalogMotionInputSlots } from '../../ugc-mobile/lib/model-catalog/protocol';
 import { withProviderAdmissionTurn } from '@/lib/provider-admission';
+import { executeWorkflowUtilityNode } from '@/lib/workflow-utility-steps';
 
 export interface WorkflowRunExecutionResult {
   runId: string;
@@ -1662,6 +1664,41 @@ async function advanceWorkflowRunProgress(params: {
         error_message: blockedStep.error_message,
         started_at: blockedStep.started_at,
         finished_at: blockedStep.finished_at,
+      });
+      continue;
+    }
+
+    if (isWorkflowUtilityNode(node)) {
+      // A utility step runs here, inside the worker, with no provider and no credits: its clip
+      // is ready, so it is cut now and the step ends with the file it made, or with the reason
+      // the clip could not be used. A failure of storage or of the machine throws out of the
+      // advance, the step stays queued, and the worker tries it again; its output is written to
+      // the same file each try.
+      const outcome = await executeWorkflowUtilityNode({
+        supabase,
+        userId: run.user_id,
+        runId: run.id,
+        node,
+        graph: workingGraph,
+      });
+      const utilityStep: HydratedRunStep = {
+        ...queuedStep,
+        status: outcome.status,
+        input_snapshot: outcome.input_snapshot,
+        output_snapshot: outcome.status === 'succeeded' ? outcome.output_snapshot : null,
+        error_message: outcome.status === 'failed' ? outcome.error_message : null,
+        started_at: startedAt,
+        finished_at: new Date().toISOString(),
+      };
+      hydratedSteps[stepIndex] = utilityStep;
+      workingGraph = applyStepToGraph(workingGraph, utilityStep);
+      await updateRunStep(supabase, run.id, queuedStep.id, {
+        status: utilityStep.status,
+        input_snapshot: utilityStep.input_snapshot,
+        output_snapshot: utilityStep.output_snapshot,
+        error_message: utilityStep.error_message,
+        started_at: utilityStep.started_at,
+        finished_at: utilityStep.finished_at,
       });
       continue;
     }
