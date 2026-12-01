@@ -154,6 +154,7 @@ export function PresetScreen({
   notice = null,
   onTemplateChanged,
   onNoticeSeen,
+  onActiveChange,
 }: {
   preset: PresetSummary;
   /** The version the address asked for (`?version=`), which sign-in brings the person back to. */
@@ -164,6 +165,8 @@ export function PresetScreen({
   onTemplateChanged?: (message: string) => void;
   /** The notice was read: the person picked a file or started. */
   onNoticeSeen?: () => void;
+  /** Whether a run is on screen, or a start may have begun: the route then reads no new version. */
+  onActiveChange?: (active: boolean) => void;
 }) {
   const theme = useAppTheme();
   const { api, user, identityUserId, credits } = useAuth();
@@ -217,18 +220,21 @@ export function PresetScreen({
   });
   const busy = run.phase === 'uploading' || run.phase === 'starting' || run.phase === 'running';
   const locked = busy || generate.held;
-  // Owner, 2026-11-02: a balance known to be short of the run is sold credits in Generate's place.
-  const filledKeys = new Set(Object.entries(boxes).filter(([, state]) => state.file).map(([key]) => key));
-  const boxesReady = preset.boxes.every((box) => !box.required || filledKeys.has(box.key))
-    && Object.values(boxes).every((state) => !state.problem);
+  // Owner, 2026-11-02: a balance known to be short of the run is sold credits in Generate's place,
+  // as soon as the run's price is known (a flat one before any file is picked).
   const mainAction = presetMainAction({
     signedIn: Boolean(user),
     held: generate.held,
     busy,
-    ready: boxesReady,
     startPrice: generate.startPrice,
     balance: credits,
   });
+  // A run on screen, or a start that may have begun: the route keeps this version drawn meanwhile.
+  const active = busy || generate.held || run.phase === 'succeeded';
+  useEffect(() => {
+    onActiveChange?.(active);
+  }, [active, onActiveChange]);
+  useEffect(() => () => onActiveChange?.(false), [onActiveChange]);
 
   useEffect(() => {
     if (!wantsQuote || !quoteKey) return;
@@ -635,6 +641,10 @@ export function PresetOrTemplateScreen({
   const candidate = isPresetSlug(slug);
   // Why the files went, for the screen a new version mounts, until its first pick or start (#990's rechecks).
   const [notice, setNotice] = useState<{ text: string; fromVersion: number } | null>(null);
+  // While the screen shows a run (or a start that may have begun), coming back to the app or the
+  // network reads no new version: a version published meanwhile would remount the screen and drop
+  // the run's progress and result (#990's third recheck). A start's PRESET_CHANGED still reads it.
+  const [screenActive, setScreenActive] = useState(false);
   // A card from the live list is a template for sure: no canvas read is asked beside it.
   const listed = candidate && readPresetList(queryClient.getQueryData(['presets', 'mobile'])).some((preset) => preset.slug === slug);
   useEffect(() => {
@@ -647,6 +657,8 @@ export function PresetOrTemplateScreen({
     queryKey: presetQueryKey(slug, identityUserId, version),
     enabled: candidate,
     retry: false,
+    refetchOnWindowFocus: !screenActive,
+    refetchOnReconnect: !screenActive,
     queryFn: async () => {
       try {
         return readPresetSummary((await api.getPreset(slug, { version })).preset);
@@ -674,6 +686,7 @@ export function PresetOrTemplateScreen({
         notice={notice && notice.fromVersion !== presetQuery.data.version ? notice.text : null}
         onTemplateChanged={(text) => setNotice({ text, fromVersion: presetQuery.data?.version ?? 0 })}
         onNoticeSeen={() => setNotice(null)}
+        onActiveChange={setScreenActive}
       />
     )
     : renderTemplate();
