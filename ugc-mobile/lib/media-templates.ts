@@ -13,6 +13,9 @@ import type {
   TemplateRunStatus,
   TemplateRunStep,
 } from './types';
+import type { QueryClient } from '@tanstack/react-query';
+
+import type { MagicbookletApiClient } from './api-client';
 import { preserveStableSignedUrl } from './template-run-stable-media';
 
 type UnknownRecord = Record<string, unknown>;
@@ -156,6 +159,32 @@ export function withStableTemplateMedia<Template extends Pick<MediaTemplateSumma
     ...next,
     videoUrl: preserveStableSignedUrl(previous.videoUrl, next.videoUrl, nowMs, storageBaseUrl),
     thumbnailUrl: preserveStableSignedUrl(previous.thumbnailUrl, next.thumbnailUrl, nowMs, storageBaseUrl),
+  };
+}
+
+/**
+ * A template's detail read as its screen keeps it (`MediaTemplateDetailScreen`): under the viewer,
+ * since a signed-in read can be the owner's draft with its status, which nobody else may be shown,
+ * and with its media kept stable across reads. Shared so the template route can ask for it beside
+ * a one-tap template's read (`PresetOrTemplateScreen`), and a canvas template opens after one
+ * round trip, not two in a row (#990's review).
+ */
+export function mediaTemplateDetailQuery(
+  api: Pick<MagicbookletApiClient, 'getMediaTemplate'>,
+  queryClient: QueryClient,
+  slug: string,
+  userId: string | null,
+) {
+  const queryKey = ['media-template', slug, userId] as const;
+  return {
+    queryKey,
+    queryFn: async (): Promise<MediaTemplateDetailResponse> => {
+      // With the session when signed in, so the owner reads their own draft
+      // or disabled template with its status (01-10).
+      const response = await api.getMediaTemplate(slug, { withSession: Boolean(userId) });
+      const shown = queryClient.getQueryData<MediaTemplateDetailResponse>(queryKey)?.template;
+      return { ...response, template: withStableTemplateMedia(shown, response.template) };
+    },
   };
 }
 
