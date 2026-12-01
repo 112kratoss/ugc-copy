@@ -114,6 +114,13 @@ import {
   truncateInfiniteDataToFirstPage,
 } from '@/lib/profile-media-query';
 import { useNextFeedPageRequest } from '@/lib/use-next-feed-page-request';
+import {
+  PROFILE_GALLERY_ASPECT_RATIO,
+  PROFILE_GALLERY_GAP,
+  profileGridLayout,
+  profileTileMargins,
+} from '@/lib/profile-grid-layout';
+import { readableColumnMaxWidth } from '@/lib/window-class';
 import { useProfileMediaRevalidation } from '@/lib/use-profile-media-revalidation';
 import { useCreatorPayoutState } from '@/lib/use-creator-payout-state';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
@@ -136,20 +143,17 @@ import type {
 } from '@/lib/types';
 import type { AppleZoomOpen } from '@/lib/apple-zoom';
 
-const PROFILE_GALLERY_COLUMNS = 3;
-const PROFILE_GALLERY_GAP = 8;
-const PROFILE_GALLERY_ASPECT_RATIO = 0.74;
 const PROFILE_MEDIA_SWIPE_START_DISTANCE = 28;
 const PROFILE_MEDIA_SWIPE_COMMIT_DISTANCE = 56;
 const PROFILE_MEDIA_SWIPE_AXIS_RATIO = 1.25;
-// Three rows rise into place when a tab's media lands; later rows mount plain.
 /** For a profile with nothing to refresh: its pull is switched off. */
 const noRefresh = () => {};
 
-const PROFILE_GALLERY_REVEAL_COUNT = PROFILE_GALLERY_COLUMNS * 3;
+// Three rows rise into place when a tab's media lands; later rows mount plain.
+const PROFILE_GALLERY_REVEAL_ROWS = 3;
 // The rows a tab switch shows first, whose previews are cached ahead of it once
 // Profile has stood settled this long.
-const PROFILE_SWITCH_WARM_COUNT = PROFILE_GALLERY_COLUMNS * 2;
+const PROFILE_SWITCH_WARM_ROWS = 2;
 const PROFILE_SWITCH_WARM_DELAY_MS = 2000;
 
 export function ProfileDashboard({
@@ -199,9 +203,9 @@ export function ProfileDashboard({
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
   const tabBarMetrics = getMagicTabBarMetrics(width, bottomInset);
-  const pageWidth = Math.min(width, 430);
-  const isCompact = pageWidth < 390;
-  const horizontalPadding = isCompact ? 16 : 18;
+  // The grid's columns and slots at this width (`lib/profile-grid-layout.ts`):
+  // what the warm-ups below decode for, and how many tiles a row holds.
+  const { columns: gridColumns, slotWidth } = profileGridLayout(width);
 
   const profileQuery = useQuery({
     queryKey: ['profile', user?.id],
@@ -470,7 +474,7 @@ export function ProfileDashboard({
   // for a tab that may never be opened.
   const switchImages = PROFILE_MEDIA_TABS
     .filter((tab) => tab !== activeTab)
-    .flatMap((tab) => cardsByTab[tab].slice(0, PROFILE_SWITCH_WARM_COUNT))
+    .flatMap((tab) => cardsByTab[tab].slice(0, gridColumns * PROFILE_SWITCH_WARM_ROWS))
     .flatMap((card) => profileTilePreview(card) ?? []);
   // The effect is keyed by which pictures they are, not by the array listing them.
   const switchImagesKey = JSON.stringify(switchImages);
@@ -480,8 +484,8 @@ export function ProfileDashboard({
   useEffect(() => {
     if (!switchWarmReady) return undefined;
     const images = JSON.parse(switchImagesKey) as WarmImage[];
-    // About a tile, in pixels: a third of the page across, at the grid's shape.
-    const tileWidth = (pageWidth / PROFILE_GALLERY_COLUMNS) * scale;
+    // About a tile, in pixels: a slot of the grid across, at the grid's shape.
+    const tileWidth = slotWidth * scale;
     let stop: (() => void) | null = null;
     const timer = setTimeout(() => {
       stop = warmImages(images, accessToken, { width: tileWidth, height: tileWidth / PROFILE_GALLERY_ASPECT_RATIO });
@@ -490,7 +494,7 @@ export function ProfileDashboard({
       clearTimeout(timer);
       stop?.();
     };
-  }, [accessToken, pageWidth, scale, switchImagesKey, switchWarmReady]);
+  }, [accessToken, scale, slotWidth, switchImagesKey, switchWarmReady]);
   // The shown tab's tiles past its first page's worth, which the grid mounts
   // only as a scroll nears them: their previews go into the disk cache under
   // the tiles' own keys as each page lands, one at a time and each once a
@@ -510,9 +514,9 @@ export function ProfileDashboard({
   useEffect(() => {
     if (!laterPageWarmReady) return undefined;
     const images = JSON.parse(laterPageImagesKey) as WarmImage[];
-    const tileWidth = (pageWidth / PROFILE_GALLERY_COLUMNS) * scale;
+    const tileWidth = slotWidth * scale;
     return warmImages(images, accessToken, { width: tileWidth, height: tileWidth / PROFILE_GALLERY_ASPECT_RATIO });
-  }, [accessToken, laterPageImagesKey, laterPageWarmReady, pageWidth, scale]);
+  }, [accessToken, laterPageImagesKey, laterPageWarmReady, scale, slotWidth]);
   const activeTabPaging = activeTab === 'Saved'
     ? savedQuery
     : activeTab === 'Creations'
@@ -629,7 +633,6 @@ export function ProfileDashboard({
             <SignedOutCard />
           </>
         )}
-        horizontalPadding={horizontalPadding}
         isLoading={false}
         mediaError={null}
         onSwipeTab={handleMediaSwipe}
@@ -739,7 +742,6 @@ export function ProfileDashboard({
           <SignedOutCard />
         </>
       )}
-      horizontalPadding={horizontalPadding}
       highlightedPostId={highlightedPostId}
       justPublishedPostId={justPublishedPostId}
       isFetchNextPageError={scopeNextPageFailed}
@@ -767,7 +769,6 @@ function ProfileMediaList({
   fallbackAvatarInitials,
   fallbackAvatarUrl,
   header,
-  horizontalPadding,
   highlightedPostId,
   justPublishedPostId,
   isFetchNextPageError,
@@ -797,7 +798,6 @@ function ProfileMediaList({
   fallbackAvatarInitials: string;
   fallbackAvatarUrl?: string | null;
   header: React.ReactNode;
-  horizontalPadding: number;
   highlightedPostId?: string | null;
   justPublishedPostId?: string | null;
   isFetchNextPageError?: boolean;
@@ -824,10 +824,21 @@ function ProfileMediaList({
   const listRef = useRef<FlashListRef<ProfileMediaCard>>(null);
   useScrollToTop(listRef);
   const { width } = useWindowDimensions();
-  const pageWidth = Math.min(width, 430);
-  const contentWidth = pageWidth - horizontalPadding * 2;
-  const cardWidth = Math.floor((contentWidth - PROFILE_GALLERY_GAP * (PROFILE_GALLERY_COLUMNS - 1)) / PROFILE_GALLERY_COLUMNS);
-  const cardHeight = Math.round(cardWidth / PROFILE_GALLERY_ASPECT_RATIO);
+  // Three columns on a phone, as always; more in a wider window, each tile about
+  // a phone's (`lib/profile-grid-layout.ts`). A change of columns keeps the
+  // reader's place through FlashList's own `maintainVisibleContentPosition`,
+  // which this list leaves on: it follows the first tile on screen by its key.
+  const gridLayout = profileGridLayout(width);
+  const { columns, tileWidth: cardWidth, tileHeight: cardHeight } = gridLayout;
+  // The header and the empty state read across: in a wider window they sit in
+  // the readable column, centred over the grid, lined up with its outer edges.
+  const readableWidth = readableColumnMaxWidth(width);
+  const readableColumn = readableWidth === null ? undefined : {
+    width: '100%' as const,
+    maxWidth: readableWidth + gridLayout.headerInset * 2,
+    paddingHorizontal: gridLayout.headerInset,
+    alignSelf: 'center' as const,
+  };
   // The first rows rise into place when the media they show lands: on the list's
   // first view, and on any view it then waited for. A switch to a tab or scope
   // already loaded draws its tiles at once, in the frame the pill moves in.
@@ -925,7 +936,7 @@ function ProfileMediaList({
         getItemType={(item) => (item.runFailed ? 'failed' : item.mediaKind ?? item.previewKind)}
         keyExtractor={(item) => `${item.label}-${item.id}`}
         ListHeaderComponent={(
-          <View style={{ gap: 14, paddingBottom: 12 }}>
+          <View style={{ gap: 14, paddingBottom: 12, ...readableColumn }}>
             {header}
             <ProfileMediaHeader
               activeTab={activeTab}
@@ -954,19 +965,25 @@ function ProfileMediaList({
           </View>
         )}
         ListEmptyComponent={isLoading ? (
-          <ProfileGridSkeleton
-            columns={PROFILE_GALLERY_COLUMNS}
-            gap={PROFILE_GALLERY_GAP}
-            cardWidth={cardWidth}
-            cardHeight={cardHeight}
-          />
+          <View style={gridLayout.spacing === 'around' ? { paddingHorizontal: PROFILE_GALLERY_GAP / 2 } : undefined}>
+            <ProfileGridSkeleton
+              columns={columns}
+              gap={PROFILE_GALLERY_GAP}
+              cardWidth={cardWidth}
+              cardHeight={cardHeight}
+            />
+          </View>
+        ) : readableColumn ? (
+          <View style={readableColumn}>
+            <ProfileMediaEmpty title={emptyTitle} body={emptyBody} />
+          </View>
         ) : (
           <ProfileMediaEmpty title={emptyTitle} body={emptyBody} />
         )}
         ListFooterComponent={isFetchingNextPage ? <ProfileGridFooterLoader />
           : isFetchNextPageError && onRetryNextPage ? <FeedLoadMoreErrorFooter onRetry={onRetryNextPage} />
             : null}
-        numColumns={PROFILE_GALLERY_COLUMNS}
+        numColumns={columns}
         onContentSizeChange={keepScrollWithinContent}
         onEndReached={onEndReached}
         // Two screens of runway: at a third of one, a fling on the S24 ran past
@@ -980,10 +997,10 @@ function ProfileMediaList({
         renderItem={({ item, index }) => (
           <Reveal
             index={index}
-            enabled={tilesRise && index < PROFILE_GALLERY_REVEAL_COUNT}
+            enabled={tilesRise && index < columns * PROFILE_GALLERY_REVEAL_ROWS}
             style={{
               width: cardWidth,
-              marginRight: index % PROFILE_GALLERY_COLUMNS === PROFILE_GALLERY_COLUMNS - 1 ? 0 : PROFILE_GALLERY_GAP,
+              ...profileTileMargins(gridLayout, index),
               marginBottom: PROFILE_GALLERY_GAP,
             }}
           >
@@ -1009,7 +1026,7 @@ function ProfileMediaList({
         contentInsetAdjustmentBehavior="never"
         contentContainerStyle={{
           paddingTop: topInset + 12,
-          paddingHorizontal: horizontalPadding,
+          paddingHorizontal: gridLayout.listPadding,
           paddingBottom: contentBottomPadding + 20,
         }}
       />

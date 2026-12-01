@@ -1,0 +1,147 @@
+import { adaptiveGridColumns, windowClassFor, type AdaptiveGrid } from './window-class';
+
+/**
+ * The geometry of the two profile grids, Profile's own (`components/profile-dashboard.tsx`)
+ * and a creator's page (`components/creator-profile-screen.tsx`), by the window's
+ * width (foldables and tablets plan, `archive/foldables-and-tablets-2026-12-01/`
+ * in the parent folder).
+ *
+ * A compact window gets exactly the numbers each grid has always drawn on a
+ * phone, quirks included; the tests hold every compact width to them. A wider
+ * window gets as many columns as keep a tile about the size a phone shows it,
+ * spaced evenly.
+ */
+
+/** The gap between Profile's tiles, across and down. */
+export const PROFILE_GALLERY_GAP = 8;
+/** A Profile tile's shape: a little taller than wide. */
+export const PROFILE_GALLERY_ASPECT_RATIO = 0.74;
+/** A phone lays Profile out on a page the window's width, up to this. */
+const PROFILE_PHONE_PAGE_MAX_WIDTH = 430;
+/** Profile's side padding in a medium or expanded window: most phones'. */
+const PROFILE_WIDE_PADDING = 18;
+
+/**
+ * Profile's columns: three on a phone, as always. A wider window gets as many
+ * as keep a tile about a phone's (119 wide in a 125 slot on the Pixel 9a and
+ * S24), a little larger as Explore's pins are: four unfolded (701), five on a
+ * tablet held upright (800), eight held sideways (1280).
+ */
+export const PROFILE_GRID: AdaptiveGrid = {
+  compact: 3,
+  cellWidth: 160,
+  insetWidth: PROFILE_WIDE_PADDING * 2,
+  max: 8,
+};
+
+export interface ProfileGridLayout {
+  columns: number;
+  /** The list's padding on each side. */
+  listPadding: number;
+  tileWidth: number;
+  tileHeight: number;
+  /**
+   * How a tile stands among its neighbours.
+   * - `trailing`, the phone's: a gap after every tile but a row's last, each
+   *   tile at the left of its slot. A slot is a little wider than a tile and
+   *   its gap, so a row ends about 6pt short of the padding; that is how a
+   *   phone has always drawn it, and it stays.
+   * - `around`: half a gap on each side of every tile, in a list padded half a
+   *   gap less, so every gap is whole and the outer edges keep the padding.
+   */
+  spacing: 'trailing' | 'around';
+  /**
+   * What the header's readable column is padded by, so it lines up with the
+   * tiles' outer edges: half a gap where the list is padded half a gap less.
+   */
+  headerInset: number;
+  /** A tile's slot across, in points: the size previews are decoded at ahead of a switch or a scroll. */
+  slotWidth: number;
+}
+
+export function profileGridLayout(windowWidth: number): ProfileGridLayout {
+  if (windowClassFor(windowWidth) === 'compact') {
+    const pageWidth = Math.min(windowWidth, PROFILE_PHONE_PAGE_MAX_WIDTH);
+    const padding = pageWidth < 390 ? 16 : 18;
+    const columns = PROFILE_GRID.compact;
+    const tileWidth = Math.floor((pageWidth - padding * 2 - PROFILE_GALLERY_GAP * (columns - 1)) / columns);
+    return {
+      columns,
+      listPadding: padding,
+      tileWidth,
+      tileHeight: Math.round(tileWidth / PROFILE_GALLERY_ASPECT_RATIO),
+      spacing: 'trailing',
+      headerInset: 0,
+      slotWidth: pageWidth / columns,
+    };
+  }
+  const columns = adaptiveGridColumns(windowWidth, PROFILE_GRID);
+  const slotWidth = (windowWidth - PROFILE_WIDE_PADDING * 2) / columns;
+  const tileWidth = Math.floor(slotWidth - PROFILE_GALLERY_GAP);
+  return {
+    columns,
+    listPadding: PROFILE_WIDE_PADDING - PROFILE_GALLERY_GAP / 2,
+    tileWidth,
+    tileHeight: Math.round(tileWidth / PROFILE_GALLERY_ASPECT_RATIO),
+    spacing: 'around',
+    headerInset: PROFILE_GALLERY_GAP / 2,
+    slotWidth,
+  };
+}
+
+/** The space beside the tile at `index`, by how the layout spaces its tiles. */
+export function profileTileMargins(layout: Pick<ProfileGridLayout, 'columns' | 'spacing'>, index: number) {
+  if (layout.spacing === 'around') {
+    return { marginLeft: PROFILE_GALLERY_GAP / 2, marginRight: PROFILE_GALLERY_GAP / 2 };
+  }
+  return { marginRight: index % layout.columns === layout.columns - 1 ? 0 : PROFILE_GALLERY_GAP };
+}
+
+/** The gap between a creator page's tiles: each cell pads half of it on either side. */
+export const CREATOR_GRID_GAP = 10;
+/** A creator page is drawn on a page the window's width, up to this, on a phone. */
+export const CREATOR_PHONE_PAGE_MAX_WIDTH = 430;
+/** A creator page's side padding in a medium or expanded window: most phones'. */
+const CREATOR_WIDE_PADDING = 16;
+
+/**
+ * A creator page's columns: two on a phone, as always. A wider window gets as
+ * many as keep a tile about a phone's (184 wide in a 194 slot on the Pixel 9a):
+ * three unfolded (701), four on a tablet held upright (800), six held sideways
+ * (1280).
+ */
+export const CREATOR_GRID: AdaptiveGrid = {
+  compact: 2,
+  cellWidth: 200,
+  insetWidth: CREATOR_WIDE_PADDING * 2,
+  max: 6,
+};
+
+export interface CreatorGridLayout {
+  columns: number;
+  /** The list's padding on each side; every cell pads half a gap more. */
+  listPadding: number;
+  tileWidth: number;
+  /** How wide the list is drawn at most, centred: a phone's page, or nothing in a wider window. */
+  listMaxWidth: number | null;
+}
+
+export function creatorGridLayout(windowWidth: number): CreatorGridLayout {
+  if (windowClassFor(windowWidth) === 'compact') {
+    const pageWidth = Math.min(windowWidth, CREATOR_PHONE_PAGE_MAX_WIDTH);
+    const padding = pageWidth < 390 ? 14 : 16;
+    return {
+      columns: CREATOR_GRID.compact,
+      listPadding: padding,
+      tileWidth: Math.floor((pageWidth - padding * 2 - CREATOR_GRID_GAP) / 2),
+      listMaxWidth: CREATOR_PHONE_PAGE_MAX_WIDTH,
+    };
+  }
+  const columns = adaptiveGridColumns(windowWidth, CREATOR_GRID);
+  return {
+    columns,
+    listPadding: CREATOR_WIDE_PADDING,
+    tileWidth: Math.floor((windowWidth - CREATOR_WIDE_PADDING * 2) / columns - CREATOR_GRID_GAP),
+    listMaxWidth: null,
+  };
+}

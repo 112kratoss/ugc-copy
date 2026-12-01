@@ -35,6 +35,9 @@ vi.mock('@/lib/active-generation-record', () => ({
   loadActiveGenerationRecord: vi.fn(async () => activeRunState.record),
 }));
 
+// The window's width: a phone's unless a test unfolds it.
+const windowState = vi.hoisted(() => ({ width: 390 }));
+
 // react-native mock
 type MockProps = { children?: React.ReactNode; style?: unknown } & Record<string, unknown>;
 
@@ -57,7 +60,7 @@ vi.mock('react-native', () => ({
   ScrollView: ({ children, ...props }: MockProps) =>
     React.createElement('scrollview', props, children),
   ActivityIndicator: (props: MockProps) => React.createElement('activity-indicator', props),
-  useWindowDimensions: () => ({ width: 390, height: 844, scale: 1, fontScale: 1 }),
+  useWindowDimensions: () => ({ width: windowState.width, height: 844, scale: 1, fontScale: 1 }),
   PanResponder: {
     create: () => ({ panHandlers: {} }),
   },
@@ -1920,6 +1923,44 @@ describe('ProfileDashboard media tiles routing', () => {
     expect(list.props.numColumns).toBe(3);
     expect(list.props.removeClippedSubviews).toBe(false);
     expect(tree!.root.findAll((node) => String(node.type) === 'feed-video-preview')).toHaveLength(0);
+  });
+
+  it('draws the grid a phone always has, its header edge to edge', () => {
+    let tree: renderer.ReactTestRenderer | undefined;
+    renderer.act(() => {
+      tree = renderer.create(<ProfileDashboard initialTab="Posts" />);
+    });
+
+    const list = tree!.root.find((node) => String(node.type) === 'flash-list');
+    expect(list.props.numColumns).toBe(3);
+    expect(list.props.contentContainerStyle.paddingHorizontal).toBe(18);
+    // 390 wide: a page of 390, three tiles of 112 with a gap after all but the last.
+    const tile = list.props.renderItem({ item: queryState.ownerPosts[0], index: 0 });
+    expect(tile.props.style).toEqual({ width: 112, marginRight: 8, marginBottom: 8 });
+    expect(list.props.renderItem({ item: queryState.ownerPosts[0], index: 2 }).props.style.marginRight).toBe(0);
+    const header = list.props.ListHeaderComponent;
+    expect(header.props.style).toEqual({ gap: 14, paddingBottom: 12 });
+  });
+
+  it('follows an unfolded window: more columns of phone-sized tiles, the header in the readable column', () => {
+    windowState.width = 701;
+    try {
+      let tree: renderer.ReactTestRenderer | undefined;
+      renderer.act(() => {
+        tree = renderer.create(<ProfileDashboard initialTab="Posts" />);
+      });
+
+      const list = tree!.root.find((node) => String(node.type) === 'flash-list');
+      expect(list.props.numColumns).toBe(4);
+      // Padded half a gap less, each tile half a gap each side: 18 at the edges, 8 between.
+      expect(list.props.contentContainerStyle.paddingHorizontal).toBe(14);
+      const tile = list.props.renderItem({ item: queryState.ownerPosts[0], index: 3 });
+      expect(tile.props.style).toEqual({ width: 158, marginLeft: 4, marginRight: 4, marginBottom: 8 });
+      const header = list.props.ListHeaderComponent;
+      expect(header.props.style).toMatchObject({ width: '100%', maxWidth: 648, paddingHorizontal: 4, alignSelf: 'center' });
+    } finally {
+      windowState.width = 390;
+    }
   });
 
   it('renders creation videos as stable poster images without mounting a player', () => {

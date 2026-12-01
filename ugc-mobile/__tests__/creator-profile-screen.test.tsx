@@ -19,6 +19,8 @@ type MockProps = { children?: React.ReactNode } & Record<string, unknown>;
 const mocks = vi.hoisted(() => ({
   // The reader's text size (`useWindowDimensions().fontScale`).
   fontScale: 1,
+  // The window's width: a phone's unless a test unfolds it.
+  width: 390,
   router: { push: vi.fn(), replace: vi.fn(), back: vi.fn(), canGoBack: vi.fn(() => true) },
   api: {
     getCreatorProfile: vi.fn(),
@@ -34,7 +36,12 @@ const mocks = vi.hoisted(() => ({
   errorDialog: vi.fn(),
   announce: vi.fn(),
   haptic: { success: vi.fn(), error: vi.fn(), light: vi.fn(), select: vi.fn() },
-  list: { stickyHeaderIndices: undefined as number[] | undefined },
+  list: {
+    stickyHeaderIndices: undefined as number[] | undefined,
+    numColumns: undefined as number | undefined,
+    style: undefined as Record<string, unknown> | undefined,
+    overrideItemLayout: undefined as ((layout: { span?: number }, item: { kind: string }) => void) | undefined,
+  },
   /** Each picture as it mounts: a header drawn again would mount its avatar again. */
   imageMounts: [] as string[],
 }));
@@ -52,7 +59,7 @@ vi.mock('react-native', () => ({
   Share: { share: vi.fn(), sharedAction: 'sharedAction' },
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
-  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: mocks.fontScale }),
+  useWindowDimensions: () => ({ width: mocks.width, height: 844, scale: 3, fontScale: mocks.fontScale }),
 }));
 
 vi.mock('lucide-react-native', () => {
@@ -88,8 +95,14 @@ vi.mock('@shopify/flash-list', () => ({
     stickyHeaderIndices?: number[];
     onEndReached?: () => void;
     onEndReachedThreshold?: number;
+    numColumns?: number;
+    style?: Record<string, unknown>;
+    overrideItemLayout?: (layout: { span?: number }, item: { kind: string }) => void;
   }) => {
     mocks.list.stickyHeaderIndices = props.stickyHeaderIndices;
+    mocks.list.numColumns = props.numColumns;
+    mocks.list.style = props.style;
+    mocks.list.overrideItemLayout = props.overrideItemLayout;
     return React.createElement(
       'flash-list',
       { onEndReached: props.onEndReached, onEndReachedThreshold: props.onEndReachedThreshold },
@@ -277,6 +290,7 @@ const menuIds = (tree: renderer.ReactTestRenderer) => (byType(tree, 'native-menu
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.fontScale = 1;
+  mocks.width = 390;
   mocks.user = { id: 'viewer-1' };
   mocks.list.stickyHeaderIndices = undefined;
   mocks.imageMounts = [];
@@ -510,6 +524,43 @@ describe('blocking from the page', () => {
     expect(mocks.errorDialog).toHaveBeenCalledWith('Could not block user', refusal);
     expect(mocks.router.replace).not.toHaveBeenCalled();
     expect(tileLabels(tree)).toEqual(['Open Post post-1', 'Open Post post-2']);
+  });
+});
+
+describe('the grid by the window', () => {
+  const span = (kind: string) => {
+    const layout: { span?: number } = {};
+    mocks.list.overrideItemLayout?.(layout, { kind });
+    return layout.span;
+  };
+  const readableColumns = (tree: renderer.ReactTestRenderer) => byType(tree, 'view')
+    .filter((node) => node.props.style?.maxWidth === 640);
+
+  it('draws a phone two columns on a page of 430 at most, the header across it', async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage());
+    const tree = await renderScreen(newQueryClient());
+
+    expect(mocks.list.numColumns).toBe(2);
+    expect(mocks.list.style).toMatchObject({ maxWidth: 430, alignSelf: 'center' });
+    expect(span('header')).toBe(2);
+    expect(span('tabs')).toBe(2);
+    expect(span('post')).toBeUndefined();
+    expect(readableColumns(tree)).toHaveLength(0);
+  });
+
+  it('spans an unfolded window with three columns, the header and tabs in the readable column', async () => {
+    mocks.width = 701;
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage());
+    const tree = await renderScreen(newQueryClient());
+
+    expect(mocks.list.numColumns).toBe(3);
+    expect(mocks.list.style?.maxWidth).toBeUndefined();
+    expect(span('header')).toBe(3);
+    expect(span('tabs')).toBe(3);
+    expect(span('post')).toBeUndefined();
+    // The header's card and the tabs, each centred in 640.
+    expect(readableColumns(tree)).toHaveLength(2);
+    expect(readableColumns(tree)[0].props.style).toMatchObject({ width: '100%', alignSelf: 'center' });
   });
 });
 
