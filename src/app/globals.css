@@ -54,6 +54,8 @@
 @source "../components/BrandWordmark.tsx";
 @source "../components/ClaimConfetti.tsx";
 @source "../components/CreatorIdentity.tsx";
+@source "../components/CreditTopUpPanel.tsx";
+@source "../components/CreditTopUpSheet.tsx";
 @source "../components/DeferredAppShellAccount.tsx";
 @source "../components/DeferredGenerationNotifications.tsx";
 @source "../components/DeferredWelcomeCreditsPopup.tsx";
@@ -124,6 +126,7 @@
 @source "../components/navigation-progress-state.ts";
 @source "../components/saver-notice.ts";
 @source "../components/templates/CreateTemplateRunClient.tsx";
+@source "../components/templates/PresetPageClient.tsx";
 @source "../components/templates/TemplateCatalogClient.tsx";
 @source "../components/templates/TemplateDetailClient.tsx";
 @source "../components/templates/TemplatePrimitives.tsx";

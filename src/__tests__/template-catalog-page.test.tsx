@@ -7,6 +7,12 @@ const mocks = vi.hoisted(() => ({
   listActiveMediaTemplates: vi.fn(),
   catalogProps: vi.fn(),
   templatesLive: false,
+  livePresets: [] as unknown[] | null,
+}));
+
+// The one-tap templates the page lists above the community formats (generation-preset-pages.ts).
+vi.mock('@/lib/generation-preset-pages', () => ({
+  loadLivePresets: async () => mocks.livePresets,
 }));
 
 vi.mock('@/lib/live-media-templates', () => ({
@@ -93,6 +99,7 @@ describe('TemplatesPage server bootstrap', () => {
         outputKind: 'video',
       })],
       initialNextCursor: 'next-page',
+      presets: [],
     });
     expect(mocks.catalogProps.mock.calls[0]?.[0]).not.toHaveProperty(
       'initialTemplates.0.authoring'
@@ -110,6 +117,32 @@ describe('TemplatesPage server bootstrap', () => {
 
     expect(metadata.robots).toMatchObject({ index: false, follow: true });
     expect(metadata.alternates?.canonical).toBe('/templates');
+  });
+
+  it('lists the one-tap templates for the catalog, and indexes a page that has only them', async () => {
+    const preset = { slug: 'cosplay-transition', name: 'Cosplay transition' };
+    mocks.livePresets = [preset];
+    mocks.createServiceClient.mockReturnValue({ source: 'service-client' });
+    mocks.listActiveMediaTemplates.mockResolvedValue([]);
+    const { default: TemplatesPage, generateMetadata } = await import('@/app/templates/page');
+
+    render(await TemplatesPage());
+    expect(mocks.catalogProps).toHaveBeenCalledWith(expect.objectContaining({ presets: [preset] }));
+    expect((await generateMetadata()).robots).toBeUndefined();
+    mocks.livePresets = [];
+  });
+
+  // #992's review: a failed preset read turned an empty canvas list into a noindex for five minutes.
+  it('leaves an empty catalog indexable when the one-tap templates could not be read', async () => {
+    mocks.livePresets = null;
+    mocks.createServiceClient.mockReturnValue({ source: 'service-client' });
+    mocks.listActiveMediaTemplates.mockResolvedValue([]);
+    const { default: TemplatesPage, generateMetadata } = await import('@/app/templates/page');
+
+    expect((await generateMetadata()).robots).toBeUndefined();
+    render(await TemplatesPage());
+    expect(mocks.catalogProps).toHaveBeenCalledWith(expect.objectContaining({ presets: [] }));
+    mocks.livePresets = [];
   });
 
   it('indexes the catalog once a template is live', async () => {
@@ -143,6 +176,7 @@ describe('TemplatesPage server bootstrap', () => {
     expect(mocks.catalogProps).toHaveBeenCalledWith({
       initialTemplates: undefined,
       initialNextCursor: null,
+      presets: [],
     });
     expect(consoleError).toHaveBeenCalledWith(
       'Failed to server-render the template catalog:',

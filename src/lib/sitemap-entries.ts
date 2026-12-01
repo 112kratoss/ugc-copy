@@ -219,32 +219,48 @@ export type TemplateSitemapRow = {
 
 /**
  * Active templates, matching the same filters the public catalogue applies —
- * a template that would 404 or render empty must never enter a sitemap. Null
- * when the read failed: that says nothing about the catalog, so the sitemap
+ * a template that would 404 or render empty must never enter a sitemap — and
+ * the one-tap templates live on the web, which `/templates` lists first. Null
+ * when either read failed: that says nothing about the catalog, so the sitemap
  * keeps listing `/templates`, as its page stays indexable then too.
  */
 export async function getIndexableTemplates(): Promise<TemplateSitemapRow[] | null> {
     try {
         const supabase = createServiceClient();
-        const { data, error } = await supabase
-            .from('templates')
-            .select('slug, updated_at')
-            .eq('status', 'active')
-            .eq('is_active', true)
-            .not('active_version_id', 'is', null)
-            .not('creator_user_id', 'is', null)
-            .not('slug', 'is', null)
-            .order('created_at', { ascending: false })
-            .limit(TEMPLATE_URL_LIMIT);
+        const [{ data, error }, presets] = await Promise.all([
+            supabase
+                .from('templates')
+                .select('slug, updated_at')
+                .eq('status', 'active')
+                .eq('is_active', true)
+                .not('active_version_id', 'is', null)
+                .not('creator_user_id', 'is', null)
+                .not('slug', 'is', null)
+                .order('created_at', { ascending: false })
+                .limit(TEMPLATE_URL_LIMIT),
+            supabase
+                .from('generation_presets')
+                .select('slug, updated_at')
+                .eq('status', 'live')
+                .eq('available_web', true)
+                .not('live_version_id', 'is', null)
+                .order('sort_order', { ascending: true })
+                .limit(TEMPLATE_URL_LIMIT),
+        ]);
 
-        if (error) {
-            logBackendError('failed_to_load_template_sitemap_entries', { error });
+        if (error || presets.error) {
+            logBackendError('failed_to_load_template_sitemap_entries', { error: error ?? presets.error });
             return null;
         }
 
-        return ((data ?? []) as Array<{ slug: string | null; updated_at: string | null }>)
+        const rows = [
+            ...((presets.data ?? []) as Array<{ slug: string | null; updated_at: string | null }>),
+            ...((data ?? []) as Array<{ slug: string | null; updated_at: string | null }>),
+        ];
+        return rows
             .filter((row) => Boolean(row.slug?.trim()))
-            .map((row) => ({ slug: row.slug as string, updated_at: row.updated_at }));
+            .map((row) => ({ slug: row.slug as string, updated_at: row.updated_at }))
+            .slice(0, TEMPLATE_URL_LIMIT);
     } catch (error) {
         logBackendError('failed_to_load_template_sitemap_entries', { error });
         return null;
