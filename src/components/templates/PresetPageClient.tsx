@@ -199,7 +199,7 @@ export default function PresetPageClient({
   // While a start may have begun, or a run goes on unseen, the boxes and Generate wait: the button asks again.
   const held = !busy && (pendingStart !== null || run.phase === 'background');
   // Owner, 2026-11-02: a balance known to be short of the run is sold credits in Generate's place.
-  const mainAction = presetMainAction({ signedIn: Boolean(session), held, busy, ready, startPrice, balance: credits });
+  const mainAction = presetMainAction({ signedIn: Boolean(session), held, busy, startPrice, balance: credits });
 
   // The app-wide poller leaves a run this page shows to the page, and its end to the page's own words.
   const shownRunId = run.phase === 'running' || run.phase === 'background' || run.phase === 'succeeded' || run.phase === 'failed'

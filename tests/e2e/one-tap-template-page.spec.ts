@@ -136,11 +136,13 @@ const STARTED = (cost: number) => ({
 async function answerRun(page: Page, { runs, quote }: { runs: (count: number) => Answer; quote?: (count: number) => Answer }) {
   const started: Array<{ body: Record<string, unknown>; key: string | undefined }> = [];
   const quoted: unknown[] = [];
+  const signed: string[] = [];
   await page.route('**/api/**', async (route) => {
     const request = route.request();
     const { pathname, search } = new URL(request.url());
     if (pathname === '/api/uploads/media/sign') {
       const name = (request.postDataJSON() as { fileName: string }).fileName;
+      signed.push(name);
       return route.fulfill({
         json: {
           success: true,
@@ -178,7 +180,7 @@ async function answerRun(page: Page, { runs, quote }: { runs: (count: number) =>
     delete headers.authorization;
     return route.continue({ headers });
   });
-  return { started, quoted };
+  return { started, quoted, signed };
 }
 
 async function fillBoxes(page: Page) {
@@ -313,7 +315,7 @@ test('a Check again refused before its key is looked up keeps the start, and Sta
 
   await page.getByRole('button', { name: 'Check again' }).click();
   // Words for the check, never the first start's "Check it again, then generate".
-  await expect(page.getByText(/The template changed since this run was sent/)).toBeVisible(COLD_PAGE);
+  await expect(page.getByText(/Check again cannot tell whether this run started/)).toBeVisible(COLD_PAGE);
   await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
   expect(started).toHaveLength(2);
   expect(started[1].key).toBe(started[0].key);
@@ -327,7 +329,7 @@ test('a Check again refused before its key is looked up keeps the start, and Sta
 // before any file goes up.
 test('a balance the page knows is short of the clip\'s price offers Top Up Credits in Generate\'s place', async ({ page, context }) => {
   await signIn(context);
-  const { started } = await answerRun(page, {
+  const { started, signed } = await answerRun(page, {
     runs: () => STARTED(60),
     quote: () => ({ json: { version: 3, costCredits: 60 } }),
   });
@@ -336,5 +338,7 @@ test('a balance the page knows is short of the clip\'s price offers Top Up Credi
   await fillBoxes(page);
   await page.getByRole('button', { name: 'Top Up Credits' }).click();
   await expect(page.getByRole('dialog', { name: 'Top up credits' })).toBeVisible(COLD_PAGE);
+  // Nothing was sent: no start, and no file went up.
   expect(started).toHaveLength(0);
+  expect(signed).toHaveLength(0);
 });
