@@ -60,7 +60,7 @@ function createGridDevice({
   count?: number;
   disabled?: boolean;
 }) {
-  const data: Cell[] = Array.from({ length: count }, (_, index) => ({ id: `post-${index}` }));
+  let data: Cell[] = Array.from({ length: count }, (_, index) => ({ id: `post-${index}` }));
   let windowSize = { ...window };
   let columns = initialColumns;
   let firstItemOffset = header;
@@ -104,17 +104,27 @@ function createGridDevice({
     const index = Math.max(0, manager.computeVisibleIndices().startIndex);
     tracked = { key: manager.getDataKey(index), y: manager.getLayout(index).y };
   };
-  /** `applyOffsetCorrection` with the data unchanged: the tracked cell, if drawn, is followed. */
-  const correct = () => {
-    const index = manager.getEngagedIndices().findValue((at: number) => manager.getDataKey(at) === tracked.key);
+  /**
+   * `applyOffsetCorrection`: the tracked cell is looked for among the cells
+   * drawn, and when the data's length changed in the pass, through all of it;
+   * the native list is scrolled by as far as it moved, and after a change of
+   * length FlashList moves its own offset by as much (`updateScrollOffsetWithCallback`).
+   */
+  const correct = (dataChanged = false) => {
+    let index = manager.getEngagedIndices().findValue((at: number) => manager.getDataKey(at) === tracked.key);
+    if ((index === undefined || index < 0) && dataChanged) index = data.findIndex((cell) => cell.id === tracked.key);
     let diff = 0;
     if (index !== undefined && index >= 0) diff = manager.getLayout(index).y - tracked.y;
     native += diff;
+    if (diff !== 0 && dataChanged) manager.updateScrollOffset(manager.getAbsoluteLastScrollOffset() + diff);
     return { found: index !== undefined && index >= 0, diff };
   };
-  /** A scroll event from the native list. */
-  const report = () => {
-    manager.updateScrollOffset(native);
+  /**
+   * A scroll event from the native list, with the velocity FlashList reads
+   * the scroll's direction from (it draws more ahead of the scroll than behind).
+   */
+  const report = (direction = 0) => {
+    manager.updateScrollOffset(native, direction ? { x: 0, y: direction } : undefined);
     settle();
   };
   track();
@@ -139,15 +149,23 @@ function createGridDevice({
     /** The reader scrolls the native list to `to`, a scroll event at a time, each commit tracking. */
     scrollTo(to: number, step = 80) {
       while (Math.abs(native - to) > 0.5) {
+        const direction = native < to ? 1 : -1;
         native = native < to ? Math.min(to, native + step) : Math.max(to, native - step);
-        report();
+        report(direction);
         track();
       }
     },
-    /** The native list moves without a commit after it: FlashList's tracked cell is older than the offset. */
+    /**
+     * One scroll event. FlashList renders, and so tracks again, only when the
+     * cells to draw change; otherwise its tracked cell stays the one it took
+     * before, though the first cell on screen may have moved on.
+     */
     nudge(by: number) {
       native += by;
-      manager.updateScrollOffset(native);
+      if (manager.updateScrollOffset(native, { x: 0, y: Math.sign(by) })) {
+        settle();
+        track();
+      }
     },
     /**
      * A fold, an unfold or a turn: the window and the columns change (and the
@@ -156,17 +174,22 @@ function createGridDevice({
      * cell it tracked moved on screen, whether it was found, and the holes the
      * native list landed on before any scroll event came back.
      */
-    resize(next: Window, nextColumns: number, nextHeader = firstItemOffset) {
+    resize(next: Window, nextColumns: number, nextHeader = firstItemOffset, append = 0) {
       const key = tracked.key;
       const before = screenY(key);
       const headerMoved = nextHeader - firstItemOffset;
       windowSize = { ...next };
       columns = nextColumns;
       firstItemOffset = nextHeader;
+      if (append > 0) {
+        // A next page lands in the same render as the window's change.
+        data = [...data, ...Array.from({ length: append }, (_, index) => ({ id: `post-${data.length + index}` }))];
+      }
       manager.updateProps(props() as never);
+      if (append > 0) manager.processDataUpdate();
       manager.updateLayoutParams(windowSize, firstItemOffset);
       settle();
-      const { found } = correct();
+      const { found } = correct(append > 0);
       const landedOnHoles = holes();
       const moved = screenY(key) - before - headerMoved;
       report();
@@ -243,14 +266,25 @@ describe('a grid through a change of width (rule 5)', () => {
     expect(device.resize(PHONE, 3, 600)).toEqual({ found: true, moved: 0, landedOnHoles: 0 });
   });
 
-  it('lands on drawn cells when the list moved after FlashList last took its place', () => {
-    const device = profile();
+  it('keeps FlashList\'s cell and lands on drawn cells when the list is still moving as the window changes', () => {
+    // Mid-scroll, within 100 ms of the last scroll event and with no render
+    // since, FlashList still tracks the cell it took before, while the first
+    // cell on screen, which rule 5 notes, may be a row on. The two moves then
+    // differ by about a row, which FlashList's buffer ahead of the scroll covers.
+    for (const nudge of [40, 150, 200, 300, -40, -150, -300]) {
+      const device = profile();
+      device.scrollTo(nudge > 0 ? 5000 : 5600);
+      device.nudge(nudge);
+      expect(device.resize(UNFOLDED, 4), `nudged ${nudge}`).toEqual({ found: true, moved: 0, landedOnHoles: 0 });
+    }
+  });
+
+  it('leaves the move to FlashList when posts arrive in the same pass, and lands on drawn cells', () => {
+    // FlashList then looks through all the data and moves its own offset;
+    // rule 5 moving it too would move it twice (re-review of #1005).
+    const device = createGridDevice({ columns: 3, window: PHONE, cellHeight: profileCell, drawDistance: 400, count: 300 });
     device.scrollTo(5000);
-    // Within a row, no commit: FlashList's tracked cell is the one it took at 5000.
-    device.nudge(40);
-    const unfold = device.resize(UNFOLDED, 4);
-    expect(unfold.found).toBe(true);
-    expect(unfold.landedOnHoles).toBe(0);
+    expect(device.resize(UNFOLDED, 4, 600, 24)).toEqual({ found: true, moved: 0, landedOnHoles: 0 });
   });
 
   it('moves nothing at the top, or when neither the width nor the columns change', () => {

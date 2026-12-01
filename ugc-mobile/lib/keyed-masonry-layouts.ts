@@ -64,7 +64,11 @@ import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/Recyc
  *    list's own offset moves, in the same pass, by as much as that cell moved
  *    (`startGridResize`, `finishGridResize`): the cells are drawn where the
  *    correction will take the native list, the cell is found among them, and the
- *    correction lands on them.
+ *    correction lands on them. Two things it leaves: a pass in which posts also
+ *    arrived or left, where FlashList's correction searches all the data and
+ *    moves the offset itself; and a header above the grid that grew or shrank
+ *    with the width (Profile's readable column), which the correction does not
+ *    count, so the cells below it move on screen by as much.
  *
  * This reaches into FlashList's list manager and masonry layout by replacing
  * two methods of the first and three of the second. It is JavaScript only, so it ships in an OTA; the
@@ -527,6 +531,9 @@ type GridInternals = {
   maxColumns: number;
 };
 
+/** The data length each list had at its last layout pass, to tell a pass that changed it. */
+const lengthByManager = new WeakMap<object, number>();
+
 /**
  * Before FlashList takes a new window size (rule 5): when a plain grid that
  * keeps its place by FlashList's own correction is about to change its cells'
@@ -534,6 +541,9 @@ type GridInternals = {
  * is now. Null for any other list, and when the width and the columns stay.
  */
 function startGridResize(manager: ManagerInternals, windowSize: unknown): GridResizeStart | null {
+  // Noted at every pass, before anything else, so the next pass can tell.
+  const lengthBefore = lengthByManager.get(manager);
+  lengthByManager.set(manager, manager.propsRef.data?.length ?? 0);
   const layoutManager = manager.layoutManager as unknown;
   if (!(layoutManager instanceof RVGridLayoutManagerImpl)) return null;
   const grid = layoutManager as unknown as GridInternals;
@@ -541,6 +551,10 @@ function startGridResize(manager: ManagerInternals, windowSize: unknown): GridRe
   const { data, keyExtractor, maintainVisibleContentPosition } = manager.propsRef;
   // The correction runs only for a list with keys, and with it left on.
   if (!data?.length || !keyExtractor || maintainVisibleContentPosition?.disabled) return null;
+  // Posts arrived or left in the same pass: FlashList's correction then looks
+  // through all the data and moves the list's offset itself, so moving it
+  // here too would move it twice.
+  if (lengthBefore !== undefined && lengthBefore !== data.length) return null;
   if (typeof width !== 'number' || grid.layouts.length === 0 || typeof manager.computeVisibleIndices !== 'function') return null;
   const columns = manager.numColumns ?? grid.maxColumns;
   if (Math.abs(grid.boundedSize - width) < 0.5 && grid.maxColumns === columns) return null;

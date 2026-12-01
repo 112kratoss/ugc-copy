@@ -649,7 +649,7 @@ Create is a prompt-first single page for Image, Video and Motion, not a wizard.
 - **On a wider window** (foldables and tablets plan, 2026-12-02; `lib/profile-grid-layout.ts`):
   - The grid follows the window, not the device (`lib/window-class.ts`). A phone keeps its three columns, drawn exactly as before. A wider window gets as many as keep a tile about a phone's (`PROFILE_GRID`): four unfolded, five on a tablet held upright, eight held sideways, evenly spaced to the same 18pt edges.
   - The title, the header and its cards, the segmented control, the filter chips and an empty state sit in the readable column (640pt, centred, `readableColumnMaxWidth`), above a grid that spans the window. On a phone they run edge to edge as before.
-  - A fold, an unfold or a turn keeps the tile at the top of the screen where it was, drawn as the list lands: FlashList's own `maintainVisibleContentPosition` (on for this list) follows it by key, and rule 5 of `lib/keyed-masonry-layouts.ts` moves FlashList's offset in the same pass so it finds the tile however far down the grid (`__tests__/flash-list-grid-resize.test.ts`).
+  - A fold, an unfold or a turn keeps the tile at the top of the screen in place, drawn as the list lands: FlashList's own `maintainVisibleContentPosition` (on for this list) follows it by key, and rule 5 of `lib/keyed-masonry-layouts.ts` moves FlashList's offset in the same pass so it finds the tile however far down the grid (`__tests__/flash-list-grid-resize.test.ts`). The tile moves only by as much as the header above it grew or shrank: Profile's header reflows into the 640pt column on a fold or an unfold, and nothing scrolls the list for that (a creator page's header is a list item, so its tiles do not move).
 
 ### Alerts
 
