@@ -85,6 +85,26 @@ export const WORKFLOW_WORKER_INVOCATION_MS = 300_000;
  */
 export const WORKFLOW_UTILITY_STEP_OVERHEAD_MS = 60_000;
 
+/** What the function keeps after ffmpeg: keeping the result and writing the step. */
+export const WORKFLOW_UTILITY_STEP_AFTER_FFMPEG_MS = 30_000;
+
+/** By when ffmpeg must end in a function that began at `invocationStartedAtMs`. */
+export function workflowUtilityFfmpegDeadlineMs(invocationStartedAtMs: number): number {
+  return invocationStartedAtMs + WORKFLOW_WORKER_INVOCATION_MS - WORKFLOW_UTILITY_STEP_AFTER_FFMPEG_MS;
+}
+
+/**
+ * A step whose clip took so long to stage that its ffmpeg could no longer end by the deadline: it
+ * is left queued for the worker's next pass, in a function of its own, rather than started to be
+ * killed (review, 2026-12-02).
+ */
+export class WorkflowUtilityStepOutOfTimeError extends Error {
+  constructor() {
+    super('No time is left in this function for the step to end inside it.');
+    this.name = 'WorkflowUtilityStepOutOfTimeError';
+  }
+}
+
 /** The longest ffmpeg may take for a utility step (media-edit.ts). */
 export function workflowUtilityStepTimeLimitMs(node: Pick<WorkflowCanvasNode, 'type'>): number {
   return node.type === 'video-frame' ? MEDIA_EDIT_FRAME_TIMEOUT_MS : MEDIA_EDIT_CLIP_TIMEOUT_MS;
@@ -165,8 +185,16 @@ export async function executeWorkflowUtilityNode(params: {
   runId: string;
   node: WorkflowCanvasNode;
   graph: WorkflowCanvasGraph;
+  /** By when ffmpeg must end (`workflowUtilityFfmpegDeadlineMs`): checked again just before it starts. */
+  ffmpegDeadlineMs?: number;
 }): Promise<WorkflowUtilityStepResult> {
   const { supabase, userId, runId, node, graph } = params;
+  // Checked once the clip is staged and read: staging and the probe have limits of their own.
+  const ensureTimeForFfmpeg = () => {
+    if (params.ffmpegDeadlineMs !== undefined && Date.now() + workflowUtilityStepTimeLimitMs(node) > params.ffmpegDeadlineMs) {
+      throw new WorkflowUtilityStepOutOfTimeError();
+    }
+  };
   const [clipEdge] = getWorkflowUtilityClipEdges(graph, node.id);
   const source = clipEdge ? getNodeById(graph, clipEdge.source) : undefined;
   const frame = node.type === 'video-frame'
@@ -256,6 +284,7 @@ export async function executeWorkflowUtilityNode(params: {
         if (frame.position === 'at' && frame.atSeconds >= clipSeconds) {
           throw new MediaEditInputError('out-of-range', `The clip is ${formatSeconds(clipSeconds)} long. Pick a time inside it.`);
         }
+        ensureTimeForFfmpeg();
         return takeVideoFrame(input, framePosition(frame), (made) => store(made, clipFacts));
       }
 
@@ -270,6 +299,7 @@ export async function executeWorkflowUtilityNode(params: {
         throw new MediaEditInputError('out-of-range', 'The trim has to end after it starts.');
       }
       const lengthSeconds = (endSeconds ?? clipSeconds) - range.startSeconds;
+      ensureTimeForFfmpeg();
       return trimVideo(input, { startSeconds: range.startSeconds, endSeconds }, (made) => store(made, {
         ...clipFacts,
         durationSeconds: Math.round(lengthSeconds * 1000) / 1000,

@@ -96,4 +96,16 @@ describe('the workflow run steps job, when it decides whether there is work', ()
     // run in progress and no other.
     expect(mocks.findStrandedTemplateRuns).toHaveBeenCalledWith(client, { nowMs: STARTED_AT });
   });
+
+  it('tells the workflow pass when the job’s function began, which its cuts are held to', async () => {
+    mocks.hasDueWorkflowRunStepJobs.mockResolvedValue(true);
+    mocks.processWorkflowRunStepJobs.mockResolvedValue({ claimed: 1, advanced: 1 });
+
+    await runJob();
+
+    expect(mocks.processWorkflowRunStepJobs).toHaveBeenCalledWith(expect.objectContaining({
+      nowMs: STARTED_AT,
+      invocationStartedAtMs: STARTED_AT,
+    }));
+  });
 });

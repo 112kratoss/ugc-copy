@@ -1887,6 +1887,48 @@ describe('workflow-runner recovery', () => {
       expect(fresh.steps.find((step) => step.id === 'step-frame-z')).toMatchObject({ status: 'succeeded' });
     });
 
+    it('says it held a cut back for time, so the run is passed over again while a gate awaits approval', async () => {
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      const { latestWorkflowUtilityStepStartMs } = await import('@/lib/workflow-utility-steps');
+      const now = Date.parse('2026-12-02T10:00:00.000Z');
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      const state = createFrameChainState();
+      const clip = state.graph.nodes.find((node) => node.type === 'video-input')!;
+      const gate = createWorkflowNode('approval-gate', { x: 280, y: 400 });
+      state.graph = normalizeWorkflowGraph({
+        ...state.graph,
+        nodes: [...state.graph.nodes, { ...gate, id: 'gate', data: { ...gate.data, mediaKind: 'video' } }],
+        edges: [...state.graph.edges, createCanvasEdge(clip.id, 'video', 'gate', 'video')],
+      });
+      state.run.graph_snapshot = normalizeWorkflowGraph(state.graph);
+      state.steps.push({ id: 'step-gate', node_id: 'gate', status: 'awaiting_approval', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: '2026-12-02T09:59:00.000Z', finished_at: null });
+
+      const run = await advanceWorkflowRunOnce({
+        supabase: createSupabaseMock(state) as never,
+        canvasId: state.run.canvas_id,
+        runId: state.run.id,
+        invocationStartedAtMs: now - latestWorkflowUtilityStepStartMs({ type: 'video-frame' }, 0) - 1,
+      });
+
+      expect(executeWorkflowUtilityNodeMock).not.toHaveBeenCalled();
+      expect(state.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'queued' });
+      expect(run).toMatchObject({ status: 'awaiting_approval', heldForTime: true });
+    });
+
+    it('holds a cut whose staging used the time ffmpeg needed, and keeps the run for its next pass', async () => {
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      const { WorkflowUtilityStepOutOfTimeError } = await import('@/lib/workflow-utility-steps');
+      const state = createFrameChainState();
+      executeWorkflowUtilityNodeMock.mockRejectedValueOnce(new WorkflowUtilityStepOutOfTimeError());
+
+      const run = await advanceWorkflowRunOnce({ supabase: createSupabaseMock(state) as never, canvasId: state.run.canvas_id, runId: state.run.id });
+
+      // Told by when its ffmpeg must end, and left queued, not failed, when it could not.
+      expect(executeWorkflowUtilityNodeMock.mock.calls[0]![0]).toMatchObject({ ffmpegDeadlineMs: expect.any(Number) });
+      expect(state.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'queued', error_message: null });
+      expect(run).toMatchObject({ status: 'processing', heldForTime: true });
+    });
+
     it('counts its time from the start of the function the advance runs in, not of the advance', async () => {
       const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
       const { latestWorkflowUtilityStepStartMs } = await import('@/lib/workflow-utility-steps');
