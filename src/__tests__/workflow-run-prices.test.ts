@@ -166,11 +166,12 @@ describe('planWorkflowStepPrice', () => {
     });
   });
 
-  it('says why audio and music steps carry no price', () => {
+  it('says why an audio step with no prompt and a music step carry no price', () => {
     const graph = createStarterGraph();
+    // An audio step is priced by its own route once it has what the runner needs (workflow-audio-step-quote.test.ts).
     expect(planWorkflowStepPrice(graph, createWorkflowNode('voiceover-generate', { x: 0, y: 0 }))).toEqual({
       kind: 'unavailable',
-      reason: 'Audio steps are priced when they start.',
+      reason: 'Connect a prompt with text to price this step.',
     });
     expect(planWorkflowStepPrice(graph, createWorkflowNode('sound-effects-generate', { x: 0, y: 0 }))).toMatchObject({ kind: 'unavailable' });
     expect(planWorkflowStepPrice(graph, createWorkflowNode('music-generate', { x: 0, y: 0 }))).toEqual({
@@ -199,6 +200,16 @@ describe('formatWorkflowRunPrice', () => {
 describe('useWorkflowRunPrices', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/workflow-canvases/audio-quote') {
+        // Two credits per 100 billed characters, to tell texts apart.
+        const audio = JSON.parse(String(init?.body)) as { characters?: number };
+        const cost = Math.ceil((audio.characters ?? 0) / 50);
+        // The run of counts that price holds for, as the route answers it.
+        return new Response(JSON.stringify({
+          costCredits: cost,
+          holdsFor: { minCharacters: (cost - 1) * 50 + 1, maxCharacters: cost * 50 },
+        }), { status: 200 });
+      }
       if (String(input) !== '/api/generation-models/quote') throw new Error(`Unexpected fetch ${String(input)}`);
       const body = JSON.parse(String(init?.body)) as { kind: string; modelId: string; settings?: { duration?: number } };
       if (body.modelId === 'retired-model') {
@@ -283,10 +294,86 @@ describe('useWorkflowRunPrices', () => {
       status: 'unavailable',
       reason: 'This model is no longer available.',
     }));
-    expect(result.current(voiceover.id, 'node')).toEqual({
-      status: 'unavailable',
-      reason: 'Audio steps are priced when they start.',
+    // The voiceover is priced by its own route, by its prompt's text.
+    const promptText = String((prompt.data as { text?: string }).text ?? '').trim();
+    // Audio prices are asked once typing has paused a second.
+    await waitFor(() => expect(result.current(voiceover.id, 'node')).toEqual({
+      status: 'ready',
+      costCredits: Math.ceil(promptText.length / 50),
+      approximate: false,
+    }), { timeout: 3000 });
+  });
+
+  it('prices a voiceover by its prompt, asking again only once its price would change', async () => {
+    const graph = createStarterGraph();
+    const prompt = nodeOfType(graph, 'text-input');
+    const voiceover = createWorkflowNode('voiceover-generate', { x: 0, y: 0 });
+    const withVoiceover = (text: string): WorkflowCanvasGraph => ({
+      ...graph,
+      nodes: [
+        ...graph.nodes.map((node) => (node.id === prompt.id ? { ...node, data: { ...node.data, text } } as WorkflowCanvasNode : node)),
+        voiceover,
+      ],
+      edges: [...graph.edges, createCanvasEdge(prompt.id, 'text', voiceover.id, 'prompt')],
     });
+    const audioPosts = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input) === '/api/workflow-canvases/audio-quote');
+    const ready = (costCredits: number) => ({ status: 'ready', costCredits, approximate: false });
+
+    const { result, rerender } = renderHook((props: { graph: WorkflowCanvasGraph }) => useWorkflowRunPrices({
+      graph: props.graph,
+      nodeIds: [voiceover.id],
+      catalogRevision: 'rev-1',
+      accessToken: 'token-1',
+      enabled: true,
+    }), { initialProps: { graph: withVoiceover('x'.repeat(100)) } });
+
+    await waitFor(() => expect(result.current(voiceover.id, 'node')).toEqual(ready(2)), { timeout: 3000 });
+    expect(audioPosts()).toHaveLength(1);
+    expect(JSON.parse(String(audioPosts()[0][1]?.body))).toEqual({ kind: 'voiceover', modelId: 'text-to-speech-turbo-2-5', characters: 100 });
+
+    // Spaces around the text are not billed, and 90 characters cost what 100 did (51 to 100
+    // hold the same price): nothing is asked again.
+    rerender({ graph: withVoiceover(`  ${'x'.repeat(100)}  `) });
+    expect(result.current(voiceover.id, 'node')).toEqual(ready(2));
+    rerender({ graph: withVoiceover('x'.repeat(90)) });
+    expect(result.current(voiceover.id, 'node')).toEqual(ready(2));
+
+    // A text past the run is asked for, once typing has paused.
+    rerender({ graph: withVoiceover('x'.repeat(250)) });
+    await waitFor(() => expect(result.current(voiceover.id, 'node')).toEqual(ready(5)), { timeout: 3000 });
+    expect(audioPosts()).toHaveLength(2);
+  });
+
+  it('asks for an audio price only once typing has paused, whatever was typed meanwhile', async () => {
+    const graph = createStarterGraph();
+    const prompt = nodeOfType(graph, 'text-input');
+    const voiceover = createWorkflowNode('voiceover-generate', { x: 0, y: 0 });
+    const withText = (text: string): WorkflowCanvasGraph => ({
+      ...graph,
+      nodes: [
+        ...graph.nodes.map((node) => (node.id === prompt.id ? { ...node, data: { ...node.data, text } } as WorkflowCanvasNode : node)),
+        voiceover,
+      ],
+      edges: [...graph.edges, createCanvasEdge(prompt.id, 'text', voiceover.id, 'prompt')],
+    });
+    const audioPosts = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input) === '/api/workflow-canvases/audio-quote');
+
+    const { result, rerender } = renderHook((props: { graph: WorkflowCanvasGraph }) => useWorkflowRunPrices({
+      graph: props.graph,
+      nodeIds: [voiceover.id],
+      catalogRevision: 'rev-1',
+      accessToken: null,
+      enabled: true,
+    }), { initialProps: { graph: withText('y'.repeat(60)) } });
+
+    // Keys typed 300 ms apart, each past the last one's price: none is asked for while typing goes on.
+    for (const length of [160, 260, 360, 460]) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      rerender({ graph: withText('y'.repeat(length)) });
+    }
+    expect(audioPosts()).toHaveLength(0);
+    await waitFor(() => expect(result.current(voiceover.id, 'node')).toEqual({ status: 'ready', costCredits: 10, approximate: false }), { timeout: 3000 });
+    expect(audioPosts()).toHaveLength(1);
   });
 
   it('asks nothing while turned off', async () => {

@@ -176,6 +176,13 @@ describe('collectBackendCostReport', () => {
             updated_at: '2026-06-22T09:45:00.000Z',
           },
           {
+            // The workflow canvas's audio step prices, counted with the quotes too.
+            scope: 'workflow:audio-quote',
+            request_count: 5,
+            window_start: '2026-06-22T09:40:00.000Z',
+            updated_at: '2026-06-22T09:45:00.000Z',
+          },
+          {
             scope: 'media-read:sign',
             request_count: 450,
             window_start: '2026-06-22T09:30:00.000Z',
@@ -244,13 +251,14 @@ describe('collectBackendCostReport', () => {
       byService: { 'KIE task status': 1, 'KIE media download': 1 },
     });
     expect(report.rateLimitPressure).toMatchObject({
-      totalRequests: 675,
-      quoteRequests: 200,
+      totalRequests: 680,
+      quoteRequests: 205,
       mediaReadRequests: 475,
       maxWindowRequestCount: 450,
       byScope: {
         'generation-model:quote': 190,
         'generation-model:quote-batch': 10,
+        'workflow:audio-quote': 5,
         'media-read:sign': 450,
         'workflow-asset-upload:read-url': 25,
       },
