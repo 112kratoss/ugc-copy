@@ -18,6 +18,7 @@ function areRunStatesEqual(left: WorkflowNodeRunState, right: WorkflowNodeRunSta
     left.status === right.status &&
     left.generationId === right.generationId &&
     left.outputUrl === right.outputUrl &&
+    left.outputs?.['video-after'] === right.outputs?.['video-after'] &&
     left.error === right.error &&
     left.cost === right.cost &&
     left.updatedAt === right.updatedAt

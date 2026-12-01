@@ -8,6 +8,7 @@ import {
 import {
   createStarterGraph,
   createTemplateReadyStarterGraph,
+  createWorkflowNode,
   type WorkflowCanvasNode,
   type WorkflowCanvasRunRecord,
 } from '@/lib/workflow-canvas';
@@ -160,5 +161,47 @@ describe('useWorkflowCanvasRunState', () => {
       status: 'awaiting_approval',
       outputUrl: 'generated_images/user/review.jpg',
     });
+  });
+
+  it('puts a split’s second part on its card beside the first', async () => {
+    const split = { ...createWorkflowNode('video-split', { x: 0, y: 0 }), id: 'split-1' };
+    let latestState: ReturnType<typeof useWorkflowCanvasRunState> | null = null;
+    render(<RunStateHarness nodes={[split]} onRender={(state) => { latestState = state; }} />);
+
+    const step = (after: string) => ({
+      id: 'step-split',
+      node_id: 'split-1',
+      status: 'succeeded',
+      generation_id: null,
+      input_snapshot: null,
+      output_snapshot: {
+        outputUrl: 'generated_videos/user/workflow-output-run-1-split-1.mp4',
+        outputs: { 'video-after': after },
+      },
+      error_message: null,
+      started_at: '2026-12-02T10:00:01.000Z',
+      finished_at: '2026-12-02T10:00:09.000Z',
+    });
+    const runWith = (after: string): WorkflowCanvasRunRecord => ({
+      id: 'run-1', canvas_id: 'canvas-1', start_node_id: 'split-1', mode: 'node', status: 'succeeded',
+      created_at: '2026-12-02T10:00:00.000Z', finished_at: '2026-12-02T10:00:09.000Z', steps: [step(after)],
+    });
+
+    await act(async () => {
+      latestState!.applyRunUpdate(runWith('generated_videos/user/workflow-output-run-1-split-1-after.mp4'));
+      await Promise.resolve();
+    });
+    expect(latestState!.renderNodes.find((node) => node.id === 'split-1')?.data.runState).toMatchObject({
+      outputUrl: 'generated_videos/user/workflow-output-run-1-split-1.mp4',
+      outputs: { 'video-after': 'generated_videos/user/workflow-output-run-1-split-1-after.mp4' },
+    });
+
+    // Only the second part changed: the card still takes it.
+    await act(async () => {
+      latestState!.applyRunUpdate(runWith('generated_videos/user/workflow-output-run-1-split-1-after-2.mp4'));
+      await Promise.resolve();
+    });
+    expect(latestState!.renderNodes.find((node) => node.id === 'split-1')?.data.runState.outputs)
+      .toEqual({ 'video-after': 'generated_videos/user/workflow-output-run-1-split-1-after-2.mp4' });
   });
 });

@@ -27,6 +27,7 @@ import {
   type VideoAudioNodeData,
   type VideoFrameNodeData,
   type VideoInputNodeData,
+  type VideoSplitNodeData,
   type VideoTrimNodeData,
   type WorkflowCanvasGraph,
   type WorkflowHandleType,
@@ -716,5 +717,121 @@ describe('when a utility step may start', () => {
       expect(latestWorkflowUtilityStepStartMs({ type }, 1_000) + workflowUtilityStepTimeLimitMs({ type }))
         .toBeLessThan(1_000 + WORKFLOW_WORKER_INVOCATION_MS);
     }
+  });
+});
+
+/** An uploaded clip into a split, set as `data` says, and a trim on its AFTER point. */
+function splitGraph(data: Partial<VideoSplitNodeData> = {}) {
+  const { graph: clipGraph, input } = graphWith('video-trim');
+  const split = createWorkflowNode('video-split', { x: 300, y: 0 });
+  const graph = normalizeWorkflowGraph({
+    nodes: [clipGraph.nodes.find((node) => node.id === input.id)!, { ...split, data: { ...(split.data as VideoSplitNodeData), ...data } }],
+    edges: [createCanvasEdge(input.id, 'video', split.id, 'video')],
+  });
+  return { graph, node: graph.nodes.find((node) => node.id === split.id)!, input };
+}
+
+describe('executeWorkflowUtilityNode: split at the cut', () => {
+  it('cuts at the scene change and keeps both parts, the second beside the first', async () => {
+    const { supabase, calls, uploads } = storage();
+    const staged = stages(redThenBlue);
+    const { graph, node, input } = splitGraph();
+
+    const result = await run({ supabase, graph, nodeId: node.id });
+
+    const before = `user-1/${WORKFLOW_OUTPUT_FILE_PREFIX}run-1-${node.id}.mp4`;
+    const after = `user-1/${WORKFLOW_OUTPUT_FILE_PREFIX}run-1-${node.id}-after.mp4`;
+    expect(result).toMatchObject({
+      status: 'succeeded',
+      input_snapshot: { sourceNodeId: input.id, cutAt: 'scene', atSeconds: null },
+      output_snapshot: {
+        outputUrl: `generated_videos/${before}`,
+        outputKind: 'video',
+        outputs: { 'video-after': `generated_videos/${after}` },
+        cutFoundBy: 'scene',
+        clipSeconds: 2,
+      },
+    });
+    const snapshot = (result as unknown as { output_snapshot: { cutSeconds: number; durationSeconds: number; afterSeconds: number } }).output_snapshot;
+    expect(snapshot.cutSeconds).toBeCloseTo(1, 1);
+    expect(snapshot.durationSeconds + snapshot.afterSeconds).toBeCloseTo(2, 2);
+    expect(calls.filter((call) => call.startsWith('upload'))).toEqual([`upload generated_videos/${after}`, `upload generated_videos/${before}`]);
+    const first = await probeUpload(uploads.find((upload) => upload.filePath === before)!.bytes, 'split-before-upload.mp4');
+    const second = await probeUpload(uploads.find((upload) => upload.filePath === after)!.bytes, 'split-after-upload.mp4');
+    expect(first.durationSeconds).toBeCloseTo(1, 0);
+    expect(second.durationSeconds).toBeCloseTo(1, 0);
+    expect(staged).toHaveBeenCalledTimes(1);
+  });
+
+  it('cuts at the creator’s time, in time mode or where the clip has no change of picture', async () => {
+    const timed = storage();
+    stages(redThenBlue);
+    const atTime = splitGraph({ cutAt: 'time', atSeconds: 0.6 });
+    expect(await run({ supabase: timed.supabase, graph: atTime.graph, nodeId: atTime.node.id })).toMatchObject({
+      status: 'succeeded',
+      output_snapshot: { cutSeconds: 0.6, cutFoundBy: 'time', durationSeconds: 0.6 },
+    });
+
+    // One colour throughout: no cut to find, so the time set as the fallback.
+    const fallback = storage();
+    stages(tallGreen);
+    const noCut = splitGraph({ cutAt: 'scene', atSeconds: 0.5 });
+    expect(await run({ supabase: fallback.supabase, graph: noCut.graph, nodeId: noCut.node.id })).toMatchObject({
+      status: 'succeeded',
+      output_snapshot: { cutSeconds: 0.5, cutFoundBy: 'time' },
+    });
+  });
+
+  it('says so when it finds no cut and has no time, or the time leaves too little on a side', async () => {
+    const none = storage();
+    stages(tallGreen);
+    const noTime = splitGraph();
+    expect(await run({ supabase: none.supabase, graph: noTime.graph, nodeId: noTime.node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'No cut was found in this clip. Set a time to split it at.',
+    });
+    expect(none.uploads).toEqual([]);
+
+    const edge = storage();
+    stages(redThenBlue);
+    const nearEnd = splitGraph({ cutAt: 'time', atSeconds: 1.8 });
+    expect(await run({ supabase: edge.supabase, graph: nearEnd.graph, nodeId: nearEnd.node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'The clip is 2 s long. Split it at least 0.5 s from either end.',
+    });
+  });
+
+  it('hands the step after its AFTER point the second part, read by its stored name', async () => {
+    const { supabase, calls } = storage();
+    stages(redThenBlue);
+    const split = createWorkflowNode('video-split', { x: 0, y: 0 });
+    const trim = createWorkflowNode('video-trim', { x: 300, y: 0 });
+    const graph = normalizeWorkflowGraph({
+      nodes: [
+        {
+          ...split,
+          data: {
+            ...split.data,
+            runState: {
+              ...split.data.runState,
+              status: 'succeeded',
+              outputUrl: 'generated_videos/user-1/workflow-output-run-0-split.mp4',
+              outputs: { 'video-after': 'generated_videos/user-1/workflow-output-run-0-split-after.mp4' },
+            },
+          },
+        },
+        trim,
+      ],
+      edges: [createCanvasEdge(split.id, 'video-after', trim.id, 'video')],
+    });
+    expect(await run({ supabase, graph, nodeId: trim.id })).toMatchObject({ status: 'succeeded' });
+    expect(calls[0]).toBe('info generated_videos/user-1/workflow-output-run-0-split-after.mp4');
+  });
+
+  it('starts only while looking for its cut and making both parts fit the function', () => {
+    expect(workflowUtilityStepTimeLimitMs({ type: 'video-split' })).toBe(150_000);
+    expect(latestWorkflowUtilityStepStartMs({ type: 'video-split' }, 0)).toBe(90_000);
+    expect(workflowUtilityOutputPath({ userId: 'user-1', runId: 'run-1', nodeId: 'video-split-1', extension: 'mp4', part: 'after' }))
+      .toBe(`user-1/${WORKFLOW_OUTPUT_FILE_PREFIX}run-1-video-split-1-after.mp4`);
   });
 });
