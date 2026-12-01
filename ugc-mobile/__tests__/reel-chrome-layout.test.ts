@@ -69,18 +69,41 @@ function post(overrides: Partial<ImmersivePreviewItem> = {}): ImmersivePreviewIt
   } as ImmersivePreviewItem;
 }
 
-/** An owner's creation: every slot the rail can draw. */
-function ownCreation(): ImmersivePreviewItem {
+/**
+ * The owner's own rails, with the actions `immersive-preview-view-model.ts`
+ * gives them: a creation takes no comments, has Publish until it is posted and
+ * the linked post's controls after (review of #1007).
+ */
+function linkedCreation(): ImmersivePreviewItem {
   return post({
     sourceType: 'generation',
     canSave: false,
-    availableActions: ['publish', 'change-linked-visibility', 'edit-linked-resources', 'comment', 'share', 'recreate', 'view-details'],
-    linkedPostVisibility: 'private',
+    canComment: false,
+    availableActions: ['edit-linked-resources', 'change-linked-visibility', 'view-linked', 'recreate', 'archive', 'share', 'download', 'view-details'],
+    linkedPostVisibility: 'public',
+  } as Partial<ImmersivePreviewItem>);
+}
+function unlinkedCreation(): ImmersivePreviewItem {
+  return post({
+    sourceType: 'generation',
+    canSave: false,
+    canComment: false,
+    availableActions: ['publish', 'recreate', 'archive', 'share', 'download', 'view-details'],
+  } as Partial<ImmersivePreviewItem>);
+}
+function ownerPost(): ImmersivePreviewItem {
+  return post({
+    sourceType: 'owner-post',
+    canSave: false,
+    availableActions: ['change-visibility', 'comment', 'share', 'recreate', 'view-details'],
+    visibility: 'public',
   } as Partial<ImmersivePreviewItem>);
 }
 
 const GUEST_RAIL: ReelRailSlotShape[] = ['bare-count', 'bare-count', 'bare', 'round-labelled', 'round-labelled', 'bare'];
-const OWNER_RAIL = reelRailShapes(ownCreation());
+/** The tallest rail that ships: four labelled buttons (Visibility, Recipe, Details, Remix). */
+const LINKED_CREATION_RAIL = reelRailShapes(linkedCreation());
+const OWNER_RAILS = [LINKED_CREATION_RAIL, reelRailShapes(unlinkedCreation()), reelRailShapes(ownerPost())];
 
 /** The phone's numbers, as `components/reel-chrome.tsx` drew them before this module. */
 function phoneLayout(bottomInset: number): ReelChromeLayout {
@@ -109,7 +132,7 @@ describe('a phone keeps the reel it has always had', () => {
   });
 
   it('gives every compact width those numbers, whatever the post, its shape or the window height', () => {
-    const items = [post(), ownCreation(), post({ previewKind: 'text', mediaItems: [] }), post({ mediaItems: [] })];
+    const items = [post(), linkedCreation(), post({ previewKind: 'text', mediaItems: [] }), post({ mediaItems: [] })];
     for (let width = 0; width < MEDIUM_WINDOW_MIN_WIDTH; width += 7) {
       for (const height of [300, 411, 640, 844, 923]) {
         for (const item of items) {
@@ -222,10 +245,11 @@ describe('a phone turned sideways', () => {
     expect(640 - layout.frame.left - layout.frame.right).toBeGreaterThan(REEL_CHROME_MIN_FRAME_WIDTH);
   });
 
-  it('lets an owner\'s own creation, eight slots, take three closed-up columns, the most it has', () => {
-    expect(OWNER_RAIL).toHaveLength(8);
-    const layout = reelChromeLayout({ width: 923, height: 411, topInset: 54, bottomInset: 48, aspectRatio: 9 / 16, rail: OWNER_RAIL });
-    expect(layout.rail).toMatchObject({ placement: 'outside', columns: 3, gap: 4 });
+  it('fits an owner\'s linked creation, four labelled buttons, beside the picture on a Pixel 9a', () => {
+    expect(LINKED_CREATION_RAIL).toEqual(['round-labelled', 'round-labelled', 'bare', 'round-labelled', 'round-labelled', 'bare']);
+    const layout = reelChromeLayout({ width: 923, height: 411, topInset: 54, bottomInset: 48, aspectRatio: 9 / 16, rail: LINKED_CREATION_RAIL });
+    expect(layout.rail.placement).toBe('outside');
+    expect(layout.rail.bottom + tallest(LINKED_CREATION_RAIL, layout.rail.columns, layout.rail.gap)).toBeLessThanOrEqual(411 - viewerTopBadgeTop(54));
   });
 });
 
@@ -295,41 +319,51 @@ describe('the rail\'s slots', () => {
 
 describe('every wide slide keeps its chrome on screen, apart and readable', () => {
   const shapes = [9 / 16, 2 / 3, 3 / 4, 1, 4 / 3, 16 / 9, 21 / 9];
-  const rails = [GUEST_RAIL, OWNER_RAIL, ['bare'] as ReelRailSlotShape[]];
+  const rails = [GUEST_RAIL, ...OWNER_RAILS, ['bare'] as ReelRailSlotShape[]];
+  const E = 1e-6;
 
-  it('holds across widths, heights, shapes, rails and Android\'s insets', () => {
-    for (let width = MEDIUM_WINDOW_MIN_WIDTH; width <= 1400; width += 37) {
-      for (let height = 360; height <= 1400; height += 53) {
+  it('holds across widths, heights, shapes, rails, text sizes and Android\'s insets', () => {
+    // Every case is checked; what breaks a rule is listed, so one run shows them all.
+    const broken: string[] = [];
+    for (let width = MEDIUM_WINDOW_MIN_WIDTH; width <= 1400; width += 43) {
+      // 360 and 411 are the shortest phones turned sideways; then up to a tablet's height.
+      for (const height of [360, 384, 411, 430, 480, 600, 700, 800, 1000, 1280]) {
         // A 54pt status bar is a tall phone's (the Pixel 9a's 411pt sideways); a 360pt one has 24.
         for (const topInset of height >= 400 ? [24, 54] : [24]) {
           for (const bottomInset of [48, 56]) {
             for (const aspectRatio of shapes) {
               for (const rail of rails) {
-                const layout = reelChromeLayout({ width, height, topInset, bottomInset, aspectRatio, rail });
-                const where = `${width}×${height} insets ${topInset}/${bottomInset} ratio ${aspectRatio.toFixed(2)} ${rail.length} slots`;
-                const frameRightEdge = width - layout.frame.right;
-                const captionRight = width - layout.caption.right;
-                const captionWidth = captionRight - layout.caption.left;
-                expect(captionWidth, where).toBeGreaterThanOrEqual(REEL_CAPTION_MIN_WIDTH - 1e-6);
-                expect(captionWidth, where).toBeLessThanOrEqual(REEL_CAPTION_MAX_WIDTH + 1e-6);
-                expect(layout.caption.left, where).toBeGreaterThanOrEqual(0);
-                expect(width - layout.plate.left - layout.plate.right, where).toBeGreaterThanOrEqual(180);
-                const { columns, gap } = layout.rail;
-                if (layout.rail.placement === 'outside') {
-                  const left = layout.rail.left ?? Number.NaN;
-                  // On screen at its buttons' usual width, clear of the caption and the counter.
-                  expect(left + span(columns, REEL_RAIL_BUTTON_MIN_WIDTH), where).toBeLessThanOrEqual(width - REEL_RAIL_EDGE_INSET + 1e-6);
-                  expect(left, where).toBeGreaterThanOrEqual(frameRightEdge - REEL_COUNTER_SIDE_INSET - 1e-6);
-                  expect(captionRight, where).toBeLessThanOrEqual(left - REEL_CAPTION_RAIL_GAP + 1e-6);
-                } else {
-                  const railRightEdge = width - (layout.rail.right ?? Number.NaN);
-                  expect(railRightEdge, where).toBeLessThanOrEqual(width - REEL_RAIL_EDGE_INSET + 1e-6);
-                  // Clear of the caption at its widest buttons.
-                  expect(captionRight, where).toBeLessThanOrEqual(railRightEdge - span(columns, REEL_RAIL_BUTTON_MAX_WIDTH) - REEL_CAPTION_RAIL_GAP + 1e-6);
-                }
-                // A guest's rail always fits under its limit; an owner's eight slots from a tablet's height.
-                if (rail !== OWNER_RAIL || height >= 466) {
-                  expect(layout.rail.bottom + tallest(rail, columns, gap), where).toBeLessThanOrEqual(height - railTopLimit(layout, topInset) + 1e-6);
+                for (const fontScale of [1, 1.3, 2]) {
+                  const layout = reelChromeLayout({ width, height, topInset, bottomInset, aspectRatio, rail, fontScale });
+                  const fail = (rule: string) => broken.push(`${rule}: ${width}×${height} insets ${topInset}/${bottomInset} ratio ${aspectRatio.toFixed(2)} ${rail.length} slots text ${fontScale}`);
+                  const frameRightEdge = width - layout.frame.right;
+                  const captionRight = width - layout.caption.right;
+                  const captionWidth = captionRight - layout.caption.left;
+                  if (captionWidth < REEL_CAPTION_MIN_WIDTH - E || captionWidth > REEL_CAPTION_MAX_WIDTH + E) fail('caption width');
+                  if (layout.caption.left < 0) fail('caption off screen');
+                  if (width - layout.plate.left - layout.plate.right < 180) fail('plate width');
+                  const { columns, gap } = layout.rail;
+                  if (layout.rail.placement === 'outside') {
+                    const left = layout.rail.left ?? Number.NaN;
+                    // On screen at its buttons' usual width, clear of the caption and the counter.
+                    if (!(left + span(columns, REEL_RAIL_BUTTON_MIN_WIDTH) <= width - REEL_RAIL_EDGE_INSET + E)) fail('outside rail off screen');
+                    if (!(left >= frameRightEdge - REEL_COUNTER_SIDE_INSET - E)) fail('outside rail under the counter');
+                    if (!(captionRight <= left - REEL_CAPTION_RAIL_GAP + E)) fail('caption into the outside rail');
+                  } else {
+                    const railRightEdge = width - (layout.rail.right ?? Number.NaN);
+                    if (!(railRightEdge <= width - REEL_RAIL_EDGE_INSET + E)) fail('inside rail off screen');
+                    // Clear of the caption at its widest buttons.
+                    if (!(captionRight <= railRightEdge - span(columns, REEL_RAIL_BUTTON_MAX_WIDTH) - REEL_CAPTION_RAIL_GAP + E)) fail('caption into the inside rail');
+                  }
+                  // Every rail that ships fits under its limit at the default text size,
+                  // and a guest's at 1.3 too. Larger text on the shortest windows (640 ×
+                  // 360) can lift a rail a few points past it (the module says so).
+                  if (fontScale === 1 || (fontScale <= 1.3 && rail === GUEST_RAIL)) {
+                    const columnHeight = Math.max(...splitReelRail(rail, columns).map((column) => (
+                      column.reduce((sum, shape) => sum + reelRailSlotHeight(shape, fontScale), 0) + gap * (column.length - 1)
+                    )));
+                    if (!(layout.rail.bottom + columnHeight <= height - railTopLimit(layout, topInset) + E)) fail('rail above its limit');
+                  }
                 }
               }
             }
@@ -337,5 +371,6 @@ describe('every wide slide keeps its chrome on screen, apart and readable', () =
         }
       }
     }
+    expect(broken.slice(0, 20)).toEqual([]);
   });
 });

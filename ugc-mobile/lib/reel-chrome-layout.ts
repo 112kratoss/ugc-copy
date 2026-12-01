@@ -42,11 +42,12 @@ import { windowClassFor } from './window-class';
  * the picture, under the badge row (outside the frame) or under the counter
  * (inside it). The split is worked out from the slots the post has, with
  * every count label counted as drawn, so a save or a comment that adds a count
- * never moves the rail under the finger. An owner's own creation (eight slots)
- * on a phone turned sideways can still be taller than three columns hold: its
- * rail then rises above its limit, over a carousel's counter when it stands
- * inside the frame. A guest's rail (six slots) fits every phone held sideways
- * (`reel-chrome-layout.test.ts`); phones are to be held to portrait (Phase 2).
+ * never moves the rail under the finger. At the default text size every rail
+ * that ships (a guest's six slots, an owner's linked creation with four
+ * labelled buttons) fits every phone held sideways, and a guest's at 1.3 too
+ * (`reel-chrome-layout.test.ts`); at larger text the shortest windows (640 ×
+ * 360) can lift a rail a few points past its limit. Phones are to be held to
+ * portrait (Phase 2).
  *
  * Everything here is arithmetic on the slide's size, so it is the same in the
  * reel, in the window a post grows in out of its tile, and in the reel's
