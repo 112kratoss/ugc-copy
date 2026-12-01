@@ -409,41 +409,41 @@ export const PRESET_UNCONFIRMED_WORDS = 'We could not confirm that your run star
 export const PRESET_UNSENT_WORDS = 'Could not reach Magic Booklet. Nothing was charged. Try again.';
 
 /**
- * A Check again the server could not answer for: the template, its boxes or the key's request
- * changed since the run was sent, so nothing says whether it started. Check again cannot settle
- * it; Studio, or a new run, can.
+ * A Check again the server could not answer for: refused before it looked the key up (the
+ * template or its boxes as they are now, the key's request, the clip's link), so nothing says
+ * whether the run started. The words name no cause, since the refusal is often not about the
+ * run (#988's third recheck); Studio, or a new run, settles it.
  */
-export const PRESET_CHECK_UNANSWERED_WORDS = 'The template changed since this run was sent, so Check again cannot answer for it. Open Studio to see whether it started, or start a new run.';
+export const PRESET_CHECK_UNANSWERED_WORDS = 'Check again cannot tell whether this run started. Open Studio to see, or start a new run.';
 
 /** What a template's main button does (`presetMainAction`). */
 export type PresetMainAction = 'sign-in' | 'check-again' | 'top-up' | 'generate';
 
 /**
  * What a template's main button does: sign in; ask again while a start may have begun or a run
- * goes on unseen; and, once the files are in and their price is known, sell credits in Generate's
- * place when the balance this client knows is short of it (owner, 2026-11-02: "wherever a
- * creator's balance is short of the run, the main button is Top Up Credits"), so nobody uploads a
- * clip to learn they are short. The server's balance still decides a start: a stale balance only
- * offers the sheet, and a 402 opens it too.
+ * goes on unseen; and, once the run's price is known, sell credits in Generate's place when the
+ * balance this client knows is short of it (owner, 2026-11-02: "wherever a creator's balance is
+ * short of the run, the main button is Top Up Credits"), so nobody picks or uploads a file to
+ * learn they are short. A flat price is known before any file; a clip's, once it is quoted. The
+ * server's balance still decides a start: a stale balance only offers the sheet, and a 402 opens
+ * it too.
  */
 export function presetMainAction({
   signedIn,
   held,
   busy,
-  ready,
   startPrice,
   balance,
 }: {
   signedIn: boolean;
   held: boolean;
   busy: boolean;
-  ready: boolean;
   startPrice: number | null;
   balance: number | null;
 }): PresetMainAction {
   if (!signedIn) return 'sign-in';
   if (held) return 'check-again';
-  if (!busy && ready && startPrice !== null && balance !== null && balance < startPrice) return 'top-up';
+  if (!busy && startPrice !== null && balance !== null && balance < startPrice) return 'top-up';
   return 'generate';
 }
 

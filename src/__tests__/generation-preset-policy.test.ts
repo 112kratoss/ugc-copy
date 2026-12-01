@@ -200,13 +200,14 @@ describe('one-tap templates: the shared rules both clients read', () => {
   });
 
   // Owner, 2026-11-02: a short balance is sold credits in Generate's place, before any upload.
-  it('sells credits in Generate\'s place once the files are in and the known balance is short of their price', () => {
-    const base = { signedIn: true, held: false, busy: false, ready: true, startPrice: 168, balance: 500 };
+  it('sells credits in Generate\'s place once the run\'s price is known and the known balance is short of it', () => {
+    const base = { signedIn: true, held: false, busy: false, startPrice: 168, balance: 500 };
     expect(presetMainAction(base)).toBe('generate');
     expect(presetMainAction({ ...base, balance: 100 })).toBe('top-up');
     expect(presetMainAction({ ...base, balance: 168 })).toBe('generate');
-    // Not before the files are in, nor while the price or the balance is unknown, nor mid-run.
-    expect(presetMainAction({ ...base, balance: 100, ready: false })).toBe('generate');
+    // As soon as the price is known, a flat one before any file (#988's third recheck); not while
+    // the price or the balance is unknown, nor mid-run.
+    expect(presetMainAction({ ...base, balance: 100 })).toBe('top-up');
     expect(presetMainAction({ ...base, balance: 100, startPrice: null })).toBe('generate');
     expect(presetMainAction({ ...base, balance: null })).toBe('generate');
     expect(presetMainAction({ ...base, balance: 100, busy: true })).toBe('generate');
