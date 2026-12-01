@@ -1452,6 +1452,7 @@ describe('workflow-runner recovery', () => {
     it.each([
       { model: 'vidu-q4', handles: ['start-frame'] },
       { model: 'kling-3.0-video', handles: ['start-frame', 'end-frame'] },
+      { model: 'seedance-2', handles: ['start-frame', 'end-frame'] },
       { model: 'wan-2.7', handles: ['start-frame', 'image-reference', 'image-reference'] },
       { model: 'gemini-omni-video', handles: Array<StepHandle>(5).fill('image-reference') },
       { model: 'gemini-omni-video', handles: ['image-reference', 'reference-audio'] },
@@ -1473,21 +1474,29 @@ describe('workflow-runner recovery', () => {
       },
     );
 
-    it('asks the quote about the frames the start sends, in the mode it sends them', async () => {
-      const step = await runFrameStep('kling-3.0-video', ['start-frame', 'end-frame']);
+    it.each(['kling-3.0-video', 'seedance-2', 'seedance-2-5'] as const)(
+      'asks the quote about the frames a %s step sends, in the mode it sends them',
+      async (model) => {
+        const step = await runFrameStep(model, ['start-frame', 'end-frame']);
 
-      await step.run();
+        await step.run();
 
-      expect(quoteGenerationModelMock).toHaveBeenCalledTimes(1);
-      expect(quoteGenerationModelMock.mock.calls[0][0]).toEqual(expect.objectContaining({
-        settings: expect.objectContaining({ referenceMode: 'frames' }),
-        inputCounts: { images: 2, videos: 0, audios: 0 },
-      }));
-      expect(startVideoGenerationMock).toHaveBeenCalledWith(expect.objectContaining({
-        startImageUrl: 'https://cdn.example.com/frame-1.png',
-        endImageUrl: 'https://cdn.example.com/frame-2.png',
-      }));
-    });
+        expect(quoteGenerationModelMock).toHaveBeenCalledTimes(1);
+        expect(quoteGenerationModelMock.mock.calls[0][0]).toEqual(expect.objectContaining({
+          settings: expect.objectContaining({ referenceMode: 'frames' }),
+          inputCounts: { images: 2, videos: 0, audios: 0 },
+        }));
+        // The Seedance 2 family's frame pair goes as frames (first_frame_url, last_frame_url),
+        // not as reference pictures.
+        expect(startVideoGenerationMock).toHaveBeenCalledWith(expect.objectContaining({
+          model,
+          startImageUrl: 'https://cdn.example.com/frame-1.png',
+          endImageUrl: 'https://cdn.example.com/frame-2.png',
+          references: [],
+          referenceMode: 'frames',
+        }));
+      },
+    );
   });
 
   describe('the request key a step is run with', () => {

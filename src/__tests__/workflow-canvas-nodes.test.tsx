@@ -357,7 +357,7 @@ describe('WorkflowCanvasNodes edge controls', () => {
     expect(screen.queryByText('START')).not.toBeInTheDocument();
   });
 
-  it('draws a Seedance 2 step its image, video and audio reference points and no frames, and keeps them on the card', () => {
+  it('draws a Seedance 2 step its frame pair and its image, video and audio reference points, and keeps them on the card', () => {
     const graph = createStarterGraph();
     const videoNode = graph.nodes.find((candidate) => candidate.type === 'video-generate');
     expect(videoNode).toBeTruthy();
@@ -375,14 +375,16 @@ describe('WorkflowCanvasNodes edge controls', () => {
     expect(screen.getByText('IMAGES')).toBeInTheDocument();
     expect(screen.getByText('VIDEOS')).toBeInTheDocument();
     expect(screen.getByText('AUDIO')).toBeInTheDocument();
-    expect(screen.getByTestId('workflow-handle-target-image-reference')).toHaveStyle({ top: '68px', opacity: '1' });
-    expect(screen.getByTestId('workflow-handle-target-reference-video')).toHaveStyle({ top: '102px', opacity: '1' });
-    expect(screen.getByTestId('workflow-handle-target-reference-audio')).toHaveStyle({ top: '136px', opacity: '1' });
+    // Seedance 2 takes a frame pair or references, as the video creator offers it.
+    expect(screen.getByText('START')).toBeInTheDocument();
+    expect(screen.getByText('END')).toBeInTheDocument();
+    expect(screen.getByTestId('workflow-handle-target-start-frame')).toHaveStyle({ top: '68px', opacity: '1' });
+    expect(screen.getByTestId('workflow-handle-target-end-frame')).toHaveStyle({ top: '102px', opacity: '1' });
+    expect(screen.getByTestId('workflow-handle-target-image-reference')).toHaveStyle({ top: '136px', opacity: '1' });
+    expect(screen.getByTestId('workflow-handle-target-reference-video')).toHaveStyle({ top: '170px', opacity: '1' });
+    expect(screen.getByTestId('workflow-handle-target-reference-audio')).toHaveStyle({ top: '204px', opacity: '1' });
     expect(screen.getByTestId('workflow-handle-target-reference-image')).toHaveStyle({ opacity: '0' });
-    // Seedance 2 refuses frames, so START and END stay hidden, kept only for older edges.
-    expect(screen.queryByText('START')).not.toBeInTheDocument();
-    expect(screen.getByTestId('workflow-handle-target-start-frame')).toHaveStyle({ opacity: '0' });
-    expect(screen.getByText('IMAGES').closest('.workflow-canvas-node-shell')).toHaveStyle({ minHeight: '168px' });
+    expect(screen.getByText('IMAGES').closest('.workflow-canvas-node-shell')).toHaveStyle({ minHeight: '236px' });
 
     // A model that takes no references keeps its points hidden, so an older edge still draws.
     rerender(
@@ -396,6 +398,10 @@ describe('WorkflowCanvasNodes edge controls', () => {
     expect(screen.queryByText('IMAGES')).not.toBeInTheDocument();
     expect(screen.queryByText('VIDEOS')).not.toBeInTheDocument();
     expect(screen.getByTestId('workflow-handle-target-reference-video')).toHaveStyle({ opacity: '0' });
+    // Hailuo 2.3 takes a start image only, so its End point is hidden too.
+    expect(screen.getByText('START')).toBeInTheDocument();
+    expect(screen.queryByText('END')).not.toBeInTheDocument();
+    expect(screen.getByTestId('workflow-handle-target-end-frame')).toHaveStyle({ opacity: '0' });
   });
 
   it('has the canvas measure the points again when a model switch moves them, and only then', () => {
