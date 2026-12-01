@@ -51,6 +51,21 @@ function onScreen(device: Device, id: string) {
   return device.layoutOf(id).y - device.offset();
 }
 
+/**
+ * Takes the resize's record and checks the post it kept: a tile that started on
+ * the screen before the resize, `anchorTop` below its top. Returns that post.
+ */
+function keptPost(device: Device, before: Map<string, { y: number }>, offsetBefore: number, windowHeight: number) {
+  const resize = takeKeyedMasonryResize(device.tiles());
+  expect(resize).not.toBeNull();
+  const id = device.tiles()[resize!.anchorIndex].id;
+  const was = before.get(id)!.y - offsetBefore;
+  expect(was).toBeCloseTo(resize!.anchorTop, 3);
+  expect(was).toBeGreaterThanOrEqual(0);
+  expect(was).toBeLessThan(windowHeight);
+  return { id, top: resize!.anchorTop };
+}
+
 afterEach(() => {
   installKeyedMasonryLayouts();
 });
@@ -59,23 +74,21 @@ describe('a named feed through a change of the window’s width', () => {
   it('lands on the post that was at the top of the screen, with its tiles drawn in the same pass', () => {
     const device = createMasonryListDevice(shapedDeviceTiles(200), asFeed('explore'));
     device.scrollTo(2400);
-    const before = topOfScreen(device);
+    const layoutsBefore = device.layouts();
+    const offsetBefore = device.offset();
 
     device.resize(UNFOLDED, 3);
-    const resize = takeKeyedMasonryResize(device.tiles());
-    expect(resize).not.toBeNull();
-    expect(device.tiles()[resize!.anchorIndex].id).toBe(before.id);
-    expect(resize!.anchorTop).toBeCloseTo(before.onScreen, 3);
+    const kept = keptPost(device, layoutsBefore, offsetBefore, DEVICE_WINDOW.height);
 
     // Where the list now is, every tile on screen was drawn in the pass that took
     // the new width: a native scroll there shows no blank tile.
     expect(device.holesAt(device.offset())).toBe(0);
     // The tiles above it were measured at their new width after the list moved;
     // scaled with it, they put the post within a few points of its place.
-    expect(Math.abs(onScreen(device, before.id) - before.onScreen)).toBeLessThan(UNFOLDED.height / 20);
+    expect(Math.abs(onScreen(device, kept.id) - kept.top)).toBeLessThan(UNFOLDED.height / 20);
     // What the app's hook does next, following the post: it ends exactly there.
-    device.scrollTo(device.layoutOf(before.id).y - resize!.anchorTop);
-    expect(onScreen(device, before.id)).toBeCloseTo(before.onScreen, 3);
+    device.scrollTo(device.layoutOf(kept.id).y - kept.top);
+    expect(onScreen(device, kept.id)).toBeCloseTo(kept.top, 3);
     expect(device.undrawn()).toBe(0);
   });
 
@@ -104,23 +117,38 @@ describe('a named feed through a change of the window’s width', () => {
     ];
     const device = createMasonryListDevice(shapedDeviceTiles(240), asFeed('explore'));
     device.scrollTo(3000);
+    let height = DEVICE_WINDOW.height;
     steps.forEach(([window, columns]) => {
-      const before = topOfScreen(device);
+      const layoutsBefore = device.layouts();
+      const offsetBefore = device.offset();
       device.resize(window, columns);
-      const resize = takeKeyedMasonryResize(device.tiles())!;
-      expect(device.tiles()[resize.anchorIndex].id).toBe(before.id);
+      const kept = keptPost(device, layoutsBefore, offsetBefore, height);
       expect(device.holesAt(device.offset())).toBe(0);
-      device.scrollTo(device.layoutOf(before.id).y - resize.anchorTop);
-      expect(onScreen(device, before.id)).toBeCloseTo(before.onScreen, 3);
+      device.scrollTo(device.layoutOf(kept.id).y - kept.top);
+      expect(onScreen(device, kept.id)).toBeCloseTo(kept.top, 3);
+      height = window.height;
     });
     expect(device.undrawn()).toBe(0);
   });
 
-  it('leaves a list at its top there', () => {
+  it('keeps the post when only the width changes, the columns staying (a phone in split screen)', () => {
+    const device = createMasonryListDevice(shapedDeviceTiles(160), asFeed('explore'));
+    device.scrollTo(2400);
+    const layoutsBefore = device.layouts();
+    const offsetBefore = device.offset();
+    device.resize({ width: 500, height: 780 }, 2);
+    const kept = keptPost(device, layoutsBefore, offsetBefore, DEVICE_WINDOW.height);
+    expect(device.holesAt(device.offset())).toBe(0);
+    device.scrollTo(device.layoutOf(kept.id).y - kept.top);
+    expect(onScreen(device, kept.id)).toBeCloseTo(kept.top, 3);
+  });
+
+  it('leaves a list at its top there, against a header taller at the new width', () => {
     const device = createMasonryListDevice(shapedDeviceTiles(60), asFeed('explore'));
-    device.resize(UNFOLDED, 3);
-    expect(device.offset()).toBe(0);
-    expect(takeKeyedMasonryResize(device.tiles())?.shift ?? 0).toBe(0);
+    device.resize(UNFOLDED, 3, 48);
+    // The list's offset is counted from the first tile: -48 is the very top, header and all.
+    expect(device.offset()).toBe(-48);
+    expect(takeKeyedMasonryResize(device.tiles())).toBeNull();
   });
 
   it('does nothing for a list that is not a named feed', () => {

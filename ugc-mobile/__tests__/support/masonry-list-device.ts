@@ -173,13 +173,13 @@ export function createMasonryListDevice(
     /**
      * The window takes a new width and the grid new columns, as a fold, an unfold
      * or a turn gives it: FlashList places every tile again and the list stays at
-     * the same offset. Tiles keep their heights; a test of the place needs no more.
+     * the same offset. `firstItemOffset` is the header's height at the new width.
      */
-    resize(next: { width: number; height: number }, nextColumns: number) {
+    resize(next: { width: number; height: number }, nextColumns: number, firstItemOffset = 0) {
       windowSize = { ...next };
       columns = nextColumns;
       manager.updateProps(props() as never);
-      manager.updateLayoutParams(windowSize, 0);
+      manager.updateLayoutParams(windowSize, firstItemOffset);
       settle();
     },
     /**

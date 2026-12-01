@@ -218,6 +218,28 @@ describe('useKeyedMasonryPlace', () => {
       expect(second.list.scrollToOffset).toHaveBeenCalledTimes(tries);
     });
 
+    it('takes a record left waiting at the next size the content reports', () => {
+      vi.useFakeTimers();
+      const list = {
+        getAbsoluteLastScrollOffset: vi.fn(() => 2500),
+        scrollToOffset: vi.fn(),
+        getLayout: vi.fn(() => ({ y: 2450 })),
+        getFirstItemOffset: () => 150,
+      };
+      const data = ['a', 'b'];
+      act(() => {
+        renderer.create(<Screen list={list} data={data} width={800} />);
+      });
+      // The list's own box changed width, the window's did not.
+      resized.set(data, { shift: 300, anchorIndex: 4, anchorTop: 100 });
+      place.onContentSizeChange();
+      expect(list.scrollToOffset).toHaveBeenCalledTimes(1);
+      expect(list.scrollToOffset).toHaveBeenLastCalledWith({ offset: 2500, animated: false });
+      place.onContentSizeChange();
+      expect(list.scrollToOffset).toHaveBeenLastCalledWith({ offset: 2500, animated: false });
+      expect(list.getLayout).toHaveBeenLastCalledWith(4);
+    });
+
     it('owes nothing for a width the masonry kept nothing for', () => {
       const list = { getAbsoluteLastScrollOffset: vi.fn(() => 0), scrollToOffset: vi.fn() };
       let view!: renderer.ReactTestRenderer;

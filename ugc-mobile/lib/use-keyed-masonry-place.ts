@@ -68,6 +68,11 @@ export function useKeyedMasonryPlace(
   const owed = useRef<Owed | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const widthRef = useRef(windowWidth);
+  const dataRef = useRef(data);
+
+  useLayoutEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   const place = useMemo(() => {
     const stop = () => {
@@ -98,22 +103,33 @@ export function useKeyedMasonryPlace(
       owed.current = due;
       timers.current = KEYED_MASONRY_PLACE_RETRY_MS.map((wait) => setTimeout(bring, wait));
     };
+    /** After a change of width: the list moved itself to keep `resize`'s post; the native list follows. */
+    const oweResize = (resize: KeyedMasonryResize) => {
+      const list = listRef.current;
+      if (!list) return;
+      const offset = list.getAbsoluteLastScrollOffset();
+      startOwing({
+        offset,
+        from: offset - resize.shift,
+        until: Date.now() + KEYED_MASONRY_PLACE_OWED_MS,
+        anchor: { anchorIndex: resize.anchorIndex, anchorTop: resize.anchorTop },
+      });
+      list.scrollToOffset({ offset, animated: false });
+    };
     return {
       /** `shift`: how far down the list is being sent to get to `offset`. */
       owe: (offset: number, shift: number) => {
         startOwing({ offset, from: offset - shift, until: Date.now() + KEYED_MASONRY_PLACE_OWED_MS });
       },
-      /** After a change of width: `offset` is where the list moved itself to keep `resize`'s post. */
-      oweResize: (offset: number, resize: KeyedMasonryResize) => {
-        startOwing({
-          offset,
-          from: offset - resize.shift,
-          until: Date.now() + KEYED_MASONRY_PLACE_OWED_MS,
-          anchor: { anchorIndex: resize.anchorIndex, anchorTop: resize.anchorTop },
-        });
-      },
+      oweResize,
       stop,
-      onContentSizeChange: bring,
+      onContentSizeChange: () => {
+        // A change of width the window's did not announce (the list's own box
+        // resized): its record waits here, and is taken as the content reports it.
+        const waiting = owed.current ? null : takeKeyedMasonryResize(dataRef.current);
+        if (waiting) oweResize(waiting);
+        else bring();
+      },
       /** `offset`: where a scroll event says the native list is. */
       onScroll: (offset: number) => {
         const due = owed.current;
@@ -159,12 +175,8 @@ export function useKeyedMasonryPlace(
     if (windowWidth === undefined || widthRef.current === windowWidth) return;
     widthRef.current = windowWidth;
     const resize = takeKeyedMasonryResize(data);
-    const list = listRef.current;
-    if (!resize || !list) return;
-    const offset = list.getAbsoluteLastScrollOffset();
-    place.oweResize(offset, resize);
-    list.scrollToOffset({ offset, animated: false });
-  }, [windowWidth, data, listRef, place]);
+    if (resize) place.oweResize(resize);
+  }, [windowWidth, data, place]);
 
   // On the way out only: `place` is made again with a new `listRef`, and the
   // scroll just owed must outlive that.

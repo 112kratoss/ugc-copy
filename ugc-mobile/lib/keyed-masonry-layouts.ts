@@ -40,9 +40,15 @@ import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/Recyc
  *    scroll made afterwards lands on tiles not drawn yet, blank for a few frames.
  *    Instead the list's own offset moves, in the same pass, to where the post
  *    that was at the top of the screen now starts (`takeKeyedMasonryResize`,
- *    applied by `useKeyedMasonryPlace`), and the heights remembered at the old
- *    width grow or shrink with the tiles' width, as a picture's does, so the
- *    tiles not drawn yet are placed about where their measurement will put them.
+ *    applied by `useKeyedMasonryPlace`), and the heights measured at the old
+ *    width grow or shrink with the tiles' width, as a picture's does, so tiles
+ *    measured but not drawn now are placed about where their next measurement
+ *    will put them (FlashList estimates the tiles it never measured again).
+ *    One case still shows a frame or two short: a change to fewer columns with
+ *    the reader near the end of the loaded grid. The grid grows taller, and
+ *    Android applies the native scroll before the taller content of the same
+ *    commit, so it stops at the old end while the tiles are drawn at the post;
+ *    the hook lands it there as the content reports its new size.
  *
  * This reaches into FlashList's list manager and masonry layout by replacing
  * two methods of the first and three of the second. It is JavaScript only, so it ships in an OTA; the
@@ -405,13 +411,14 @@ function followPosts(manager: ManagerInternals) {
   tracker.scrollOffset = offset;
 }
 
-type ResizeStart = { anchorIndex: number; anchorTop: number; offsetBefore: number };
+type ResizeStart = { anchorIndex: number; anchorTop: number; offsetBefore: number; startBefore: number };
 
 /**
  * Before FlashList takes a new window size (rule 4): when a named feed's tiles
  * are about to change width, notes the post at the top of the screen (the
- * highest tile not wholly above it) and scales every remembered height by the
- * tiles' new width over their old. Null when the width and the columns stay.
+ * highest tile that starts on it; else the highest not wholly above it, a tile
+ * taller than the screen) and scales every remembered height by the tiles' new
+ * width over their old. Null when the width and the columns stay.
  */
 function startResize(manager: ManagerInternals, windowSize: unknown): ResizeStart | null {
   const layoutManager = manager.layoutManager;
@@ -424,11 +431,18 @@ function startResize(manager: ManagerInternals, windowSize: unknown): ResizeStar
   if (Math.abs(layoutManager.boundedSize - width) < 0.5 && layoutManager.maxColumns === columns) return null;
 
   const top = manager.engagedIndicesTracker.scrollOffset;
+  const bottom = top + layoutManager.windowSize.height;
   let anchorIndex = -1;
+  let overlapping = -1;
   layouts.forEach((layout, index) => {
     if (!layout || layout.y + layout.height <= top) return;
-    if (anchorIndex < 0 || layout.y < layouts[anchorIndex].y) anchorIndex = index;
+    if (overlapping < 0 || layout.y < layouts[overlapping].y) overlapping = index;
+    if (layout.y >= top && layout.y < bottom && (anchorIndex < 0 || layout.y < layouts[anchorIndex].y)) {
+      anchorIndex = index;
+    }
   });
+  // A tile mostly above the screen could end wholly above it at a narrower width.
+  if (anchorIndex < 0) anchorIndex = overlapping;
 
   const from = layoutManager.boundedSize / layoutManager.maxColumns;
   const to = width / columns;
@@ -438,7 +452,12 @@ function startResize(manager: ManagerInternals, windowSize: unknown): ResizeStar
     });
   }
   if (anchorIndex < 0) return null;
-  return { anchorIndex, anchorTop: layouts[anchorIndex].y - top, offsetBefore: top };
+  return {
+    anchorIndex,
+    anchorTop: layouts[anchorIndex].y - top,
+    offsetBefore: top,
+    startBefore: -manager.firstItemOffset,
+  };
 }
 
 /**
@@ -454,12 +473,18 @@ function finishResize(manager: ManagerInternals, resize: ResizeStart) {
   if (!layout) return;
   const state = stateByManager.get(manager);
   const start = -manager.firstItemOffset;
+  if (resize.offsetBefore <= resize.startBefore + 0.5) {
+    // At the top, or above it (an iPhone holding its refresh control open): the
+    // list stays there against the header as it is now, which may be taller or
+    // shorter at the new width. The native list does not move, so nothing is owed.
+    manager.engagedIndicesTracker.scrollOffset = start + (resize.offsetBefore - resize.startBefore);
+    return;
+  }
   const end = Math.max(
     start,
     Math.max(0, ...layoutManager.columnHeights) - layoutManager.windowSize.height + (state?.tail ?? 0),
   );
-  const resting = Math.min(start, resize.offsetBefore);
-  const offset = Math.min(Math.max(resting, layout.y - resize.anchorTop), Math.max(end, resting));
+  const offset = Math.min(Math.max(start, layout.y - resize.anchorTop), Math.max(end, start));
   resizeByData.set(data, {
     shift: offset - resize.offsetBefore,
     anchorIndex: resize.anchorIndex,
