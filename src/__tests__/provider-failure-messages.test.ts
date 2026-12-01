@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  describeKnownProviderRefusal,
   describeProviderFailure,
   isRetryableProviderFailure,
   readProviderFailureReason,
@@ -116,6 +117,26 @@ describe('a model\'s own safety refusal', () => {
 
   it('keeps the likeness refusal, which says more, ahead of it', () => {
     expect(describeProviderFailure('InputImageSensitiveContentDetected.PolicyViolation')).toContain('real person');
+  });
+});
+
+describe('describeKnownProviderRefusal', () => {
+  // The lookup a start refused at submission reads (getPublicGenerationStartFailure):
+  // a rule's words for a refusal it knows, and nothing for any other text, so the
+  // start's own classification goes on.
+  it('gives the rule\'s words for a refusal a rule knows', () => {
+    const veoRefusal = 'Your prompt was flagged by Website as violating content policies.';
+    expect(describeKnownProviderRefusal(veoRefusal)).toBe(describeProviderFailure(veoRefusal));
+    expect(describeKnownProviderRefusal('InputImageSensitiveContentDetected.PolicyViolation')).toContain('real person');
+  });
+
+  it.each([
+    ['unknown text', 'Upstream model capacity exceeded.'],
+    ['blank text', '   '],
+    ['null', null],
+    ['undefined', undefined],
+  ])('gives nothing for %s, where describeProviderFailure passes it through or falls back', (_name, raw) => {
+    expect(describeKnownProviderRefusal(raw)).toBeNull();
   });
 });
 
