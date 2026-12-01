@@ -1720,8 +1720,9 @@ const VideoSplitNode = memo(function VideoSplitNode({ data, dragging }: NodeProp
     >
       <InputHandleLabel label="CLIP" top={38} />
       <TargetHandle id="video" top={38} />
-      <OutputHandleLabel label="BEFORE" top={38} width={18} offset={88} />
-      <OutputHandleLabel label="AFTER" top={86} width={18} offset={88} />
+      {/* Clear of each point and its ring. */}
+      <OutputHandleLabel label="BEFORE" top={38} width={18} offset={100} />
+      <OutputHandleLabel label="AFTER" top={86} width={18} offset={100} />
       <SourceHandle id="video" top={38} />
       <SourceHandle id="video-after" top={86} />
       <UtilityStepFacts summary={getVideoSplitNodeSummary(typed)} caps={UTILITY_CLIP_CAPS} runtime={runtime} />

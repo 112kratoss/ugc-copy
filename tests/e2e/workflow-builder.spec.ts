@@ -1259,8 +1259,7 @@ test.describe('workflow builder smoke tests', () => {
       'href',
       '/api/media?bucket=generated_videos&path=workflow-user%2Fworkflow-output-run-split-1-video-split-1-after.mp4&download=1&filename=after.mp4',
     );
-    // The saved canvas keeps the trim on the AFTER point.
-    await page.getByRole('button', { name: /^save$/i }).click();
+    // Starting the run saved the canvas, with the trim on the AFTER point.
     await expect.poll(() => (canvas.graph.edges as Array<{ target?: string; sourceHandle?: string }>).find((edge) => edge.target === 'video-trim-1')?.sourceHandle).toBe('video-after');
   });
 });
