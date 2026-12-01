@@ -36,13 +36,15 @@ vi.mock('@/lib/backend-logger', async (importOriginal) => ({
 }));
 
 import { persistGeneratedOutput, persistGeneratedOutputList } from '@/lib/generation-services';
-import { GENERATION_OUTPUT_BLOCKED_MESSAGE } from '@/lib/provider-failure-messages';
+import { GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX } from '@/lib/generation-output-check';
+import { GENERATION_OUTPUT_BLOCKED_MESSAGE, GENERATION_OUTPUT_UNCHECKED_MESSAGE } from '@/lib/provider-failure-messages';
 
 /** Storage and the generation row, as far as an import touches them. */
-function createClient() {
+function createClient({ stored = [] as string[] } = {}) {
   const calls = {
     uploads: [] as string[],
     removals: [] as string[],
+    lists: [] as Array<{ bucket: string; folder: string; search: string | undefined }>,
   };
   // The row as an import reads it back: settled with nothing yet named.
   const row = {
@@ -62,6 +64,11 @@ function createClient() {
         remove: async (paths: string[]) => {
           calls.removals.push(...paths.map((path) => `${bucket}/${path}`));
           return { data: [], error: null };
+        },
+        // What earlier tries left in the owner's folder.
+        list: async (folder: string, options?: { search?: string }) => {
+          calls.lists.push({ bucket, folder, search: options?.search });
+          return { data: stored.map((name) => ({ name })), error: null };
         },
       }),
     },
@@ -139,7 +146,55 @@ describe('the results check on an import', () => {
       generationId: 'gen-1',
       model: 'seedream-5.5',
       rule: 2,
+      refused: false,
     });
+  });
+
+  it('removes what an earlier try of the run stored, and nothing of another run', async () => {
+    mocks.check.mockResolvedValueOnce({ outcome: 'blocked', rule: 2 });
+    const { client, calls } = createClient({
+      stored: ['generated_p1.png', 'generated_p1.preview.1111.webp', 'generated_p12.png'],
+    });
+
+    await expect(persistGeneratedOutput(client, client, generation, 'https://tempfile.example.com/p1.png'))
+      .resolves.toBe('blocked');
+
+    expect(calls.lists).toEqual([{ bucket: 'generated_images', folder: 'user-1', search: 'generated_p1' }]);
+    expect(calls.removals.sort()).toEqual([
+      'generated_images/user-1/generated_p1.png',
+      'generated_images/user-1/generated_p1.preview.1111.webp',
+    ]);
+  });
+
+  it('remembers a block it could not settle, so the next try does not ask again', async () => {
+    mocks.check.mockResolvedValueOnce({ outcome: 'blocked', rule: 1 });
+    mocks.settleFailed.mockRejectedValueOnce(new Error('database unavailable'));
+    const { client } = createClient();
+
+    const failure = await persistGeneratedOutput(client, client, generation, 'https://tempfile.example.com/p1.png')
+      .catch((error: Error) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message.startsWith(GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX)).toBe(true);
+
+    // The next try, told of the block by its job, settles it unasked.
+    mocks.check.mockClear();
+    await expect(persistGeneratedOutput(
+      client, client, generation, 'https://tempfile.example.com/p1.png', null, { outputCheck: { knownBlocked: true } },
+    )).resolves.toBe('blocked');
+    expect(mocks.check).not.toHaveBeenCalled();
+    expect(mocks.settleFailed).toHaveBeenLastCalledWith(client, 'p1', expect.any(String), GENERATION_OUTPUT_BLOCKED_MESSAGE);
+  });
+
+  it('fails and refunds a render still unchecked on the check\'s last try, in its own words', async () => {
+    mocks.check.mockResolvedValueOnce({ outcome: 'unchecked', reason: 'http_503' });
+    const { client, calls } = createClient();
+
+    await expect(persistGeneratedOutput(
+      client, client, generation, 'https://tempfile.example.com/p1.png', '2026-12-01T11:12:00.000Z', { outputCheck: { lastImportAttempt: true } },
+    )).resolves.toBe('blocked');
+
+    expect(calls.uploads).toEqual([]);
+    expect(mocks.settleFailed).toHaveBeenCalledWith(client, 'p1', '2026-12-01T11:12:00.000Z', GENERATION_OUTPUT_UNCHECKED_MESSAGE);
   });
 
   it('answers as settled when the run had already succeeded', async () => {
@@ -165,6 +220,7 @@ describe('the results check on an import', () => {
       generationId: 'gen-1',
       model: 'seedream-5.5',
       reason: 'timeout',
+      lastImportAttempt: false,
     });
   });
 

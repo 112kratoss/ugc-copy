@@ -121,6 +121,7 @@ describe('generation output import processor', () => {
       expect.objectContaining({ id: 'generation-1' }),
       'https://provider.invalid/output.mp4',
       '2026-08-10T00:01:00.000Z',
+      { outputCheck: { knownBlocked: false, lastImportAttempt: false } },
     );
     expect(mocks.notify).toHaveBeenCalledWith(client, expect.objectContaining({ id: 'generation-1' }), 'succeeded');
     expect(mocks.finish).toHaveBeenCalledWith(expect.objectContaining({ succeeded: true }));
@@ -187,6 +188,30 @@ describe('generation output import processor', () => {
 
     expect(mocks.notify).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'generation-1' }), 'failed');
     expect(mocks.finish).toHaveBeenCalledWith(expect.objectContaining({ succeeded: true }));
+  });
+
+  it('tells the results check what earlier tries found', async () => {
+    mocks.claim.mockReset().mockResolvedValue([]).mockResolvedValueOnce([{
+      ...job,
+      attempt_count: 3,
+      last_error: 'output_check_blocked: the results check blocked this render; database unavailable',
+    }]);
+    const { processGenerationOutputImportJobs } = await import('@/lib/generation-output-import-jobs-processor');
+    await processGenerationOutputImportJobs({ client: clientWithGeneration() as never, lockedBy: 'import-worker' });
+
+    expect(mocks.persistOne).toHaveBeenCalledWith(
+      expect.anything(), expect.anything(), expect.objectContaining({ id: 'generation-1' }),
+      'https://provider.invalid/output.mp4', '2026-08-10T00:01:00.000Z',
+      { outputCheck: { knownBlocked: true, lastImportAttempt: true } },
+    );
+  });
+
+  it('asks the results check as usual on an early try with an ordinary error', async () => {
+    mocks.claim.mockReset().mockResolvedValue([]).mockResolvedValueOnce([{ ...job, attempt_count: 1, last_error: 'fetch failed' }]);
+    const { processGenerationOutputImportJobs } = await import('@/lib/generation-output-import-jobs-processor');
+    await processGenerationOutputImportJobs({ client: clientWithGeneration() as never, lockedBy: 'import-worker' });
+
+    expect(mocks.persistOne.mock.calls[0]![5]).toEqual({ outputCheck: { knownBlocked: false, lastImportAttempt: false } });
   });
 
   it('retries storage failures without settling the generation as failed', async () => {

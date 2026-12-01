@@ -15,6 +15,10 @@ import {
   type SyncableGenerationRecord,
 } from '@/lib/generation-services';
 import { jobErrorMessage } from '@/lib/job-error-message';
+import {
+  GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX,
+  GENERATION_OUTPUT_CHECK_LAST_IMPORT_ATTEMPT,
+} from '@/lib/generation-output-check';
 
 export const GENERATION_OUTPUT_IMPORT_BATCH_LIMIT = 4;
 // Admission deadline, not an interruption of an import already persisting.
@@ -41,9 +45,9 @@ async function loadGeneration(client: SupabaseClient, id: string): Promise<Gener
 }
 
 /**
- * `blocked`: the results check refused the render (`generation-output-check`),
- * and the run is failed and refunded. The job is done: trying it again would
- * meet a failed run.
+ * `blocked`: the results check did not keep the render (`generation-output-check`):
+ * it was refused, or still unchecked on the check's last try. The run is failed
+ * and refunded, and the job is done: trying it again would meet a failed run.
  */
 type ImportOutcome = { generation: GenerationRow; outcome: 'succeeded' | 'blocked' };
 
@@ -54,6 +58,15 @@ async function importOne(client: SupabaseClient, job: GenerationOutputImportJob)
     throw new Error('Generation settled as failed before its provider output could be imported.');
   }
 
+  // What the results check needs from earlier tries: a block it could not
+  // settle, and whether this is its last try before an unchecked render fails.
+  const options = {
+    outputCheck: {
+      knownBlocked: typeof job.last_error === 'string' && job.last_error.startsWith(GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX),
+      lastImportAttempt: job.attempt_count >= GENERATION_OUTPUT_CHECK_LAST_IMPORT_ATTEMPT,
+    },
+  };
+
   if (job.output_urls.length > 1 || generation.model === 'grok-imagine-image') {
     const result = await persistGeneratedOutputList(
       client,
@@ -61,6 +74,7 @@ async function importOne(client: SupabaseClient, job: GenerationOutputImportJob)
       generation,
       job.output_urls,
       job.provider_completed_at,
+      options,
     );
     if (result.status === 'blocked') return { generation, outcome: 'blocked' };
     if (result.outputs.length === 0 || result.status !== 'succeeded') {
@@ -75,6 +89,7 @@ async function importOne(client: SupabaseClient, job: GenerationOutputImportJob)
     generation,
     job.output_urls[0]!,
     job.provider_completed_at,
+    options,
   );
   if (status === 'blocked') return { generation, outcome: 'blocked' };
   if (status !== 'succeeded') {

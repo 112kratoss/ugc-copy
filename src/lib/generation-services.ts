@@ -102,8 +102,12 @@ import {
   providerBodyHasMediaInputs,
 } from '@/lib/generation-content-moderation';
 import { currentGenerationSafetySurface, markGenerationSafetySurface } from '@/lib/generation-safety-surface';
-import { checkGenerationOutput, isOutputCheckExempt } from '@/lib/generation-output-check';
-import { GENERATION_OUTPUT_BLOCKED_MESSAGE } from '@/lib/provider-failure-messages';
+import {
+  checkGenerationOutput,
+  GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX,
+  isOutputCheckExempt,
+} from '@/lib/generation-output-check';
+import { GENERATION_OUTPUT_BLOCKED_MESSAGE, GENERATION_OUTPUT_UNCHECKED_MESSAGE } from '@/lib/provider-failure-messages';
 import { currentGenerationPresetVersionId, withoutPromptSettings } from '@/lib/generation-preset-scope';
 export { getPublicGenerationStartFailure };
 export type { GenerationStartFailureCode, PublicGenerationStartFailure };
@@ -2018,17 +2022,31 @@ function getFallbackPreviewUrl(
  */
 export type GeneratedOutputPersistStatus = GenerationTerminalSettlementStatus | 'blocked';
 
+/** What the import job knows of earlier tries, for the results check. */
+export type GeneratedOutputPersistOptions = {
+  outputCheck?: {
+    /** An earlier try was refused by the check and could not settle: settle it, unasked. */
+    knownBlocked?: boolean;
+    /** The import's last check (`GENERATION_OUTPUT_CHECK_LAST_IMPORT_ATTEMPT`): a render still unchecked fails its run. */
+    lastImportAttempt?: boolean;
+  };
+};
+
+type OutputCheckDecision = { keep: true } | { keep: false; message: string; blocked: boolean };
+
 /**
  * The results check on a staged render, before anything of it is stored
  * (`generation-output-check`). A website start's render is not checked. Throws
- * when the render could not be checked, so its import is tried again rather
- * than the render shown unchecked.
+ * when the render could not be checked and the import may try again, so it is
+ * never shown unchecked.
  */
-async function outputMayBeKept(
+async function decideOutputCheck(
   generation: Pick<SyncableGenerationRecord, 'id' | 'model' | 'category' | 'workflow_settings'>,
   stagedMedia: StagedRemoteMedia,
-): Promise<'keep' | 'blocked'> {
-  if (isOutputCheckExempt(generation.workflow_settings)) return 'keep';
+  options: GeneratedOutputPersistOptions,
+): Promise<OutputCheckDecision> {
+  if (isOutputCheckExempt(generation.workflow_settings)) return { keep: true };
+  if (options.outputCheck?.knownBlocked) return { keep: false, message: GENERATION_OUTPUT_BLOCKED_MESSAGE, blocked: true };
   const verdict = await checkGenerationOutput({
     filePath: stagedMedia.filePath,
     readerLeaseFd: stagedMedia.readerLeaseFd,
@@ -2041,18 +2059,77 @@ async function outputMayBeKept(
       generationId: generation.id,
       model: generation.model,
       rule: verdict.rule,
+      refused: verdict.refused === true,
     });
-    return 'blocked';
+    return { keep: false, message: GENERATION_OUTPUT_BLOCKED_MESSAGE, blocked: true };
   }
   if (verdict.outcome === 'unchecked') {
     logBackendWarning('generation_output_check_unchecked', {
       generationId: generation.id,
       model: generation.model,
       reason: verdict.reason,
+      lastImportAttempt: options.outputCheck?.lastImportAttempt === true,
     });
+    if (options.outputCheck?.lastImportAttempt) {
+      return { keep: false, message: GENERATION_OUTPUT_UNCHECKED_MESSAGE, blocked: false };
+    }
     throw new Error(`The render could not be checked (${verdict.reason}); its import will be tried again.`);
   }
-  return 'keep';
+  return { keep: true };
+}
+
+/**
+ * Every file of the run in storage, whichever try wrote it: a render's paths are
+ * fixed by its task, so a try that stored a render before failing left it there.
+ */
+async function listRunOutputs(
+  supabase: SupabaseClient,
+  bucket: string,
+  generation: Pick<SyncableGenerationRecord, 'id' | 'user_id' | 'prediction_id'>,
+): Promise<string[]> {
+  const stem = `generated_${generation.prediction_id}`;
+  try {
+    const { data, error } = await supabase.storage.from(bucket).list(generation.user_id, { limit: 100, search: stem });
+    if (error) throw error;
+    return (data ?? [])
+      .map((entry) => entry.name)
+      .filter((name) => name.startsWith(`${stem}.`) || name.startsWith(`${stem}_`))
+      .map((name) => `${bucket}/${generation.user_id}/${name}`);
+  } catch (error) {
+    logBackendWarning('generation_output_check_cleanup_list_failed', { generationId: generation.id, error });
+    return [];
+  }
+}
+
+/**
+ * Fails and refunds a run the results check did not keep, after removing what
+ * any try of it stored. A block that cannot settle throws with
+ * `GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX`, which the import job records, so its
+ * next try settles it without asking the check again.
+ */
+async function settleOutputNotKept(
+  supabase: SupabaseClient,
+  settlementSupabase: SupabaseClient,
+  bucket: string,
+  generation: Pick<SyncableGenerationRecord, 'id' | 'user_id' | 'prediction_id'>,
+  decision: Extract<OutputCheckDecision, { keep: false }>,
+  settledAt: string,
+  uploadedThisTry: ReadonlyArray<string | null | undefined> = [],
+): Promise<GeneratedOutputPersistStatus> {
+  await removeUnrecordedGenerationOutputs(supabase, {
+    generationId: generation.id,
+    ownerUserId: generation.user_id,
+    uploaded: [...uploadedThisTry, ...await listRunOutputs(supabase, bucket, generation)],
+  });
+  let settled: 'failed' | 'succeeded';
+  try {
+    settled = await settleGenerationFailed(settlementSupabase, generation.prediction_id!, settledAt, decision.message);
+  } catch (error) {
+    if (!decision.blocked) throw error;
+    const reason = error instanceof Error ? error.message : 'settlement failed';
+    throw new Error(`${GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX} the results check blocked this render; ${reason}`);
+  }
+  return settled === 'failed' ? 'blocked' : settled;
 }
 
 export async function persistGeneratedOutput(
@@ -2060,7 +2137,8 @@ export async function persistGeneratedOutput(
   settlementSupabase: SupabaseClient,
   generation: SyncableGenerationRecord,
   tempUrl: string,
-  completedAt?: string | null
+  completedAt?: string | null,
+  options: GeneratedOutputPersistOptions = {},
 ): Promise<GeneratedOutputPersistStatus> {
   const bucket = getStorageBucket(generation.category, generation.model);
   const settledAt = completedAt ?? new Date().toISOString();
@@ -2072,14 +2150,9 @@ export async function persistGeneratedOutput(
     });
     try {
       // Checked before anything is uploaded, so a blocked render is never stored.
-      if (await outputMayBeKept(generation, stagedMedia) === 'blocked') {
-        const settled = await settleGenerationFailed(
-          settlementSupabase,
-          generation.prediction_id!,
-          settledAt,
-          GENERATION_OUTPUT_BLOCKED_MESSAGE,
-        );
-        return settled === 'failed' ? 'blocked' : settled;
+      const decision = await decideOutputCheck(generation, stagedMedia, options);
+      if (!decision.keep) {
+        return await settleOutputNotKept(supabase, settlementSupabase, bucket, generation, decision, settledAt);
       }
       const extension = inferOutputExtension(
         stagedMedia.sourceName,
@@ -2188,7 +2261,8 @@ export async function persistGeneratedOutputList(
   settlementSupabase: SupabaseClient,
   generation: Pick<SyncableGenerationRecord, 'id' | 'user_id' | 'prediction_id' | 'category' | 'model' | 'workflow_settings'>,
   tempUrls: string[],
-  completedAt?: string | null
+  completedAt?: string | null,
+  options: GeneratedOutputPersistOptions = {},
 ): Promise<PersistedGenerationOutputListResult> {
   const bucket = getStorageBucket(generation.category, generation.model);
   const outputs: PersistedGenerationOutput[] = [];
@@ -2201,8 +2275,8 @@ export async function persistGeneratedOutputList(
     previewError: null as string | null,
   };
 
-  // Set when the results check refuses one of the renders: the run keeps none.
-  let blocked = false;
+  // Set when the results check does not keep one of the renders: the run keeps none.
+  let notKept: Extract<OutputCheckDecision, { keep: false }> | null = null;
   for (const [index, tempUrl] of tempUrls.entries()) {
     try {
       const stagedMedia = await stageAllowlistedRemoteMedia({
@@ -2213,8 +2287,9 @@ export async function persistGeneratedOutputList(
         // Each render is checked before it is uploaded. A render that could
         // not be checked throws into the catch below, which leaves the run
         // short of an output, so the whole import is tried again.
-        if (await outputMayBeKept(generation, stagedMedia) === 'blocked') {
-          blocked = true;
+        const decision = await decideOutputCheck(generation, stagedMedia, options);
+        if (!decision.keep) {
+          notKept = decision;
           break;
         }
         const extension = inferOutputExtension(
@@ -2273,26 +2348,19 @@ export async function persistGeneratedOutputList(
     }
   }
 
-  if (blocked) {
-    // The renders uploaded before the refused one go too: a run the check
-    // refused keeps nothing. Removed before the settlement, so a settlement that
-    // fails is retried with nothing left behind.
-    await removeUnrecordedGenerationOutputs(supabase, {
-      generationId: generation.id,
-      ownerUserId: generation.user_id,
-      uploaded: [
-        ...outputs.map((output) => output.storagePath),
-        primaryPreview.previewUrl,
-        primaryPreview.displayUrl,
-      ],
-    });
-    const settled = await settleGenerationFailed(
+  if (notKept) {
+    // The renders uploaded before the refused one go too, and those of earlier
+    // tries: a run the check did not keep keeps nothing.
+    const status = await settleOutputNotKept(
+      supabase,
       settlementSupabase,
-      generation.prediction_id!,
+      bucket,
+      generation,
+      notKept,
       completedAt ?? new Date().toISOString(),
-      GENERATION_OUTPUT_BLOCKED_MESSAGE,
+      [...outputs.map((output) => output.storagePath), primaryPreview.previewUrl, primaryPreview.displayUrl],
     );
-    return { status: settled === 'failed' ? 'blocked' : settled, outputs: [] };
+    return { status, outputs: [] };
   }
 
   if (outputs.length !== tempUrls.length || !outputs.some((output) => output.index === 0)) {
