@@ -130,6 +130,14 @@ describe('describeKnownProviderRefusal', () => {
     expect(describeKnownProviderRefusal('InputImageSensitiveContentDetected.PolicyViolation')).toContain('real person');
   });
 
+  it('knows a rule\'s own words, which a refusal is stored in and a step reads again', () => {
+    for (const raw of ['Your prompt was flagged by Website as violating content policies.', 'InputImageSensitiveContentDetected.PolicyViolation']) {
+      const words = describeProviderFailure(raw);
+      expect(describeKnownProviderRefusal(words)).toBe(words);
+      expect(describeKnownProviderRefusal(`  ${words}  `)).toBe(words);
+    }
+  });
+
   it.each([
     ['unknown text', 'Upstream model capacity exceeded.'],
     ['blank text', '   '],

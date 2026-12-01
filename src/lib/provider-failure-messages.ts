@@ -78,14 +78,17 @@ export function describeProviderFailure(raw: string | null | undefined): string 
 /**
  * The creator's words for a provider refusal a rule knows, or null for any other text.
  * A start its provider refuses at submission reads it too (`getPublicGenerationStartFailure`),
- * so the same refusal says the same thing whether it is met then or later.
+ * so the same refusal says the same thing whether it is met then or later. A rule's own
+ * words are known as well: a refusal is stored in them, and a template or workflow step
+ * reads its failed generation's stored words again.
  */
 export function describeKnownProviderRefusal(raw: string | null | undefined): string | null {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
   if (!trimmed) return null;
 
   const rule = PROVIDER_FAILURE_RULES.find(
-    (candidate) => candidate.patterns.some((pattern) => pattern.test(trimmed)),
+    (candidate) => candidate.message === trimmed
+      || candidate.patterns.some((pattern) => pattern.test(trimmed)),
   );
   return rule ? rule.message : null;
 }

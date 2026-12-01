@@ -169,6 +169,26 @@ describe('public generation failure classification', () => {
         .toEqual({ code: 'provider_rejected', message: SAFETY_COPY });
     });
 
+    it('is the safety copy on a 429 too, which would otherwise leave a step waiting to retry', () => {
+      expect(getPublicGenerationStartFailure(Object.assign(new Error(VEO_REFUSAL), { status: 429 })))
+        .toEqual({ code: 'provider_rejected', message: SAFETY_COPY });
+    });
+
+    it('gives a likeness refusal at submission the likeness words', () => {
+      const likeness = 'InputImageSensitiveContentDetected.PolicyViolation';
+      expect(getPublicGenerationStartFailure(new Error(likeness)))
+        .toEqual({ code: 'provider_rejected', message: describeProviderFailure(likeness) });
+    });
+
+    // A template or workflow step reads its failed generation's stored words again
+    // (template-run-service's refreshGenerationSteps, workflow-runner), and a refusal
+    // is stored in the rule's words whether it was met at submission or later.
+    it('keeps the words a refusal is stored in when a step reads them again', () => {
+      for (const stored of [SAFETY_COPY, describeProviderFailure('InputImageSensitiveContentDetected.PolicyViolation')]) {
+        expect(getPublicGenerationStartFailure({ message: stored })).toEqual({ code: 'provider_rejected', message: stored });
+      }
+    });
+
     it('is not offered as the same run again', () => {
       expect(isRetryableProviderFailure(getPublicGenerationStartFailure(new Error(VEO_REFUSAL)).message)).toBe(false);
     });
