@@ -6,8 +6,10 @@ import {
   PRESET_CHANGED_CODE,
   PRESET_CONSENT_LINE,
   PRESET_NOT_FOUND_CODE,
+  PRESET_CHECK_UNANSWERED_WORDS,
   PRESET_PRICE_REFUSAL_CODES,
   PRESET_REFUSAL_WORDS,
+  presetMainAction,
   presetPriceChangedWords,
   presetStartOutcome,
   presetBoxAction,
@@ -180,18 +182,36 @@ describe('one-tap templates: the shared rules both clients read', () => {
   it('keeps the start when a Check again is refused before the server looks its key up', () => {
     const errors = endpoints.startPresetRun.errors;
     const replay = { replay: true };
-    expect(presetStartOutcome(errors.changed.status, errors.changed.body, replay))
-      .toEqual({ kind: 'unconfirmed', message: PRESET_REFUSAL_WORDS.PRESET_CHANGED });
-    expect(presetStartOutcome(errors.notFound.status, errors.notFound.body, replay)).toMatchObject({ kind: 'unconfirmed' });
-    expect(presetStartOutcome(errors.invalidInputs.status, errors.invalidInputs.body, replay)).toMatchObject({ kind: 'unconfirmed' });
+    // Words for the check, never a first start's (#992's second recheck).
+    const unanswered = { kind: 'unconfirmed', message: PRESET_CHECK_UNANSWERED_WORDS };
+    expect(presetStartOutcome(errors.changed.status, errors.changed.body, replay)).toEqual(unanswered);
+    expect(presetStartOutcome(errors.notFound.status, errors.notFound.body, replay)).toEqual(unanswered);
+    expect(presetStartOutcome(errors.invalidInputs.status, errors.invalidInputs.body, replay)).toEqual(unanswered);
     expect(presetStartOutcome(409, { code: 'IDEMPOTENCY_KEY_REUSED', error: 'This idempotency key was already used for a different generation request.' }, replay))
-      .toMatchObject({ kind: 'unconfirmed' });
-    expect(presetStartOutcome(401, { code: 'UNAUTHORIZED', error: 'Unauthorized.' }, replay)).toMatchObject({ kind: 'unconfirmed' });
-    expect(presetStartOutcome(429, { code: 'RATE_LIMITED', error: 'Slow down.' }, replay)).toMatchObject({ kind: 'unconfirmed' });
+      .toEqual(unanswered);
+    expect(presetStartOutcome(401, { code: 'UNAUTHORIZED', error: 'Unauthorized.' }, replay)).toEqual({ kind: 'unconfirmed', message: 'Sign in again, then check again.' });
+    expect(presetStartOutcome(429, { code: 'RATE_LIMITED', error: 'Slow down.' }, replay))
+      .toEqual({ kind: 'unconfirmed', message: 'Too many checks at once. Wait a minute, then check again.' });
     expect(presetStartOutcome(0, null, { sent: false, replay: true })).toEqual({ kind: 'unconfirmed' });
     // Refusals the start makes inside the key's lock still end it: no run holds the key.
     expect(presetStartOutcome(402, { code: 'insufficient_credits', error: 'Insufficient credits.' }, replay)).toEqual({ kind: 'short' });
     expect(presetStartOutcome(409, { code: 'cost_changed', error: 'The price changed.' }, replay)).toMatchObject({ kind: 'price' });
     expect(presetStartOutcome(422, { code: 'prompt_blocked', error: 'This photo cannot be used.' }, replay)).toEqual({ kind: 'refused', message: 'This photo cannot be used.' });
+  });
+
+  // Owner, 2026-11-02: a short balance is sold credits in Generate's place, before any upload.
+  it('sells credits in Generate\'s place once the files are in and the known balance is short of their price', () => {
+    const base = { signedIn: true, held: false, busy: false, ready: true, startPrice: 168, balance: 500 };
+    expect(presetMainAction(base)).toBe('generate');
+    expect(presetMainAction({ ...base, balance: 100 })).toBe('top-up');
+    expect(presetMainAction({ ...base, balance: 168 })).toBe('generate');
+    // Not before the files are in, nor while the price or the balance is unknown, nor mid-run.
+    expect(presetMainAction({ ...base, balance: 100, ready: false })).toBe('generate');
+    expect(presetMainAction({ ...base, balance: 100, startPrice: null })).toBe('generate');
+    expect(presetMainAction({ ...base, balance: null })).toBe('generate');
+    expect(presetMainAction({ ...base, balance: 100, busy: true })).toBe('generate');
+    // A start that may have begun asks again first; a visitor signs in.
+    expect(presetMainAction({ ...base, balance: 100, held: true })).toBe('check-again');
+    expect(presetMainAction({ ...base, signedIn: false })).toBe('sign-in');
   });
 });
