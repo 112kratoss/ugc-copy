@@ -26,7 +26,7 @@ import { PROMPT_ENHANCEMENT_COST_CREDITS } from '../../../ugc-mobile/lib/model-c
 import CatalogAdditionalControls from '@/components/CatalogAdditionalControls';
 import RecoverableMediaVideo from '@/components/RecoverableMediaVideo';
 import { getDisplayMediaUrl } from '@/lib/media-urls';
-import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS, getImageResolutionOptions, getVideoDurationRange, getVideoElementSupport, supportsImageResolutionControl } from '@/lib/client-generation-models';
+import { IMAGE_MODELS, MOTION_MODELS, VIDEO_MODELS, getImageResolutionOptions, getVideoDurationRange, getVideoElementSupport, getVideoReferenceSupport, supportsImageResolutionControl } from '@/lib/client-generation-models';
 import type { EnhancerContext } from '@/lib/prompt-enhancer';
 import type {
   ApprovalGateNodeData,
@@ -58,6 +58,7 @@ import type {
   SeedanceAssetStatus,
 } from '@/lib/workflow-canvas';
 import {
+  countIncomingEdgesForTargetHandle,
   getResolvedWorkflowImageReferences,
   getIncomingEdges,
   getNodeById,
@@ -69,6 +70,8 @@ import {
   inspectWorkflowNodeCapabilities,
   inspectWorkflowNodeDependencies,
   getResolvedWorkflowVideoReferences,
+  describeWorkflowVideoStepSides,
+  getWorkflowVideoStepInputSides,
   isSeedance2VideoModel,
   normalizeNodeData,
   resolveNodeInputs,
@@ -529,20 +532,36 @@ function VideoFramesCard({
   startFrameLabel,
   endFrameLabel,
   isMultiShot,
+  takesEndFrame,
+  keepsStartBesideReferences = false,
+  takesReferences = false,
 }: {
   startFrameLabel: string | null;
   endFrameLabel: string | null;
   isMultiShot: boolean;
+  /** Whether the model has an end-frame slot (getWorkflowVideoStepInputSides). */
+  takesEndFrame: boolean;
+  keepsStartBesideReferences?: boolean;
+  /** The model also takes references, which a run sends instead of frames. */
+  takesReferences?: boolean;
 }) {
+  const guidance = isMultiShot
+    ? 'Connect one image to Start frame when you want the first shot anchored. End frame stays disabled in multi-shot.'
+    : takesEndFrame
+      ? 'Connect one image to Start frame, then connect another image to End frame when you want the video to transition toward a second target frame.'
+      : 'Connect one image to Start frame. This model takes no end frame.';
+  const sideNote = isMultiShot || !takesReferences
+    ? null
+    : keepsStartBesideReferences
+      ? 'A start frame can stay beside references; an end frame runs only without them.'
+      : 'Frames and references do not run together: a run uses one or the other.';
+
   return (
     <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-4">
       <div>
         <div className="text-xs uppercase tracking-[0.18em] text-zinc-500">Frames</div>
-        <p className="mt-2 text-sm leading-relaxed text-zinc-400">
-          {isMultiShot
-            ? 'Connect one image to Start frame when you want the first shot anchored. End frame stays disabled in multi-shot.'
-            : 'Connect one image to Start frame, then connect another image to End frame when you want the video to transition toward a second target frame.'}
-        </p>
+        <p className="mt-2 text-sm leading-relaxed text-zinc-400">{guidance}</p>
+        {sideNote ? <p className="mt-2 text-xs leading-relaxed text-zinc-500">{sideNote}</p> : null}
       </div>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -553,7 +572,11 @@ function VideoFramesCard({
         <div className="rounded-2xl border border-white/10 bg-black/20 p-3">
           <div className="text-[11px] uppercase tracking-[0.16em] text-zinc-500">End frame</div>
           <div className="mt-2 text-sm text-zinc-100">
-            {isMultiShot ? 'Unavailable in multi-shot' : (endFrameLabel || 'Optional')}
+            {isMultiShot
+              ? 'Unavailable in multi-shot'
+              : takesEndFrame
+                ? (endFrameLabel || 'Optional')
+                : (endFrameLabel ? `${endFrameLabel} (not taken by this model)` : 'Not taken by this model')}
           </div>
         </div>
       </div>
@@ -1195,6 +1218,9 @@ function getSeedanceAssetSummaryItems(
 ): SeedanceReferenceSummaryItem[] {
   return getIncomingEdges(graph, nodeId)
     .filter((edge) => edge.sourceHandle === 'image' || edge.sourceHandle === 'video' || edge.sourceHandle === 'audio')
+    // A frame pair goes as frames (first_frame_url, last_frame_url), never as a reference or
+    // a prepared asset, so it is not one of the step's Seedance references.
+    .filter((edge) => edge.targetHandle !== 'start-frame' && edge.targetHandle !== 'end-frame')
     .map((edge) => {
       const source = getNodeById(graph, edge.source);
       if (!source) {
@@ -1319,8 +1345,9 @@ function buildPromptEnhancementRequest(
 
   const resolvedInputs = resolveNodeInputs(graph, node.id);
   const referenceImageCount = resolvedInputs.imageReferences.length;
-  const legacyStartFrameConnectionCount = countIncomingHandleConnections(graph, node.id, 'reference-image');
-  const startFrameConnectionCount = countIncomingHandleConnections(graph, node.id, 'start-frame') + legacyStartFrameConnectionCount;
+  // Counted as the step reads its edges: a legacy `reference-image` edge is a start frame on a
+  // video step, but a reference picture on a Seedance 2 or image step.
+  const startFrameConnectionCount = countIncomingEdgesForTargetHandle(graph, node.id, 'start-frame');
   const endFrameConnectionCount = countIncomingHandleConnections(graph, node.id, 'end-frame');
   const hasStartImage = startFrameConnectionCount > 0 || Boolean(resolvedInputs.startFrameUrl);
   const hasEndImage = endFrameConnectionCount > 0 || Boolean(resolvedInputs.endFrameUrl);
@@ -1749,46 +1776,44 @@ function CapabilityLimitsCard({
     const videoData = normalizeNodeData('video-generate', node.data as Partial<WorkflowNodeData>) as VideoGenerateNodeData;
     const seedanceFamily = isSeedance2VideoModel(videoData.model);
     const klingVideo = videoData.model === 'kling-3.0-video';
+    // Rows for the sides the model takes (getWorkflowVideoStepInputSides), and for any kind a
+    // step still holds from another model, counted against what this one takes.
+    const { frames } = getWorkflowVideoStepInputSides(videoData);
+    const {
+      startFrameCount,
+      endFrameCount,
+      referenceImageCount,
+      referenceImageLimit,
+      referenceVideoCount,
+      referenceVideoLimit,
+      referenceAudioCount,
+    } = capabilityValidation;
+    const audioLimit = getVideoReferenceSupport(videoData.model).audios;
 
+    if (frames || startFrameCount + endFrameCount > 0) {
+      rows.push({ label: 'Start frame', value: `${startFrameCount}/${frames?.start ? 1 : 0}` });
+      rows.push({ label: 'End frame', value: `${endFrameCount}/${frames?.end ? 1 : 0}` });
+    }
+    if ((referenceImageLimit ?? 0) > 0 || referenceImageCount > 0) {
+      rows.push({ label: 'Image refs', value: `${referenceImageCount}/${referenceImageLimit ?? 0}` });
+    }
+    // Kling 3.0's clips are named elements, counted on their own row below.
+    if (!klingVideo && ((referenceVideoLimit ?? 0) > 0 || referenceVideoCount > 0)) {
+      rows.push({ label: 'Video refs', value: `${referenceVideoCount}/${referenceVideoLimit ?? 0}` });
+    }
+    if (audioLimit > 0 || referenceAudioCount > 0) {
+      rows.push({ label: 'Audio refs', value: `${referenceAudioCount}/${audioLimit}` });
+    }
     rows.push({
-      label: seedanceFamily ? 'Image refs' : 'Start frame',
-      value: seedanceFamily
-        ? `${capabilityValidation.referenceImageCount}/${capabilityValidation.referenceImageLimit ?? capabilityValidation.referenceImageCount}`
-        : `${capabilityValidation.startFrameCount}/1`,
+      label: 'Inputs',
+      value: capabilityValidation.activeReferenceMode === 'references'
+        ? 'References'
+        : capabilityValidation.activeReferenceMode === 'frames'
+          ? 'Frames'
+          : 'None connected',
     });
-    rows.push({
-      label: seedanceFamily || klingVideo ? 'Video refs' : 'End frame',
-      value: seedanceFamily || klingVideo
-        ? `${capabilityValidation.referenceVideoCount}/${capabilityValidation.referenceVideoLimit ?? 3}`
-        : capabilityValidation.isMultiShot
-          ? `${capabilityValidation.endFrameCount}/0`
-          : `${capabilityValidation.endFrameCount}/1`,
-    });
-    rows.push({
-      label: seedanceFamily ? 'Audio refs' : 'Frame status',
-      value: seedanceFamily
-        ? `${capabilityValidation.referenceAudioCount} connected`
-        : capabilityValidation.isMultiShot
-          ? (capabilityValidation.startFrameCount > 0 ? 'Start connected' : 'Start optional')
-          : capabilityValidation.endFrameCount > 0
-            ? 'Start + end connected'
-            : capabilityValidation.startFrameCount > 0
-              ? 'Start connected'
-              : 'No frames yet',
-    });
-    if (!seedanceFamily && (capabilityValidation.referenceImageCount > 0 || capabilityValidation.legacyElementCount > 0)) {
-      rows.push({
-        label: 'Legacy image refs',
-        value: capabilityValidation.referenceImageLimit !== null
-          ? `${capabilityValidation.referenceImageCount}/${capabilityValidation.referenceImageLimit}`
-          : `${capabilityValidation.referenceImageCount}`,
-      });
-      rows.push({
-        label: 'Handled refs',
-        value: capabilityValidation.referenceImageCount > 0
-          ? `${capabilityValidation.connectedElementCount}/${capabilityValidation.referenceImageCount}`
-          : `${capabilityValidation.connectedElementCount}`,
-      });
+    if (capabilityValidation.connectedElementCount > 0) {
+      rows.push({ label: 'Handled refs', value: `${capabilityValidation.connectedElementCount}/${referenceImageCount}` });
     }
     if (capabilityValidation.legacyElementCount > 0) {
       rows.push({
@@ -1796,16 +1821,13 @@ function CapabilityLimitsCard({
         value: `${capabilityValidation.legacyElementCount}`,
       });
     }
-    rows.push({
-      label: seedanceFamily ? 'Prepared assets' : klingVideo ? 'Kling refs' : 'Shot prompts',
-      value: seedanceFamily
-        ? `${getSeedanceAssetSummaryItems(graph, node.id).filter((item) => item.prepared).length} ready`
-        : klingVideo
-          ? `${capabilityValidation.referenceVideoCount} connected`
-        : capabilityValidation.isMultiShot
-          ? `${capabilityValidation.multiPromptCount} active`
-          : 'Single-shot',
-    });
+    if (seedanceFamily) {
+      rows.push({ label: 'Prepared assets', value: `${getSeedanceAssetSummaryItems(graph, node.id).filter((item) => item.prepared).length} ready` });
+    } else if (klingVideo) {
+      rows.push({ label: 'Kling refs', value: `${referenceVideoCount}/${referenceVideoLimit ?? 0}` });
+    } else if (capabilityValidation.isMultiShot) {
+      rows.push({ label: 'Shot prompts', value: `${capabilityValidation.multiPromptCount} active` });
+    }
   }
 
   if (node.type === 'motion-generate') {
@@ -1850,17 +1872,17 @@ function CapabilityLimitsCard({
               : node.type === 'video-generate'
                 ? (() => {
                     const videoData = normalizeNodeData('video-generate', node.data as Partial<WorkflowNodeData>) as VideoGenerateNodeData;
-                    if (isSeedance2VideoModel(videoData.model)) {
-                      return 'Seedance 2 uses connected image, video, and audio references. Prepared assets are preferred automatically when available.';
-                    }
                     if (videoData.model === 'kling-3.0-video' && capabilityValidation.referenceVideoCount > 0) {
                       return 'Kling 3.0 Video uses connected video references as named @handles while keeping Start and End frames available.';
                     }
-                    return capabilityValidation.isMultiShot
-                      ? 'Multi-shot video keeps prompts locally, allows an optional start frame, and does not use end frames.'
-                      : capabilityValidation.activeReferenceMode === 'references'
-                        ? 'This video node still has legacy general image references attached. New workflow video authoring uses Start frame and optional End frame instead.'
-                        : 'Connect an image to Start frame and optionally another to End frame for a single-shot run.';
+                    if (capabilityValidation.isMultiShot) {
+                      return 'Multi-shot video keeps prompts locally, allows an optional start frame, and does not use end frames.';
+                    }
+                    // What the model takes, frames or references, as the video creator offers them.
+                    return describeWorkflowVideoStepSides(
+                      VIDEO_MODELS[videoData.model]?.displayName ?? videoData.model,
+                      getWorkflowVideoStepInputSides(videoData),
+                    );
                   })()
                 : 'Motion control needs one image reference, one video reference, and a reference clip that stays within the model limit.'}
           </p>
@@ -1959,8 +1981,10 @@ function NodeEditorContent({
     : null;
   const generatorPromptLimits = workflowGeneratorPromptLimits(graph, node);
   const connectedImageReferences = resolvedImageReferences.filter((reference) => !reference.legacy);
-  const legacyVideoReferencesPresent = selectedKind === 'video-generate' && !isSeedance2Family && (
-    connectedImageReferences.length > 0 || (videoGenerateNode?.elements.length || 0) > 0
+  // The step's frames and references, as the video creator offers them.
+  const videoSides = videoGenerateNode ? getWorkflowVideoStepInputSides(videoGenerateNode) : null;
+  const showsVideoImageReferences = selectedKind === 'video-generate' && (
+    (videoSides?.references?.pictures ?? 0) > 0 || connectedImageReferences.length > 0
   );
   const seedanceReferenceSummary = selectedKind === 'video-generate' && isSeedance2Family
     ? getSeedanceAssetSummaryItems(graph, node.id)
@@ -1969,9 +1993,12 @@ function NodeEditorContent({
     ? (() => {
         const edge = getIncomingEdges(graph, node.id).find((candidate) => {
           const source = getNodeById(graph, candidate.source);
+          // `reference-image` is the start frame to every model but the Seedance 2 family,
+          // which reads it as an image reference (getNormalizedIncomingTargetHandle).
           return candidate.sourceHandle === 'image'
             && source
-            && (candidate.targetHandle === 'start-frame' || candidate.targetHandle === 'reference-image');
+            && (candidate.targetHandle === 'start-frame'
+              || (candidate.targetHandle === 'reference-image' && !isSeedance2Family));
         });
         const source = edge ? getNodeById(graph, edge.source) : null;
         return source?.data?.title || null;
@@ -2517,10 +2544,19 @@ function NodeEditorContent({
           )}
           {isSeedance2Family ? (
             <>
+              {videoSides?.frames && (
+                <VideoFramesCard
+                  startFrameLabel={startFrameSourceTitle}
+                  endFrameLabel={endFrameSourceTitle}
+                  isMultiShot={false}
+                  takesEndFrame={videoSides.frames.end}
+                  takesReferences={Boolean(videoSides.references)}
+                />
+              )}
               <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-4">
                 <div className="text-xs uppercase tracking-[0.18em] text-zinc-500">Seedance references</div>
                 <p className="mt-2 text-sm leading-relaxed text-zinc-400">
-                  Seedance 2 and Seedance 2 Fast run on connected image, video, and audio references. Prepared assets are preferred automatically when the source nodes have an active Seedance asset id.
+                  Seedance 2 runs on a start and end frame, or on connected image, video, and audio references. Prepared assets are preferred automatically when the source nodes have an active Seedance asset id.
                 </p>
                 <div className="mt-4 grid gap-3 sm:grid-cols-3">
                   <div className="rounded-2xl border border-white/10 bg-black/20 p-3">
@@ -2544,9 +2580,13 @@ function NodeEditorContent({
                     </div>
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-black/20 p-3">
-                    <div className="text-[11px] uppercase tracking-[0.16em] text-zinc-500">Reference mode</div>
+                    <div className="text-[11px] uppercase tracking-[0.16em] text-zinc-500">Inputs</div>
                     <div className="mt-2 text-sm text-zinc-100">
-                      {seedanceReferenceSummary.length > 0 ? 'References' : 'Waiting for connected refs'}
+                      {capabilityValidation.activeReferenceMode === 'references'
+                        ? 'References'
+                        : capabilityValidation.activeReferenceMode === 'frames'
+                          ? 'Frames'
+                          : 'None connected'}
                     </div>
                   </div>
                 </div>
@@ -2582,6 +2622,7 @@ function NodeEditorContent({
                 startFrameLabel={startFrameSourceTitle}
                 endFrameLabel={endFrameSourceTitle}
                 isMultiShot
+                takesEndFrame={false}
               />
               <MultiShotEditor
                 shots={videoGenerateNode.multiPrompts}
@@ -2600,17 +2641,24 @@ function NodeEditorContent({
             </>
           ) : (
             <>
-              <VideoFramesCard
-                startFrameLabel={startFrameSourceTitle}
-                endFrameLabel={endFrameSourceTitle}
-                isMultiShot={false}
-              />
-              {legacyVideoReferencesPresent && (
+              {videoSides?.frames && (
+                <VideoFramesCard
+                  startFrameLabel={startFrameSourceTitle}
+                  endFrameLabel={endFrameSourceTitle}
+                  isMultiShot={false}
+                  takesEndFrame={videoSides.frames.end}
+                  keepsStartBesideReferences={Boolean(videoSides.references?.keepsStart)}
+                  takesReferences={Boolean(videoSides.references)}
+                />
+              )}
+              {showsVideoImageReferences && (
                 <ImageReferencesCard
-                  title="Legacy image references"
+                  title="Image references"
                   references={connectedImageReferences}
-                  maxReferences={videoElementSupport?.maxElements ?? connectedImageReferences.length}
-                  helperText="This older workflow still has general image references attached. New video nodes use Start frame and optional End frame instead. Remove these legacy refs when you want to fully switch to the frame-based flow."
+                  maxReferences={videoElementSupport?.enabled ? videoElementSupport.maxElements : 0}
+                  helperText={videoElementSupport?.enabled
+                    ? 'Connect pictures to Images. A picture whose source node has an @handle can be named in the prompt.'
+                    : 'This model takes no reference pictures. Remove these connections before running.'}
                   onDeleteEdge={onDeleteEdge}
                 />
               )}

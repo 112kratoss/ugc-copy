@@ -68,7 +68,7 @@ import type {
   WorkflowNodeData,
   WorkflowNodeKind,
 } from '@/lib/workflow-canvas';
-import { isSeedance2VideoModel, normalizeNodeData } from '@/lib/workflow-canvas';
+import { getWorkflowVideoStepInputSides, isSeedance2VideoModel, normalizeNodeData } from '@/lib/workflow-canvas';
 import type {
   PreviewMediaKind,
   PreviewMediaState,
@@ -664,13 +664,13 @@ export function getImageGenerateNodeSummaryWithCapabilities(
 }
 
 /**
- * `usesReferences` names the step's mode when nothing else on the card does: a Seedance 2
- * step, which refuses Start and End, always runs on references; any other step does once it
- * is given a picture, clip or track (`getVideoGenerateNodeSummaryWithCapabilities` says so).
+ * `usesReferences` names the step's mode when nothing else on the card does: a step on a model
+ * with no frames (Gemini Omni Video) always runs on references; any other step does once it is
+ * given a picture, clip or track (`getVideoGenerateNodeSummaryWithCapabilities` says so).
  */
 export function getVideoGenerateNodeSummary(
   data: VideoGenerateNodeData,
-  usesReferences = isSeedance2VideoModel(data.model),
+  usesReferences = !getWorkflowVideoStepInputSides(data).frames,
 ): string[] {
   const model = VIDEO_MODELS[data.model] as (typeof VIDEO_MODELS)[keyof typeof VIDEO_MODELS] | undefined;
   const details: string[] = [];
@@ -718,7 +718,8 @@ export function getVideoGenerateNodeSummaryWithCapabilities(
   data: VideoGenerateNodeData,
   capabilityValidation?: WorkflowNodeCapabilityValidation
 ): string[] {
-  const usesReferences = capabilityValidation?.activeReferenceMode === 'references' || isSeedance2VideoModel(data.model);
+  const usesReferences = capabilityValidation?.activeReferenceMode === 'references'
+    || !getWorkflowVideoStepInputSides(data).frames;
   const summary = getVideoGenerateNodeSummary(data, usesReferences);
   // The card keys its lines by their text, and the step's own data can already name a count.
   const pushOnce = (line: string) => {
@@ -726,10 +727,16 @@ export function getVideoGenerateNodeSummaryWithCapabilities(
   };
 
   if (capabilityValidation) {
+    // Kling 3.0's clips are named video elements, which ride beside its frames on a frames run.
+    const klingClips = data.model === 'kling-3.0-video' && capabilityValidation.referenceVideoCount > 0
+      ? ` • Video refs ${capabilityValidation.referenceVideoCount}/${capabilityValidation.referenceVideoLimit ?? 0}`
+      : '';
     if (capabilityValidation.isMultiShot) {
-      summary.push(`Frames: start${capabilityValidation.endFrameCount > 0 ? '/end' : ''}`);
+      summary.push(`Frames: start${capabilityValidation.endFrameCount > 0 ? '/end' : ''}${klingClips}`);
     } else if (usesReferences) {
-      // Each kind the step takes or was given, counted against its limit, as the motion step does.
+      // Each kind the step takes or was given, counted against its limit, as the motion step does
+      // and the inspector's limits read them: a clip left from a model that took one counts
+      // against 0 on a model that takes none, never against itself.
       const {
         referenceImageCount: images,
         referenceImageLimit: imageLimit,
@@ -738,8 +745,8 @@ export function getVideoGenerateNodeSummaryWithCapabilities(
         referenceAudioCount: audios,
       } = capabilityValidation;
       const counts: string[] = [];
-      if ((imageLimit ?? 0) > 0 || images > 0) counts.push(`Image refs ${images}/${imageLimit ?? images}`);
-      if ((videoLimit ?? 0) > 0 || videos > 0) counts.push(`Video refs ${videos}/${videoLimit ?? videos}`);
+      if ((imageLimit ?? 0) > 0 || images > 0) counts.push(`Image refs ${images}/${imageLimit ?? 0}`);
+      if ((videoLimit ?? 0) > 0 || videos > 0) counts.push(`Video refs ${videos}/${videoLimit ?? 0}`);
       if (audios > 0) counts.push(`Audio refs ${audios}`);
       if (counts.length > 0) pushOnce(counts.join(' • '));
       if (capabilityValidation.connectedElementCount > 0) {
@@ -749,7 +756,7 @@ export function getVideoGenerateNodeSummaryWithCapabilities(
       }
     } else {
       const frameLabel = capabilityValidation.endFrameCount > 0 ? 'start/end' : capabilityValidation.startFrameCount > 0 ? 'start' : 'none';
-      summary.push(`Frames: ${frameLabel}`);
+      summary.push(`Frames: ${frameLabel}${klingClips}`);
     }
   }
 
@@ -984,11 +991,14 @@ const VIDEO_GENERATE_HANDLE_ROW = 34;
  *
  * A point is drawn only where the connection rules (`validateWorkflowConnectionForGraph`)
  * accept its kind on that step, read from the same limits, so no drawn point refuses its
- * own kind. Start is drawn for every model but the Seedance 2 family, which takes
- * references alone; End also not for Grok Imagine Video or a multi-shot step; image, video
- * and audio references for a model that takes them, and images only in single-shot, as a
- * canvas run refuses them in multi-shot. Until 2026-11-30 the step drew Prompt, Start and
- * End for every model, so a Seedance 2 step could take nothing but its prompt.
+ * own kind. Start and End are drawn as the video creator offers them
+ * (`getWorkflowVideoStepInputSides`): Start for every model but Gemini Omni Video, End only
+ * where the model takes one and never in multi-shot; image, video and audio references for
+ * a model that takes them, and images only in single-shot, as a canvas run refuses them in
+ * multi-shot. Until 2026-11-30 the step drew Prompt, Start and End for every model, so a
+ * Seedance 2 step could take nothing but its prompt; then, until the frames followed the
+ * creator's rule, no frames at all for the Seedance 2 family and an End on seven models
+ * whose start refuses one.
  *
  * A kind the step does not take keeps a hidden point on a row below the drawn ones, so an
  * edge left from an earlier model still draws, apart from the points in use, and can be
@@ -998,16 +1008,17 @@ const VIDEO_GENERATE_HANDLE_ROW = 34;
 export function getVideoGenerateTargetHandles(
   data: Pick<VideoGenerateNodeData, 'model' | 'mode' | 'isMultiShot'>,
 ): VideoGenerateTargetHandle[] {
-  const referencesOnly = isSeedance2VideoModel(data.model);
+  const { frames } = getWorkflowVideoStepInputSides(data);
+  const takesStartFrame = Boolean(frames?.start);
+  const takesEndFrame = Boolean(frames?.end);
   const takesImages = !data.isMultiShot && getVideoElementSupport(data.model, {
     mode: data.mode,
     isMultiShot: data.isMultiShot,
   }).enabled;
-  const takesEndFrame = !referencesOnly && data.model !== 'grok-imagine-video' && !data.isMultiShot;
   const { videos, audios } = getVideoReferenceSupport(data.model);
 
   const drawn: Array<{ id: string; label: string }> = [{ id: 'prompt', label: 'PROMPT' }];
-  if (!referencesOnly) drawn.push({ id: 'start-frame', label: 'START' });
+  if (takesStartFrame) drawn.push({ id: 'start-frame', label: 'START' });
   if (takesEndFrame) drawn.push({ id: 'end-frame', label: 'END' });
   if (takesImages) drawn.push({ id: 'image-reference', label: 'IMAGES' });
   if (videos > 0) drawn.push({ id: 'reference-video', label: 'VIDEOS' });
@@ -1022,13 +1033,13 @@ export function getVideoGenerateTargetHandles(
   const topOf = (id: string) => handles.find((handle) => handle.id === id)?.top;
   const hidden = (id: string, top: number) => handles.push({ id, top, label: null, hidden: true });
 
-  if (referencesOnly) hidden('start-frame', leftoverTop);
+  if (!takesStartFrame) hidden('start-frame', leftoverTop);
   if (!takesEndFrame) hidden('end-frame', leftoverTop);
   // `reference-image` is an image reference to Seedance 2 and the start frame to every other
   // model (getNormalizedIncomingTargetHandle); `element-image` is an image reference to all.
   hidden(
     'reference-image',
-    (referencesOnly ? topOf('image-reference') : topOf('start-frame')) ?? leftoverTop,
+    (isSeedance2VideoModel(data.model) ? topOf('image-reference') : topOf('start-frame')) ?? leftoverTop,
   );
   hidden('element-image', topOf('image-reference') ?? leftoverTop);
   if (!takesImages) hidden('image-reference', leftoverTop);
