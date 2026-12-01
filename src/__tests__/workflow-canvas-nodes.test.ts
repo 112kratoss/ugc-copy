@@ -281,6 +281,17 @@ describe('a video step summary with references', () => {
     expect(lines.slice(-2)).toEqual(['Frames mode', 'Frames: start/end • Video refs 1/3']);
   });
 
+  it('reads a subjects run on the card as subjects and their pictures', () => {
+    const lines = getVideoGenerateNodeSummaryWithCapabilities(step('kling-o3', { resolution: '720p' }), {
+      ...capabilities({ images: 0, videos: 0, audios: 0, imageLimit: 7, videoLimit: null }),
+      activeReferenceMode: 'subjects',
+      subjectCount: 2,
+      subjectPictureCount: 5,
+    });
+    expect(lines).toContain('Subjects mode');
+    expect(lines.at(-1)).toBe('Subjects 2 • 5 pictures');
+  });
+
   it('counts a clip left from another model against 0 on a model that takes none, as the inspector does', () => {
     // Hailuo 2.3 takes no clip, so its check has no clip limit; the card read "1/1" for a clip it would refuse.
     expect(getVideoGenerateNodeSummaryWithCapabilities(
@@ -409,6 +420,16 @@ describe('video step connection points', () => {
         expect({ model, isMultiShot, end: labels.includes('END') })
           .toEqual({ model, isMultiShot, end: limits.endFrame && !isMultiShot });
       }
+    }
+  });
+
+  it('draws Kling O3 its SUBJECTS point, in single-shot and across shots, and no other model one', () => {
+    expect(drawnRows('kling-o3').map((row) => row.label)).toEqual(['PROMPT', 'START', 'IMAGES', 'SUBJECTS']);
+    expect(handlesOf('kling-o3', { isMultiShot: true }).filter((handle) => !handle.hidden).map((handle) => handle.label))
+      .toEqual(['PROMPT', 'START', 'SUBJECTS']);
+    for (const model of Object.keys(VIDEO_MODELS).filter((id) => id !== 'kling-o3')) {
+      // A subject edge left from Kling O3 still draws, on a hidden point below the drawn ones.
+      expect(handlesOf(model).find((handle) => handle.id === 'subject-image'), model).toMatchObject({ hidden: true });
     }
   });
 

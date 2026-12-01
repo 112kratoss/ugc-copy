@@ -59,6 +59,12 @@ import type {
 } from '@/lib/workflow-canvas';
 import {
   countIncomingEdgesForTargetHandle,
+  getResolvedWorkflowSubjects,
+  WORKFLOW_SUBJECT_IMAGES_MAX,
+  WORKFLOW_SUBJECT_IMAGES_MIN,
+  WORKFLOW_SUBJECTS_MAX,
+  WORKFLOW_SUBJECTS_VIDEO_MODEL,
+  type WorkflowResolvedSubject,
   getResolvedWorkflowImageReferences,
   getIncomingEdges,
   getNodeById,
@@ -524,6 +530,36 @@ function ImageReferencesCard({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Kling O3's named subjects on a video step (getResolvedWorkflowSubjects): each @handle its
+ * pictures' sources share is one subject, which the prompt names as @handle.
+ */
+function NamedSubjectsCard({ subjects }: { subjects: WorkflowResolvedSubject[] }) {
+  return (
+    <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-4">
+      <div className="text-xs uppercase tracking-[0.18em] text-zinc-500">Named subjects</div>
+      <p className="mt-2 text-sm leading-relaxed text-zinc-400">
+        {`Connect ${WORKFLOW_SUBJECT_IMAGES_MIN} to ${WORKFLOW_SUBJECT_IMAGES_MAX} pictures of one subject to Subjects, each with the same @handle on its source, for up to ${WORKFLOW_SUBJECTS_MAX} subjects. Name a subject in the prompt by its @handle. Subjects replace frames and reference pictures, and stay through every shot.`}
+      </p>
+      {subjects.length > 0 ? (
+        <div className="mt-4 grid gap-2">
+          {subjects.map((subject) => (
+            <div key={subject.handle ?? 'no-handle'} className="rounded-2xl border border-white/10 bg-black/20 p-3">
+              <div className="text-[11px] uppercase tracking-[0.16em] text-zinc-500">
+                {subject.handle ?? 'No @handle yet'}
+              </div>
+              <div className="mt-2 text-sm text-zinc-100">
+                {`${subject.images.length} ${subject.images.length === 1 ? 'picture' : 'pictures'}`}
+              </div>
+              <div className="mt-1 text-xs text-zinc-500">{subject.images.map((image) => image.sourceTitle).join(', ')}</div>
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1804,13 +1840,25 @@ function CapabilityLimitsCard({
     if (audioLimit > 0 || referenceAudioCount > 0) {
       rows.push({ label: 'Audio refs', value: `${referenceAudioCount}/${audioLimit}` });
     }
+    // Kling O3's named subjects, which stand in for its frames and reference pictures.
+    // A subject picture left from Kling O3 counts against 0 on a model that takes none.
+    const takesSubjects = videoData.model === WORKFLOW_SUBJECTS_VIDEO_MODEL;
+    if (takesSubjects || (capabilityValidation.subjectPictureCount ?? 0) > 0) {
+      rows.push({ label: 'Subjects', value: `${capabilityValidation.subjectCount ?? 0}/${takesSubjects ? WORKFLOW_SUBJECTS_MAX : 0}` });
+      rows.push({
+        label: 'Subject pictures',
+        value: `${capabilityValidation.subjectPictureCount ?? 0}/${takesSubjects ? WORKFLOW_SUBJECTS_MAX * WORKFLOW_SUBJECT_IMAGES_MAX : 0}`,
+      });
+    }
     rows.push({
       label: 'Inputs',
       value: capabilityValidation.activeReferenceMode === 'references'
         ? 'References'
         : capabilityValidation.activeReferenceMode === 'frames'
           ? 'Frames'
-          : 'None connected',
+          : capabilityValidation.activeReferenceMode === 'subjects'
+            ? 'Named subjects'
+            : 'None connected',
     });
     if (capabilityValidation.connectedElementCount > 0) {
       rows.push({ label: 'Handled refs', value: `${capabilityValidation.connectedElementCount}/${referenceImageCount}` });
@@ -2624,6 +2672,9 @@ function NodeEditorContent({
                 isMultiShot
                 takesEndFrame={false}
               />
+              {videoGenerateNode.model === WORKFLOW_SUBJECTS_VIDEO_MODEL && (
+                <NamedSubjectsCard subjects={getResolvedWorkflowSubjects(graph, node.id)} />
+              )}
               <MultiShotEditor
                 shots={videoGenerateNode.multiPrompts}
                 onChange={(multiPrompts) => onUpdateNode(node.id, { ...node.data, multiPrompts } as Partial<WorkflowNodeData>)}
@@ -2661,6 +2712,9 @@ function NodeEditorContent({
                     : 'This model takes no reference pictures. Remove these connections before running.'}
                   onDeleteEdge={onDeleteEdge}
                 />
+              )}
+              {videoGenerateNode.model === WORKFLOW_SUBJECTS_VIDEO_MODEL && (
+                <NamedSubjectsCard subjects={getResolvedWorkflowSubjects(graph, node.id)} />
               )}
               {videoGenerateNode.elements.length > 0 && (
                 <LegacyHandledReferencesCard elements={videoGenerateNode.elements} />

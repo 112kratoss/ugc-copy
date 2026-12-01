@@ -1474,6 +1474,66 @@ describe('workflow-runner recovery', () => {
       },
     );
 
+    it('sends a Kling O3 step its named subjects, quoted in the subjects mode by their pictures', async () => {
+      const prompt = createWorkflowNode('text-input', { x: 40, y: 40 });
+      const handles = ['maya', 'leo', 'maya', 'leo', 'leo'];
+      const pictures = handles.map((_, index) => createWorkflowNode('image-input', { x: 40, y: 200 + index * 160 }));
+      const step = createWorkflowNode('video-generate', { x: 320, y: 40 });
+      const graph = normalizeWorkflowGraph({
+        nodes: [
+          { ...prompt, data: { ...(prompt.data as TextInputNodeData), text: '@maya and @leo dance in the rain.' } },
+          ...pictures.map((picture, index) => ({
+            ...picture,
+            data: {
+              ...(picture.data as ImageInputNodeData),
+              imageUrl: `https://cdn.example.com/subject-${index + 1}.png`,
+              referenceHandle: handles[index],
+            },
+          })),
+          { ...step, data: { ...(step.data as VideoGenerateNodeData), model: 'kling-o3' } },
+        ],
+        edges: [
+          createCanvasEdge(prompt.id, 'text', step.id, 'prompt'),
+          ...pictures.map((picture) => createCanvasEdge(picture.id, 'image', step.id, 'subject-image')),
+        ],
+      });
+      const node = graph.nodes.find((candidate) => candidate.id === step.id)!;
+      const { executeWorkflowRunnableNode } = await import('@/lib/workflow-runner');
+
+      await executeWorkflowRunnableNode({
+        supabase: {} as never,
+        userId: 'user-1',
+        graph,
+        node,
+        catalogRevision: 'catalog-rev-1',
+        clientRequestKeyHash: 'f'.repeat(64),
+      });
+
+      expect(quoteGenerationModelMock).toHaveBeenCalledTimes(1);
+      expect(quoteGenerationModelMock.mock.calls[0][0]).toEqual(expect.objectContaining({
+        settings: expect.objectContaining({ referenceMode: 'subjects' }),
+        inputCounts: { images: 5, videos: 0, audios: 0 },
+      }));
+      expect(startVideoGenerationMock).toHaveBeenCalledWith(expect.objectContaining({
+        model: 'kling-o3',
+        klingSubjects: [
+          { handle: '@maya', displayName: 'maya', images: [{ url: 'https://cdn.example.com/subject-1.png', storagePath: null }, { url: 'https://cdn.example.com/subject-3.png', storagePath: null }] },
+          {
+            handle: '@leo',
+            displayName: 'leo',
+            images: [
+              { url: 'https://cdn.example.com/subject-2.png', storagePath: null },
+              { url: 'https://cdn.example.com/subject-4.png', storagePath: null },
+              { url: 'https://cdn.example.com/subject-5.png', storagePath: null },
+            ],
+          },
+        ],
+        references: [],
+        startImageUrl: null,
+        referenceMode: 'elements',
+      }));
+    });
+
     it.each(['kling-3.0-video', 'seedance-2', 'seedance-2-5'] as const)(
       'asks the quote about the frames a %s step sends, in the mode it sends them',
       async (model) => {

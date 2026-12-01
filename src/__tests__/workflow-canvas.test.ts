@@ -22,6 +22,7 @@ import {
   validateWorkflowConnectionForGraph,
   validateWorkflowConnection,
   validateWorkflowTemplateAuthoringGraph,
+  getResolvedWorkflowSubjects,
   WORKFLOW_VIDEO_RUN_DURATION_CAPS,
   type ImageInputNodeData,
   type VideoGenerateNodeData,
@@ -2094,3 +2095,145 @@ describe('a video step takes the frames its model takes, one side at a time', ()
     });
   });
 });
+
+describe('Kling O3 named subjects on a video step', () => {
+  type Other = 'start-frame' | 'end-frame' | 'image-reference';
+
+  /** A video step with one picture on SUBJECTS per handle given (null: no @handle), and other picture edges. */
+  function subjectsStep(model: string, handles: Array<string | null>, settings: Partial<VideoGenerateNodeData> = {}, others: Other[] = [], promptText?: string) {
+    const step = createWorkflowNode('video-generate', { x: 480, y: 0 });
+    step.data = normalizeNodeData('video-generate', { ...step.data, model, ...settings } as never);
+    const pictures = handles.map((handle, index) => {
+      const picture = createWorkflowNode('image-input', { x: 0, y: index * 120 });
+      picture.data = { ...picture.data, title: `Picture ${index + 1}`, imageUrl: `https://example.com/subject-${index}.jpg`, referenceHandle: handle } as never;
+      return picture;
+    });
+    const extras = others.map((kind, index) => {
+      const picture = createWorkflowNode('image-input', { x: -200, y: index * 120 });
+      picture.data = { ...picture.data, imageUrl: `https://example.com/${kind}-${index}.jpg` } as never;
+      return { picture, kind };
+    });
+    const text = createWorkflowNode('text-input', { x: -400, y: 0 });
+    text.data = normalizeNodeData('text-input', { ...text.data, text: promptText ?? '' } as never);
+    const graph = normalizeWorkflowGraph({
+      nodes: [step, ...pictures, ...extras.map((extra) => extra.picture), ...(promptText === undefined ? [] : [text])],
+      edges: [
+        ...pictures.map((picture, index) => ({ id: `subject-${index}`, source: picture.id, target: step.id, sourceHandle: 'image', targetHandle: 'subject-image' })),
+        ...extras.map(({ picture, kind }, index) => ({ id: `${kind}-${index}`, source: picture.id, target: step.id, sourceHandle: 'image', targetHandle: kind })),
+        ...(promptText === undefined ? [] : [{ id: 'prompt', source: text.id, target: step.id, sourceHandle: 'text', targetHandle: 'prompt' }]),
+      ],
+    });
+    return { graph, step: graph.nodes.find((node) => node.id === step.id)! };
+  }
+
+  const inspect = (...args: Parameters<typeof subjectsStep>) => {
+    const { graph, step } = subjectsStep(...args);
+    return inspectWorkflowNodeCapabilities(graph, step);
+  };
+  const codes = (...args: Parameters<typeof subjectsStep>) => inspect(...args).issues.map((issue) => issue.code);
+
+  function dropOn(model: string, handles: Array<string | null>, targetHandle: 'subject-image' | Other, settings: Partial<VideoGenerateNodeData> = {}, others: Other[] = []) {
+    const { graph, step } = subjectsStep(model, handles, settings, others);
+    const source = createWorkflowNode('image-input', { x: -600, y: 0 });
+    source.data = { ...source.data, imageUrl: 'https://example.com/new.jpg', referenceHandle: 'maya' } as never;
+    return validateWorkflowConnectionForGraph({
+      graph: { ...graph, nodes: [...graph.nodes, source] },
+      sourceNodeId: source.id,
+      sourceHandle: 'image',
+      targetNodeId: step.id,
+      targetHandle,
+    });
+  }
+
+  it('takes a subject picture on Kling O3, in single-shot and across shots, and on no other model', () => {
+    expect(dropOn('kling-o3', [], 'subject-image')).toMatchObject({ valid: true });
+    expect(dropOn('kling-o3', [], 'subject-image', { isMultiShot: true })).toMatchObject({ valid: true });
+    expect(dropOn('seedance-2', [], 'subject-image')).toMatchObject({ valid: false, message: expect.stringMatching(/takes no named subjects/) });
+    expect(dropOn('kling-3.0-video', [], 'subject-image')).toMatchObject({ valid: false });
+  });
+
+  it('keeps subjects apart from frames and reference pictures, as the start does', () => {
+    expect(dropOn('kling-o3', [], 'subject-image', {}, ['start-frame']))
+      .toMatchObject({ valid: false, message: expect.stringMatching(/replace frames and reference pictures/) });
+    expect(dropOn('kling-o3', [], 'subject-image', {}, ['image-reference'])).toMatchObject({ valid: false });
+    expect(dropOn('kling-o3', ['maya', 'maya'], 'start-frame'))
+      .toMatchObject({ valid: false, message: expect.stringMatching(/uses named subjects/) });
+    expect(dropOn('kling-o3', ['maya', 'maya'], 'image-reference')).toMatchObject({ valid: false });
+    // A step saved holding both is named before it runs.
+    expect(codes('kling-o3', ['maya', 'maya'], {}, ['start-frame'])).toContain('subjects-replace-frames');
+    expect(codes('kling-o3', ['maya', 'maya'], {}, ['image-reference'])).toContain('subjects-replace-frames');
+  });
+
+  it('takes twelve subject pictures at most', () => {
+    expect(dropOn('kling-o3', Array<string>(11).fill('maya'), 'subject-image')).toMatchObject({ valid: true });
+    expect(dropOn('kling-o3', Array<string>(12).fill('maya'), 'subject-image'))
+      .toMatchObject({ valid: false, message: expect.stringMatching(/12 in all/) });
+  });
+
+  it('reads pictures sharing an @handle as one subject, of 2 to 4 pictures, 3 subjects at most', () => {
+    const two = inspect('kling-o3', ['maya', 'leo', 'maya', 'leo']);
+    expect(two.issues).toEqual([]);
+    expect(two).toMatchObject({ activeReferenceMode: 'subjects', subjectCount: 2, subjectPictureCount: 4 });
+
+    expect(codes('kling-o3', ['maya'])).toContain('subject-image-count');
+    expect(codes('kling-o3', Array<string>(5).fill('maya'))).toContain('subject-image-count');
+    expect(codes('kling-o3', ['maya', 'maya', null])).toContain('subject-needs-a-handle');
+    expect(codes('kling-o3', ['a', 'a', 'b', 'b', 'c', 'c', 'd', 'd'])).toContain('too-many-subjects');
+    // A step switched away from Kling O3 says so.
+    expect(codes('seedance-2', ['maya', 'maya'])).toContain('subjects-not-supported');
+  });
+
+  it('counts named subjects only, a picture with no @handle apart', () => {
+    expect(inspect('kling-o3', ['maya', 'maya', null])).toMatchObject({ subjectCount: 1, subjectPictureCount: 3 });
+  });
+
+  it('reads a picture through an approval gate by the handle of the picture it gates', () => {
+    const { graph, step } = subjectsStep('kling-o3', ['maya']);
+    const look = createWorkflowNode('image-input', { x: -800, y: 0 });
+    look.data = { ...look.data, title: 'Gated look', imageUrl: 'https://example.com/gated.jpg', referenceHandle: 'maya' } as never;
+    const gate = createWorkflowNode('approval-gate', { x: -400, y: 300 });
+    gate.data = normalizeNodeData('approval-gate', { ...gate.data, mediaKind: 'image' } as never);
+    const gated = normalizeWorkflowGraph({
+      nodes: [...graph.nodes, look, gate],
+      edges: [
+        ...graph.edges,
+        { id: 'to-gate', source: look.id, target: gate.id, sourceHandle: 'image', targetHandle: 'image' },
+        { id: 'gate-to-step', source: gate.id, target: step.id, sourceHandle: 'image', targetHandle: 'subject-image' },
+      ],
+    });
+    expect(getResolvedWorkflowSubjects(gated, step.id)).toEqual([
+      expect.objectContaining({ handle: '@maya', images: [expect.anything(), expect.anything()] }),
+    ]);
+    expect(inspectWorkflowNodeCapabilities(gated, gated.nodes.find((node) => node.id === step.id)!).issues.map((issue) => issue.code))
+      .not.toContain('subject-needs-a-handle');
+  });
+
+  it('waits for a subject picture a step in the same run is still making, rather than blocking', () => {
+    const { graph, step } = subjectsStep('kling-o3', ['maya'], {}, [], 'A street dance by @maya');
+    const maker = createWorkflowNode('image-generate', { x: -800, y: 0 });
+    maker.data = normalizeNodeData('image-generate', {
+      ...maker.data,
+      referenceHandle: 'maya',
+      runState: { ...(maker.data as { runState: object }).runState, status: 'processing' },
+    } as never);
+    const withMaker = normalizeWorkflowGraph({
+      nodes: [...graph.nodes, maker],
+      edges: [...graph.edges, { id: 'made', source: maker.id, target: step.id, sourceHandle: 'image', targetHandle: 'subject-image' }],
+    });
+    expect(inspectWorkflowNodeDependencies(withMaker, withMaker.nodes.find((node) => node.id === step.id)!)).toMatchObject({ kind: 'queued' });
+  });
+
+  it('offers each subject\'s @handle where the prompt is written', () => {
+    const { graph } = subjectsStep('kling-o3', ['maya', 'maya'], {}, [], 'A street dance by ');
+    const prompt = graph.nodes.find((node) => node.type === 'text-input')!;
+    expect(getWorkflowPromptMentionCandidates(graph, prompt.id).map((candidate) => candidate.handle)).toEqual(['@maya']);
+  });
+
+  it('lets the prompt and every shot name a subject by its @handle', () => {
+    expect(codes('kling-o3', ['maya', 'maya'], {}, [], 'A street dance by @maya')).not.toContain('unknown-element-handles');
+    expect(codes('kling-o3', ['maya', 'maya'], {}, [], 'A street dance by @ghost')).toContain('unknown-element-handles');
+    const shots = { isMultiShot: true, multiPrompts: [{ id: 'shot-1', prompt: '@maya walks in', duration: 5 }, { id: 'shot-2', prompt: '@maya waves', duration: 5 }] };
+    expect(codes('kling-o3', ['maya', 'maya'], shots as Partial<VideoGenerateNodeData>)).toEqual([]);
+  });
+});
+
