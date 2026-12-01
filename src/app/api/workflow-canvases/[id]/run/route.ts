@@ -2,15 +2,9 @@ import type { NextRequest } from 'next/server';
 
 import { postWorkflowRunRouteResponse } from '@/lib/workflow-run-route-adapter-service';
 
-// A run advances in this request's after(), and a canvas utility step cuts its clip there
-// (workflow-utility-steps.ts counts on the whole 300 s).
-export const maxDuration = 300;
+export const maxDuration = 300; // A run advances in after(), cutting utility steps (workflow-utility-steps.ts).
 
-interface RouteParams {
-  params: Promise<{ id: string }>;
-}
-
-export async function POST(request: NextRequest, { params }: RouteParams) {
+export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   return postWorkflowRunRouteResponse({ request, canvasId: id });
 }

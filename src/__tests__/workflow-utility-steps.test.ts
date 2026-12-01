@@ -29,6 +29,7 @@ import {
   type VideoInputNodeData,
   type VideoTrimNodeData,
   type WorkflowCanvasGraph,
+  type WorkflowHandleType,
   type WorkflowNodeKind,
 } from '@/lib/workflow-canvas';
 import {
@@ -460,7 +461,7 @@ describe('executeWorkflowUtilityNode', () => {
 });
 
 /** Uploaded clips into a join, each on the CLIP point `points` names, wired in the order given. */
-function joinGraph(points: Array<{ handle: string; storagePath: string | null; title?: string }>, fit: 'fit' | 'fill' = 'fit') {
+function joinGraph(points: Array<{ handle: WorkflowHandleType; storagePath: string | null; title?: string }>, fit: 'fit' | 'fill' = 'fit') {
   const join = createWorkflowNode('video-join', { x: 400, y: 0 });
   const clips = points.map((point, index) => {
     const clip = createWorkflowNode('video-input', { x: 0, y: index * 200 });
@@ -490,7 +491,7 @@ function audioGraph(track: Partial<AudioInputNodeData> | null, data: Partial<Vid
   const graph = normalizeWorkflowGraph({
     nodes: [
       clipGraph.nodes.find((node) => node.id === input.id)!,
-      { ...step, data: { ...step.data, ...data } },
+      { ...step, data: { ...(step.data as VideoAudioNodeData), ...data } },
       ...(track ? [{
         ...audio,
         data: {
@@ -539,7 +540,7 @@ describe('executeWorkflowUtilityNode: joins and tracks', () => {
       input_snapshot: { sourceNodeIds: [clips[1]!.id, clips[0]!.id], fit: 'fit' },
       output_snapshot: { outputUrl: `generated_videos/${filePath}`, outputKind: 'video', clipSeconds: [2, 1] },
     });
-    const snapshot = (result as { output_snapshot: { durationSeconds: number } }).output_snapshot;
+    const snapshot = (result as unknown as { output_snapshot: { durationSeconds: number } }).output_snapshot;
     expect(snapshot.durationSeconds).toBeCloseTo(3, 1);
     // Each clip read by its stored name, one after another, then the result kept.
     expect(calls).toEqual([
