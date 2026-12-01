@@ -90,7 +90,7 @@ describe('profileGridLayout', () => {
       expect(layout.slotWidth - slot).toBeLessThan(1);
       expect(layout.slotWidth * layout.columns).toBeCloseTo(width - layout.listPadding * 2 - PROFILE_GALLERY_GAP, 5);
       // The list's padding plus half a gap: the 18 a phone's tiles start at.
-      expect(layout.listPadding + margins.marginLeft).toBe(18);
+      expect(layout.listPadding + (margins.marginLeft ?? 0)).toBe(18);
       expect(layout.headerInset).toBe(PROFILE_GALLERY_GAP / 2);
     }
   });
