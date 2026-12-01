@@ -4,6 +4,7 @@ import * as ReactNative from 'react-native';
 import { touchBelongsToNativeView } from '@/lib/native-touch-owner';
 import { appTheme, type ThemeColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { sheetMaxWidth } from '@/lib/window-class';
 
 /**
  * The one dismissal contract every bottom sheet in this app shares.
@@ -652,7 +653,40 @@ const AnimatedView = (
   ?? (({ children }: { children?: React.ReactNode }) => children ?? null)
 ) as typeof ReactNative.Animated.View;
 
-export const SheetPanel = AnimatedView;
+/**
+ * The window's size where the platform gives it. A focused test may mock React
+ * Native without it; the panel then spans its parent, as on a phone. Either
+ * way the same function is called on every render, so it stays a hook.
+ */
+const useWindowDimensionsOrNone: () => { width: number } = (
+  optionalNativeExport(() => ReactNative.useWindowDimensions) ?? (() => ({ width: 0 }))
+);
+
+/**
+ * The width a sheet panel is held to in this window, centred: none on a phone,
+ * whose sheets span the window, and `SHEET_MAX_WIDTH` in a medium or expanded
+ * one (`lib/window-class.ts`). For a sheet that draws its own panel rather
+ * than a `SheetPanel`, as a style to append to it.
+ */
+export function useSheetPanelFrame(): ReactNative.ViewStyle | null {
+  const { width } = useWindowDimensionsOrNone();
+  const maxWidth = sheetMaxWidth(width);
+  return maxWidth === null ? null : { width: '100%', maxWidth, alignSelf: 'center' };
+}
+
+type SheetPanelProps = React.ComponentProps<typeof ReactNative.Animated.View>;
+
+/**
+ * Every sheet's panel. On a phone it is the plain animated view it always
+ * was, spanning the window; in a wider window it is held to `SHEET_MAX_WIDTH`
+ * and centred (`useSheetPanelFrame`), while the sheet's scrim still covers the
+ * whole window. A panel sits at the foot of a column (its sheet's
+ * `justifyContent: 'flex-end'` view), which is what centring it across needs.
+ */
+export function SheetPanel({ style, ...props }: SheetPanelProps) {
+  const frame = useSheetPanelFrame();
+  return <AnimatedView {...props} style={frame ? [style, frame] : style} />;
+}
 
 /**
  * The shape every sheet panel shares: the rounded top, the hairline that lifts

@@ -24,6 +24,25 @@ export function windowClassFor(windowWidth: number): WindowClass {
   return 'compact';
 }
 
+/**
+ * The widest a bottom sheet is drawn in a medium or expanded window, centred
+ * over the page with the scrim still across the whole window. A sheet that
+ * spanned a tablet held sideways drew its rows and its text field 1200pt
+ * across, far from the thumb and from what they were about (Phase 0,
+ * 2026-12-01: the comments sheet, 1280pt wide). Material keeps its bottom
+ * sheets to 640dp; this is a little narrower, about the widest phone held
+ * sideways less its margins.
+ */
+export const SHEET_MAX_WIDTH = 560;
+
+/**
+ * How wide a bottom sheet may be in this window, or null where nothing caps
+ * it: a compact window's sheets span it, as a phone's always have.
+ */
+export function sheetMaxWidth(windowWidth: number): number | null {
+  return windowClassFor(windowWidth) === 'compact' ? null : SHEET_MAX_WIDTH;
+}
+
 export interface AdaptiveGrid {
   /** The columns a phone has always had. A compact window keeps them. */
   compact: number;
