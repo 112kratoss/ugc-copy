@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   describeKnownProviderRefusal,
   describeProviderFailure,
+  GENERATION_OUTPUT_BLOCKED_MESSAGE,
   isRetryableProviderFailure,
   readProviderFailureReason,
   UNKNOWN_PROVIDER_FAILURE,
@@ -200,3 +201,17 @@ describe('isRetryableProviderFailure', () => {
     }
   });
 });
+
+describe('a render the results check blocked', () => {
+  it('is shown in its own words and not offered again', () => {
+    expect(describeProviderFailure(GENERATION_OUTPUT_BLOCKED_MESSAGE)).toBe(GENERATION_OUTPUT_BLOCKED_MESSAGE);
+    expect(describeKnownProviderRefusal(GENERATION_OUTPUT_BLOCKED_MESSAGE)).toBe(GENERATION_OUTPUT_BLOCKED_MESSAGE);
+    expect(isRetryableProviderFailure(GENERATION_OUTPUT_BLOCKED_MESSAGE)).toBe(false);
+  });
+
+  it('names no provider and leaves the credits to the creator pages', () => {
+    expect(GENERATION_OUTPUT_BLOCKED_MESSAGE).not.toMatch(/openai|google|gemini|kie|credit/i);
+    expect(GENERATION_OUTPUT_BLOCKED_MESSAGE).toContain('Magic Booklet');
+  });
+});
+

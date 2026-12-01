@@ -12,9 +12,14 @@ import {
 import {
   persistGeneratedOutput,
   persistGeneratedOutputList,
+  settleKnownBlockedOutput,
   type SyncableGenerationRecord,
 } from '@/lib/generation-services';
 import { jobErrorMessage } from '@/lib/job-error-message';
+import {
+  GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX,
+  GENERATION_OUTPUT_CHECK_LAST_IMPORT_ATTEMPT,
+} from '@/lib/generation-output-check';
 
 export const GENERATION_OUTPUT_IMPORT_BATCH_LIMIT = 4;
 // Admission deadline, not an interruption of an import already persisting.
@@ -40,12 +45,39 @@ async function loadGeneration(client: SupabaseClient, id: string): Promise<Gener
   return data as GenerationRow;
 }
 
-async function importOne(client: SupabaseClient, job: GenerationOutputImportJob) {
+/**
+ * `blocked`: the results check did not keep the render (`generation-output-check`):
+ * it was refused, or still unchecked on the check's last try. The run is failed
+ * and refunded, and the job is done: trying it again would meet a failed run.
+ */
+type ImportOutcome = { generation: GenerationRow; outcome: 'succeeded' | 'blocked' };
+
+async function importOne(client: SupabaseClient, job: GenerationOutputImportJob): Promise<ImportOutcome> {
   const generation = await loadGeneration(client, job.generation_id);
-  if (generation.status === 'succeeded' && generation.output_url) return generation;
+  if (generation.status === 'succeeded' && generation.output_url) return { generation, outcome: 'succeeded' };
+  const knownBlocked = typeof job.last_error === 'string' && job.last_error.startsWith(GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX);
+  // A block whose settlement committed but lost its answer: the run is already
+  // failed and refunded, and only the creator's notice and the job are left.
+  if (generation.status === 'failed' && knownBlocked) return { generation, outcome: 'blocked' };
   if (generation.status === 'failed') {
     throw new Error('Generation settled as failed before its provider output could be imported.');
   }
+
+  // A block an earlier try could not settle is settled first, before anything
+  // is downloaded: a failed download would overwrite its record.
+  if (knownBlocked) {
+    const settled = await settleKnownBlockedOutput(client, client, generation, job.provider_completed_at);
+    if (settled === 'blocked') return { generation, outcome: 'blocked' };
+    if (settled !== 'succeeded') throw new Error(`Blocked output settled as ${settled}.`);
+    return { generation, outcome: 'succeeded' };
+  }
+
+  // Whether this is the check's last try before an unchecked render fails.
+  const options = {
+    outputCheck: {
+      lastImportAttempt: job.attempt_count >= GENERATION_OUTPUT_CHECK_LAST_IMPORT_ATTEMPT,
+    },
+  };
 
   if (job.output_urls.length > 1 || generation.model === 'grok-imagine-image') {
     const result = await persistGeneratedOutputList(
@@ -54,11 +86,13 @@ async function importOne(client: SupabaseClient, job: GenerationOutputImportJob)
       generation,
       job.output_urls,
       job.provider_completed_at,
+      options,
     );
+    if (result.status === 'blocked') return { generation, outcome: 'blocked' };
     if (result.outputs.length === 0 || result.status !== 'succeeded') {
       throw new Error('No provider output was persisted.');
     }
-    return generation;
+    return { generation, outcome: 'succeeded' };
   }
 
   const status = await persistGeneratedOutput(
@@ -67,11 +101,13 @@ async function importOne(client: SupabaseClient, job: GenerationOutputImportJob)
     generation,
     job.output_urls[0]!,
     job.provider_completed_at,
+    options,
   );
+  if (status === 'blocked') return { generation, outcome: 'blocked' };
   if (status !== 'succeeded') {
     throw new Error(`Output persistence settled as ${status}.`);
   }
-  return generation;
+  return { generation, outcome: 'succeeded' };
 }
 
 /**
@@ -131,10 +167,16 @@ export async function processGenerationOutputImportJobs(params: {
     if (!job) break;
     summary.claimed += 1;
     try {
-      const generation = await importOne(params.client, job);
-      // The import now owns the success transition formerly handled by status
-      // polling. The notification's generation/status dedupe key covers retries.
-      await announceImportedOutput(params.client, generation);
+      const { generation, outcome } = await importOne(params.client, job);
+      if (outcome === 'blocked') {
+        // Told as any failed run is: its push says the credits came back. The
+        // notifier never throws, so it cannot undo the refund.
+        await notifyGenerationStatus(params.client, generation, 'failed');
+      } else {
+        // The import now owns the success transition formerly handled by status
+        // polling. The notification's generation/status dedupe key covers retries.
+        await announceImportedOutput(params.client, generation);
+      }
       await finishGenerationOutputImportJob({
         client: params.client,
         id: job.id,

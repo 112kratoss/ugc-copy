@@ -416,6 +416,9 @@ describe('exhausted generation output imports', () => {
     expect(classifyGenerationOutputImportError('Remote media request failed with status 404.')).toBe('provider_fetch_failed');
     expect(classifyGenerationOutputImportError('fetch failed')).toBe('provider_fetch_failed');
     expect(classifyGenerationOutputImportError('Bucket not found (code 404)')).toBe('storage_failed');
+    // The results check's own failures name Kie's chat endpoint, not the render's host.
+    expect(classifyGenerationOutputImportError('The render could not be checked (timeout); its import will be tried again.')).toBe('output_check_failed');
+    expect(classifyGenerationOutputImportError('output_check_blocked: the results check blocked this render; database unavailable')).toBe('output_check_failed');
     expect(classifyGenerationOutputImportError(null)).toBe('other');
     expect(classifyGenerationOutputImportError('Output persistence settled as failed.')).toBe('other');
   });
