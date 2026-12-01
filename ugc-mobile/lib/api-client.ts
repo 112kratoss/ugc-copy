@@ -139,6 +139,14 @@ import type { ClientErrorReportBody } from './client-error-report';
 import type { MediaDiagnosticsReport } from './media-diagnostics';
 import type { SeedanceAssetKind } from './model-catalog/seedance-assets';
 import type { PlaybackMetricsReport } from './playback-metrics';
+import type {
+  PresetListResponse,
+  PresetQuoteResponse,
+  PresetResponse,
+  PresetStartResponse,
+  presetQuoteBody,
+  presetStartBody,
+} from './preset-policy/preset-policy';
 
 export class ApiError extends Error {
   constructor(
@@ -1992,6 +2000,28 @@ export function createApiClient({
         body: JSON.stringify(body),
         signal,
       }, { auth: false }),
+    // One-tap templates (`preset-policy/`, docs/plans/one-tap-templates-plan-2026-11-30.md): the
+    // templates live in the app, one template (a staged `version` for its testers, who send their
+    // token), the price of the person's own clip, and the run, sent as the creators' starts are.
+    listPresets: (signal?: AbortSignal) =>
+      request<PresetListResponse>('/api/presets?platform=mobile', { signal }),
+    getPreset: (slug: string, options: { version?: number | null; signal?: AbortSignal } = {}) =>
+      request<PresetResponse>(
+        `/api/presets/${encodeURIComponent(slug)}${options.version ? `?version=${options.version}` : ''}`,
+        { signal: options.signal },
+      ),
+    quotePreset: (slug: string, body: ReturnType<typeof presetQuoteBody>, signal?: AbortSignal) =>
+      request<PresetQuoteResponse>(`/api/presets/${encodeURIComponent(slug)}/quote`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+        signal,
+      }),
+    startPresetRun: (slug: string, body: ReturnType<typeof presetStartBody>, idempotencyKey?: string) =>
+      request<PresetStartResponse>(
+        `/api/presets/${encodeURIComponent(slug)}/runs`,
+        generationStartInit(body, 'preset', idempotencyKey),
+        GENERATION_START_REQUEST_OPTIONS,
+      ),
     ...(catalogSchemaVersion >= 2
       ? {
           startGeneration: (body: CatalogGenerationRequest, idempotencyKey?: string) =>

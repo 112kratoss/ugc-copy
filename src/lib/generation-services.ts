@@ -17,13 +17,11 @@ import {
   getImageCost,
   getImageResolutionOptions,
   getMotionCost,
-  getSoundEffectCost,
   getVideoCost,
   getVideoElementSupport,
   isValidImageResolution,
   isValidImageQualityMode,
   isValidVideoDuration,
-  getVoiceoverCost,
   IMAGE_MODELS,
   MOTION_MODELS,
   SOUND_EFFECT_MODELS,
@@ -104,6 +102,7 @@ import {
   providerBodyHasMediaInputs,
 } from '@/lib/generation-content-moderation';
 import { currentGenerationSafetySurface } from '@/lib/generation-safety-surface';
+import { currentGenerationPresetVersionId, withoutPromptSettings } from '@/lib/generation-preset-scope';
 export { getPublicGenerationStartFailure };
 export type { GenerationStartFailureCode, PublicGenerationStartFailure };
 import {
@@ -184,6 +183,8 @@ import {
   removeUnrecordedGenerationOutputs,
 } from '@/lib/generation-output-recording';
 import { toUsablePreviewSize, type PreviewSize } from '@/lib/preview-dimensions';
+import { normalizeVoiceoverDialogueTurns } from '@/lib/voiceover-dialogue-turns';
+import { SOUND_EFFECT_DEFAULT_DURATION_SECONDS, soundEffectStartCost, voiceoverStartCost } from '@/lib/audio-generation-billing';
 
 const PROVIDER_TASK_ATTACH_ATTEMPTS = 3;
 const START_FAILURE_SETTLEMENT_ATTEMPTS = 3;
@@ -605,6 +606,12 @@ async function startGenerationRecord(
   if (typeof record.model === 'string' && isRetiredGenerationModel(record.model)) {
     throw new CatalogError('This model is no longer available.', 'MODEL_UNAVAILABLE', 409);
   }
+  // A one-tap template's run (`generation-preset-scope.ts`) records the version it ran and keeps
+  // the template's prompt off its row: nothing read from the row later can give it out.
+  const presetVersionId = currentGenerationPresetVersionId();
+  if (presetVersionId && templateContext) {
+    throw new GenerationServiceError('A template step cannot run as a preset.', 500);
+  }
   const rpcName = templateContext ? 'start_template_generation' : 'start_generation';
   const rpcArgs = templateContext
     ? {
@@ -623,13 +630,17 @@ async function startGenerationRecord(
         p_user_id: record.user_id,
         p_cost: record.cost,
         p_model: record.model,
-        p_prompt: record.prompt ?? null,
+        p_prompt: presetVersionId ? null : record.prompt ?? null,
         p_category: record.category ?? null,
         p_duration: record.duration ?? null,
         p_creation_mode: record.creation_mode ?? null,
         p_source_generation_id: record.source_generation_id ?? null,
-        p_workflow_settings: record.workflow_settings ?? null,
+        p_workflow_settings: presetVersionId
+          ? withoutPromptSettings(record.workflow_settings)
+          : record.workflow_settings ?? null,
         p_client_request_key_hash: record.client_request_key_hash ?? null,
+        // Named only for a preset's run, so every other start calls the function as before.
+        ...(presetVersionId ? { p_preset_version_id: presetVersionId } : {}),
       };
   const { data, error } = await supabase.rpc(rpcName, rpcArgs);
 
@@ -1691,14 +1702,8 @@ function templateAssetScope(
     : undefined;
 }
 
-function normalizeDialogueTurns(dialogueTurns: DialogueTurnInput[] | undefined): DialogueTurnInput[] {
-  return (dialogueTurns || [])
-    .map((turn) => ({
-      text: turn.text.trim(),
-      voice: turn.voice.trim(),
-    }))
-    .filter((turn) => turn.text && turn.voice);
-}
+// The canvas's audio quote counts a dialogue by the same turns (voiceover-dialogue-turns.ts).
+const normalizeDialogueTurns = normalizeVoiceoverDialogueTurns;
 
 function buildVoicePromptPreview(model: VoiceoverModelId, text: string | undefined, dialogueTurns: DialogueTurnInput[]): string {
   if (model === 'text-to-dialogue-v3') {
@@ -4914,10 +4919,8 @@ export async function startVoiceoverGeneration(params: {
     throw new Error('Voiceover generation requires a prompt input.');
   }
 
-  const cost = getVoiceoverCost(model, {
-    text: trimmedText,
-    dialogueTurns: normalizedDialogueTurns,
-  });
+  // One billing rule with the workflow canvas's audio quote (audio-generation-billing.ts).
+  const cost = voiceoverStartCost(model, { text, dialogueTurns });
   let generationId: string | null = null;
   let predictionId: string | null = null;
 
@@ -5023,7 +5026,7 @@ export async function startSoundEffectGeneration(params: {
     clientRequestKeyHash = null,
     prompt,
     model = 'sound-effect-v2',
-    duration = 5,
+    duration = SOUND_EFFECT_DEFAULT_DURATION_SECONDS,
     loop = false,
     promptInfluence = 0.3,
     outputFormat = 'mp3',
@@ -5035,7 +5038,7 @@ export async function startSoundEffectGeneration(params: {
     throw new Error(`Unsupported sound-effect model: ${model}`);
   }
 
-  const cost = getSoundEffectCost(model, duration);
+  const cost = soundEffectStartCost(model, duration);
   let generationId: string | null = null;
   let predictionId: string | null = null;
 

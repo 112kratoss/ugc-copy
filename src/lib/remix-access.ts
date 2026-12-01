@@ -7,6 +7,7 @@ import { logBackendError } from '@/lib/backend-logger';
 import { isUserRelationshipBlocked } from '@/lib/moderation-service';
 import { resolvePostRemixCapability } from '@/lib/post-resource-bundles';
 import { isMissingPostResourceBundlesSchemaError } from '@/lib/posts-server';
+import { isPresetResultGeneration } from '@/lib/preset-result';
 import { isTemplateResultGeneration } from '@/lib/template-result';
 
 export const REMIX_UNLOCK_REQUIRED_CODE = 'REMIX_UNLOCK_REQUIRED';
@@ -25,6 +26,11 @@ export type RemixAccessGeneration = {
    */
   template_run_id: string | null;
   template_run_step_id: string | null;
+  /**
+   * The one-tap template version the creation ran (`preset-result.ts`), read
+   * with it. Required for the same reason: a preset's result is never remixed.
+   */
+  preset_version_id: string | null;
   /**
    * The free or paid terms the creation carries as a remix (`remix_recipe_mode`,
    * 20261105123244). Required, so a caller cannot leave it out and have a
@@ -230,6 +236,11 @@ export async function resolveRemixAccess({
   const ownsGeneration = await resolved.isOwnOrLinkedAccountId(adminSupabase, viewerUserId, generation.user_id);
   if (isTemplateResultGeneration(generation)) {
     return ownsGeneration ? TEMPLATE_RESULT : NOT_FOUND;
+  }
+  // A one-tap template's result kept no prompt to hand over (`generation-preset-scope.ts`): its
+  // remix is the template itself, which the post offers. Said so to whoever may see the creation.
+  if (isPresetResultGeneration(generation)) {
+    return ownsGeneration || generation.is_public === true ? TEMPLATE_RESULT : NOT_FOUND;
   }
 
   if (ownsGeneration) {

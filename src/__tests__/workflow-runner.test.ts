@@ -6,6 +6,7 @@ import {
   createCanvasEdge,
   createWorkflowNode,
   type ImageInputNodeData,
+  normalizeNodeData,
   normalizeWorkflowGraph,
   type TextInputNodeData,
   type VideoGenerateNodeData,
@@ -30,6 +31,10 @@ import { buildCodeGenerationModelOperations } from '@/lib/generation-model-runti
 import { GenerationServiceError } from '@/lib/generation-service-core';
 import { getVideoCost } from '@/lib/models';
 import { createSeedanceAssetMetadata } from '@/lib/seedance-assets';
+import { soundEffectStartCost, voiceoverStartCost } from '@/lib/audio-generation-billing';
+import type { SoundEffectModelId, VoiceoverModelId } from '@/lib/models';
+import { planWorkflowAudioStepPrice } from '@/lib/workflow-audio-step-quote';
+import { priceWorkflowAudioQuote } from '@/lib/workflow-audio-quote-route-adapter-service';
 import { ROLLBACK_KLING_3_MOTION_MODES } from './fixtures/production-motion-descriptors';
 
 // The runner reads generations service-role (authenticated has no SELECT on
@@ -3289,5 +3294,81 @@ describe('workflow-runner: a step refused for what its provider would refuse', (
       status: 'failed',
       error_message: getPublicGenerationStartFailure(providerWords).message,
     });
+  });
+});
+
+// The canvas prices an audio step by its own reading of the step (workflow-audio-step-quote.ts);
+// the runner then sends the start what it reads itself. Each start below is given what the
+// runner sends and charged by the starts' own billing (audio-generation-billing.ts, which
+// startVoiceoverGeneration and startSoundEffectGeneration charge by), so a change to what the
+// runner sends that the canvas does not follow fails here.
+describe('an audio step is charged what the canvas priced it at', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+  });
+
+  function audioGraph(kind: 'voiceover-generate' | 'sound-effects-generate', data: Record<string, unknown>, promptText?: string) {
+    const step = createWorkflowNode(kind, { x: 320, y: 40 });
+    step.data = normalizeNodeData(kind, { ...step.data, ...data } as never);
+    const prompt = createWorkflowNode('text-input', { x: 40, y: 40 });
+    const graph = normalizeWorkflowGraph(promptText === undefined
+      ? { nodes: [step], edges: [] }
+      : {
+          nodes: [{ ...prompt, data: { ...(prompt.data as TextInputNodeData), text: promptText } }, step],
+          edges: [createCanvasEdge(prompt.id, 'text', step.id, 'prompt')],
+        });
+    return { graph, step: graph.nodes.find((node) => node.id === step.id)! };
+  }
+
+  async function chargeOf(graph: WorkflowCanvasGraph, step: WorkflowCanvasGraph['nodes'][number]) {
+    const services = await import('@/lib/generation-services');
+    const voiceover = vi.mocked(services.startVoiceoverGeneration);
+    const soundEffect = vi.mocked(services.startSoundEffectGeneration);
+    for (const start of [voiceover, soundEffect]) {
+      start.mockResolvedValue({ predictionId: 'pred-audio', remainingCredits: 42, cost: 1, generationId: 'gen-audio' });
+    }
+    const { executeWorkflowRunnableNode } = await import('@/lib/workflow-runner');
+    await executeWorkflowRunnableNode({
+      supabase: {} as never,
+      userId: 'user-1',
+      graph,
+      node: step,
+      catalogRevision: 'catalog-rev-1',
+      clientRequestKeyHash: 'b'.repeat(64),
+    });
+    if (step.type === 'voiceover-generate') {
+      expect(voiceover).toHaveBeenCalledTimes(1);
+      const sent = voiceover.mock.calls[0][0];
+      return voiceoverStartCost(sent.model as VoiceoverModelId, { text: sent.text, dialogueTurns: sent.dialogueTurns });
+    }
+    expect(soundEffect).toHaveBeenCalledTimes(1);
+    const sent = soundEffect.mock.calls[0][0];
+    return soundEffectStartCost((sent.model ?? 'sound-effect-v2') as SoundEffectModelId, sent.duration);
+  }
+
+  function canvasPrice(graph: WorkflowCanvasGraph, step: WorkflowCanvasGraph['nodes'][number]) {
+    const plan = planWorkflowAudioStepPrice(graph, step);
+    if (plan?.kind !== 'audio-quote') throw new Error(`No price: ${JSON.stringify(plan)}`);
+    return priceWorkflowAudioQuote(plan.input)?.costCredits;
+  }
+
+  it.each([
+    ['a voiceover from its prompt', 'voiceover-generate', { model: 'text-to-speech-multilingual-v2' }, `  ${'A calm narrator says hello. '.repeat(40)}  `],
+    ['a dialogue from its turns', 'voiceover-generate', {
+      model: 'text-to-dialogue-v3',
+      dialogueTurns: [
+        { id: 'a', text: `  ${'Hi there, welcome back. '.repeat(30)} `, voice: 'Rachel' },
+        { id: 'b', text: 'No voice here', voice: '  ' },
+        { id: 'c', text: 'Bye.', voice: ' Adam ' },
+      ],
+    }, undefined],
+    ['a dialogue left with its default turns', 'voiceover-generate', { model: 'text-to-dialogue-v3', dialogueTurns: [{ id: 'a', text: '   ', voice: 'Rachel' }] }, undefined],
+    ['a sound effect from its length', 'sound-effects-generate', { duration: 13 }, 'Thunder rolls over the hills'],
+  ] as const)('%s', async (_label, kind, data, promptText) => {
+    const { graph, step } = audioGraph(kind, data as Record<string, unknown>, promptText);
+    const priced = canvasPrice(graph, step);
+    expect(priced).toBeGreaterThan(0);
+    expect(await chargeOf(graph, step)).toBe(priced);
   });
 });

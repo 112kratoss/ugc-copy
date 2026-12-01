@@ -630,6 +630,16 @@ export const GENERATION_MODEL_QUOTE_RATE_LIMIT = {
 } as const;
 
 /**
+ * The workflow canvas's audio step prices (`/api/workflow-canvases/audio-quote`), counted
+ * apart from the catalog quotes: a voiceover is priced again as its prompt's text changes.
+ */
+export const WORKFLOW_AUDIO_QUOTE_RATE_LIMIT = {
+  scope: 'workflow:audio-quote',
+  limit: 240,
+  windowSeconds: 10 * 60,
+} as const;
+
+/**
  * The creators' price lists (`/api/generation-models/quotes`): one request prices a
  * model list or a settings panel, so it is counted apart from the single quote's 240,
  * which the price on Generate keeps to itself.
@@ -637,6 +647,24 @@ export const GENERATION_MODEL_QUOTE_RATE_LIMIT = {
 export const GENERATION_MODEL_QUOTE_BATCH_RATE_LIMIT = {
   scope: 'generation-model:quote-batch',
   limit: 120,
+  windowSeconds: 10 * 60,
+} as const;
+
+/**
+ * One-tap templates' reads (`/api/presets`, `/api/presets/:slug`), keyed by the
+ * viewer or a visitor's network: each read prices its templates, so it is
+ * counted, with room for a person browsing them and coming back.
+ */
+export const GENERATION_PRESET_READ_RATE_LIMIT = {
+  scope: 'generation-preset:read',
+  limit: 300,
+  windowSeconds: 10 * 60,
+} as const;
+
+/** A template's price for the person's own clip (`/api/presets/:slug/quote`): asked once a clip is picked. */
+export const GENERATION_PRESET_QUOTE_RATE_LIMIT = {
+  scope: 'generation-preset:quote',
+  limit: 240,
   windowSeconds: 10 * 60,
 } as const;
 

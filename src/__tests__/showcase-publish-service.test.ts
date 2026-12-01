@@ -661,6 +661,50 @@ describe('publishGenerationToShowcaseForRoute', () => {
     expect(publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
   });
 
+  // A one-tap template's result (#988's review): the person's own creation, read by the plain
+  // ownership path, whose prompt was never stored and which nobody remixes.
+  it.each([
+    ['a paid recipe', { resourceBundle: { accessMode: 'paid' as const, priceUsdCents: 900 } }],
+    ['a free recipe', { resourceBundle: { accessMode: 'free' as const } }],
+    ['the prompt on the post', { exposePromptPublic: true }],
+    ['its input files', { shareInputMediaForRemix: true }],
+    ['its references', { includeGenerationReferences: true }],
+  ])('refuses %s on a one-tap template\'s result', async (_label, recipe) => {
+    const generation = {
+      id: 'preset-result-1',
+      user_id: 'user-1',
+      status: 'succeeded',
+      model: 'gemini-omni-video',
+      category: 'video',
+      creation_mode: null,
+      output_url: 'generated_videos/user-1/preset-result.mp4',
+      showcase_asset_path: null,
+      title: null,
+      description: null,
+      prompt: null,
+      template_run_id: null,
+      template_run_step_id: null,
+      preset_version_id: 'preset-version-3',
+    };
+    const adminClient = createAdminClientMock(generation);
+    const publishGenerationPostWithResourceBundleAtomically = vi.fn();
+
+    const result = await publishGenerationToShowcaseForRoute({
+      adminSupabase: adminClient.client,
+      body: { generationId: 'preset-result-1', visibility: 'public', ...recipe },
+      userId: 'user-1',
+      dependencies: { publishGenerationPostWithResourceBundleAtomically },
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 400,
+      body: { error: 'Template results can publish media and a caption, but cannot share the private recipe or input files.' },
+    });
+    expect(adminClient.selects[0]).toContain('preset_version_id');
+    expect(publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+  });
+
   it('publishes a generation-backed post as private and removes the old showcase derivative', async () => {
     const generation = {
       id: 'gen-1',

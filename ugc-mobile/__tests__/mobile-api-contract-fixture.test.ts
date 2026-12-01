@@ -643,6 +643,14 @@ const extendedOperationCases: Array<{
       inputs: [],
     }) ?? Promise.reject(new Error('Catalog v2 start operation is unavailable.')),
   },
+  // One-tap templates: the list, one template, the price of a clip and the run.
+  { key: 'listPresets', call: (api) => api.listPresets() },
+  { key: 'getPreset', call: (api) => api.getPreset('cosplay-transition', { version: 4 }) },
+  { key: 'quotePreset', call: (api) => api.quotePreset('cosplay-transition', { version: 3, inputs: [{ box: 'clip', durationSeconds: 12.4 }] }) },
+  {
+    key: 'startPresetRun',
+    call: (api) => api.startPresetRun('cosplay-transition', { version: 3, inputs: [{ box: 'photo', url: 'uploads/user/photo.jpg' }] }, 'preset-key-1'),
+  },
   { key: 'validateProfile', call: (api) => api.validateProfile({ displayName: 'Creator One' }) },
   { key: 'prepareGuestAccountMerge', call: (api) => api.prepareGuestAccountMerge() },
   {

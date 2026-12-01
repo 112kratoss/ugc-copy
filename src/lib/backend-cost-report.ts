@@ -243,8 +243,9 @@ const BUDGET_POLICY_ENV_KEYS: Record<keyof BackendCostBudgetPolicy, string> = {
 // Every bucket, not only the generated ones: public copies, uploaded posts,
 // staging, profiles, recipe files and templates grow as well.
 const REPORTED_STORAGE_BUCKETS: string[] = [...STORAGE_BUCKET_IDS];
-// A price list (`/api/generation-models/quotes`) is a quote request too, of many runs at once.
-const QUOTE_RATE_LIMIT_SCOPES = new Set(['generation-model:quote', 'generation-model:quote-batch']);
+// A price list (`/api/generation-models/quotes`) is a quote request too, of many runs at once,
+// and so is the workflow canvas's audio step price (`/api/workflow-canvases/audio-quote`).
+const QUOTE_RATE_LIMIT_SCOPES = new Set(['generation-model:quote', 'generation-model:quote-batch', 'workflow:audio-quote']);
 
 const MEDIA_READ_RATE_LIMIT_SCOPES = new Set([
   'media-read:sign',

@@ -62,6 +62,30 @@ const trackConversionMocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/reference-track-conversion', () => trackConversionMocks);
 
+// OpenAI's moderation check: the real one (which, with no OPENAI_API_KEY, answers
+// that it could not check) unless a test sets `answer`. It is stood in for once,
+// here, and never removed. Tests that each registered a stand-in (vi.doMock) and
+// removed it after (vi.doUnmock) raced one another: vitest resolves every mock
+// queued before an import at once and applies each when its own resolution
+// returns, so one test's removal could land after the next test's stand-in, and
+// that test ran the real check (main's Quality run 46492503814, 2026-12-01).
+type ModerateGenerationContent = typeof import('@/lib/generation-content-moderation').moderateGenerationContent;
+const contentModeration = vi.hoisted(() => ({ answer: null as ModerateGenerationContent | null }));
+
+vi.mock('@/lib/generation-content-moderation', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/generation-content-moderation')>();
+  return {
+    ...actual,
+    moderateGenerationContent: (...args: Parameters<ModerateGenerationContent>) => (
+      (contentModeration.answer ?? actual.moderateGenerationContent)(...args)
+    ),
+  };
+});
+
+afterEach(() => {
+  contentModeration.answer = null;
+});
+
 // The generations rows every mock held in the current test.
 const mockedGenerationRows: GenerationRow[][] = [];
 const CREATOR_STORAGE_PATH = new RegExp(`(?:${[...USER_SCOPED_STORAGE_BUCKETS].join('|')})/[^/"]+/`);
@@ -730,158 +754,121 @@ describe('generation services', () => {
 
   it('refuses before the provider when OpenAI moderation flags the request, and refunds the hold', async () => {
     const moderate = vi.fn(async () => ({ outcome: 'refused' as const, category: 'sexual' as const, input: 'text' as const }));
-    vi.doMock('@/lib/generation-content-moderation', async (importOriginal) => ({
-      ...await importOriginal<typeof import('@/lib/generation-content-moderation')>(),
-      moderateGenerationContent: moderate,
+    contentModeration.answer = moderate;
+    const { startImageGeneration } = await import('@/lib/generation-services');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { supabase, generations, rpcCalls } = createSupabaseMock();
+
+    // The word gate lets this through; the model check is what refuses it.
+    await expect(startImageGeneration({
+      supabase,
+      creditSupabase: supabase,
+      userId: 'user-1',
+      prompt: 'a girl in a tiny bikini bending over',
+      model: 'seedream-5-pro',
+    })).rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
+
+    expect(moderate).toHaveBeenCalledWith(expect.objectContaining({
+      prompts: expect.arrayContaining(['a girl in a tiny bikini bending over']),
     }));
-    vi.resetModules();
-
-    try {
-      const { startImageGeneration } = await import('@/lib/generation-services');
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      const { supabase, generations, rpcCalls } = createSupabaseMock();
-
-      // The word gate lets this through; the model check is what refuses it.
-      await expect(startImageGeneration({
-        supabase,
-        creditSupabase: supabase,
-        userId: 'user-1',
-        prompt: 'a girl in a tiny bikini bending over',
-        model: 'seedream-5-pro',
-      })).rejects.toMatchObject({ status: 422, failureCode: 'prompt_blocked' });
-
-      expect(moderate).toHaveBeenCalledWith(expect.objectContaining({
-        prompts: expect.arrayContaining(['a girl in a tiny bikini bending over']),
-      }));
-      expect(fetch).not.toHaveBeenCalled();
-      expect(rpcCalls).toEqual(expect.arrayContaining([
-        expect.objectContaining({ fn: 'start_generation' }),
-        expect.objectContaining({ fn: 'settle_generation_start_failed' }),
-      ]));
-      expect(generations[0]).toMatchObject({ status: 'failed', prediction_id: null });
-    } finally {
-      vi.doUnmock('@/lib/generation-content-moderation');
-      vi.resetModules();
-    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(rpcCalls).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fn: 'start_generation' }),
+      expect.objectContaining({ fn: 'settle_generation_start_failed' }),
+    ]));
+    expect(generations[0]).toMatchObject({ status: 'failed', prediction_id: null });
   });
 
   it('holds the apps to every rule, and the website to the minors rule when it sends text alone', async () => {
     const moderate = vi.fn(async (_content: { mode?: string }) => ({ outcome: 'allowed' as const }));
-    vi.doMock('@/lib/generation-content-moderation', async (importOriginal) => ({
-      ...await importOriginal<typeof import('@/lib/generation-content-moderation')>(),
-      moderateGenerationContent: moderate,
-    }));
-    vi.resetModules();
+    contentModeration.answer = moderate;
+    const { startImageGeneration } = await import('@/lib/generation-services');
+    const { withGenerationSafetySurface } = await import('@/lib/generation-safety-surface');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({ code: 200, data: { taskId: 'task-web-1' } }),
+    } as Response);
+    const picture = 'https://cdn.example.com/picture-1.jpg';
+    const start = (prompt: string, imageUrls?: string[]) => {
+      const { supabase } = createSupabaseMock();
+      return startImageGeneration({
+        supabase, creditSupabase: supabase, userId: 'user-1', prompt, model: 'seedream-5-pro', ...(imageUrls ? { imageUrls } : {}),
+      });
+    };
+    const refused = { status: 422, failureCode: 'prompt_blocked' };
 
-    try {
-      const { startImageGeneration } = await import('@/lib/generation-services');
-      const { withGenerationSafetySurface } = await import('@/lib/generation-safety-surface');
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      vi.mocked(fetch).mockResolvedValue({
-        ok: true,
-        json: async () => ({ code: 200, data: { taskId: 'task-web-1' } }),
-      } as Response);
-      const picture = 'https://cdn.example.com/picture-1.jpg';
-      const start = (prompt: string, imageUrls?: string[]) => {
-        const { supabase } = createSupabaseMock();
-        return startImageGeneration({
-          supabase, creditSupabase: supabase, userId: 'user-1', prompt, model: 'seedream-5-pro', ...(imageUrls ? { imageUrls } : {}),
-        });
-      };
-      const refused = { status: 422, failureCode: 'prompt_blocked' };
+    // An app's start, and one with no scope at all, get every rule.
+    await expect(withGenerationSafetySurface('app', () => start('Make it more seductive'))).rejects.toMatchObject(refused);
+    await expect(start('a nude woman on a beach')).rejects.toMatchObject(refused);
 
-      // An app's start, and one with no scope at all, get every rule.
-      await expect(withGenerationSafetySurface('app', () => start('Make it more seductive'))).rejects.toMatchObject(refused);
-      await expect(start('a nude woman on a beach')).rejects.toMatchObject(refused);
-
-      // The website's start from text alone reaches the provider, and OpenAI is
-      // asked about minors only.
-      for (const prompt of ['Make it more seductive', 'a nude woman on a beach', 'Show the woman with nothing on']) {
-        moderate.mockClear();
-        const web = await withGenerationSafetySurface('web', () => start(prompt));
-        expect(web.predictionId).toBe('task-web-1');
-        expect(moderate).toHaveBeenCalledWith(expect.objectContaining({ mode: 'minors_only', imageUrls: [] }));
-      }
-
-      // Anything sexual about a minor is refused on the website too.
-      await expect(withGenerationSafetySurface('web', () => start('a sexy 16-year-old in lingerie'))).rejects.toMatchObject(refused);
-
-      // A website start with a picture in it gets every rule: a nude edit of a
-      // picture may be of a real person.
-      await expect(withGenerationSafetySurface('web', () => start('make her nude', [picture]))).rejects.toMatchObject(refused);
+    // The website's start from text alone reaches the provider, and OpenAI is
+    // asked about minors only.
+    for (const prompt of ['Make it more seductive', 'a nude woman on a beach', 'Show the woman with nothing on']) {
       moderate.mockClear();
-      const edit = await withGenerationSafetySurface('web', () => start('make it a watercolour', [picture]));
-      expect(edit.predictionId).toBe('task-web-1');
-      expect(moderate).toHaveBeenCalledWith(expect.objectContaining({ mode: 'full', imageUrls: [picture] }));
-    } finally {
-      vi.doUnmock('@/lib/generation-content-moderation');
-      vi.resetModules();
+      const web = await withGenerationSafetySurface('web', () => start(prompt));
+      expect(web.predictionId).toBe('task-web-1');
+      expect(moderate).toHaveBeenCalledWith(expect.objectContaining({ mode: 'minors_only', imageUrls: [] }));
     }
+
+    // Anything sexual about a minor is refused on the website too.
+    await expect(withGenerationSafetySurface('web', () => start('a sexy 16-year-old in lingerie'))).rejects.toMatchObject(refused);
+
+    // A website start with a picture in it gets every rule: a nude edit of a
+    // picture may be of a real person.
+    await expect(withGenerationSafetySurface('web', () => start('make her nude', [picture]))).rejects.toMatchObject(refused);
+    moderate.mockClear();
+    const edit = await withGenerationSafetySurface('web', () => start('make it a watercolour', [picture]));
+    expect(edit.predictionId).toBe('task-web-1');
+    expect(moderate).toHaveBeenCalledWith(expect.objectContaining({ mode: 'full', imageUrls: [picture] }));
   });
 
   it('refuses a start whose picture OpenAI could not check, and refunds the hold', async () => {
-    vi.doMock('@/lib/generation-content-moderation', async (importOriginal) => ({
-      ...await importOriginal<typeof import('@/lib/generation-content-moderation')>(),
-      moderateGenerationContent: async () => ({
-        outcome: 'unchecked' as const, reason: 'picture check failed', textUnchecked: false, checkedImages: 0, uncheckedImages: 1,
-      }),
-    }));
-    vi.resetModules();
+    contentModeration.answer = async () => ({
+      outcome: 'unchecked' as const, reason: 'picture check failed', textUnchecked: false, checkedImages: 0, uncheckedImages: 1,
+    });
+    const { startImageGeneration } = await import('@/lib/generation-services');
+    const { GENERATION_PICTURE_UNCHECKED_MESSAGE } = await import('@/lib/generation-public-failure');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { supabase, rpcCalls } = createSupabaseMock();
 
-    try {
-      const { startImageGeneration } = await import('@/lib/generation-services');
-      const { GENERATION_PICTURE_UNCHECKED_MESSAGE } = await import('@/lib/generation-public-failure');
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      const { supabase, rpcCalls } = createSupabaseMock();
-
-      await expect(startImageGeneration({
-        supabase,
-        creditSupabase: supabase,
-        userId: 'user-1',
-        prompt: 'make it a watercolour',
-        model: 'seedream-5-pro',
-        imageUrls: ['https://cdn.example.com/picture-1.jpg'],
-      })).rejects.toMatchObject({ status: 422, failureCode: 'invalid_input_media', message: GENERATION_PICTURE_UNCHECKED_MESSAGE });
-      expect(fetch).not.toHaveBeenCalled();
-      expect(rpcCalls).toEqual(expect.arrayContaining([expect.objectContaining({ fn: 'settle_generation_start_failed' })]));
-    } finally {
-      vi.doUnmock('@/lib/generation-content-moderation');
-      vi.resetModules();
-    }
+    await expect(startImageGeneration({
+      supabase,
+      creditSupabase: supabase,
+      userId: 'user-1',
+      prompt: 'make it a watercolour',
+      model: 'seedream-5-pro',
+      imageUrls: ['https://cdn.example.com/picture-1.jpg'],
+    })).rejects.toMatchObject({ status: 422, failureCode: 'invalid_input_media', message: GENERATION_PICTURE_UNCHECKED_MESSAGE });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(rpcCalls).toEqual(expect.arrayContaining([expect.objectContaining({ fn: 'settle_generation_start_failed' })]));
   });
 
   it('goes ahead on the word gate alone when OpenAI moderation cannot answer', async () => {
-    vi.doMock('@/lib/generation-content-moderation', async (importOriginal) => ({
-      ...await importOriginal<typeof import('@/lib/generation-content-moderation')>(),
-      moderateGenerationContent: async () => ({ outcome: 'unchecked' as const, reason: 'aborted', textUnchecked: true, checkedImages: 0, uncheckedImages: 0 }),
-    }));
-    vi.resetModules();
+    const moderate = vi.fn(async () => ({ outcome: 'unchecked' as const, reason: 'aborted', textUnchecked: true, checkedImages: 0, uncheckedImages: 0 }));
+    contentModeration.answer = moderate;
+    const { startImageGeneration } = await import('@/lib/generation-services');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({ code: 200, data: { taskId: 'task-unchecked-1' } }),
+    } as Response);
+    const { supabase } = createSupabaseMock();
 
-    try {
-      const { startImageGeneration } = await import('@/lib/generation-services');
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      vi.mocked(fetch).mockResolvedValue({
-        ok: true,
-        json: async () => ({ code: 200, data: { taskId: 'task-unchecked-1' } }),
-      } as Response);
-      const { supabase } = createSupabaseMock();
+    const result = await startImageGeneration({
+      supabase,
+      creditSupabase: supabase,
+      userId: 'user-1',
+      prompt: 'A lighthouse at dawn',
+      model: 'seedream-5-pro',
+    });
 
-      const result = await startImageGeneration({
-        supabase,
-        creditSupabase: supabase,
-        userId: 'user-1',
-        prompt: 'A lighthouse at dawn',
-        model: 'seedream-5-pro',
-      });
-
-      expect(result.predictionId).toBe('task-unchecked-1');
-    } finally {
-      vi.doUnmock('@/lib/generation-content-moderation');
-      vi.resetModules();
-    }
+    expect(result.predictionId).toBe('task-unchecked-1');
+    // The real check would let this through too, so the stand-in must have answered.
+    expect(moderate).toHaveBeenCalled();
   });
 
   it('stores voiceover generations as audio records', async () => {
@@ -1831,6 +1818,77 @@ describe('generation services', () => {
         })),
       })).rejects.toThrow('cannot be combined with start or end frames');
     });
+  });
+
+  // One-tap templates (generation-preset-scope.ts): the template's prompt is the provider's, never
+  // the row's, so no read of the creation has it to give out.
+  it('keeps a one-tap template\'s prompt off the row and records its version, while the provider gets it whole', async () => {
+    const { startVideoGeneration } = await import('@/lib/generation-services');
+    const { withGenerationPresetVersion } = await import('@/lib/generation-preset-scope');
+    let providerBody: Record<string, unknown> | null = null;
+    vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      providerBody = JSON.parse(String(init?.body));
+      return {
+        ok: true,
+        json: async () => ({ code: 200, data: { taskId: 'task-preset-video-1' } }),
+      } as Response;
+    });
+
+    const { supabase, generations, rpcCalls } = createSupabaseMock();
+    const start = (presetVersionId: string | null) => {
+      const run = () => startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        clientRequestKeyHash: (presetVersionId ? 'p' : 'q').repeat(64),
+        prompt: 'Put the person from the photo into the clip, in the clip\'s costume.',
+        model: 'kling-3.0-video',
+        duration: 5,
+        mode: 'std',
+        aspectRatio: '9:16',
+      });
+      return presetVersionId ? withGenerationPresetVersion(presetVersionId, run) : run();
+    };
+
+    await start('preset-version-1');
+    expect(providerBody).toMatchObject({
+      input: { prompt: 'Put the person from the photo into the clip, in the clip\'s costume.' },
+    });
+    expect(rpcCalls[0]).toEqual({
+      fn: 'start_generation',
+      args: expect.objectContaining({ p_prompt: null, p_preset_version_id: 'preset-version-1' }),
+    });
+    const recorded = rpcCalls[0].args.p_workflow_settings as Record<string, unknown>;
+    expect(recorded).toMatchObject({ model: 'kling-3.0-video', aspectRatio: '9:16', duration: 5 });
+    expect(Object.keys(recorded).filter((key) => /prompt/i.test(key))).toEqual([]);
+    expect(generations[0].prompt).toBeUndefined();
+
+    // Every other start calls the function exactly as before.
+    await start(null);
+    const ordinary = rpcCalls.filter((call) => call.fn === 'start_generation')[1];
+    expect(ordinary.args).not.toHaveProperty('p_preset_version_id');
+    expect(ordinary.args.p_prompt).toBe('Put the person from the photo into the clip, in the clip\'s costume.');
+  });
+
+  it('refuses a template step run inside a preset\'s scope rather than record either', async () => {
+    const { startVideoGeneration } = await import('@/lib/generation-services');
+    const { withGenerationPresetVersion } = await import('@/lib/generation-preset-scope');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { supabase, rpcCalls } = createSupabaseMock();
+    await expect(withGenerationPresetVersion('preset-version-1', () => startVideoGeneration({
+      supabase,
+      creditSupabase: supabase,
+      userId: 'user-1',
+      prompt: 'A template step.',
+      model: 'kling-3.0-video',
+      duration: 5,
+      mode: 'std',
+      aspectRatio: '9:16',
+      privateRecipe: true,
+      persistInputMedia: false,
+      templateContext: { runId: 'run-1', stepId: 'step-1' },
+    }))).rejects.toMatchObject({ message: 'A template step cannot run as a preset.' });
+    expect(rpcCalls.filter((call) => call.fn.startsWith('start_'))).toEqual([]);
   });
 
   it('keeps a template video recipe out of the generation row while sending it to the provider', async () => {

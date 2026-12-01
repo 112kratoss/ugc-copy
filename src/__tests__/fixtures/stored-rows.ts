@@ -21,8 +21,9 @@ const COLUMN_DEFAULTS: Record<string, Row> = {
   // the post, visible until it rules otherwise, and when it was tombstoned, never until it is.
   posts: { remixes_allowed: true, view_count: 0, review_status: 'visible', tombstoned_at: null },
   // A run's source creation: null for a run that remixed or re-ran nothing. 20261127060200: when
-  // the stalled-generation reaper last tried the row, never until it does.
-  generations: { source_generation_id: null, provider_sync_attempted_at: null },
+  // the stalled-generation reaper last tried the row, never until it does. 20261130190651: the
+  // one-tap template version a run ran, none for every other run.
+  generations: { source_generation_id: null, provider_sync_attempted_at: null, preset_version_id: null },
 };
 
 /**

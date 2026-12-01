@@ -42,6 +42,7 @@ import {
   readPublicGenerationSetupRow,
   selectWithGenerationSetup,
 } from '@/lib/public-generation-setup';
+import { isPresetResultGeneration } from '@/lib/preset-result';
 import { isTemplateResultGeneration, shownGenerationModel } from '@/lib/template-result';
 import { composeShowcaseDescription } from '@/lib/showcase-seo';
 import type { GenerationSetupEntry } from '../../ugc-mobile/lib/generation-setup/generation-setup';
@@ -345,7 +346,8 @@ async function loadPublicPostGeneration(
   const setupCatalog = withSetup ? await catalog : null;
   return {
     model: shownGenerationModel({ ...generation, model: generation.model ?? '' }),
-    templateResult: isTemplateResultGeneration(generation),
+    // A one-tap template's result is offered no Remix either: the template is its remix.
+    templateResult: isTemplateResultGeneration(generation) || isPresetResultGeneration(generation),
     ...(setupCatalog ? { generationSetup: buildPublicGenerationSetup(generation, setupCatalog) } : {}),
   };
 }
