@@ -105,7 +105,9 @@ import {
   getShowcaseMediaHeight,
   mergeAspectRatios,
   partitionAspectRatioUpdates,
+  SHOWCASE_GRID_PADDING,
   showcaseCardWidth,
+  showcaseMaxMediaHeight,
   type ShowcaseGridLayout,
   type ShowcaseMasonryCard,
 } from '@/lib/showcase-feed-view-model';
@@ -166,7 +168,7 @@ const SKELETON_HEIGHTS = [
   [230, 260, 196],
 ];
 const LOAD_MORE_COOLDOWN_MS = 800;
-const FEED_HORIZONTAL_PADDING = 8;
+const FEED_HORIZONTAL_PADDING = SHOWCASE_GRID_PADDING;
 /** How far below the status bar the list header starts: the 12 in the list's `paddingTop: topInset + 12`. */
 const LIST_HEADER_TOP_GAP = 12;
 /** One relayout per tick instead of one per resolved preview image. */
@@ -542,7 +544,10 @@ export default function ShowcaseScreen() {
     () => keyedMasonryData(buildShowcaseMasonry(showcaseItems), laneScope),
     [showcaseItems, laneScope],
   );
-  const keyedMasonryPlace = useKeyedMasonryPlace(feedRef, cards);
+  // Given the window's width too: a fold, an unfold or a turn gives the grid new
+  // columns, and the reader stays on the post they were looking at (rule 4 in
+  // lib/keyed-masonry-layouts.ts).
+  const keyedMasonryPlace = useKeyedMasonryPlace(feedRef, cards, width);
   const handleContentSizeChange = useCallback((contentWidth: number, contentHeight: number) => {
     keepScrollWithinContent(contentWidth, contentHeight);
     keyedMasonryPlace.onContentSizeChange();
@@ -1038,7 +1043,9 @@ export default function ShowcaseScreen() {
         // which knows a filter switch from a post leaving.
         maintainVisibleContentPosition={{ disabled: true }}
         masonry
-        numColumns={2}
+        // Two on a phone; more in a wider window, so a pin stays about a
+        // phone's size (`SHOWCASE_GRID`).
+        numColumns={gridLayout.columns}
         // Keep the ranked data array intact, but allow visual column placement
         // to diverge from strict alternation so variable-height cards stay balanced.
         optimizeItemArrangement={true}
@@ -1234,13 +1241,14 @@ function showcaseFeedErrorBody(error: unknown) {
   return 'Check your connection, then try again.';
 }
 
-// The first two rows of pins rise into place as the feed lands; later cells
-// mount plain while scrolling.
-const SHOWCASE_REVEAL_COUNT = 6;
+// The first rows of pins rise into place as the feed lands (three rows of a
+// phone's two columns, and as many rows in a wider grid); later cells mount
+// plain while scrolling.
+const SHOWCASE_REVEAL_ROWS = 3;
 
 function MasonryCardCell({ children, layout, index = 0 }: { children: React.ReactNode; layout: ShowcaseGridLayout; index?: number }) {
   return (
-    <Reveal index={index} enabled={index < SHOWCASE_REVEAL_COUNT} style={{ paddingHorizontal: layout.columnGap / 2, paddingBottom: layout.pinGap }}>
+    <Reveal index={index} enabled={index < SHOWCASE_REVEAL_ROWS * layout.columns} style={{ paddingHorizontal: layout.columnGap / 2, paddingBottom: layout.pinGap }}>
       {children}
     </Reveal>
   );
@@ -1419,9 +1427,11 @@ function FeedFilterTab({
 }
 
 function ShowcaseSkeletonGrid({ layout }: { layout: ShowcaseGridLayout }) {
+  // As many columns as the grid it stands in for; a phone's two are the two above.
+  const columns = Array.from({ length: layout.columns }, (_, index) => SKELETON_HEIGHTS[index % SKELETON_HEIGHTS.length]);
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: layout.columnGap }}>
-      {SKELETON_HEIGHTS.map((column, columnIndex) => (
+      {columns.map((column, columnIndex) => (
         <View key={columnIndex} style={{ flex: 1, minWidth: 0, gap: layout.pinGap }}>
           {column.map((height, index) => (
             <SkeletonPin key={`${columnIndex}-${height}-${index}`} height={height} layout={layout} />
@@ -1488,8 +1498,13 @@ const MasonryPin = memo(function MasonryPin({
 }) {
   const theme = useAppTheme();
   const { width } = useWindowDimensions();
-  const columnWidth = showcaseCardWidth(width, FEED_HORIZONTAL_PADDING, layout.columnGap);
-  const mediaHeight = getShowcaseMediaHeight(card, columnWidth, resolvedAspectRatio);
+  const columnWidth = showcaseCardWidth(width, FEED_HORIZONTAL_PADDING, layout.columnGap, layout.columns);
+  const mediaHeight = getShowcaseMediaHeight(
+    card,
+    columnWidth,
+    resolvedAspectRatio,
+    showcaseMaxMediaHeight(columnWidth, layout.columns),
+  );
   const accent = accentColor(card.accent, theme.colors);
   const isVideoCard = isShowcaseVideoPreviewCandidate(card.item);
   const activationStore = useContext(FeedVideoActivationContext);

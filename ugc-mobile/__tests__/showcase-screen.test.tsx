@@ -10,6 +10,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type MockProps = { children?: React.ReactNode; style?: unknown } & Record<string, unknown>;
 
+/** The window the screen is drawn in: a phone unless a test widens it. */
+const mockWindow = vi.hoisted(() => ({ width: 390 }));
+
 const queryState = vi.hoisted(() => ({
   /** The lane query's `enabled`, as the screen last passed it. */
   enabled: undefined as boolean | undefined,
@@ -136,7 +139,7 @@ vi.mock('react-native', () => ({
   ScrollView: ({ children, ...props }: MockProps) => React.createElement('scroll-view', props, children),
   StatusBar: { currentHeight: 0 },
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
-  useWindowDimensions: () => ({ width: 390, height: 844, scale: 1, fontScale: 1 }),
+  useWindowDimensions: () => ({ width: mockWindow.width, height: 844, scale: 1, fontScale: 1 }),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
 }));
 
@@ -637,6 +640,23 @@ describe('Showcase screen', () => {
     expect(list.props.optimizeItemArrangement).toBe(true);
 
     renderer.act(() => tree!.unmount());
+  });
+
+  it('gives a tablet-wide window four columns', () => {
+    mockWindow.width = 800;
+    try {
+      let tree: renderer.ReactTestRenderer | undefined;
+      renderer.act(() => {
+        tree = renderer.create(<ShowcaseScreen />);
+      });
+
+      const list = tree!.root.find((node) => String(node.type) === 'flash-list');
+      expect(list.props.numColumns).toBe(4);
+
+      renderer.act(() => tree!.unmount());
+    } finally {
+      mockWindow.width = 390;
+    }
   });
 
   it('explains when a filtered Showcase has reached its end', () => {

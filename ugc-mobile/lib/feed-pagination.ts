@@ -21,6 +21,13 @@ export const FEED_NEXT_PAGE_RUNWAY_SCREENS = 2;
  * cold-start slot. A page asked two screens early would count against posts nobody
  * saw; Explore's first page of 12 is about two screens tall, so it would read its
  * second at once. The profile grid and a creator's page serve no deliveries.
+ *
+ * In a wider window Explore has more columns (`SHOWCASE_GRID`), and 12 posts in
+ * four to six of them fill less than a screen: FlashList reads the end as
+ * reached and Explore asks for its second page as it opens, then a third on a
+ * tablet held sideways. Those posts fill the screen being looked at, so few of
+ * them go unseen; the page size stays 12, which the reel's lane and the page
+ * window (`feed-page-window.ts`) count on.
  */
 export const HOME_LANE_NEXT_PAGE_RUNWAY_SCREENS = 0.32;
 export const EXPLORE_NEXT_PAGE_RUNWAY_SCREENS = 0.5;
