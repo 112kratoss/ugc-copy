@@ -82,12 +82,26 @@ function stages(file: string) {
 type Upload = { bucket: string; filePath: string; bytes: Buffer; options: Record<string, unknown> };
 
 /** Storage with the clip in it: what the step reads, links, and keeps; and the account's count of edits. */
-function storage(options: { uploadError?: { message: string }; rateLimited?: boolean } = {}) {
+function storage(options: {
+  uploadError?: { message: string; status?: number; statusCode?: string };
+  rateLimited?: boolean;
+  guest?: boolean;
+} = {}) {
   const calls: string[] = [];
   const uploads: Upload[] = [];
   const counted: Array<Record<string, unknown>> = [];
+  const refunded: Array<Record<string, unknown>> = [];
   const supabase = {
+    auth: {
+      admin: {
+        getUserById: async (id: string) => ({ data: { user: { id, is_anonymous: options.guest === true } }, error: null }),
+      },
+    },
     rpc: async (name: string, args: Record<string, unknown>) => {
+      if (name === 'refund_backend_rate_limit') {
+        refunded.push(args);
+        return { data: true, error: null };
+      }
       if (name !== 'check_backend_rate_limit') throw new Error(`Unexpected RPC ${name}`);
       counted.push(args);
       return {
@@ -116,7 +130,7 @@ function storage(options: { uploadError?: { message: string }; rateLimited?: boo
       }),
     },
   } as unknown as SupabaseClient;
-  return { supabase, calls, uploads, counted };
+  return { supabase, calls, uploads, counted, refunded };
 }
 
 /** An uploaded clip into one step of `kind`, set as `data` says. */
@@ -340,6 +354,80 @@ describe('executeWorkflowUtilityNode', () => {
     });
     // Nothing of the clip is read past the limit.
     expect(limited.calls).toEqual([]);
+  });
+
+  it('never cuts a kept input or a bought recipe’s copy, named in any field of an upload', async () => {
+    // A save keeps `videoUrl` as any text; only `storagePath` is held to the account's uploads.
+    const viaUrl = storage();
+    const { graph, node } = graphWith('video-trim', {}, {
+      storagePath: null,
+      videoUrl: 'generation_inputs/user-1/recipe-imports/user-2/creation-1/01-reference.mp4',
+    });
+    expect(await run({ supabase: viaUrl.supabase, graph, nodeId: node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'Video input has no video yet. Run or upload it first.',
+    });
+    expect(viaUrl.calls).toEqual([]);
+
+    // Nor from the kept-inputs bucket by its own name.
+    const viaPath = storage();
+    const kept = graphWith('video-trim', {}, { storagePath: 'generation_inputs/user-1/run-1/01-reference.mp4' });
+    expect(await run({ supabase: viaPath.supabase, graph: kept.graph, nodeId: kept.node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'This clip is not one of your files. Connect a clip you uploaded or made.',
+    });
+    expect(viaPath.calls).toEqual([]);
+    expect(stagedRemoteMedia.stageAllowlistedRemoteMedia).not.toHaveBeenCalled();
+  });
+
+  it('cuts nothing for a guest, and counts nothing', async () => {
+    const guest = storage({ guest: true });
+    const { graph, node } = graphWith('video-frame');
+    expect(await run({ supabase: guest.supabase, graph, nodeId: node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'Cutting clips is free for signed-in accounts. Sign in, then run this step again.',
+    });
+    expect(guest.counted).toEqual([]);
+    expect(guest.calls).toEqual([]);
+  });
+
+  it('reads a render whose link could not be signed by the stored name inside the media route’s link', async () => {
+    const { supabase, calls } = storage();
+    stages(redThenBlue);
+    const render = createWorkflowNode('video-generate', { x: 0, y: 0 });
+    const frame = createWorkflowNode('video-frame', { x: 300, y: 0 });
+    const graph = normalizeWorkflowGraph({
+      nodes: [
+        { ...render, data: { ...render.data, runState: { ...render.data.runState, status: 'succeeded', outputUrl: '/api/media?bucket=generated_videos&path=user-1%2Frender-1.mp4' } } },
+        frame,
+      ],
+      edges: [createCanvasEdge(render.id, 'video', frame.id, 'video')],
+    });
+    expect(await run({ supabase, graph, nodeId: frame.id })).toMatchObject({ status: 'succeeded' });
+    expect(calls[0]).toBe('info generated_videos/user-1/render-1.mp4');
+  });
+
+  it('ends a step whose result storage refuses for its size, without counting it again', async () => {
+    const { supabase, refunded } = storage({ uploadError: { message: 'The object exceeded the maximum allowed size', statusCode: '413' } });
+    stages(redThenBlue);
+    const { graph, node } = graphWith('video-trim');
+    expect(await run({ supabase, graph, nodeId: node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'The result would be larger than a step can keep. Use a shorter part of the clip.',
+    });
+    expect(refunded).toEqual([]);
+  });
+
+  it('gives back the count of a try storage failed, which the worker makes again', async () => {
+    const { supabase, refunded } = storage({ uploadError: { message: 'upstream connect error', status: 503 } });
+    stages(redThenBlue);
+    const { graph, node } = graphWith('video-frame');
+    await expect(run({ supabase, graph, nodeId: node.id })).rejects.toThrow('upstream connect error');
+    expect(refunded).toEqual([{
+      p_scope: 'workflow:utility-step',
+      p_subject_key: 'user-1',
+      p_window_start: '2026-12-02T10:00:00.000Z',
+    }]);
   });
 
   it('leaves a step storage could not keep to the worker’s next try', async () => {

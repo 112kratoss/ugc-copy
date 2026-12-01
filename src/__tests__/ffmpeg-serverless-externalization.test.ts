@@ -65,7 +65,7 @@ describe('ffmpeg serverless configuration', () => {
       '/api/showcase/publish',
       // Every route that advances a workflow run cuts a canvas utility step's clip there.
       '/api/workflow-canvases/*/run',
-      '/api/workflow-canvases/*/runs/*',
+      '/api/workflow-canvases/*/runs/*/approval-steps/*/approve',
       '/api/webhooks/kie',
       '/api/cron/workflow-run-steps',
     ]) {

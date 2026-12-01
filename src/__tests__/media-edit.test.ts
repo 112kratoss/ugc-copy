@@ -14,6 +14,8 @@ import {
   buildEdgeCapScaleFilter,
   buildFrameArgs,
   buildTrimArgs,
+  clipOutputBudgetBytes,
+  MEDIA_EDIT_CLIP_MAX_OUTPUT_BYTES,
   MEDIA_EDIT_MAX_EDGE,
   MEDIA_EDIT_MAX_INPUT_BYTES,
   MEDIA_EDIT_MAX_INPUT_SECONDS,
@@ -46,6 +48,8 @@ const fixtures = {
   wide: '',
   /** Not a clip at all. */
   garbage: '',
+  /** 75 s long, whose metadata claims a 5 s length and a video stream it does not have to say. */
+  forgedLength: '',
 };
 
 function encode(file: string, args: string[]) {
@@ -93,6 +97,13 @@ beforeAll(async () => {
   fixtures.tooLong = path.join(directory, 'too-long.mp4');
   encode(fixtures.tooLong, [
     '-f', 'lavfi', '-i', `color=c=black:s=32x18:r=1:d=${MEDIA_EDIT_MAX_INPUT_SECONDS + 1}`,
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+  ]);
+  fixtures.forgedLength = path.join(directory, 'forged-length.mp4');
+  encode(fixtures.forgedLength, [
+    '-f', 'lavfi', '-i', 'color=c=black:s=32x18:r=1:d=75',
+    '-metadata', 'comment=Duration: 00:00:05.00, start: 0.000000, bitrate: 1 kb/s',
+    '-metadata', 'title=Stream #0:9: Audio: aac (LC), 48000 Hz, stereo',
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
   ]);
   fixtures.wide = path.join(directory, 'wide.mp4');
@@ -150,9 +161,22 @@ describe('media-edit argument builders', () => {
     expect(args[args.indexOf('-vf') + 1]).toBe(buildEdgeCapScaleFilter());
     expect(buildEdgeCapScaleFilter()).toContain(`min(${MEDIA_EDIT_MAX_EDGE},iw)`);
 
+    // A cut to the end, or past the cap, still stops at the cap: a clip's header can claim any length.
     const toTheEnd = buildTrimArgs('/in.mp4', '/out.mp4', { startSeconds: 0, endSeconds: null });
     expect(toTheEnd).not.toContain('-ss');
-    expect(toTheEnd).not.toContain('-t');
+    expect(toTheEnd[toTheEnd.indexOf('-t') + 1]).toBe(`${MEDIA_EDIT_MAX_INPUT_SECONDS}.000`);
+    const pastTheCap = buildTrimArgs('/in.mp4', '/out.mp4', { startSeconds: 10, endSeconds: MEDIA_EDIT_MAX_INPUT_SECONDS + 30 });
+    expect(pastTheCap[pastTheCap.indexOf('-t') + 1]).toBe(`${MEDIA_EDIT_MAX_INPUT_SECONDS - 10}.000`);
+  });
+
+  it('reserves for a cut’s output from its source’s size, within a floor and the bucket’s ceiling', () => {
+    expect(clipOutputBudgetBytes(1024)).toBe(32 * 1024 * 1024);
+    expect(clipOutputBudgetBytes(20 * 1024 * 1024)).toBe(60 * 1024 * 1024);
+    expect(clipOutputBudgetBytes(240 * 1024 * 1024)).toBe(MEDIA_EDIT_CLIP_MAX_OUTPUT_BYTES);
+    expect(clipOutputBudgetBytes(undefined)).toBe(MEDIA_EDIT_CLIP_MAX_OUTPUT_BYTES);
+    expect(clipOutputBudgetBytes(12_345_678) % 1024).toBe(0);
+    // Under generated_videos' own file limit (250 MiB), so what ffmpeg lets through is kept.
+    expect(MEDIA_EDIT_CLIP_MAX_OUTPUT_BYTES).toBeLessThan(262_144_000);
   });
 });
 
@@ -167,6 +191,13 @@ describe('media-edit on real clips', () => {
 
     const garbage = await probeFile(fixtures.garbage);
     expect(garbage.hasVideo).toBe(false);
+  });
+
+  it('reads a clip’s length and streams from ffmpeg’s own lines, not from what its metadata says', async () => {
+    const probe = await probeFile(fixtures.forgedLength);
+    expect(probe.durationSeconds).toBeCloseTo(75, 0);
+    expect(probe.hasAudio).toBe(false);
+    expect(() => assertMediaEditInput(probe)).toThrow(`this one is 75 s.`);
   });
 
   it('keeps a clip within the caps, and says why another is not', async () => {
@@ -342,19 +373,23 @@ describe('withOwnedStoredClip', () => {
   it('stages a clip of the account’s own through a short link from its own storage, and lets it go after', async () => {
     const { supabase, calls } = storage();
     const cleanup = stages(fixtures.redThenBlue);
+    let staged: MediaEditInput | null = null;
     const probe = await withOwnedStoredClip(
       { supabase, userId: 'user-1', link: OWNED, allowedBuckets: ['generated_videos'] },
-      (input) => probeMediaEditInput(input),
+      (input) => { staged = input; return probeMediaEditInput(input); },
     );
     expect(probe.hasVideo).toBe(true);
     expect(calls).toEqual([
       'info generated_videos/user-1/workflow-input-1-clip.mp4',
       'sign generated_videos/user-1/workflow-input-1-clip.mp4 600',
     ]);
+    // Staged in room for the file storage says it is, which the work is told.
     expect(stagedRemoteMedia.stageAllowlistedRemoteMedia).toHaveBeenCalledWith({
       url: 'https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/workflow-input-1-clip.mp4?token=t',
       kind: 'video',
+      maxBytes: 1024,
     });
+    expect(staged).toMatchObject({ bytes: 1024 });
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 

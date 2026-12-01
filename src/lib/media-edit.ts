@@ -30,10 +30,18 @@ export const MEDIA_EDIT_MAX_INPUT_SECONDS = 60;
 export const MEDIA_EDIT_MAX_INPUT_BYTES = MAX_REMOTE_MEDIA_BYTES.video;
 /** A picture's cap, as a picture upload's (workflow-asset-upload-sign.ts). */
 export const MEDIA_EDIT_FRAME_MAX_OUTPUT_BYTES = 25 * 1024 * 1024;
-export const MEDIA_EDIT_CLIP_MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
+/**
+ * A cut clip's ceiling, under `generated_videos`' own file limit (250 MiB) so that whatever ffmpeg
+ * lets through the bucket keeps. A cut reserves less (`clipOutputBudgetBytes`): its scratch space
+ * is shared with every request the instance serves.
+ */
+export const MEDIA_EDIT_CLIP_MAX_OUTPUT_BYTES = 200 * 1024 * 1024;
+/** The least a cut reserves for its output: a short, low-bitrate clip re-encoded can outgrow its source. */
+const MEDIA_EDIT_CLIP_MIN_OUTPUT_BYTES = 32 * 1024 * 1024;
 export const MEDIA_EDIT_PROBE_TIMEOUT_MS = 20_000;
 export const MEDIA_EDIT_FRAME_TIMEOUT_MS = 30_000;
-export const MEDIA_EDIT_CLIP_TIMEOUT_MS = 150_000;
+/** A cut of at most 60 s at the long-edge cap takes well under this; the run worker's invocation has 300 s. */
+export const MEDIA_EDIT_CLIP_TIMEOUT_MS = 120_000;
 /**
  * A cut clip's long edge at most. A 4K render is cut at 1080p's long edge, which bounds the
  * encode; nothing smaller is ever scaled up.
@@ -72,7 +80,12 @@ export class MediaEditInputError extends Error {
 }
 
 /** A staged clip: its path, and the lease its workspace holds while ffmpeg reads it. */
-export type MediaEditInput = { path: string; leaseFd: number };
+export type MediaEditInput = {
+  path: string;
+  leaseFd: number;
+  /** The staged file's size, which a cut's output reservation is sized from; unknown when absent. */
+  bytes?: number;
+};
 
 export type MediaEditProbe = {
   durationSeconds: number | null;
@@ -100,16 +113,18 @@ export function buildMediaEditProbeArgs(inputPath: string): string[] {
 
 /** ffmpeg-static ships no ffprobe, so a clip is read from what ffmpeg says of its input. */
 export function parseMediaEditProbe(stderr: string): MediaEditProbe {
-  const duration = /Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(stderr);
+  // Only ffmpeg's own lines, at their own indent: the file's metadata is printed before them, so an
+  // unanchored match would read a length (or a stream) any text field of the file claims.
+  const duration = /^ {2}Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/m.exec(stderr);
   const seconds = duration ? Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]) : NaN;
-  const videoLine = /Stream #\d+:\d+[^\n]*?: Video: [^\n]*/.exec(stderr)?.[0] ?? null;
+  const videoLine = /^ {2}Stream #\d+:\d+[^\n]*?: Video: [^\n]*/m.exec(stderr)?.[0] ?? null;
   const size = videoLine ? /, (\d{2,5})x(\d{2,5})[\s,[]/.exec(videoLine) : null;
   return {
     durationSeconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null,
     width: size ? Number(size[1]) : null,
     height: size ? Number(size[2]) : null,
     hasVideo: videoLine !== null,
-    hasAudio: /Stream #\d+:\d+[^\n]*?: Audio: /.test(stderr),
+    hasAudio: /^ {2}Stream #\d+:\d+[^\n]*?: Audio: /m.test(stderr),
   };
 }
 
@@ -148,13 +163,16 @@ export function buildEdgeCapScaleFilter(): string {
  * exact frame rather than the keyframe before it. Its sound comes along when it has any.
  */
 export function buildTrimArgs(inputPath: string, outputPath: string, range: MediaEditTrimRange): string[] {
-  const length = range.endSeconds === null ? null : range.endSeconds - range.startSeconds;
+  // The encode itself stops at the cap: a clip's own header can claim any length, so a cut "to
+  // the end" of a file longer than it says still makes no more than `MEDIA_EDIT_MAX_INPUT_SECONDS`.
+  const end = Math.min(range.endSeconds ?? MEDIA_EDIT_MAX_INPUT_SECONDS, MEDIA_EDIT_MAX_INPUT_SECONDS);
+  const length = Math.max(0, end - range.startSeconds);
   return [
     '-hide_banner', '-nostdin', '-loglevel', 'error',
     ...(range.startSeconds > 0 ? ['-ss', formatMediaEditSeconds(range.startSeconds)] : []),
     ...LOCAL_VIDEO_INPUT_OPTIONS,
     '-i', inputPath,
-    ...(length === null ? [] : ['-t', formatMediaEditSeconds(length)]),
+    '-t', formatMediaEditSeconds(length),
     '-map', '0:v:0', '-map', '0:a:0?',
     '-vf', buildEdgeCapScaleFilter(),
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
@@ -291,6 +309,19 @@ export async function takeVideoFrame<T>(
   );
 }
 
+/**
+ * What a cut of a clip of `inputBytes` reserves for its output: three times its source, between
+ * `MEDIA_EDIT_CLIP_MIN_OUTPUT_BYTES` and `MEDIA_EDIT_CLIP_MAX_OUTPUT_BYTES`, in whole KiB (the
+ * encoder's limit is set in KiB). A source of unknown size reserves the ceiling.
+ */
+export function clipOutputBudgetBytes(inputBytes: number | undefined): number {
+  const wanted = typeof inputBytes === 'number' && Number.isFinite(inputBytes) && inputBytes > 0
+    ? inputBytes * 3
+    : MEDIA_EDIT_CLIP_MAX_OUTPUT_BYTES;
+  const bounded = Math.min(MEDIA_EDIT_CLIP_MAX_OUTPUT_BYTES, Math.max(MEDIA_EDIT_CLIP_MIN_OUTPUT_BYTES, wanted));
+  return Math.ceil(bounded / 1024) * 1024;
+}
+
 /** A part of a staged clip, as an MP4 the callback may read or upload. */
 export async function trimVideo<T>(
   input: MediaEditInput,
@@ -298,7 +329,7 @@ export async function trimVideo<T>(
   consume: (clip: MediaEditOutput) => Promise<T>,
 ): Promise<T> {
   return withOutputFile(
-    { contentType: 'video/mp4', extension: 'mp4', maxBytes: MEDIA_EDIT_CLIP_MAX_OUTPUT_BYTES, timeoutMs: MEDIA_EDIT_CLIP_TIMEOUT_MS },
+    { contentType: 'video/mp4', extension: 'mp4', maxBytes: clipOutputBudgetBytes(input.bytes), timeoutMs: MEDIA_EDIT_CLIP_TIMEOUT_MS },
     (outputPath) => buildTrimArgs(input.path, outputPath, range),
     input,
     consume,
@@ -348,7 +379,13 @@ export async function withOwnedStoredClip<T>(
   }
   let staged: Awaited<ReturnType<typeof stageAllowlistedRemoteMedia>>;
   try {
-    staged = await stageAllowlistedRemoteMedia({ url: signed.signedUrl, kind: 'video' });
+    // Staged in room for the file storage says it is, not for the largest clip there could be:
+    // the scratch space is shared with everything else the instance serves.
+    staged = await stageAllowlistedRemoteMedia({
+      url: signed.signedUrl,
+      kind: 'video',
+      ...(typeof info.size === 'number' && info.size > 0 ? { maxBytes: info.size } : {}),
+    });
   } catch (error) {
     // The host is the project's own, so a refusal is the file's, unless storage answered busy.
     const status = error instanceof RemoteMediaSecurityError ? error.status : null;
@@ -363,7 +400,11 @@ export async function withOwnedStoredClip<T>(
     throw error;
   }
   try {
-    return await work({ path: staged.filePath, leaseFd: staged.readerLeaseFd });
+    return await work({
+      path: staged.filePath,
+      leaseFd: staged.readerLeaseFd,
+      ...(typeof info.size === 'number' && info.size > 0 ? { bytes: info.size } : {}),
+    });
   } finally {
     await staged.cleanup();
   }

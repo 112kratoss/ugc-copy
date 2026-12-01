@@ -2,9 +2,11 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { isGuestUser } from '@/lib/account-identity';
 import {
   BackendRateLimitError,
   enforceBackendRateLimit,
+  refundBackendRateLimit,
   WORKFLOW_UTILITY_STEP_RATE_LIMIT,
 } from '@/lib/backend-rate-limit';
 import {
@@ -45,8 +47,14 @@ export { WORKFLOW_OUTPUT_FILE_PREFIX };
  * output stays on the canvas; it is not a creation (Creations is step 8 of the plan).
  */
 
-/** Where a step's clip may be: a canvas upload or a creation's render, a kept input, an upload. */
-const UTILITY_INPUT_BUCKETS = ['generated_videos', 'generation_inputs', 'uploads'] as const;
+/**
+ * Where a step's clip may be: a canvas upload, a creation's render, or another step's output, all
+ * in `generated_videos`. Never `generation_inputs`: a run's kept inputs and a bought recipe's
+ * imported copies live there, and those stop being the buyer's to read once a purchase is
+ * refunded or a creation is removed (migration 20261103232019, which only the generation path
+ * checks again). A free cut must not hand out a copy of one (review, 2026-12-02).
+ */
+const UTILITY_INPUT_BUCKETS = ['generated_videos'] as const;
 
 
 const OUTPUT_BUCKETS = { 'image/jpeg': 'generated_images', 'video/mp4': 'generated_videos' } as const;
@@ -78,13 +86,31 @@ export function workflowUtilityOutputPath(params: {
   return `${params.userId}/${WORKFLOW_OUTPUT_FILE_PREFIX}${run}-${node}.${params.extension}`;
 }
 
-/** A clip's own stored name before any link to it: what the step stages. */
+/**
+ * A clip's stored name, which the step stages: an upload's `storagePath`, which a canvas save
+ * holds to the account's own uploads (workflow-upload-consumption.ts), never its `videoUrl`,
+ * which a save keeps as any text; or the output the step before it ended with in this run.
+ */
 function clipLink(source: WorkflowCanvasNode): string | null {
   if (source.type === 'video-input') {
     const data = normalizeNodeData('video-input', source.data as Partial<WorkflowNodeData>) as VideoInputNodeData;
-    return data.storagePath || data.videoUrl;
+    return data.storagePath;
   }
-  return getNodeOutputUrl(source);
+  const outputUrl = getNodeOutputUrl(source);
+  return outputUrl ? storedPathOfMediaRouteLink(outputUrl) : null;
+}
+
+/**
+ * The stored name inside a media route link (`/api/media?bucket=…&path=…`), which a render's
+ * output reads as when its link could not be signed (`resolveOwnedStoredMediaUrl`); any other
+ * value as it is. The ownership check reads the name either way.
+ */
+export function storedPathOfMediaRouteLink(link: string): string {
+  if (!link.startsWith('/api/media?')) return link;
+  const params = new URLSearchParams(link.slice('/api/media?'.length));
+  const bucket = params.get('bucket');
+  const filePath = params.get('path');
+  return bucket && filePath ? `${bucket}/${filePath}` : link;
 }
 
 function framePosition(data: VideoFrameNodeData): MediaEditFramePosition {
@@ -136,9 +162,22 @@ export async function executeWorkflowUtilityNode(params: {
     };
   }
 
+  // A guest identity costs nothing to make, so a free cut is for accounts: otherwise each new
+  // guest session would bring its own count of free cuts (review, 2026-12-02).
+  const { data: account, error: accountError } = await supabase.auth.admin.getUserById(userId);
+  if (accountError) throw accountError;
+  if (!account?.user || isGuestUser(account.user)) {
+    return {
+      status: 'failed',
+      input_snapshot: inputSnapshot,
+      error_message: 'Cutting clips is free for signed-in accounts. Sign in, then run this step again.',
+    };
+  }
+
   // Counted before a byte of the clip is read: the step is free, so its count is what holds it.
+  let counted: Awaited<ReturnType<typeof enforceBackendRateLimit>>;
   try {
-    await enforceBackendRateLimit(supabase, { ...WORKFLOW_UTILITY_STEP_RATE_LIMIT, key: userId });
+    counted = await enforceBackendRateLimit(supabase, { ...WORKFLOW_UTILITY_STEP_RATE_LIMIT, key: userId });
   } catch (error) {
     if (error instanceof BackendRateLimitError) {
       const minutes = Math.max(1, Math.ceil(error.retryAfterSeconds / 60));
@@ -159,6 +198,10 @@ export async function executeWorkflowUtilityNode(params: {
       upsert: true,
     });
     if (error) {
+      // Storage refusing the file's size is the file's, and no try will change it.
+      if (isStorageSizeRefusal(error)) {
+        throw new MediaEditInputError('too-large', 'The result would be larger than a step can keep. Use a shorter part of the clip.');
+      }
       throw new Error(`The step's output could not be stored: ${error.message}`);
     }
     return {
@@ -205,6 +248,20 @@ export async function executeWorkflowUtilityNode(params: {
     if (error instanceof MediaEditInputError) {
       return { status: 'failed', input_snapshot: inputSnapshot, error_message: error.message };
     }
+    // The worker tries the step again, which counts it again: this try's count is given back.
+    await refundBackendRateLimit(supabase, {
+      scope: WORKFLOW_UTILITY_STEP_RATE_LIMIT.scope,
+      key: userId,
+      windowSeconds: WORKFLOW_UTILITY_STEP_RATE_LIMIT.windowSeconds,
+      resetAt: counted.resetAt,
+    }).catch(() => false);
     throw error;
   }
+}
+
+/** Storage turning a file away for its size: a 413, as the storage API answers it. */
+function isStorageSizeRefusal(error: { message?: string; status?: unknown; statusCode?: unknown }): boolean {
+  return error.status === 413
+    || String(error.statusCode ?? '') === '413'
+    || /maximum allowed size|payload too large|entity too large/i.test(error.message ?? '');
 }

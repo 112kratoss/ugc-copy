@@ -403,7 +403,18 @@ function createAwaitingApprovalState(): RunnerTestState & {
 }
 
 function createSupabaseMock(state: RunnerTestState) {
+  const removed: Array<{ bucket: string; paths: string[] }> = [];
   const mock = {
+    /** Files removed from storage, by bucket. */
+    removed,
+    storage: {
+      from: (bucket: string) => ({
+        remove: async (paths: string[]) => {
+          removed.push({ bucket, paths });
+          return { data: [], error: null };
+        },
+      }),
+    },
     rpc: vi.fn(async (name: string, args: Record<string, unknown>) => {
       if (name !== 'approve_workflow_checkpoint') throw new Error(`Unexpected RPC: ${name}`);
       const step = state.steps.find(candidate => candidate.id === args.p_step_id)!;
@@ -508,18 +519,23 @@ function createSupabaseMock(state: RunnerTestState) {
             return query;
           },
           update(updates: Record<string, unknown>) {
-            return {
+            let matched = false;
+            const chain = {
               eq(column: string, value: unknown) {
                 if (column === 'id') {
                   const step = state.steps.find((current) => current.id === value);
                   if (step) {
                     Object.assign(step, updates);
+                    matched = true;
                   }
                 }
 
-                return this;
+                return chain;
               },
+              // The rows an update reached, as PostgREST answers `.select()` after one.
+              select: async () => ({ data: matched ? [{ id: 'updated' }] : [], error: null }),
             };
+            return chain;
           },
         };
       }
@@ -1805,6 +1821,88 @@ describe('workflow-runner recovery', () => {
 
       expect(state.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'queued', output_snapshot: null });
       expect(startVideoGenerationMock).not.toHaveBeenCalled();
+    });
+
+    it('starts no cut late in an advance, and leaves it queued for the run’s next pickup', async () => {
+      const state = createFrameChainState();
+      // A second frame step from the same clip, after the first.
+      const second = createWorkflowNode('video-frame', { x: 280, y: 400 });
+      const clip = state.graph.nodes.find((node) => node.type === 'video-input')!;
+      state.graph = normalizeWorkflowGraph({
+        ...state.graph,
+        nodes: [...state.graph.nodes, { ...second, id: 'video-frame-z' }],
+        edges: [...state.graph.edges, createCanvasEdge(clip.id, 'video', 'video-frame-z', 'video')],
+      });
+      state.run.graph_snapshot = normalizeWorkflowGraph(state.graph);
+      // A branch run from the clip, so both frame steps are in it, the first ordered first.
+      state.run.start_node_id = clip.id;
+      state.steps.unshift({ id: 'step-clip', node_id: clip.id, status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null });
+      state.steps.push({ id: 'step-frame-z', node_id: 'video-frame-z', status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null });
+      const supabase = createSupabaseMock(state);
+      const { advanceWorkflowRunOnce, WORKFLOW_UTILITY_STEP_START_BUDGET_MS } = await import('@/lib/workflow-runner');
+      let now = Date.parse('2026-12-02T10:00:00.000Z');
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      // The first cut takes the whole budget.
+      executeWorkflowUtilityNodeMock.mockImplementationOnce(async () => {
+        now += WORKFLOW_UTILITY_STEP_START_BUDGET_MS + 1;
+        return {
+          status: 'succeeded',
+          input_snapshot: { position: 'last' },
+          output_snapshot: { outputUrl: FRAME_OUTPUT, outputKind: 'image' },
+        };
+      });
+
+      const run = await advanceWorkflowRunOnce({ supabase: supabase as never, canvasId: state.run.canvas_id, runId: state.run.id });
+
+      expect(executeWorkflowUtilityNodeMock).toHaveBeenCalledTimes(1);
+      expect((executeWorkflowUtilityNodeMock.mock.calls[0]![0] as { node: { id: string } }).node.id).toBe(state.frameNodeId);
+      expect(state.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'succeeded' });
+      expect(state.steps.find((step) => step.id === 'step-frame-z')).toMatchObject({ status: 'queued', output_snapshot: null });
+      // A generator after the budget still starts: only cuts wait for the next pickup.
+      expect(startVideoGenerationMock).toHaveBeenCalledTimes(1);
+      expect(run.status).toBe('processing');
+
+      // Without the budget spent, the second frame is cut in the same advance.
+      const fresh = createFrameChainState();
+      const freshClip = fresh.graph.nodes.find((node) => node.type === 'video-input')!;
+      fresh.graph = normalizeWorkflowGraph({
+        ...fresh.graph,
+        nodes: [...fresh.graph.nodes, { ...second, id: 'video-frame-z' }],
+        edges: [...fresh.graph.edges, createCanvasEdge(freshClip.id, 'video', 'video-frame-z', 'video')],
+      });
+      fresh.run.graph_snapshot = normalizeWorkflowGraph(fresh.graph);
+      fresh.run.start_node_id = freshClip.id;
+      fresh.steps.unshift({ id: 'step-clip', node_id: freshClip.id, status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null });
+      fresh.steps.push({ id: 'step-frame-z', node_id: 'video-frame-z', status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null });
+      executeWorkflowUtilityNodeMock.mockResolvedValue({
+        status: 'succeeded',
+        input_snapshot: { position: 'last' },
+        output_snapshot: { outputUrl: FRAME_OUTPUT, outputKind: 'image' },
+      });
+      await advanceWorkflowRunOnce({ supabase: createSupabaseMock(fresh) as never, canvasId: fresh.run.canvas_id, runId: fresh.run.id });
+      expect(executeWorkflowUtilityNodeMock).toHaveBeenCalledTimes(3);
+      expect(fresh.steps.find((step) => step.id === 'step-frame-z')).toMatchObject({ status: 'succeeded' });
+    });
+
+    it('removes what it cut when its run went while it was cutting', async () => {
+      const state = createFrameChainState();
+      const supabase = createSupabaseMock(state);
+      executeWorkflowUtilityNodeMock.mockImplementationOnce(async () => {
+        // The canvas is deleted, and its runs and steps with it, mid-cut.
+        state.steps = [];
+        return {
+          status: 'succeeded',
+          input_snapshot: { position: 'last' },
+          output_snapshot: { outputUrl: FRAME_OUTPUT, outputKind: 'image' },
+        };
+      });
+
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      await advanceWorkflowRunOnce({ supabase: supabase as never, canvasId: state.run.canvas_id, runId: state.run.id });
+
+      expect(supabase.removed).toEqual([
+        { bucket: 'generated_images', paths: ['user-1/workflow-output-run-1-frame.jpg'] },
+      ]);
     });
 
     it('waits, without being cut, while its clip is still being made', async () => {
