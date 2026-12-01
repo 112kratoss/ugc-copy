@@ -185,7 +185,8 @@ async function processOne(params: {
       && await heartbeatWorkflowRunStepJob(supabase, { id: job.id, lockedBy });
     if (!stillHeld) return;
 
-    if (isRunUnfinished(run?.status)) {
+    // A run that held a cut back for time is kept for the next pass, whatever else it waits on.
+    if (isRunUnfinished(run?.status) || (run as { heldForTime?: boolean } | null | undefined)?.heldForTime) {
       const runAgeMs = run?.created_at ? nowMs - Date.parse(run.created_at) : 0;
       if (Number.isFinite(runAgeMs) && runAgeMs > WORKFLOW_RUN_MAX_LIFETIME_SECONDS * 1000) {
         const lifetimeError = 'Workflow run exceeded its maximum lifetime without finishing.';
