@@ -13,6 +13,7 @@ import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import { haptic } from '@/lib/haptics';
 import { assetDurationSeconds, pickMedia, uploadPickedMedia } from '@/lib/media';
+import { formatCreditAmount } from '@/lib/pricing';
 import { mediaTemplateDetailQuery } from '@/lib/media-templates';
 import {
   clearPendingPresetAttempt,
@@ -28,6 +29,7 @@ import {
   PRESET_UNCONFIRMED_WORDS,
   PRESET_UNSENT_WORDS,
   presetBoxAction,
+  presetMainAction,
   presetPriceChangedWords,
   presetPriceLine,
   presetQuoteBody,
@@ -151,17 +153,20 @@ export function PresetScreen({
   requestedVersion = null,
   notice = null,
   onTemplateChanged,
+  onNoticeSeen,
 }: {
   preset: PresetSummary;
   /** The version the address asked for (`?version=`), which sign-in brings the person back to. */
   requestedVersion?: number | null;
-  /** Said once on a screen a new version mounted: why the files were cleared. */
+  /** Said on the screen a new version mounted, until its first pick or start: why the files went. */
   notice?: string | null;
   /** The start found the template changed: the next version's screen says so (`notice`). */
   onTemplateChanged?: (message: string) => void;
+  /** The notice was read: the person picked a file or started. */
+  onNoticeSeen?: () => void;
 }) {
   const theme = useAppTheme();
-  const { api, user, identityUserId } = useAuth();
+  const { api, user, identityUserId, credits } = useAuth();
   const queryClient = useQueryClient();
   const [boxes, setBoxes] = useState<Record<string, PresetBoxState>>(() => emptyPresetBoxes(preset));
   // A quote of these files, kept by the version and the clips' lengths it was asked for.
@@ -212,6 +217,18 @@ export function PresetScreen({
   });
   const busy = run.phase === 'uploading' || run.phase === 'starting' || run.phase === 'running';
   const locked = busy || generate.held;
+  // Owner, 2026-11-02: a balance known to be short of the run is sold credits in Generate's place.
+  const filledKeys = new Set(Object.entries(boxes).filter(([, state]) => state.file).map(([key]) => key));
+  const boxesReady = preset.boxes.every((box) => !box.required || filledKeys.has(box.key))
+    && Object.values(boxes).every((state) => !state.problem);
+  const mainAction = presetMainAction({
+    signedIn: Boolean(user),
+    held: generate.held,
+    busy,
+    ready: boxesReady,
+    startPrice: generate.startPrice,
+    balance: credits,
+  });
 
   useEffect(() => {
     if (!wantsQuote || !quoteKey) return;
@@ -239,6 +256,7 @@ export function PresetScreen({
     const asset = await pickMedia(box.kind === 'image' ? 'image' : 'video');
     if (!asset) return;
     haptic.select();
+    onNoticeSeen?.();
     if (run.phase === 'failed' || run.phase === 'succeeded' || run.phase === 'short' || run.phase === 'repriced') setRun({ phase: 'idle' });
     setBoxes((current) => withPresetPick(current, box, {
       uri: asset.uri,
@@ -248,7 +266,7 @@ export function PresetScreen({
       sizeBytes: asset.fileSize ?? null,
       durationSeconds: asset.type === 'video' ? assetDurationSeconds(asset.duration) : null,
     }));
-  }, [run.phase]);
+  }, [onNoticeSeen, run.phase]);
 
   const follow = useCallback(async (statusPath: string, predictionId: string, generationId: string | null) => {
     const method = presetStatusMethod(statusPath);
@@ -348,6 +366,9 @@ export function PresetScreen({
           const newPrice = outcome.credits;
           setRepriceKey(key);
           setQuote(key && newPrice !== null ? { key, credits: newPrice, error: null } : null);
+          // With no figure in the answer, the same files are quoted anew, a length-priced
+          // template's too, whose quote was already asked for under the same key.
+          if (newPrice === null) setQuoteAttempt((count) => count + 1);
           setRun({ phase: 'repriced', message: presetPriceChangedWords(newPrice) });
           // The template's own price is read again, so a flat template keeps the new one whatever
           // files come next, and when the screen is opened again.
@@ -407,6 +428,7 @@ export function PresetScreen({
 
   const start = useCallback(async () => {
     if (!identityUserId || !generate.enabled || generate.held || generate.startPrice === null) return;
+    onNoticeSeen?.();
     setRun({ phase: 'uploading' });
     let filled: PresetFilledBox[];
     try {
@@ -442,7 +464,7 @@ export function PresetScreen({
     setPending(attempt);
     await savePendingPresetAttempt(attempt).catch(() => undefined);
     await send(attempt, { replay: false });
-  }, [api, boxes, generate.enabled, generate.held, generate.startPrice, identityUserId, preset.boxes, preset.slug, preset.version, send]);
+  }, [api, boxes, generate.enabled, generate.held, generate.startPrice, identityUserId, onNoticeSeen, preset.boxes, preset.slug, preset.version, send]);
 
   /** Gives up the kept start, as the creators let a person: the next press is a new run, charged again. */
   const startOver = useCallback(() => {
@@ -513,7 +535,16 @@ export function PresetScreen({
         {quoteForFiles?.error ? (
           <SecondaryButton label="Get the price again" icon={RefreshCw} onPress={() => setQuoteAttempt((count) => count + 1)} />
         ) : null}
-        {signedIn ? (
+        {mainAction === 'top-up' && generate.startPrice !== null && credits !== null ? (
+          <View style={{ gap: 10 }}>
+            <StatusBlock
+              tone="neutral"
+              title="More credits needed"
+              body={`This run costs ${formatCreditAmount(generate.startPrice)} credits, and your balance is ${formatCreditAmount(credits)}.`}
+            />
+            <PrimaryButton label="Get credits" trailingIcon={ArrowRight} onPress={() => router.push('/(tabs)/pricing')} />
+          </View>
+        ) : signedIn ? (
           <PrimaryButton
             label={generate.label}
             loadingLabel={run.phase === 'uploading' ? 'Uploading…' : 'Starting…'}
@@ -534,11 +565,7 @@ export function PresetScreen({
 
       {pending && !busy ? (
         <View style={{ gap: 10 }}>
-          <StatusBlock
-            tone="warning"
-            title="Did it start?"
-            body={checkNote ? `${checkNote} ${PRESET_UNCONFIRMED_WORDS}` : PRESET_UNCONFIRMED_WORDS}
-          />
+          <StatusBlock tone="warning" title="Did it start?" body={checkNote ?? PRESET_UNCONFIRMED_WORDS} />
           <SecondaryButton label="Open Studio" onPress={() => router.push('/(tabs)/studio')} />
           <AppText variant="caption" color="muted">{PRESET_NEW_RUN_WORDS}</AppText>
           <SecondaryButton label="Start a new run" onPress={startOver} />
@@ -606,8 +633,8 @@ export function PresetOrTemplateScreen({
   const { api, user, identityUserId } = useAuth();
   const queryClient = useQueryClient();
   const candidate = isPresetSlug(slug);
-  // Why the files went, for the screen a new version mounts (#990's recheck).
-  const [notice, setNotice] = useState<string | null>(null);
+  // Why the files went, for the screen a new version mounts, until its first pick or start (#990's rechecks).
+  const [notice, setNotice] = useState<{ text: string; fromVersion: number } | null>(null);
   // A card from the live list is a template for sure: no canvas read is asked beside it.
   const listed = candidate && readPresetList(queryClient.getQueryData(['presets', 'mobile'])).some((preset) => preset.slug === slug);
   useEffect(() => {
@@ -644,8 +671,9 @@ export function PresetOrTemplateScreen({
         key={`${presetQuery.data.slug}:${presetQuery.data.version}`}
         preset={presetQuery.data}
         requestedVersion={version}
-        notice={notice}
-        onTemplateChanged={setNotice}
+        notice={notice && notice.fromVersion !== presetQuery.data.version ? notice.text : null}
+        onTemplateChanged={(text) => setNotice({ text, fromVersion: presetQuery.data?.version ?? 0 })}
+        onNoticeSeen={() => setNotice(null)}
       />
     )
     : renderTemplate();
