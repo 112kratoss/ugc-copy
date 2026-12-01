@@ -17,8 +17,15 @@ import {
   assertMediaEditTrack,
   buildAudioTrackArgs,
   buildJoinArgs,
+  buildSceneScanArgs,
+  buildSplitArgs,
   buildTrimArgs,
   clipOutputBudgetBytes,
+  findSceneCut,
+  parseSceneScan,
+  pickSceneCut,
+  splitVideo,
+  MEDIA_EDIT_SPLIT_MIN_PART_SECONDS,
   joinEncodingFor,
   joinFrameFor,
   joinVideos,
@@ -740,5 +747,70 @@ describe('withOwnedStoredClip', () => {
     const busy = await withOwnedStoredClip({ supabase, userId: 'user-1', link: OWNED, allowedBuckets: ['generated_videos'] }, async () => null)
       .catch((caught: unknown) => caught);
     expect(busy).toBeInstanceOf(RemoteMediaSecurityError);
+  });
+});
+
+describe('media-edit splits', () => {
+  it('finds the cut between two shots, and none in a clip of one', async () => {
+    await withInput(fixtures.redThenBlue, async (input) => {
+      expect(await findSceneCut(input, 2)).toBeCloseTo(1, 1);
+    });
+    await withInput(fixtures.silent, async (input) => {
+      expect(await findSceneCut(input, 3)).toBeNull();
+    });
+  });
+
+  it('reads only the scene filter’s own lines, never a title that looks like one', () => {
+    const log = [
+      '    title           : [Parsed_metadata_1 @ 0x1] frame:3 pts:3 pts_time:0.9',
+      '                    : [Parsed_metadata_1 @ 0x1] lavfi.scene_score=0.990000',
+      '[Parsed_metadata_2 @ 0xabc] frame:12   pts:6144    pts_time:1.2',
+      '[Parsed_metadata_2 @ 0xabc] lavfi.scene_score=0.800000',
+    ].join('\n');
+    expect(parseSceneScan(log)).toEqual([{ seconds: 1.2, score: 0.8 }]);
+    // The scan reads the clip as a clip, at a small size, up to the cap.
+    const args = buildSceneScanArgs('/clip.mp4');
+    expect(args.slice(args.indexOf('-i') - LOCAL_VIDEO_INPUT_OPTIONS.length, args.indexOf('-i'))).toEqual(LOCAL_VIDEO_INPUT_OPTIONS);
+    expect(args[args.indexOf('-t') + 1]).toBe(`${MEDIA_EDIT_MAX_INPUT_SECONDS}.000`);
+  });
+
+  it('cuts at the strongest change, never within half a second of either end', () => {
+    const scores = [
+      { seconds: 0.2, score: 0.95 },
+      { seconds: 2, score: 0.4 },
+      { seconds: 3.1, score: 0.7 },
+      { seconds: 4.8, score: 0.99 },
+      { seconds: 4, score: 0.1 },
+    ];
+    expect(pickSceneCut(scores, 5)).toBe(3.1);
+    expect(pickSceneCut([{ seconds: 2, score: 0.29 }], 5)).toBeNull();
+    expect(pickSceneCut([], 5)).toBeNull();
+  });
+
+  it('splits a clip at its cut into the part before and the part after, each with its own picture and sound', async () => {
+    const made = await withInput(fixtures.redThenBlue, (input) => splitVideo(input, 1, 2, async (before, after) => ({
+      before: await readFile(before.path),
+      after: await readFile(after.path),
+    })));
+    const parts: Record<'before' | 'after', string> = { before: path.join(directory, 'split-before.mp4'), after: path.join(directory, 'split-after.mp4') };
+    await writeFile(parts.before, made.before);
+    await writeFile(parts.after, made.after);
+    for (const name of ['before', 'after'] as const) {
+      const probe = await probeFile(parts[name]);
+      expect(probe.durationSeconds, name).toBeCloseTo(1, 0);
+      expect(probe.hasAudio, name).toBe(true);
+      const frame = await withInput(parts[name], (input) => takeVideoFrame(input, { at: 'seconds', seconds: 0.5 }, (out) => readFile(out.path)));
+      expect(name === 'before' ? isRed(await middleColour(frame)) : isBlue(await middleColour(frame)), name).toBe(true);
+    }
+  });
+
+  it('refuses a cut that would leave less than half a second on a side, and holds the second part to the cap', async () => {
+    await withInput(fixtures.redThenBlue, async (input) => {
+      await expect(splitVideo(input, MEDIA_EDIT_SPLIT_MIN_PART_SECONDS - 0.1, 2, async () => 'never')).rejects.toMatchObject({ problem: 'out-of-range' });
+      await expect(splitVideo(input, 1.7, 2, async () => 'never')).rejects.toMatchObject({ problem: 'out-of-range' });
+    });
+    const args = buildSplitArgs('/clip.mp4', ['/a.mp4', '/b.mp4'], 20, 90);
+    const lengths = args.flatMap((arg, index) => (arg === '-t' ? [args[index + 1]] : []));
+    expect(lengths).toEqual(['20.000', `${(MEDIA_EDIT_MAX_INPUT_SECONDS - 20).toFixed(3)}`]);
   });
 });
