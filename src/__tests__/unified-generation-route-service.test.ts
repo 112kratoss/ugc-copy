@@ -498,6 +498,23 @@ describe('unified generation route service', () => {
       ]);
     });
 
+    it('answers a refusal a provider-failure rule knows in that rule\'s words, never the provider\'s', async () => {
+      // Veo's safety refusal at task creation. The creators, the app and agents are told
+      // what the same refusal says when it is met after the start, not to check their inputs.
+      const providerText = 'Your prompt was flagged by Website as violating content policies. (request 9a2b-veo)';
+      const result = await postRefusedStart(refundedProviderRejection(providerText));
+
+      expect(result).toEqual({
+        ok: false,
+        status: 422,
+        body: {
+          code: 'provider_rejected',
+          error: 'This model’s safety check blocked this creation. Change your prompt or picture and try again. No credits were used.',
+        },
+      });
+      expect(JSON.stringify(result)).not.toMatch(/9a2b-veo|website|content polic/i);
+    });
+
     it('keeps an unclassified failure a 500 a client checks again, with a code', async () => {
       const result = await postRefusedStart(new Error('Unexpected settlement shape'));
 

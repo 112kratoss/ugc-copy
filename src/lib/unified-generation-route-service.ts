@@ -18,6 +18,7 @@ import {
 } from '@/lib/generation-public-failure';
 import { GenerationStartIdempotencyError } from '@/lib/generation-start-idempotency';
 import { reportKieInsufficientCreditsRefusal } from '@/lib/kie-account-balance-refusal';
+import { describeKnownProviderRefusal } from '@/lib/provider-failure-messages';
 import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import { driveQueuedSubmissions } from '@/lib/generation-submission-queue';
 import { PROVIDER_ADMISSION_POLICY, withProviderSubmissionQueue } from '@/lib/provider-admission';
@@ -108,6 +109,16 @@ function refusedStartCode(code: GenerationStartFailureCode): keyof typeof REFUSE
   // The creator's hold went through, so a balance the provider calls short is
   // the service's own account, not theirs.
   return code === 'insufficient_credits' ? 'provider_unavailable' : 'provider_rejected';
+}
+
+/**
+ * A refusal a provider-failure rule knows (a model's safety check, a likeness refusal) is told
+ * in that rule's words: our own, never the provider's, and the ones the same refusal is stored
+ * and shown in when it is met after the start. Any other refusal keeps its fixed answer.
+ */
+function refusedStartMessage(code: keyof typeof REFUSED_START_ANSWERS, publicMessage: string): string {
+  const ruleWords = code === 'provider_rejected' ? describeKnownProviderRefusal(publicMessage) : null;
+  return ruleWords ? `${ruleWords} No credits were used.` : REFUSED_START_ANSWERS[code].message;
 }
 
 /**
@@ -272,7 +283,7 @@ export function mapGenerationStartRouteError(
     logBackendError(logEvent, { failureCode: code, generationId: refundedGenerationId, error });
     return {
       ok: false,
-      body: { code, error: REFUSED_START_ANSWERS[code].message },
+      body: { code, error: refusedStartMessage(code, publicFailure.message) },
       status: REFUSED_START_ANSWERS[code].status,
     };
   }

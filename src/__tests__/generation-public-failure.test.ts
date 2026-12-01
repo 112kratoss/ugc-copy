@@ -14,6 +14,7 @@ import {
   PROVIDER_INPUT_REFUSED_MESSAGE,
   requiresReplacementGenerationInput,
 } from '@/lib/generation-public-failure';
+import { describeProviderFailure, isRetryableProviderFailure } from '@/lib/provider-failure-messages';
 
 describe('public generation failure classification', () => {
   // A motion start's refusal of a character picture it cannot send is still an input to replace, said
@@ -145,6 +146,63 @@ describe('public generation failure classification', () => {
       ['no error at all', null],
     ])('gives nothing for %s', (_name, error) => {
       expect(getProviderInputRefusal(error)).toBeNull();
+    });
+  });
+
+  // A model's own safety check can refuse a start at submission: Kie answers the create
+  // with a body-level code and the provider's words, thrown as a plain Error. It must
+  // read as the same refusal met later, when it is stored (provider-failure-messages).
+  describe('a start its model’s safety check refused', () => {
+    const SAFETY_COPY = describeProviderFailure("Sorry, but the image we created may violate OpenAI's content policies.");
+    const VEO_REFUSAL = 'Your prompt was flagged by Website as violating content policies.';
+
+    it.each([
+      VEO_REFUSAL,
+      'The input or output was flagged as sensitive. Please try again with different inputs.',
+      'Your request was rejected as a result of our safety system.',
+    ])('says what the same refusal says when met later: %s', (words) => {
+      expect(getPublicGenerationStartFailure(new Error(words))).toEqual({ code: 'provider_rejected', message: SAFETY_COPY });
+    });
+
+    it('is the safety copy on a direct provider 500 too, which would otherwise read as an outage to retry', () => {
+      expect(getPublicGenerationStartFailure(Object.assign(new Error(VEO_REFUSAL), { status: 500 })))
+        .toEqual({ code: 'provider_rejected', message: SAFETY_COPY });
+    });
+
+    it('is the safety copy on a 429 too, which would otherwise leave a step waiting to retry', () => {
+      expect(getPublicGenerationStartFailure(Object.assign(new Error(VEO_REFUSAL), { status: 429 })))
+        .toEqual({ code: 'provider_rejected', message: SAFETY_COPY });
+    });
+
+    it('gives a likeness refusal at submission the likeness words', () => {
+      const likeness = 'InputImageSensitiveContentDetected.PolicyViolation';
+      expect(getPublicGenerationStartFailure(new Error(likeness)))
+        .toEqual({ code: 'provider_rejected', message: describeProviderFailure(likeness) });
+    });
+
+    // A template or workflow step reads its failed generation's stored words again
+    // (template-run-service's refreshGenerationSteps, workflow-runner), and a refusal
+    // is stored in the rule's words whether it was met at submission or later.
+    it('keeps the words a refusal is stored in when a step reads them again', () => {
+      for (const stored of [SAFETY_COPY, describeProviderFailure('InputImageSensitiveContentDetected.PolicyViolation')]) {
+        expect(getPublicGenerationStartFailure({ message: stored })).toEqual({ code: 'provider_rejected', message: stored });
+      }
+    });
+
+    it('is not offered as the same run again', () => {
+      expect(isRetryableProviderFailure(getPublicGenerationStartFailure(new Error(VEO_REFUSAL)).message)).toBe(false);
+    });
+
+    it('leaves our own prompt block in its own words', () => {
+      const blocked = Object.assign(new Error(GENERATION_PROMPT_BLOCKED_MESSAGE), { status: 422, code: 'prompt_blocked' });
+      expect(getPublicGenerationStartFailure(blocked)).toEqual({ code: 'prompt_blocked', message: GENERATION_PROMPT_BLOCKED_MESSAGE });
+    });
+
+    it('leaves any other refusal under the generic copy', () => {
+      expect(getPublicGenerationStartFailure(new Error('Provider rejected the request'))).toEqual({
+        code: 'provider_rejected',
+        message: 'The generation provider could not accept this request. Check the template inputs before retrying.',
+      });
     });
   });
 
