@@ -12,6 +12,7 @@ import {
 import {
   persistGeneratedOutput,
   persistGeneratedOutputList,
+  settleKnownBlockedOutput,
   type SyncableGenerationRecord,
 } from '@/lib/generation-services';
 import { jobErrorMessage } from '@/lib/job-error-message';
@@ -58,11 +59,18 @@ async function importOne(client: SupabaseClient, job: GenerationOutputImportJob)
     throw new Error('Generation settled as failed before its provider output could be imported.');
   }
 
-  // What the results check needs from earlier tries: a block it could not
-  // settle, and whether this is its last try before an unchecked render fails.
+  // A block an earlier try could not settle is settled first, before anything
+  // is downloaded: a failed download would overwrite its record.
+  if (typeof job.last_error === 'string' && job.last_error.startsWith(GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX)) {
+    const settled = await settleKnownBlockedOutput(client, client, generation, job.provider_completed_at);
+    if (settled === 'blocked') return { generation, outcome: 'blocked' };
+    if (settled !== 'succeeded') throw new Error(`Blocked output settled as ${settled}.`);
+    return { generation, outcome: 'succeeded' };
+  }
+
+  // Whether this is the check's last try before an unchecked render fails.
   const options = {
     outputCheck: {
-      knownBlocked: typeof job.last_error === 'string' && job.last_error.startsWith(GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX),
       lastImportAttempt: job.attempt_count >= GENERATION_OUTPUT_CHECK_LAST_IMPORT_ATTEMPT,
     },
   };

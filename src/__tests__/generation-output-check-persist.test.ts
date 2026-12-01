@@ -35,7 +35,7 @@ vi.mock('@/lib/backend-logger', async (importOriginal) => ({
   logBackendWarning: (...args: unknown[]) => mocks.logBackendWarning(...args),
 }));
 
-import { persistGeneratedOutput, persistGeneratedOutputList } from '@/lib/generation-services';
+import { persistGeneratedOutput, persistGeneratedOutputList, settleKnownBlockedOutput } from '@/lib/generation-services';
 import { GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX } from '@/lib/generation-output-check';
 import { GENERATION_OUTPUT_BLOCKED_MESSAGE, GENERATION_OUTPUT_UNCHECKED_MESSAGE } from '@/lib/provider-failure-messages';
 
@@ -176,13 +176,17 @@ describe('the results check on an import', () => {
     expect(failure).toBeInstanceOf(Error);
     expect((failure as Error).message.startsWith(GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX)).toBe(true);
 
-    // The next try, told of the block by its job, settles it unasked.
+    // The next try, told of the block by its job, settles it before downloading anything.
     mocks.check.mockClear();
-    await expect(persistGeneratedOutput(
-      client, client, generation, 'https://tempfile.example.com/p1.png', null, { outputCheck: { knownBlocked: true } },
-    )).resolves.toBe('blocked');
+    mocks.stage.mockClear();
+    await expect(settleKnownBlockedOutput(client, client, generation, '2026-12-01T11:06:17.000Z')).resolves.toBe('blocked');
+    expect(mocks.stage).not.toHaveBeenCalled();
     expect(mocks.check).not.toHaveBeenCalled();
-    expect(mocks.settleFailed).toHaveBeenLastCalledWith(client, 'p1', expect.any(String), GENERATION_OUTPUT_BLOCKED_MESSAGE);
+    expect(mocks.settleFailed).toHaveBeenLastCalledWith(client, 'p1', '2026-12-01T11:06:17.000Z', GENERATION_OUTPUT_BLOCKED_MESSAGE);
+
+    // And keeps the record when it cannot settle either.
+    mocks.settleFailed.mockRejectedValueOnce(new Error('database unavailable'));
+    await expect(settleKnownBlockedOutput(client, client, generation)).rejects.toThrow(GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX);
   });
 
   it('fails and refunds a render still unchecked on the check\'s last try, in its own words', async () => {

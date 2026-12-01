@@ -2025,8 +2025,6 @@ export type GeneratedOutputPersistStatus = GenerationTerminalSettlementStatus | 
 /** What the import job knows of earlier tries, for the results check. */
 export type GeneratedOutputPersistOptions = {
   outputCheck?: {
-    /** An earlier try was refused by the check and could not settle: settle it, unasked. */
-    knownBlocked?: boolean;
     /** The import's last check (`GENERATION_OUTPUT_CHECK_LAST_IMPORT_ATTEMPT`): a render still unchecked fails its run. */
     lastImportAttempt?: boolean;
   };
@@ -2046,7 +2044,6 @@ async function decideOutputCheck(
   options: GeneratedOutputPersistOptions,
 ): Promise<OutputCheckDecision> {
   if (isOutputCheckExempt(generation.workflow_settings)) return { keep: true };
-  if (options.outputCheck?.knownBlocked) return { keep: false, message: GENERATION_OUTPUT_BLOCKED_MESSAGE, blocked: true };
   const verdict = await checkGenerationOutput({
     filePath: stagedMedia.filePath,
     readerLeaseFd: stagedMedia.readerLeaseFd,
@@ -2130,6 +2127,29 @@ async function settleOutputNotKept(
     throw new Error(`${GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX} the results check blocked this render; ${reason}`);
   }
   return settled === 'failed' ? 'blocked' : settled;
+}
+
+/**
+ * Settles a run whose block an earlier try recorded but could not settle
+ * (`GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX` in its import job's last error),
+ * before anything is downloaded again: a download that failed would overwrite
+ * the record, and the try after it would ask the check again, which may judge a
+ * borderline render differently.
+ */
+export async function settleKnownBlockedOutput(
+  supabase: SupabaseClient,
+  settlementSupabase: SupabaseClient,
+  generation: Pick<SyncableGenerationRecord, 'id' | 'user_id' | 'prediction_id' | 'category' | 'model'>,
+  completedAt?: string | null,
+): Promise<GeneratedOutputPersistStatus> {
+  return settleOutputNotKept(
+    supabase,
+    settlementSupabase,
+    getStorageBucket(generation.category, generation.model),
+    generation,
+    { keep: false, message: GENERATION_OUTPUT_BLOCKED_MESSAGE, blocked: true },
+    completedAt ?? new Date().toISOString(),
+  );
 }
 
 export async function persistGeneratedOutput(

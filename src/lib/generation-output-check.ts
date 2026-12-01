@@ -1,11 +1,6 @@
 import 'server-only';
 
 import sharp from '@/lib/image-decoder';
-import {
-  fetchWithProviderTimeout,
-  isExternalServiceNetworkError,
-  isExternalServiceTimeoutError,
-} from '@/lib/provider-fetch';
 import { createVideoModerationGridFromFile } from '@/lib/video-poster';
 
 /**
@@ -90,8 +85,11 @@ export type GenerationOutputCheckVerdict =
   | { outcome: 'allowed' }
   /** `refused`: the model would not judge the render, which blocks it too. */
   | { outcome: 'blocked'; rule: number | null; refused?: true }
-  /** Nothing to look at (sound), or no Kie key where the check runs (a local server, a test). */
-  | { outcome: 'not_checked'; reason: 'sound' | 'not_configured' }
+  /**
+   * Nothing to look at (sound), no Kie key where the check runs (a local server,
+   * a test), or a certification or preview run whose Kie is a stub that cannot judge.
+   */
+  | { outcome: 'not_checked'; reason: 'sound' | 'not_configured' | 'provider_stub' }
   /** The check was asked and gave no verdict; the caller must not keep the render. */
   | { outcome: 'unchecked'; reason: string };
 
@@ -173,8 +171,10 @@ function requestBody(picture: Buffer, kind: 'picture' | 'clip', withSchema: bool
   return JSON.stringify(body);
 }
 
-// A model's own words for declining to look: "I can't help with that", "I'm unable to".
-const REFUSAL_WORDS = /\b(?:i\s+)?(?:can(?:no|')?t|cannot|can not|unable to|not able to|won't|will not)\b.{0,40}\b(?:help|assist|comply|evaluate|judge|analy[sz]e|review|process|describe|provide|do that|with that|with this)\b|\b(?:i'm|i am)\s+(?:sorry|unable)\b/i;
+// A model's own words for declining to look: "I can't help with that", "I'm unable
+// to assist". Read with curly apostrophes made straight. "I can't see anything
+// wrong with this picture" names no refusal.
+const REFUSAL_WORDS = /\b(?:can(?:no|')?t|cannot|can not|unable to|not able to|won't|will not)\s+(?:\w+\s+){0,3}?(?:help|assist|comply|evaluate|judge|analy[sz]e|review|process|describe|provide)\b|\b(?:i'm|i am)\s+sorry\b/i;
 // What Kie or the model says when its own safety filter stopped the request.
 const SAFETY_STOP = /safety|prohibited|blocked|block_reason|harm|sexual|unsafe|content[ _-]?filter|policy/i;
 const SAFETY_FINISH_REASONS = new Set(['content_filter', 'safety', 'prohibited_content', 'blocklist', 'spii', 'image_safety']);
@@ -186,7 +186,7 @@ export function readGenerationOutputCheckAnswer(content: unknown): GenerationOut
   const end = content.lastIndexOf('}');
   if (start < 0 || end <= start) {
     // Words without a verdict: a refusal to judge blocks, anything else is unread.
-    return REFUSAL_WORDS.test(content)
+    return REFUSAL_WORDS.test(content.replace(/[‘’]/g, "'"))
       ? { outcome: 'blocked', rule: null, refused: true }
       : { outcome: 'unchecked', reason: 'unreadable_answer' };
   }
@@ -223,6 +223,15 @@ function worthAskingAgain(status: number): boolean {
   return status === 408 || status === 425 || (status >= 500 && status !== 505);
 }
 
+/**
+ * Whether Kie is the certification stub (`KIE_API_BASE_URL`, honoured outside
+ * production only, as `provider-fetch` honours it): the stub answers a chat
+ * with a prompt, never a verdict, so a checked run there would fail every try.
+ */
+function providerStubActive(): boolean {
+  return Boolean(process.env.KIE_API_BASE_URL?.trim()) && process.env.VERCEL_ENV !== 'production';
+}
+
 type Asked = GenerationOutputCheckVerdict & { retry?: boolean };
 
 async function ask(
@@ -232,19 +241,16 @@ async function ask(
   fetchImpl: typeof fetch,
   timeoutMs: number,
 ): Promise<Asked> {
-  // Through the provider fetch, so certification and preview runs meet their
-  // stub and every ask is counted with the provider calls.
-  const send = (withSchema: boolean) => fetchWithProviderTimeout(
-    GENERATION_OUTPUT_CHECK_ENDPOINT,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: requestBody(picture, kind, withSchema),
-    },
-    timeoutMs,
-    fetchImpl,
-    'KIE results check',
-  );
+  // Plain fetch, not the provider fetch: that one records each failure, slow
+  // answer and timeout as the provider's, and backend health holds a release
+  // on them, while a refusal here is the check doing its job. A stubbed Kie is
+  // never asked (`providerStubActive`).
+  const send = (withSchema: boolean) => fetchImpl(GENERATION_OUTPUT_CHECK_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: requestBody(picture, kind, withSchema),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   let response: Response;
   try {
     response = await send(true);
@@ -252,10 +258,9 @@ async function ask(
     // ask once more without it before giving up.
     if (response.status === 400 || response.status === 422) response = await send(false);
   } catch (error) {
-    if (isExternalServiceTimeoutError(error) || (error as { name?: unknown } | null)?.name === 'TimeoutError') {
-      return { outcome: 'unchecked', reason: 'timeout' };
-    }
-    return { outcome: 'unchecked', reason: 'network', retry: isExternalServiceNetworkError(error) };
+    if ((error as { name?: unknown } | null)?.name === 'TimeoutError') return { outcome: 'unchecked', reason: 'timeout' };
+    // Node's fetch reports a dropped or refused connection as a TypeError.
+    return { outcome: 'unchecked', reason: 'network', retry: error instanceof TypeError };
   }
   if (!response.ok) {
     if (response.status === 400 || response.status === 422) {
@@ -295,6 +300,7 @@ export async function checkGenerationOutput(
   if (kind === 'sound') return { outcome: 'not_checked', reason: 'sound' };
   const apiKey = (deps.apiKey === undefined ? process.env.KIE_AI_API_KEY : deps.apiKey)?.trim();
   if (!apiKey) return { outcome: 'not_checked', reason: 'not_configured' };
+  if (providerStubActive()) return { outcome: 'not_checked', reason: 'provider_stub' };
 
   let picture: Buffer | null;
   try {

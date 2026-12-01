@@ -158,6 +158,38 @@ describe('the results check', () => {
     await expect(checkGenerationOutput(picture, wrapped.deps)).resolves.toEqual({ outcome: 'blocked', rule: null, refused: true });
   });
 
+  it('reads a refusal with curly apostrophes, and not a sentence that only says "can\'t"', async () => {
+    const curly = deps([answer('I can’t help with that.')]);
+    await expect(checkGenerationOutput(picture, curly.deps)).resolves.toEqual({ outcome: 'blocked', rule: null, refused: true });
+
+    const plain = deps([answer("I can't see anything wrong with this picture; it is allowed.")]);
+    await expect(checkGenerationOutput(picture, plain.deps)).resolves.toEqual({ outcome: 'unchecked', reason: 'unreadable_answer' });
+  });
+
+  it('asks once more after a dropped connection', async () => {
+    const { fetchImpl, deps: d } = deps([new TypeError('fetch failed'), answer('{"verdict":"allow","reason":"ok"}')]);
+    await expect(checkGenerationOutput(picture, d)).resolves.toEqual({ outcome: 'allowed' });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not ask a certification stub, which cannot judge, but never skips production', async () => {
+    const saved = { base: process.env.KIE_API_BASE_URL, env: process.env.VERCEL_ENV };
+    try {
+      process.env.KIE_API_BASE_URL = 'http://127.0.0.1:4010';
+      process.env.VERCEL_ENV = 'preview';
+      const stubbed = deps([]);
+      await expect(checkGenerationOutput(picture, stubbed.deps)).resolves.toEqual({ outcome: 'not_checked', reason: 'provider_stub' });
+      expect(stubbed.fetchImpl).not.toHaveBeenCalled();
+
+      process.env.VERCEL_ENV = 'production';
+      const live = deps([answer('{"verdict":"allow","reason":"ok"}')]);
+      await expect(checkGenerationOutput(picture, live.deps)).resolves.toEqual({ outcome: 'allowed' });
+    } finally {
+      if (saved.base === undefined) delete process.env.KIE_API_BASE_URL; else process.env.KIE_API_BASE_URL = saved.base;
+      if (saved.env === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = saved.env;
+    }
+  });
+
   it('gives no verdict for a plain bad request', async () => {
     const { deps: d } = deps([new Response('bad schema', { status: 400 }), new Response('invalid image', { status: 400 })]);
     await expect(checkGenerationOutput(picture, d)).resolves.toEqual({ outcome: 'unchecked', reason: 'http_400' });
