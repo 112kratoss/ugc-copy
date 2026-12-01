@@ -502,6 +502,8 @@ describe('canvas utility steps: a saved graph past the connection rules', () => 
       .toEqual(['clip-too-long']);
     // Path by path it is 4^8 = 65,536 walks of the first join; once per step and depth, a few hundred reads.
     expect(reads).toBeLessThan(2_000);
+  });
+});
 
 describe('canvas utility steps: split at the cut', () => {
   const connect = (graph: WorkflowCanvasGraph, sourceNodeId: string, sourceHandle: WorkflowHandleType, targetNodeId: string, targetHandle: WorkflowHandleType) => (
