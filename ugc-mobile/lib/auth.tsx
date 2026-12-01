@@ -60,6 +60,7 @@ import {
   restoreShowcaseFeedEvents,
 } from './feed-event-queue';
 import { clearGenerationAttemptForUser } from './generation-attempts';
+import { clearPresetAttemptsForUser } from './preset-attempts';
 import { GENERATION_MODEL_CATALOG_SCHEMA_VERSION } from './generation-model-catalog';
 import { primeInviteShareCode } from './invite-share-code';
 import { forgetInviteShareCode } from './invite-share-code-state';
@@ -1655,6 +1656,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearCreationDraftsForUser(userId),
         clearComposerDraftsForUser(userId),
         clearGenerationAttemptForUser(userId),
+        clearPresetAttemptsForUser(userId),
       ]),
     ]);
     if (deleted) {

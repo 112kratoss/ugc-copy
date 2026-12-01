@@ -23,7 +23,9 @@
 // And one post editor's: an image post of
 // the E2E user's with one picture and no recipe (fixtures/post-composer-saved-twice.json). And
 // Pricing's referral terms: no active program, which Pricing drew from the failed read too. And
-// whether a template is live, which the creators ask: none, as the failed read answered too. And
+// whether a template is live, which the creators ask: none, as the failed read answered too, and
+// whether a one-tap template is live, and the ones /templates lists: none either. And a one-tap
+// template's page, /templates/e2e-one-tap (fixtures/one-tap-template.json). And
 // /api/search/suggest's two calls (its rate limit, by its scope, and its read, for one query:
 // fixtures/search-suggestions.json), a route and not a page. And /api/search/starter's two
 // (its rate limit, by its scope, and its read for a visitor: fixtures/search-starter.json). And
@@ -73,6 +75,8 @@ const ownPost = require('../fixtures/post-composer-saved-twice.json');
 // shows under Made with (getPublicPostDetail, src/lib/public-posts.ts).
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const creationPost = require('../fixtures/creation-post.json');
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const oneTapTemplate = require('../fixtures/one-tap-template.json');
 // An image post made from a creation, with a published free recipe that comes with its Remix, by a
 // creator of its own: the post page draws "Remix · Free" for a viewer who has not taken the recipe.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -691,6 +695,46 @@ const READS = [
       limit: '1',
     },
     answer: () => json([], { 'content-range': '*/0' }),
+  },
+  {
+    // hasLiveWebPresets (src/lib/live-media-templates.ts): whether /templates lists a one-tap
+    // template, asked beside the read above. None, for the same reasons, matched by its
+    // one-column select, its filters and its limit of one, so the catalog's own read of the live
+    // presets still fails offline as before.
+    methods: ['GET'],
+    path: '/rest/v1/generation_presets',
+    filters: {
+      select: 'id',
+      status: 'eq.live',
+      available_web: 'eq.true',
+      live_version_id: 'not.is.null',
+      limit: '1',
+    },
+    answer: () => json([], { 'content-range': '*/0' }),
+  },
+  {
+    // listLivePresetVersions (src/lib/generation-preset-store.ts): the one-tap templates /templates
+    // lists above the community formats. None, so the catalog the specs draw is the one it was,
+    // without the offline read's retries; matched by its filters and its limit of fifty.
+    methods: ['GET'],
+    path: '/rest/v1/generation_presets',
+    filters: { status: 'eq.live', available_web: 'eq.true', live_version_id: 'not.is.null', limit: '50' },
+    answer: () => json([], { 'content-range': '*/0' }),
+  },
+  {
+    // /templates/e2e-one-tap, a one-tap template (fixtures/one-tap-template.json, drawn by
+    // one-tap-template-page.spec.ts): its preset row, read by its address...
+    methods: ['GET'],
+    path: '/rest/v1/generation_presets',
+    filters: { slug: `eq.${oneTapTemplate.preset.slug}` },
+    answer: ({ wantsObject }) => json(wantsObject ? oneTapTemplate.preset : [oneTapTemplate.preset], { 'content-range': '0-0/1' }),
+  },
+  {
+    // ...and its live version.
+    methods: ['GET'],
+    path: '/rest/v1/generation_preset_versions',
+    filters: { preset_id: `eq.${oneTapTemplate.preset.id}`, id: `eq.${oneTapTemplate.version.id}` },
+    answer: ({ wantsObject }) => json(wantsObject ? oneTapTemplate.version : [oneTapTemplate.version], { 'content-range': '0-0/1' }),
   },
   {
     // readActiveReferralProgramTerms: the Invite & Earn terms Pricing's banner prints. No active

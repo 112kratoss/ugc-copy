@@ -22,6 +22,7 @@ import { ActivityIndicator, AppState, FlatList, Linking, Platform, Pressable, Sh
 
 import { FeedLoadMoreErrorFooter } from '@/components/feed-pagination-footer';
 import { MediaPreview } from '@/components/media-preview';
+import { PresetCatalogCard } from '@/components/preset-screen';
 import { BookPullArea, RefreshBookChip, useBookPull } from '@/components/refresh-book';
 import {
   AppText,
@@ -72,7 +73,7 @@ import {
   TEMPLATE_REPORT_REASONS,
   type TemplateReportReason,
   withRenewedTemplatePosters,
-  withStableTemplateMedia,
+  mediaTemplateDetailQuery,
 } from '@/lib/media-templates';
 import { pickMedia, uploadTemplateRunInput } from '@/lib/media';
 import {
@@ -90,9 +91,9 @@ import { hexWithAlpha } from '@/lib/eased-fade';
 import { appTheme, mediaColors, themes } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import { invalidateActiveGenerations } from '@/lib/active-generations';
+import { readPresetList } from '@/lib/preset-policy/preset-policy';
 import type {
   MediaTemplateDetail,
-  MediaTemplateDetailResponse,
   MediaTemplateInputSlot,
   MediaTemplateListResponse,
   MediaTemplateSummary,
@@ -248,6 +249,13 @@ export function MediaTemplateCatalogScreen() {
   });
   const templates = templatesQuery.data?.pages.flatMap((page) => page.templates) ?? [];
   const posters = useTemplatePosterRecovery(templates);
+  // The one-tap templates live in the app (docs/plans/one-tap-templates-plan-2026-11-30.md), drawn
+  // above the community formats; a read that fails leaves them out and the formats as they were.
+  const presetsQuery = useQuery({
+    queryKey: ['presets', 'mobile'],
+    queryFn: () => api.listPresets(),
+  });
+  const presets = readPresetList(presetsQuery.data);
   // One run per template, offered on that template's card (01-7), a guest's too.
   const resumeQuery = useQuery({
     queryKey: templateRunResumeQueryKey(identityUserId),
@@ -274,7 +282,7 @@ export function MediaTemplateCatalogScreen() {
         ? { pages: current.pages.slice(0, 1), pageParams: current.pageParams.slice(0, 1) }
         : current
     ));
-    void Promise.all([templatesQuery.refetch(), identityUserId ? resumeQuery.refetch() : null])
+    void Promise.all([templatesQuery.refetch(), presetsQuery.refetch(), identityUserId ? resumeQuery.refetch() : null])
       .finally(() => setPullRefreshing(false));
   };
 
@@ -284,13 +292,28 @@ export function MediaTemplateCatalogScreen() {
     void templatesQuery.fetchNextPage();
   };
 
+  const hasPresets = presets.length > 0;
   const header = (
     <View style={{ gap: appTheme.spacing.section, paddingBottom: appTheme.spacing.section }}>
-      <SectionHeader
-        eyebrow="Create faster"
-        title="Workflow templates"
-        body="Choose a format, add its required media, and review each generated step on the way to your result."
-      />
+      {hasPresets ? (
+        <>
+          <SectionHeader
+            eyebrow="Ready to use"
+            title="Make it yours in one tap"
+            body="Pick a template, add your photo or clip, see the price, and get the result."
+          />
+          <View style={{ gap: 16 }}>
+            {presets.map((preset) => <PresetCatalogCard key={preset.slug} preset={preset} />)}
+          </View>
+          {templates.length > 0 ? <SectionHeader eyebrow="Community formats" title="Workflow templates" /> : null}
+        </>
+      ) : (
+        <SectionHeader
+          eyebrow="Create faster"
+          title="Workflow templates"
+          body="Choose a format, add its required media, and review each generated step on the way to your result."
+        />
+      )}
       {posters.failedIds.length > 0 ? (
         <View style={{ gap: 12 }}>
           <AppText variant="bodySm" color="muted">Some previews could not load. You can still open a template.</AppText>
@@ -311,7 +334,7 @@ export function MediaTemplateCatalogScreen() {
       <StatusBlock title="Templates are unavailable" body={errorMessage(templatesQuery.error, 'Check your connection and try again.')} tone="danger" />
       <SecondaryButton label="Try again" onPress={() => void templatesQuery.refetch()} />
     </View>
-  ) : (
+  ) : hasPresets ? null : (
     <StatusBlock title="No templates yet" body="Published creator templates will appear here." tone="neutral" />
   );
 
@@ -342,7 +365,7 @@ export function MediaTemplateCatalogScreen() {
         keyboardShouldPersistTaps="never"
         data={templates}
         keyExtractor={(template) => template.id}
-        extraData={[posters, resumableRuns]}
+        extraData={[posters, resumableRuns, presets]}
         renderItem={({ item }) => (
           <TemplateCard
             template={item}
@@ -537,18 +560,9 @@ export function MediaTemplateDetailScreen({ slug }: { slug: string }) {
   const userId = user?.id ?? null;
   // The viewer is part of the key: a signed-in read can be the owner's, a
   // draft with its status, which nobody else may be shown.
-  const templateQueryKey = ['media-template', slug, userId] as const;
-  const templateQuery = useQuery({
-    queryKey: templateQueryKey,
-    enabled: Boolean(slug),
-    queryFn: async () => {
-      // With the session when signed in, so the owner reads their own draft
-      // or disabled template with its status (01-10).
-      const response = await api.getMediaTemplate(slug, { withSession: Boolean(userId) });
-      const shown = queryClient.getQueryData<MediaTemplateDetailResponse>(templateQueryKey)?.template;
-      return { ...response, template: withStableTemplateMedia(shown, response.template) };
-    },
-  });
+  const detailQuery = mediaTemplateDetailQuery(api, queryClient, slug, userId);
+  const templateQueryKey = detailQuery.queryKey;
+  const templateQuery = useQuery({ ...detailQuery, enabled: Boolean(slug) });
   const template = templateQuery.data?.template;
   const isOwner = Boolean(userId && template?.creatorUserId === userId);
   const resumeQuery = useQuery({

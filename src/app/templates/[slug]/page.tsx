@@ -3,14 +3,25 @@ import { cache } from 'react';
 import { notFound } from 'next/navigation';
 
 import { OptionalAuth } from '@/components/RouteAuthBoundary';
+import PresetPageClient from '@/components/templates/PresetPageClient';
 import TemplateDetailClient from '@/components/templates/TemplateDetailClient';
 import { logBackendError } from '@/lib/backend-logger';
+import { loadPresetPage } from '@/lib/generation-preset-pages';
 import { loadMediaTemplateRow, type MediaTemplateRow } from '@/lib/media-template-service';
 import { createMetadata } from '@/lib/seo';
 import { createServiceClient } from '@/lib/server-helpers';
 import { getServerAuthState } from '@/lib/supabase-server';
 
-type TemplatePageProps = { params: Promise<{ slug: string }> };
+type TemplatePageProps = {
+  params: Promise<{ slug: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+};
+
+/** A tester's staged version of a one-tap template, asked for by `?version=`. */
+async function readVersionParam(searchParams: TemplatePageProps['searchParams']): Promise<string | null> {
+  const value = searchParams ? (await searchParams).version : undefined;
+  return typeof value === 'string' ? value : null;
+}
 
 /**
  * Who may see this template on this request. Anyone sees a live one; its
@@ -55,11 +66,26 @@ const loadTemplatePageAccess = cache(async (slug: string): Promise<TemplatePageA
  * The template's own name and description: every template page carried the
  * static title "Media Template", although the sitemap submits each slug.
  */
-export async function generateMetadata({ params }: TemplatePageProps): Promise<Metadata> {
+export async function generateMetadata({ params, searchParams }: TemplatePageProps): Promise<Metadata> {
   const { slug } = await params;
   const path = `/templates/${encodeURIComponent(slug)}`;
+  // A one-tap template answers its address first (docs/plans/one-tap-templates-plan-2026-11-30.md).
+  const presetPage = await loadPresetPage(slug, await readVersionParam(searchParams));
+  if (presetPage.kind === 'preset') {
+    const { preset } = presetPage;
+    return createMetadata({
+      title: preset.name,
+      description: preset.tagline || preset.description || `Make your own ${preset.name} in one tap on Magic Booklet.`,
+      path,
+      noIndex: preset.staged,
+    });
+  }
   const access = await loadTemplatePageAccess(slug);
-  if (access.kind === 'missing') return { title: 'Template not found' };
+  // A one-tap template whose read failed is not a missing page: no "not found" for a blip.
+  if (access.kind === 'missing' && presetPage.kind !== 'unread') return { title: 'Template not found' };
+  if (access.kind === 'missing') {
+    return createMetadata({ title: 'Template', description: 'Make it yours in one tap on Magic Booklet.', path });
+  }
   if (access.kind === 'unread') {
     return createMetadata({
       title: 'Media Template',
@@ -76,11 +102,25 @@ export async function generateMetadata({ params }: TemplatePageProps): Promise<M
   });
 }
 
-export default async function TemplateDetailPage({ params }: TemplatePageProps) {
+export default async function TemplateDetailPage({ params, searchParams }: TemplatePageProps) {
   const { slug } = await params;
+  const requestedVersion = await readVersionParam(searchParams);
+  const presetPage = await loadPresetPage(slug, requestedVersion);
+  if (presetPage.kind === 'preset') {
+    return (
+      <OptionalAuth>
+        <PresetPageClient preset={presetPage.preset} requestedVersion={requestedVersion} />
+      </OptionalAuth>
+    );
+  }
   // Before anything is drawn, so the answer is a real 404 and not a 200 page
-  // that says the template is unavailable.
-  if ((await loadTemplatePageAccess(slug)).kind === 'missing') notFound();
+  // that says the template is unavailable. A one-tap template's address whose
+  // read failed is no canvas template's either, and is not missing: it draws
+  // the error page, with Retry, and a crawler is never told to drop it.
+  if ((await loadTemplatePageAccess(slug)).kind === 'missing') {
+    if (presetPage.kind === 'unread') throw new Error('This template could not be read.');
+    notFound();
+  }
   return (
     <OptionalAuth>
       <TemplateDetailClient slug={slug} />
