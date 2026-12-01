@@ -558,6 +558,32 @@ describe('WorkflowNodeEditors', () => {
     expect(screen.getByText('8 sec fixed')).toBeInTheDocument();
   });
 
+  it('shows a video step the frames its model takes, beside its references', () => {
+    const node = createWorkflowNode('video-generate', { x: 0, y: 0 });
+    renderInteractiveInspector(node);
+
+    // Seedance 2 takes a frame pair or references, one side per run.
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'seedance-2' } });
+    expect(screen.getByText(/Seedance 2 runs on a start and end frame, or on connected image, video, and audio references/)).toBeInTheDocument();
+    expect(screen.getByText(/Frames and references do not run together/)).toBeInTheDocument();
+    expect(screen.getByText('Optional')).toBeInTheDocument();
+
+    // Hailuo 2.3 animates one start image and takes no end frame.
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'hailuo-2.3' } });
+    expect(screen.getByText(/This model takes no end frame/)).toBeInTheDocument();
+    expect(screen.getByText('Not taken by this model')).toBeInTheDocument();
+
+    // Wan 2.7 keeps its start frame beside references.
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'wan-2.7' } });
+    expect(screen.getByText(/A start frame can stay beside references/)).toBeInTheDocument();
+    expect(screen.getByText('Image references')).toBeInTheDocument();
+
+    // Gemini Omni Video takes no frames: its references alone.
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gemini-omni-video' } });
+    expect(screen.queryByText('Start frame', { selector: 'div' })).not.toBeInTheDocument();
+    expect(screen.getByText('Image references')).toBeInTheDocument();
+  });
+
   it('shows Seedance 2 readiness summaries for connected reference assets', () => {
     const promptNode = createWorkflowNode('text-input', { x: 0, y: 0 });
     const imageInput = createWorkflowNode('image-input', { x: 0, y: 120 });
@@ -631,6 +657,49 @@ describe('WorkflowNodeEditors', () => {
     expect(screen.getAllByText(/Image refs/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Video refs/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Audio refs/i).length).toBeGreaterThan(0);
+  });
+
+  describe('a Seedance 2 step', () => {
+    function seedanceStepWith(edges: Array<{ title: string; targetHandle: 'start-frame' | 'end-frame' | 'reference-image' }>) {
+      const step = createWorkflowNode('video-generate', { x: 240, y: 0 });
+      const sources = edges.map(({ title }, index) => {
+        const source = createWorkflowNode('image-input', { x: 0, y: index * 120 });
+        return {
+          ...source,
+          data: normalizeNodeData('image-input', { ...source.data, title, imageUrl: `https://example.com/${index}.jpg` }),
+        };
+      });
+      const graph = normalizeWorkflowGraph({
+        nodes: [...sources, { ...step, data: normalizeNodeData('video-generate', { ...step.data, model: 'seedance-2' }) }],
+        edges: edges.map(({ targetHandle }, index) => ({
+          id: `edge-${index}`, source: sources[index].id, target: step.id, sourceHandle: 'image', targetHandle,
+        })),
+      });
+      renderInteractiveInspector(graph, { selectedNodeId: step.id });
+    }
+    const valueBeside = (label: string) => screen.getAllByText(label).map((element) => element.nextElementSibling?.textContent);
+
+    it('lists its frame pair as frames, never among its Seedance references', () => {
+      seedanceStepWith([
+        { title: 'Before shot', targetHandle: 'start-frame' },
+        { title: 'After shot', targetHandle: 'end-frame' },
+      ]);
+
+      expect(valueBeside('Start frame')).toContain('Before shot');
+      expect(valueBeside('End frame')).toContain('After shot');
+      // The pair goes as first_frame_url and last_frame_url, never as a reference or a prepared asset.
+      expect(screen.queryByText('URL reference only')).not.toBeInTheDocument();
+      expect(screen.getByText('0/0 ready')).toBeInTheDocument();
+      expect(valueBeside('Inputs')).toContain('Frames');
+    });
+
+    it('reads a reference-image edge as the image reference it is, not as its start frame', () => {
+      seedanceStepWith([{ title: 'Reference pic', targetHandle: 'reference-image' }]);
+
+      expect(valueBeside('Start frame')).toContain('Not connected');
+      expect(valueBeside('Start frame')).not.toContain('Reference pic');
+      expect(valueBeside('Inputs')).toContain('References');
+    });
   });
 
   it('shows Kling video reference handles in the video node inspector', () => {
