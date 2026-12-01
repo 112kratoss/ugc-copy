@@ -9,13 +9,13 @@ import { creatorProfilePress } from '@/lib/creator-profile-opening';
 import { formatCompactCount } from '@/lib/home-view-model';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { ShareGlyph } from '@/lib/platform-glyphs';
+import { reelNoteCardLayout } from '@/lib/reel-chrome-layout';
 import { isRestingOnNote, noteIndexAtOffset } from '@/lib/reel-note-sets';
 import type { ReelScrollEvent } from '@/lib/reel-slide-build';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 
-/** How much of the neighbouring cards shows at each edge, with the gap between cards. */
-const NOTE_CARD_SIDE = 40;
+/** The gap between cards; how much of the neighbours shows is `reelNoteCardLayout`'s. */
 const NOTE_CARD_GAP = 12;
 const NOTE_CARD_MAX_HEIGHT = 460;
 /** A short note keeps a card's shape; a long one grows to the page's limit. */
@@ -101,7 +101,9 @@ export const ReelNotesSlide = memo(function ReelNotesSlide({
   const theme = useAppTheme();
   const { fontScale } = useWindowDimensions();
   const textScale = Math.min(fontScale, NOTE_TEXT_MAX_SCALE);
-  const cardWidth = width - NOTE_CARD_SIDE * 2;
+  // On a phone the slide's width less 40pt each side, the neighbours peeking in;
+  // on a wider window no wider than a readable card, centred (lib/reel-chrome-layout.ts).
+  const { cardWidth, side: cardSide } = reelNoteCardLayout(width);
   const interval = cardWidth + NOTE_CARD_GAP;
   const cardHeight = Math.min(NOTE_CARD_MAX_HEIGHT, height - topInset - bottomInset - ROW_TOP - ROW_FOOTER);
   const frontIndex = Math.max(0, notes.findIndex((note) => note.id === frontNoteId));
@@ -186,7 +188,7 @@ export const ReelNotesSlide = memo(function ReelNotesSlide({
         onMomentumScrollEnd={onMomentumEnd}
         style={{ flexGrow: 0 }}
         // Each card is as tall as its note, so the row is centred on its middle.
-        contentContainerStyle={{ paddingHorizontal: NOTE_CARD_SIDE, gap: NOTE_CARD_GAP, alignItems: 'center' }}
+        contentContainerStyle={{ paddingHorizontal: cardSide, gap: NOTE_CARD_GAP, alignItems: 'center' }}
       >
         {notes.map((note, index) => (
           <NoteCard
@@ -208,7 +210,7 @@ export const ReelNotesSlide = memo(function ReelNotesSlide({
         ))}
       </ScrollView>
 
-      <View style={{ paddingHorizontal: NOTE_CARD_SIDE, paddingTop: 16, gap: 14 }}>
+      <View style={{ paddingHorizontal: cardSide, paddingTop: 16, gap: 14 }}>
         {notes.length > 1 ? (
           <View accessible accessibilityLabel={`Note ${shownIndex + 1} of ${notes.length}`} style={{ flexDirection: 'row', justifyContent: 'center', gap: 5 }}>
             {notes.map((note, index) => (

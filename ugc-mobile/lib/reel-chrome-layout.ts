@@ -24,22 +24,29 @@ import { windowClassFor } from './window-class';
  *   slide and the zoom into it draw), widened about its centre to at least
  *   `REEL_CHROME_MIN_FRAME_WIDTH` so the caption keeps a phone's room beside a
  *   narrow picture.
- * - The rail stands just outside the picture's right edge, on the black, when
- *   the band there has room for it, as a reel on a large screen draws its
- *   actions; with no room (a picture as wide as the slide) it stands inside the
- *   frame's right edge, as on a phone.
- * - The caption starts 18pt inside the frame's left edge and is never wider than
- *   `REEL_CAPTION_MAX_WIDTH`, so a picture as wide as a tablet does not make a
- *   line of 170 characters.
+ * - The rail stands 6pt outside the frame's right edge, on the black, when the
+ *   band there holds it at its buttons' usual width, as a reel on a large
+ *   screen draws its actions (beside a picture narrower than the frame, that is
+ *   the frame's edge, not the picture's). With no room (a picture as wide as
+ *   the slide) it stands inside the frame's right edge, as on a phone. Either
+ *   way it stands on the caption's bottom line.
+ * - The caption starts 18pt inside the frame's left edge, keeps clear of the
+ *   rail at its widest, and is never wider than `REEL_CAPTION_MAX_WIDTH`, so a
+ *   picture as wide as a tablet does not make a line of 170 characters.
  * - The counter and the progress bar keep to the frame.
  *
- * A short window (a phone turned sideways: 411pt tall) has no room for the
- * rail's six to eight buttons in one column: it ran off the top of the slide
- * and the next slide's rail showed under it (Phase 0). There the rail closes
- * its gaps, then splits into columns, the first column nearest the picture.
- * The split is worked out from the slots the post has, with every count label
- * counted as drawn, so a save or a comment that adds a count never moves the
- * rail under the finger.
+ * A short window (a phone turned sideways: 360 to 430pt tall) has no room for
+ * the rail's six to eight buttons in one column: it ran off the top of the
+ * slide and the next slide's rail showed under it (Phase 0). There the rail
+ * closes its gaps, then splits into up to three columns, the first nearest
+ * the picture, under the badge row (outside the frame) or under the counter
+ * (inside it). The split is worked out from the slots the post has, with
+ * every count label counted as drawn, so a save or a comment that adds a count
+ * never moves the rail under the finger. An owner's own creation (eight slots)
+ * on a phone turned sideways can still be taller than three columns hold: its
+ * rail then rises above its limit, over a carousel's counter when it stands
+ * inside the frame. A guest's rail (six slots) fits every phone held sideways
+ * (`reel-chrome-layout.test.ts`); phones are to be held to portrait (Phase 2).
  *
  * Everything here is arithmetic on the slide's size, so it is the same in the
  * reel, in the window a post grows in out of its tile, and in the reel's
@@ -66,9 +73,15 @@ export const REEL_PLATE_RAIL_INSET = 90;
 export const REEL_CHROME_MIN_FRAME_WIDTH = 360;
 /** The widest the caption block gets: about 70 characters of its 14pt text. */
 export const REEL_CAPTION_MAX_WIDTH = 480;
-/** Between the picture's edge and a rail standing outside it. */
+/** The narrowest a wide window leaves the caption beside the rail: the creator row and its Follow pill. */
+export const REEL_CAPTION_MIN_WIDTH = 200;
+/** Between the frame's right edge and a rail standing outside it. */
 export const REEL_RAIL_OUTSIDE_GAP = 6;
-/** A rail button's narrowest (`minWidth`) and widest (`maxWidth`) in `components/reel-chrome.tsx`. */
+/**
+ * A rail button's narrowest (`minWidth`), what it draws with its usual short
+ * label, and widest (`maxWidth`), what a long label or a large text size can
+ * make it, in `components/reel-chrome.tsx`.
+ */
 export const REEL_RAIL_BUTTON_MIN_WIDTH = 64;
 export const REEL_RAIL_BUTTON_MAX_WIDTH = 76;
 /** Between two columns of a split rail: the buttons' own sides already part them. */
@@ -76,21 +89,26 @@ export const REEL_RAIL_COLUMN_GAP = 4;
 /** The rail's gaps when it is closed up to fit a short window. */
 export const REEL_RAIL_TIGHT_GAP = 4;
 export const REEL_RAIL_MAX_COLUMNS = 3;
+/** Between the caption block and a rail beside it, on a wide window. */
+export const REEL_CAPTION_RAIL_GAP = 10;
+/** Between a plate and a rail beside it, on a wide window. */
+export const REEL_PLATE_RAIL_GAP = 12;
 /**
  * Below the top strip's badge row (the media counter, `viewerTopBadgeTop`):
  * the pill's 25pt and 7 of air. A rail inside the frame, under the counter,
- * never climbs into it; one outside the picture climbs only to its top.
+ * never climbs into it; one outside the frame climbs only to its top.
  */
 export const REEL_TOP_BADGE_ROW_CLEARANCE = 32;
 
 // A rail button's drawing (`RailActionButton`): a bare icon in a 48pt square, a
 // round button of 54, and a 15pt label 5pt under either (pulled 2pt closer
-// under a bare icon).
-const BARE_BUTTON_HEIGHT = 48;
-const ROUND_BUTTON_HEIGHT = 54;
-const LABEL_GAP = 5;
-const LABEL_LINE_HEIGHT = 15;
-const BARE_LABEL_PULL = 2;
+// under a bare icon). `reel-chrome-layout.test.ts` reads them back out of the
+// button, so the fit follows the button if it changes.
+export const REEL_RAIL_BARE_BUTTON_HEIGHT = 48;
+export const REEL_RAIL_ROUND_BUTTON_HEIGHT = 54;
+export const REEL_RAIL_LABEL_GAP = 5;
+export const REEL_RAIL_LABEL_LINE_HEIGHT = 15;
+export const REEL_RAIL_BARE_LABEL_PULL = 2;
 
 /**
  * How a rail slot is drawn: a bare icon (Share, the •••), a bare icon with a
@@ -126,10 +144,10 @@ export function reelRailShapes(item: ImmersivePreviewItem): ReelRailSlotShape[] 
  * not change when one appears. The label grows with the system text size.
  */
 export function reelRailSlotHeight(shape: ReelRailSlotShape, fontScale = 1): number {
-  const label = LABEL_LINE_HEIGHT * (Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1);
-  if (shape === 'bare') return BARE_BUTTON_HEIGHT;
-  if (shape === 'bare-count') return BARE_BUTTON_HEIGHT + LABEL_GAP + label - BARE_LABEL_PULL;
-  return ROUND_BUTTON_HEIGHT + LABEL_GAP + label;
+  const label = REEL_RAIL_LABEL_LINE_HEIGHT * (Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1);
+  if (shape === 'bare') return REEL_RAIL_BARE_BUTTON_HEIGHT;
+  if (shape === 'bare-count') return REEL_RAIL_BARE_BUTTON_HEIGHT + REEL_RAIL_LABEL_GAP + label - REEL_RAIL_BARE_LABEL_PULL;
+  return REEL_RAIL_ROUND_BUTTON_HEIGHT + REEL_RAIL_LABEL_GAP + label;
 }
 
 /**
@@ -154,17 +172,19 @@ export interface ReelChromeFrame {
 
 /**
  * The frame the chrome follows in a slide of this size: the whole slide when it
- * is compact, otherwise the media's rectangle widened to at least
- * `REEL_CHROME_MIN_FRAME_WIDTH` about its centre and kept inside the slide.
+ * is compact, otherwise the media's rectangle widened to at least `minWidth`
+ * (`REEL_CHROME_MIN_FRAME_WIDTH` unless the rail needs more beside the
+ * caption) about its centre and kept inside the slide.
  */
-export function reelChromeFrame({ width, height, aspectRatio }: {
+export function reelChromeFrame({ width, height, aspectRatio, minWidth = REEL_CHROME_MIN_FRAME_WIDTH }: {
   width: number;
   height: number;
   aspectRatio: number | null | undefined;
+  minWidth?: number;
 }): ReelChromeFrame {
   if (windowClassFor(width) === 'compact') return { left: 0, right: 0 };
   const media = mediaRectInScreen({ width, height }, aspectRatio ?? REEL_NOMINAL_ASPECT_RATIO);
-  const frameWidth = Math.min(width, Math.max(media.width, REEL_CHROME_MIN_FRAME_WIDTH));
+  const frameWidth = Math.min(width, Math.max(media.width, minWidth));
   const left = Math.min(width - frameWidth, Math.max(0, media.x + media.width / 2 - frameWidth / 2));
   return { left, right: width - left - frameWidth };
 }
@@ -269,54 +289,55 @@ export function reelChromeLayout(input: ReelChromeLayoutInput): ReelChromeLayout
   const { width, height, topInset, bottomInset } = input;
   if (windowClassFor(width) === 'compact') return compactReelChromeLayout(bottomInset);
 
-  const frame = reelChromeFrame(input);
-  const frameLeftEdge = frame.left;
-  const frameRightEdge = width - frame.right;
+  let frame = reelChromeFrame(input);
+  let frameRightEdge = width - frame.right;
   const heights = input.rail.map((shape) => reelRailSlotHeight(shape, input.fontScale));
+  // On a wide window the rail stands on the caption's own bottom line, beside
+  // it or outside the frame: the caption leaves it its lane, and the progress
+  // bar's touch area ends below that line. (A phone keeps its 96pt lift.)
+  const railBottom = reelCaptionBottom(bottomInset);
 
-  // Outside the picture: nothing of the caption or the progress bar is under
-  // it, so it comes down to the caption's own bottom line, and nothing but the
-  // control row (Back, the sound control) is over it, as the counter is
-  // inside the frame: it may rise to the badge row.
-  const outsideBottom = reelCaptionBottom(bottomInset);
-  const outsideFit = fitReelRail(heights, height - outsideBottom - viewerTopBadgeTop(topInset));
+  // Outside the frame nothing but the control row (Back, the sound control)
+  // is over it, as the counter is inside the frame: it may rise to the badge
+  // row. It goes there when the band beside the frame holds it at its buttons'
+  // usual width.
+  const outsideFit = fitReelRail(heights, height - railBottom - viewerTopBadgeTop(topInset));
   const outsideRoom = width - frameRightEdge;
-  const outsideNeeds = REEL_RAIL_OUTSIDE_GAP + railSpan(outsideFit.columns, REEL_RAIL_BUTTON_MAX_WIDTH) + REEL_RAIL_EDGE_INSET;
+  const outsideNeeds = REEL_RAIL_OUTSIDE_GAP + railSpan(outsideFit.columns, REEL_RAIL_BUTTON_MIN_WIDTH) + REEL_RAIL_EDGE_INSET;
 
   let rail: ReelRailLayout;
   if (outsideRoom >= outsideNeeds) {
-    rail = {
-      placement: 'outside',
-      left: frameRightEdge + REEL_RAIL_OUTSIDE_GAP,
-      right: null,
-      bottom: outsideBottom,
-      ...outsideFit,
-    };
+    // Kept on the screen at the widest its buttons can draw (a long label at a
+    // large text size), it moves into the frame's corner, but never past the
+    // counter's 18pt, so it never stands under the counter.
+    const widest = railSpan(outsideFit.columns, REEL_RAIL_BUTTON_MAX_WIDTH);
+    const left = Math.max(
+      frameRightEdge - REEL_COUNTER_SIDE_INSET,
+      Math.min(frameRightEdge + REEL_RAIL_OUTSIDE_GAP, width - REEL_RAIL_EDGE_INSET - widest),
+    );
+    rail = { placement: 'outside', left, right: null, bottom: railBottom, ...outsideFit };
   } else {
-    // Inside the frame, as on a phone: above the caption and the progress bar,
-    // and under the counter's badge row.
-    const bottom = bottomInset + REEL_RAIL_BOTTOM_LIFT;
+    // Inside the frame, as on a phone, and under the counter's badge row. A
+    // frame too narrow for the caption beside the rail's columns is widened
+    // until it holds both: on a small phone turned sideways (640 × 360) three
+    // columns inside a 360pt frame left the caption 82pt.
     const top = viewerTopBadgeTop(topInset) + REEL_TOP_BADGE_ROW_CLEARANCE;
-    rail = {
-      placement: 'inside',
-      left: null,
-      right: frame.right + REEL_RAIL_EDGE_INSET,
-      bottom,
-      ...fitReelRail(heights, height - bottom - top),
-    };
+    const fit = fitReelRail(heights, height - railBottom - top);
+    const needs = REEL_CAPTION_SIDE_INSET + REEL_CAPTION_MIN_WIDTH + REEL_CAPTION_RAIL_GAP
+      + railSpan(fit.columns, REEL_RAIL_BUTTON_MAX_WIDTH) + REEL_RAIL_EDGE_INSET;
+    if (width - frame.left - frame.right < needs) {
+      frame = reelChromeFrame({ ...input, minWidth: Math.max(REEL_CHROME_MIN_FRAME_WIDTH, needs) });
+      frameRightEdge = width - frame.right;
+    }
+    rail = { placement: 'inside', left: null, right: frame.right + REEL_RAIL_EDGE_INSET, bottom: railBottom, ...fit };
   }
 
-  // Beside a rail inside the frame the caption and a plate leave the room the
-  // phone leaves for one column, and a button's width more for each other one.
-  const extraColumns = railSpan(rail.columns, REEL_RAIL_BUTTON_MIN_WIDTH) - REEL_RAIL_BUTTON_MIN_WIDTH;
-  const captionRightLimit = rail.placement === 'inside'
-    ? frameRightEdge - REEL_CAPTION_RAIL_INSET - extraColumns
-    : frameRightEdge - REEL_CAPTION_SIDE_INSET;
-  const captionLeft = frameLeftEdge + REEL_CAPTION_SIDE_INSET;
+  // Beside the rail the caption and a plate keep clear of it at its widest.
+  const railLeftEdge = rail.left ?? width - (rail.right ?? 0) - railSpan(rail.columns, REEL_RAIL_BUTTON_MAX_WIDTH);
+  const captionRightLimit = Math.min(frameRightEdge - REEL_CAPTION_SIDE_INSET, railLeftEdge - REEL_CAPTION_RAIL_GAP);
+  const captionLeft = frame.left + REEL_CAPTION_SIDE_INSET;
   const captionWidth = Math.max(0, Math.min(REEL_CAPTION_MAX_WIDTH, captionRightLimit - captionLeft));
-  const plateRight = rail.placement === 'inside'
-    ? frame.right + REEL_PLATE_RAIL_INSET + extraColumns
-    : frame.right + REEL_PLATE_SIDE_INSET;
+  const plateRight = width - Math.min(frameRightEdge - REEL_PLATE_SIDE_INSET, railLeftEdge - REEL_PLATE_RAIL_GAP);
 
   return {
     frame,
@@ -326,6 +347,24 @@ export function reelChromeLayout(input: ReelChromeLayoutInput): ReelChromeLayout
     progress: { left: frame.left, right: frame.right },
     plate: { left: frame.left + REEL_PLATE_SIDE_INSET, right: plateRight },
   };
+}
+
+/** A note card's side gap on a phone (`components/reel-notes-slide.tsx`): the neighbours peek in this far. */
+export const REEL_NOTE_CARD_SIDE = 40;
+/** The widest a note card gets: its writing past this reads as a banner. */
+export const REEL_NOTE_CARD_MAX_WIDTH = 520;
+
+/**
+ * A notes slide's card: on a phone the slide's width less 40pt each side, the
+ * neighbours peeking in; on a wider window no wider than
+ * `REEL_NOTE_CARD_MAX_WIDTH`, centred, the neighbours peeking from further
+ * out. Stretched across a tablet held sideways, a card was 1200pt wide.
+ */
+export function reelNoteCardLayout(width: number): { cardWidth: number; side: number } {
+  const phone = { cardWidth: width - REEL_NOTE_CARD_SIDE * 2, side: REEL_NOTE_CARD_SIDE };
+  if (windowClassFor(width) === 'compact') return phone;
+  const cardWidth = Math.min(phone.cardWidth, REEL_NOTE_CARD_MAX_WIDTH);
+  return { cardWidth, side: (width - cardWidth) / 2 };
 }
 
 /** `reelChromeLayout` for a post, from what the slide knows of it. */

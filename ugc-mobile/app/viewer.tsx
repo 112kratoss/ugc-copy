@@ -83,7 +83,7 @@ import {
 import { itemsWithoutBlockedRemixCredits } from '@/lib/remix-credit/remix-credit';
 import { createLeavesMediaReport, leavesMediaPage, viewerNativeBackOptions, viewerNativeBarSoundOptions } from '@/lib/viewer-native-back';
 import { createReelHandoffPage, useReelChromePage, type ReelHandoffPage } from '@/lib/reel-chrome-page';
-import { reelChromeAspectRatio, reelChromeFrame, reelChromeLayoutFor, type ReelChromeLayout } from '@/lib/reel-chrome-layout';
+import { compactReelChromeLayout, reelChromeLayoutFor, type ReelChromeLayout } from '@/lib/reel-chrome-layout';
 import { createReelClosing, useReelClosing, type ReelClosing } from '@/lib/reel-closing';
 import { reelLeaveFor } from '@/lib/reel-leave';
 import {
@@ -2622,8 +2622,11 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   const { fontScale } = useWindowDimensions();
   // Where the chrome follows the media: the whole slide on a phone, the
   // picture's frame on a wider window (lib/reel-chrome-layout.ts). The
-  // progress bar keeps to it with the caption.
-  const chromeFrame = reelChromeFrame({ width, height, aspectRatio: reelChromeAspectRatio(item) });
+  // progress bar keeps to it with the caption, as `ReelSlideChrome` lays it out.
+  const chromeProgress = useMemo(
+    () => reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }).progress,
+    [bottomInset, fontScale, height, item, topInset, width],
+  );
   // Joins the progress bar in this slide's chrome to the video playing on one
   // of its media pages (components/reel-progress-bar.tsx).
   const scrubber = useReelScrubberStore();
@@ -2817,7 +2820,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
             sits on a chip of its own). It has nothing to draw until a video on
             this slide plays. */}
         <MediaZoomChrome>
-          <ReelProgressBar store={scrubber} bottomInset={bottomInset} captionSlopBelow={captionSlopBelow} frame={chromeFrame} />
+          <ReelProgressBar store={scrubber} bottomInset={bottomInset} captionSlopBelow={captionSlopBelow} frame={chromeProgress} />
         </MediaZoomChrome>
       </Animated.View>
       <DoubleTapSaveHeart
@@ -3148,6 +3151,9 @@ function DoubleTapSaveHeart({
   );
 }
 
+/** A media or details page draws no plate; it is handed the phone's, unused. */
+const PHONE_PLATE = compactReelChromeLayout(0).plate;
+
 function MediaSlidePage({
   active,
   detailsParts,
@@ -3212,8 +3218,10 @@ function MediaSlidePage({
   const { fontScale } = useWindowDimensions();
   // A written, audio or status page draws its plate in the frame the chrome
   // follows: the phone's 22pt and 90pt, or a phone's width beside the rail on
-  // a wider window (lib/reel-chrome-layout.ts).
-  const plate = reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }).plate;
+  // a wider window (lib/reel-chrome-layout.ts). Worked out for those pages only.
+  const plate = page.type === 'text' || page.type === 'audio' || page.type === 'status'
+    ? reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }).plate
+    : PHONE_PLATE;
   return (
     <View style={{ width, height, backgroundColor: ground }}>
       {page.type === 'details' ? (
