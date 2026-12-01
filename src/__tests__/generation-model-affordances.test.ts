@@ -37,6 +37,11 @@ describe('descriptor-driven affordances', () => {
     expect(fromDescriptor.frames.end, `${modelId} frames.end`).toBe(fromFallback.frames.end);
     expect(fromDescriptor.frames.startRequired, `${modelId} startRequired`).toBe(fromFallback.frames.startRequired);
     expect(fromDescriptor.namedVideoElements.enabled, `${modelId} namedVideoElements`).toBe(fromFallback.namedVideoElements.enabled);
+    // The workflow canvas's run check reads these two off the fallback (workflow-canvas.ts).
+    expect(fromDescriptor.referenceVideos.maxDurationSeconds, `${modelId} referenceVideos.maxDurationSeconds`)
+      .toBe(fromFallback.referenceVideos.maxDurationSeconds);
+    expect(fromDescriptor.inputChoice.referencesBudget, `${modelId} referencesBudget`)
+      .toEqual(fromFallback.inputChoice.referencesBudget);
   });
 
   it.each(videoModelIds)('%s: reference capacity is reachable from the default state', (modelId) => {
