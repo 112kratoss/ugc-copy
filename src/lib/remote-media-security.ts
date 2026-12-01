@@ -412,15 +412,25 @@ export function isAllowlistedRemoteMediaUrl(
   }
 }
 
+/** The kind's own limit, or a tighter one a caller gives; never a looser one. */
+export function remoteMediaByteLimit(kind: RemoteMediaKind, maxBytes?: number): number {
+  return typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes > 0
+    ? Math.min(Math.floor(maxBytes), MAX_REMOTE_MEDIA_BYTES[kind])
+    : MAX_REMOTE_MEDIA_BYTES[kind];
+}
+
 export async function openAllowlistedRemoteMedia({
   url: rawUrl,
   kind,
+  maxBytes,
   fetcher = fetch,
   lookup = defaultLookup,
   allowedHosts = configuredRemoteMediaHosts(),
 }: {
   url: string;
   kind: RemoteMediaKind;
+  /** A tighter bound than the kind's own, for a file whose size the caller already knows. */
+  maxBytes?: number;
 } & RemoteMediaDownloadDependencies): Promise<AllowlistedRemoteMediaStream> {
   let url = parseAndValidateRemoteUrl(rawUrl, allowedHosts);
 
@@ -449,7 +459,7 @@ export async function openAllowlistedRemoteMedia({
     const contentType = validateContentType(response, kind);
     const { body, contentLength } = await openBoundedBody(
       response,
-      MAX_REMOTE_MEDIA_BYTES[kind],
+      remoteMediaByteLimit(kind, maxBytes),
       contentType,
     );
     return {

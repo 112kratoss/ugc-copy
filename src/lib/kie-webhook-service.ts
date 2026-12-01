@@ -155,6 +155,8 @@ function resolveNowMs(input: KieWebhookRouteInput) {
 }
 
 export async function handleKieWebhookForRoute(input: KieWebhookRouteInput): Promise<KieWebhookRouteResult> {
+  // By the clock, not `nowMs`: the workflow pass after the import shares this function's time.
+  const invocationStartedAtMs = Date.now();
   const { request } = input;
   const body = await readBoundedWebhookBody(request);
   if (!body.ok) {
@@ -259,6 +261,7 @@ export async function handleKieWebhookForRoute(input: KieWebhookRouteInput): Pro
             WORKFLOW_RUN_STEP_BATCH_LIMIT,
             Math.max(1, completion.completed + outputImports.completed),
           ),
+          invocationStartedAtMs,
         });
         await processTemplateRunJobs({
           client: serviceClient,

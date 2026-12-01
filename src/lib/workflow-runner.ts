@@ -44,6 +44,7 @@ import {
   isApprovalGateNode,
   isSeedance2VideoModel,
   isRunnableNode,
+  isWorkflowUtilityNode,
   normalizeNodeData,
   normalizeWorkflowGraph,
   resolveNodeInputs,
@@ -93,6 +94,12 @@ import { probeMediaDurationSeconds } from '@/lib/video-rendition';
 import { workflowVideoStepQuoteFacts, workflowVideoStepSendsReferenceMedia } from '@/lib/workflow-video-step-quote';
 import { catalogMotionInputSlots } from '../../ugc-mobile/lib/model-catalog/protocol';
 import { withProviderAdmissionTurn } from '@/lib/provider-admission';
+import {
+  executeWorkflowUtilityNode,
+  latestWorkflowUtilityStepStartMs,
+  workflowUtilityFfmpegDeadlineMs,
+  WorkflowUtilityStepOutOfTimeError,
+} from '@/lib/workflow-utility-steps';
 
 export interface WorkflowRunExecutionResult {
   runId: string;
@@ -690,6 +697,8 @@ export async function advanceWorkflowRunOnce(params: {
   supabase: SupabaseClient;
   canvasId: string;
   runId: string;
+  /** When the function this advance runs in began; a utility step starts only if it can end inside it. */
+  invocationStartedAtMs?: number;
 }) {
   const { canvasId, runId } = params;
   const monitorKey = getWorkflowRunMonitorKey(canvasId, runId);
@@ -1550,12 +1559,30 @@ function stepBusySince(step: HydratedRunStep): number | null {
   return Number.isFinite(time) ? time : null;
 }
 
+/** Best effort: a file left behind is a cost, not a fault the run can do anything about. */
+async function removeOrphanedUtilityOutput(supabase: SupabaseClient, outputUrl: unknown, runId: string) {
+  const separator = typeof outputUrl === 'string' ? outputUrl.indexOf('/') : -1;
+  if (separator <= 0) return;
+  const bucket = (outputUrl as string).slice(0, separator);
+  const filePath = (outputUrl as string).slice(separator + 1);
+  try {
+    const { error } = await supabase.storage.from(bucket).remove([filePath]);
+    if (error) throw error;
+  } catch (error) {
+    logBackendWarning('workflow_utility_output_orphaned', { runId, bucket, filePath, error });
+  }
+}
+
 async function advanceWorkflowRunProgress(params: {
   supabase: SupabaseClient;
   canvasId: string;
   runId: string;
+  invocationStartedAtMs?: number;
 }) {
   const { supabase, canvasId, runId } = params;
+  const advanceStartedAt = Date.now();
+  // The function this advance runs in began no later than the advance did.
+  const invocationStartedAt = Math.min(params.invocationStartedAtMs ?? advanceStartedAt, advanceStartedAt);
   const { run, graph, steps: originalSteps } = await loadWorkflowRunState({
     supabase,
     canvasId,
@@ -1575,6 +1602,13 @@ async function advanceWorkflowRunProgress(params: {
   }
 
   const executionOrder = getExecutionOrder(workingGraph, run.start_node_id, run.mode);
+  // A utility step left queued because this function had no time left for it: the run's job is
+  // kept for the next pass even when the run reads as awaiting an approval, which would close it.
+  let heldForTime = false;
+  const holdForTime = (nodeId: string) => {
+    heldForTime = true;
+    workingGraph = updateNodeRunState(workingGraph, nodeId, { status: 'queued', error: null });
+  };
   const stepIndexByNodeId = new Map(hydratedSteps.map((step, index) => [step.node_id, index]));
   for (const nodeId of executionOrder) {
     const stepIndex = stepIndexByNodeId.get(nodeId);
@@ -1663,6 +1697,70 @@ async function advanceWorkflowRunProgress(params: {
         started_at: blockedStep.started_at,
         finished_at: blockedStep.finished_at,
       });
+      continue;
+    }
+
+    if (isWorkflowUtilityNode(node)) {
+      // A cut starts only while it can still end inside the function: the worker's batch shares
+      // one 300 s invocation with other accounts' runs, and a cut can take its whole time limit.
+      // One left queued here is cut when the run is next picked up (review, 2026-12-02).
+      if (Date.now() > latestWorkflowUtilityStepStartMs(node, invocationStartedAt)) {
+        holdForTime(node.id);
+        continue;
+      }
+      // A utility step runs here, inside the worker, with no provider and no credits: its clip
+      // is ready, so it is cut now and the step ends with the file it made, or with the reason
+      // the clip could not be used. A failure of storage or of the machine throws out of the
+      // advance, the step stays queued, and the worker tries it again; its output is written to
+      // the same file each try.
+      let outcome: Awaited<ReturnType<typeof executeWorkflowUtilityNode>>;
+      try {
+        outcome = await executeWorkflowUtilityNode({
+          supabase,
+          userId: run.user_id,
+          runId: run.id,
+          node,
+          graph: workingGraph,
+          ffmpegDeadlineMs: workflowUtilityFfmpegDeadlineMs(invocationStartedAt),
+        });
+      } catch (error) {
+        // Its clip took long enough to stage that ffmpeg could no longer end inside the function.
+        if (error instanceof WorkflowUtilityStepOutOfTimeError) {
+          holdForTime(node.id);
+          continue;
+        }
+        throw error;
+      }
+      const utilityStep: HydratedRunStep = {
+        ...queuedStep,
+        status: outcome.status,
+        input_snapshot: outcome.input_snapshot,
+        output_snapshot: outcome.status === 'succeeded' ? outcome.output_snapshot : null,
+        error_message: outcome.status === 'failed' ? outcome.error_message : null,
+        started_at: startedAt,
+        finished_at: new Date().toISOString(),
+      };
+      hydratedSteps[stepIndex] = utilityStep;
+      workingGraph = applyStepToGraph(workingGraph, utilityStep);
+      const { data: written, error: writeError } = await supabase
+        .from('workflow_canvas_run_steps')
+        .update({
+          status: utilityStep.status,
+          input_snapshot: utilityStep.input_snapshot,
+          output_snapshot: utilityStep.output_snapshot,
+          error_message: utilityStep.error_message,
+          started_at: utilityStep.started_at,
+          finished_at: utilityStep.finished_at,
+        })
+        .eq('id', queuedStep.id)
+        .eq('run_id', run.id)
+        .select('id');
+      if (writeError) throw writeError;
+      // The run went while the clip was cut (its canvas was deleted): nothing will name the file
+      // the cut kept, so nothing would ever remove it. It goes now.
+      if ((written ?? []).length === 0 && outcome.status === 'succeeded') {
+        await removeOrphanedUtilityOutput(supabase, outcome.output_snapshot.outputUrl, run.id);
+      }
       continue;
     }
 
@@ -1845,11 +1943,14 @@ async function advanceWorkflowRunProgress(params: {
     });
   }
 
-  return buildWorkflowRunResponse({
-    ...run,
-    status: nextRunStatus,
-    finished_at: nextFinishedAt,
-  }, hydratedSteps);
+  return {
+    ...buildWorkflowRunResponse({
+      ...run,
+      status: nextRunStatus,
+      finished_at: nextFinishedAt,
+    }, hydratedSteps),
+    ...(heldForTime ? { heldForTime: true } : {}),
+  };
 }
 
 /** What a step says when its run was ended on our side before the step ran. */
