@@ -72,11 +72,22 @@ export function describeProviderFailure(raw: string | null | undefined): string 
     return UNKNOWN_PROVIDER_FAILURE;
   }
 
+  return describeKnownProviderRefusal(trimmed) ?? trimmed;
+}
+
+/**
+ * The creator's words for a provider refusal a rule knows, or null for any other text.
+ * A start its provider refuses at submission reads it too (`getPublicGenerationStartFailure`),
+ * so the same refusal says the same thing whether it is met then or later.
+ */
+export function describeKnownProviderRefusal(raw: string | null | undefined): string | null {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return null;
+
   const rule = PROVIDER_FAILURE_RULES.find(
     (candidate) => candidate.patterns.some((pattern) => pattern.test(trimmed)),
   );
-
-  return rule ? rule.message : trimmed;
+  return rule ? rule.message : null;
 }
 
 /**

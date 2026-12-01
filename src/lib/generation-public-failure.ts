@@ -1,3 +1,5 @@
+import { describeKnownProviderRefusal } from '@/lib/provider-failure-messages';
+
 export type GenerationStartFailureCode =
   | 'insufficient_credits'
   | 'invalid_input_media'
@@ -368,6 +370,15 @@ export function getPublicGenerationStartFailure(error: unknown): PublicGeneratio
       code: 'insufficient_credits',
       message: 'Insufficient credits for this generation step.',
     };
+  }
+
+  // A model's own safety check refusing the request at submission ("Your prompt was
+  // flagged by Website as violating content policies."), in the words the same refusal
+  // is stored in when it is met later. Before the transient checks: a direct provider
+  // 500 carrying it is a refusal, not an outage to retry.
+  const knownRefusal = describeKnownProviderRefusal(errorMessage(error));
+  if (knownRefusal) {
+    return { code: 'provider_rejected', message: knownRefusal };
   }
 
   // Transient provider failures take precedence over media words in messages
