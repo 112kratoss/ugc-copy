@@ -55,13 +55,17 @@ type ImportOutcome = { generation: GenerationRow; outcome: 'succeeded' | 'blocke
 async function importOne(client: SupabaseClient, job: GenerationOutputImportJob): Promise<ImportOutcome> {
   const generation = await loadGeneration(client, job.generation_id);
   if (generation.status === 'succeeded' && generation.output_url) return { generation, outcome: 'succeeded' };
+  const knownBlocked = typeof job.last_error === 'string' && job.last_error.startsWith(GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX);
+  // A block whose settlement committed but lost its answer: the run is already
+  // failed and refunded, and only the creator's notice and the job are left.
+  if (generation.status === 'failed' && knownBlocked) return { generation, outcome: 'blocked' };
   if (generation.status === 'failed') {
     throw new Error('Generation settled as failed before its provider output could be imported.');
   }
 
   // A block an earlier try could not settle is settled first, before anything
   // is downloaded: a failed download would overwrite its record.
-  if (typeof job.last_error === 'string' && job.last_error.startsWith(GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX)) {
+  if (knownBlocked) {
     const settled = await settleKnownBlockedOutput(client, client, generation, job.provider_completed_at);
     if (settled === 'blocked') return { generation, outcome: 'blocked' };
     if (settled !== 'succeeded') throw new Error(`Blocked output settled as ${settled}.`);
