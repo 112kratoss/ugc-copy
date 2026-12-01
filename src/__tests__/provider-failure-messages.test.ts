@@ -63,6 +63,62 @@ describe('describeProviderFailure', () => {
   });
 });
 
+describe('a model\'s own safety refusal', () => {
+  // Verbatim failure reasons stored on production generations, 2026-09-17 to
+  // 2026-11-30. Each passed through untouched: GPT Image 2's named OpenAI and spoke
+  // as "we" for the model's maker, and Flux's blamed a "website".
+  const GPT_IMAGE_2_REFUSAL = "Sorry, but the image we created may violate OpenAI's content policies.";
+  const FLUX_2_PRO_REFUSAL = 'your prompt was flagged by website as violating content policies.';
+  const NANO_BANANA_2_REFUSAL = 'The input or output was flagged as sensitive. Please try again with different inputs.';
+  // OpenAI's documented refusal for its image API, not yet seen through Kie.
+  const OPENAI_API_REFUSAL = 'Your request was rejected as a result of our safety system.';
+  const REFUSALS = [GPT_IMAGE_2_REFUSAL, FLUX_2_PRO_REFUSAL, NANO_BANANA_2_REFUSAL, OPENAI_API_REFUSAL];
+
+  it('rewrites every shape into one message in Magic Booklet\'s own words', () => {
+    const described = describeProviderFailure(GPT_IMAGE_2_REFUSAL);
+
+    expect(described).toContain('safety check');
+    expect(described).toContain('Change your prompt');
+    for (const refusal of REFUSALS) {
+      expect(describeProviderFailure(refusal)).toBe(described);
+    }
+  });
+
+  it('names no provider and no one else\'s policy', () => {
+    for (const refusal of REFUSALS) {
+      const described = describeProviderFailure(refusal);
+      expect(described).not.toMatch(/openai|google|website|content polic/i);
+    }
+  });
+
+  it('leaves the credits to the creator pages, which already say they are back', () => {
+    expect(describeProviderFailure(GPT_IMAGE_2_REFUSAL)).not.toMatch(/credit/i);
+  });
+
+  it('matches regardless of case, apostrophe or surrounding text', () => {
+    const described = describeProviderFailure(GPT_IMAGE_2_REFUSAL);
+    expect(describeProviderFailure('Task failed: the image may violate OpenAI’s content policy')).toBe(described);
+    expect(describeProviderFailure('FLAGGED AS SENSITIVE')).toBe(described);
+  });
+
+  it('is stored rewritten, so no creator page ever shows the provider\'s words', () => {
+    expect(readProviderFailureReason({ failMsg: GPT_IMAGE_2_REFUSAL })).toBe(
+      describeProviderFailure(GPT_IMAGE_2_REFUSAL),
+    );
+  });
+
+  it('is not offered as the same run again, in the provider\'s words or the stored rewrite', () => {
+    for (const refusal of REFUSALS) {
+      expect(isRetryableProviderFailure(refusal)).toBe(false);
+    }
+    expect(isRetryableProviderFailure(describeProviderFailure(GPT_IMAGE_2_REFUSAL))).toBe(false);
+  });
+
+  it('keeps the likeness refusal, which says more, ahead of it', () => {
+    expect(describeProviderFailure('InputImageSensitiveContentDetected.PolicyViolation')).toContain('real person');
+  });
+});
+
 describe('readProviderFailureReason', () => {
   // The reason to *store*: the provider's own words, rewritten for creators, or
   // null when the task carries none. A placeholder is not a reason, and because
