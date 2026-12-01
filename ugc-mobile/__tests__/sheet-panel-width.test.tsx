@@ -102,30 +102,62 @@ describe('every bottom sheet takes the cap', () => {
     });
   }
 
-  /**
-   * Sheets with a grabber that draw no `SheetPanel`, and how their width is held. Each says why.
-   */
-  const OWN_PANELS: Record<string, string> = {
-    'components/magic-create-menu.tsx': 'the Create menu: a panel of its own, held to 520 by its own rule',
-    'components/comments-sheet.tsx': "draws its own panel, which the reel's large-screen work owns (2026-12-02): it takes `useSheetPanelFrame`, or a side panel",
+  /** Comments may name a component; only code counts. A `//` after a colon is a URL, not a comment. */
+  const stripComments = (source: string) => source
+    .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ' '))
+    .replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+  const count = (code: string, pattern: RegExp) => (code.match(pattern) ?? []).length;
+  /** A file's sheets (its grabbers), and the panels held to the cap in it (`SheetPanel`s and frames taken). */
+  const tally = (source: string) => {
+    const code = stripComments(source);
+    return {
+      grabbers: count(code, /<SheetGrabber\b/g),
+      held: count(code, /<SheetPanel\b/g) + count(code, /\buseSheetPanelFrame\(\)/g),
+    };
   };
 
-  it('draws every sheet with a grabber in a SheetPanel, or holds its own panel', () => {
+  /**
+   * Sheets with a grabber that draw no `SheetPanel`, how many in the file, and
+   * how their width is held. Each says why.
+   */
+  const OWN_PANELS: Record<string, { sheets: number; why: string; holds?: string }> = {
+    'components/magic-create-menu.tsx': {
+      sheets: 1,
+      why: 'the Create menu: a panel of its own, held to 520 by its own rule',
+      holds: 'Math.min(520',
+    },
+    'components/comments-sheet.tsx': {
+      sheets: 1,
+      why: "draws its own panel, which the reel's large-screen work owns (2026-12-02): it takes `useSheetPanelFrame` in its sheet presentation, or a side panel",
+    },
+  };
+
+  it('holds every sheet with a grabber to the cap, one panel or frame per grabber', () => {
     const files = ['app', 'components'].flatMap((root) => sourceFiles(path.join(mobileRoot, root)));
     const unheld = files.flatMap((file) => {
       const relative = path.relative(mobileRoot, file).split(path.sep).join('/');
-      const source = readFileSync(file, 'utf8');
-      if (!source.includes('<SheetGrabber')) return [];
-      if (source.includes('<SheetPanel') || source.includes('useSheetPanelFrame(')) return [];
-      return OWN_PANELS[relative] ? [] : [relative];
+      if (relative === 'components/sheet-chrome.tsx') return [];
+      const { grabbers, held } = tally(readFileSync(file, 'utf8'));
+      const allowed = OWN_PANELS[relative]?.sheets ?? 0;
+      return grabbers > held + allowed ? [`${relative}: ${grabbers} sheets, ${held} held, ${allowed} of their own`] : [];
     });
     expect(unheld).toEqual([]);
   });
 
-  it('keeps the list of own panels true', () => {
-    for (const relative of Object.keys(OWN_PANELS)) {
+  it('keeps the list of own panels true: their sheets there, their own cap kept, none of them on the frame yet', () => {
+    for (const [relative, entry] of Object.entries(OWN_PANELS)) {
       const source = readFileSync(path.join(mobileRoot, relative), 'utf8');
-      expect(source, relative).toContain('<SheetGrabber');
+      const { grabbers, held } = tally(source);
+      expect(grabbers, relative).toBe(entry.sheets);
+      // A sheet that has taken the frame comes off this list.
+      expect(held, relative).toBe(0);
+      if (entry.holds) expect(source, relative).toContain(entry.holds);
     }
+  });
+
+  it('counts a sheet as held only where code holds it, not where a comment names it', () => {
+    expect(tally('<SheetGrabber drag={drag} />\n// <SheetPanel> and useSheetPanelFrame() later')).toEqual({ grabbers: 1, held: 0 });
+    expect(tally('<SheetPanel style={s}><SheetGrabber drag={drag} /></SheetPanel>')).toEqual({ grabbers: 1, held: 1 });
+    expect(tally('const frame = useSheetPanelFrame();\n<SheetGrabber drag={a} />\n<SheetGrabber drag={b} />')).toEqual({ grabbers: 2, held: 1 });
   });
 });
