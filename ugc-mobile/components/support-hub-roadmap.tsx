@@ -28,6 +28,7 @@ import {
 } from '@/lib/support-hub-view-model';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useReadableColumn } from '@/lib/use-readable-column';
 
 /** The glyph beside a group's heading: a hammer for Building, a telescope for Exploring, a rocket for Shipped. */
 function statusIcon(status: SupportRoadmapStatus) {
@@ -46,6 +47,7 @@ function statusIcon(status: SupportRoadmapStatus) {
 export function SupportRoadmapTab({ onSuggestFeature }: { onSuggestFeature: () => void }) {
   const { api, user } = useAuth();
   const theme = useAppTheme();
+  const column = useReadableColumn();
   const queryClient = useQueryClient();
   const userId = user?.id ?? null;
   const roadmapQuery = useQuery({
@@ -195,7 +197,8 @@ export function SupportRoadmapTab({ onSuggestFeature }: { onSuggestFeature: () =
       showsVerticalScrollIndicator={false}
       style={{ flex: 1, backgroundColor: theme.colors.background }}
       contentContainerStyle={{
-        paddingHorizontal: appTheme.spacing.screen,
+        // In the readable column on a foldable or a tablet.
+        paddingHorizontal: appTheme.spacing.screen + column.inset,
         paddingTop: appTheme.spacing.compact,
         paddingBottom: appTheme.spacing.section,
       }}

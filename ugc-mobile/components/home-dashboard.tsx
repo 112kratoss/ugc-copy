@@ -49,6 +49,7 @@ import { createHomeShelfInView } from '@/lib/home-shelf-auto-advance';
 import { takeOffHomeShelf } from '@/lib/home-shelf-cache';
 import { homeShelfGuestReturnTo, isHomeShelfInView, readHomeShelfItems } from '@/lib/home-shelf-view-model';
 import { createHomeFeedPlaybackController } from '@/lib/home-feed-playback';
+import { feedMediaMaxHeight, homeFeedColumn } from '@/lib/readable-column';
 import { createFeedVideoActivationStore, FeedVideoActivationContext } from '@/lib/feed-video-activation';
 import { useAppForeground } from '@/lib/app-foreground';
 import { buildFeedFeedbackMenu, canHideFeedCreator, isOwnFeedPost } from '@/lib/feed-feedback-menu';
@@ -180,8 +181,13 @@ export function HomeDashboard() {
   const newPostsPillTop = topInset + HOME_TOP_BAR_BOTTOM + appTheme.spacing.compact;
   const bottomInset = resolvedBottomInset(insets.bottom);
   const tabBarMetrics = getMagicTabBarMetrics(width, bottomInset);
-  const pageWidth = Math.min(width, 430);
+  // Home's column (`lib/readable-column.ts`): a phone's page as it has always
+  // been drawn, and on a foldable or a tablet that same page centred in the
+  // window, its pictures no taller than most of the window's height.
+  const column = homeFeedColumn(width);
+  const pageWidth = column.width;
   const isCompact = pageWidth < 390;
+  const mediaMaxHeight = feedMediaMaxHeight(width, windowHeight);
   const feedRef = useRef<FlashListRef<HomeFeedCard>>(null);
   useScrollToTop(feedRef);
   // A block or hide made from a screen pushed over Home takes posts out of its
@@ -195,6 +201,9 @@ export function HomeDashboard() {
   const laneRestoreRef = useRef<number | null>(null);
   const horizontalPadding = isCompact ? 15 : 18;
   const contentWidth = pageWidth - horizontalPadding * 2;
+  // Everything in the column is padded from the window's edge by this: the
+  // page's own padding, plus the margin that centres the column (0 on a phone).
+  const columnPadding = horizontalPadding + column.inset;
 
   // Drawn by the root layout, beside the navigator (lib/side-menu-host.ts).
   const sideMenu = useWorkspaceSideMenuState();
@@ -1237,10 +1246,11 @@ export function HomeDashboard() {
   // calling an old `remixItem` (and the `user` inside it) until a listed value
   // happened to change.
   const renderCard: ListRenderItem<HomeFeedCard> = ({ item: card, index }) => (
-    <Reveal index={index} enabled={index < FEED_REVEAL_COUNT} style={{ paddingHorizontal: horizontalPadding }}>
+    <Reveal index={index} enabled={index < FEED_REVEAL_COUNT} style={{ paddingHorizontal: columnPadding }}>
       <HomeFeedCardView
         card={card}
         contentWidth={contentWidth}
+        mediaMaxHeight={mediaMaxHeight}
         onOpen={(zoom) => openCard(card, { zoom })}
         onReadMore={() => openCard(card, {
           initialPage: 'details',
@@ -1342,7 +1352,7 @@ export function HomeDashboard() {
         contentContainerStyle={{ paddingTop: topInset, paddingBottom: tabBarMetrics.contentBottomPadding + 24 }}
         ListHeaderComponent={(
           <View style={{ gap: 18, paddingTop: 10, paddingBottom: 6 }}>
-            <View style={{ paddingHorizontal: horizontalPadding, gap: 12 }}>
+            <View style={{ paddingHorizontal: columnPadding, gap: 12 }}>
               <HomeTopBar
                 credits={credits}
                 askToSignUp={signUpNeededToCreate({ credits, hasUser: Boolean(user) })}
@@ -1357,8 +1367,12 @@ export function HomeDashboard() {
               <GuestMergeBanner />
             </View>
 
-            {/* Not flattened on Android: measureInWindow needs a real view. */}
-            <View ref={shelfRef} collapsable={false} onLayout={measureShelf}>
+            {/* Not flattened on Android: measureInWindow needs a real view.
+                Held to the column on a wide window, as the web's shelf keeps
+                to its column's margins from 40rem: the row is a phone's row,
+                its cards scrolling within the column rather than out to the
+                window's edges. */}
+            <View ref={shelfRef} collapsable={false} onLayout={measureShelf} style={{ marginHorizontal: column.inset }}>
               <HomeShelf
                 items={shelfItems}
                 isLoading={shelfQuery.isPending}
@@ -1398,7 +1412,7 @@ export function HomeDashboard() {
             <View onLayout={(event) => { chipsTopRef.current = event.nativeEvent.layout.y; }}>
               <FeedChips
                 activeChipId={activeChipId}
-                horizontalPadding={horizontalPadding}
+                horizontalPadding={columnPadding}
                 onSelect={selectChip}
               />
             </View>
@@ -1409,11 +1423,11 @@ export function HomeDashboard() {
           // can still hold the offset the swap put the list at: without it the
           // content collapses to the header, the list clamps to the top, and
           // the filter row the reader just pressed slides away from them.
-          <View style={{ paddingHorizontal: horizontalPadding, minHeight: windowHeight }}>
+          <View style={{ paddingHorizontal: columnPadding, minHeight: windowHeight }}>
             <HomeFeedSkeleton width={contentWidth} />
           </View>
         ) : (
-          <View style={{ paddingHorizontal: horizontalPadding, paddingTop: 32 }}>
+          <View style={{ paddingHorizontal: columnPadding, paddingTop: 32 }}>
             {feedQuery.isError ? (
               <View style={{ gap: 12 }}>
                 <StatusBlock

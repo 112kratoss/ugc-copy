@@ -33,6 +33,7 @@ import {
 import { markSupportUpdatesSeen } from '@/lib/support-updates-seen';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useReadableColumn } from '@/lib/use-readable-column';
 
 /** The comment line at a card's foot: one line of text with a button's reach. */
 const COMMENT_LINK_HEIGHT = 32;
@@ -53,6 +54,7 @@ function openUpdate(postId: string) {
 export function SupportUpdatesTab({ active }: { active: boolean }) {
   const { api, user } = useAuth();
   const theme = useAppTheme();
+  const column = useReadableColumn();
   const queryClient = useQueryClient();
   const userId = user?.id ?? null;
   const updatesQuery = useInfiniteQuery({
@@ -162,7 +164,8 @@ export function SupportUpdatesTab({ active }: { active: boolean }) {
       showsVerticalScrollIndicator={false}
       style={{ flex: 1, backgroundColor: theme.colors.background }}
       contentContainerStyle={{
-        paddingHorizontal: appTheme.spacing.screen,
+        // In the readable column on a foldable or a tablet.
+        paddingHorizontal: appTheme.spacing.screen + column.inset,
         paddingTop: appTheme.spacing.compact,
         paddingBottom: appTheme.spacing.section,
       }}

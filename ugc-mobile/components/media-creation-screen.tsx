@@ -183,6 +183,7 @@ import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { accentColor, appTheme, mediaColors, type ToolAccent } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useReadableColumn } from '@/lib/use-readable-column';
 import type { CreatorToolId, GenerationStartResponse, GenerationStatusResponse, PromptEnhancementLevel, PromptEnhancementRequest, PromptEnhancementResponse, PromptEnhancementWarning, SeedanceAssetResponse } from '@/lib/types';
 import { SUBJECT_IMAGES_PER_NAME, SUBJECT_IMAGES_SLOT_KEY, subjectsPerRun, type ModelCatalogSummary, GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH, PROMPT_ENHANCEMENT_COST_CREDITS } from '@/lib/model-catalog/protocol';
 import { createSeedanceAssetMetadata, isSeedance2VideoModelId, type SeedanceAssetKind, type SeedanceAssetMetadata } from '@/lib/model-catalog/seedance-assets';
@@ -1077,6 +1078,9 @@ function IdentityCreationScreen({
 }: MediaCreationScreenProps) {
   const theme = useAppTheme();
   const { width } = useWindowDimensions();
+  // The page and its Generate bar sit in the readable column on a foldable or
+  // a tablet; a phone's padding is unchanged.
+  const column = useReadableColumn();
   const insets = useSafeAreaInsets();
   // Generating and enhancing key off `identityUserId` so a guest can spend the
   // credits they just bought. So does the remix restore: the server serves a
@@ -3563,7 +3567,7 @@ function IdentityCreationScreen({
           style={{ flex: 1 }}
           contentContainerStyle={{
             paddingTop: contentTopPadding,
-            paddingHorizontal: isCompact ? 16 : 20,
+            paddingHorizontal: (isCompact ? 16 : 20) + column.inset,
             paddingBottom: contentBottom,
             gap: 14,
           }}
@@ -3688,6 +3692,7 @@ function IdentityCreationScreen({
 
         <CreatorPersistentBar
           bottom={persistentBarBottom}
+          columnInset={column.inset}
           onHeightChange={growPersistentBarRoom}
           summary={parameterSummary}
           blocker={persistentAction === 'generate' ? blocker : null}
@@ -3840,7 +3845,7 @@ function IdentityCreationScreen({
           style={{ flex: 1 }}
           contentContainerStyle={{
             paddingTop: contentTopPadding,
-            paddingHorizontal: isCompact ? 16 : 20,
+            paddingHorizontal: (isCompact ? 16 : 20) + column.inset,
             paddingBottom: contentBottom,
             gap: 14,
           }}
@@ -3960,6 +3965,7 @@ function IdentityCreationScreen({
 
         <CreatorPersistentBar
           bottom={persistentBarBottom}
+          columnInset={column.inset}
           onHeightChange={growPersistentBarRoom}
           summary={parameterSummary || 'Settings'}
           blocker={persistentAction === 'generate' ? blocker : null}
@@ -6424,6 +6430,7 @@ const PERSISTENT_BAR_CLEARANCE = 28;
 
 function CreatorPersistentBar({
   bottom,
+  columnInset,
   onHeightChange,
   summary,
   blocker,
@@ -6438,6 +6445,8 @@ function CreatorPersistentBar({
   onAction,
 }: {
   bottom: number;
+  /** What keeps the bar in the readable column on a foldable or a tablet (`useReadableColumn`); 0 on a phone. */
+  columnInset: number;
   /** The height of everything the bar stacks, a blocker over it included, each time it is laid out. */
   onHeightChange: (height: number) => void;
   summary: string;
@@ -6468,7 +6477,7 @@ function CreatorPersistentBar({
           : retryLabel;
   const actionDisabled = disabled && !(action === 'generate' && quoteStatus === 'error');
   return (
-    <View testID="creator-persistent-bar" pointerEvents="box-none" onLayout={(event) => onHeightChange(Math.ceil(event.nativeEvent.layout.height))} style={{ position: 'absolute', left: 14, right: 14, bottom, zIndex: 8, gap: 7 }}>
+    <View testID="creator-persistent-bar" pointerEvents="box-none" onLayout={(event) => onHeightChange(Math.ceil(event.nativeEvent.layout.height))} style={{ position: 'absolute', left: 14 + columnInset, right: 14 + columnInset, bottom, zIndex: 8, gap: 7 }}>
       {blocker ? (
         <View testID="creator-contextual-blocker" accessibilityRole="alert" style={{ minHeight: 40, borderRadius: appTheme.radii.lg, borderCurve: 'continuous', borderWidth: 1, borderColor: hexWithAlpha(theme.colors.amber, 0.28), backgroundColor: theme.colors.panelSoft, paddingHorizontal: 12, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <View style={{ width: 7, height: 7, borderRadius: appTheme.radii.pill, backgroundColor: theme.colors.amber }} />
@@ -6881,6 +6890,9 @@ function GenerationWorkspace({
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
   const safeAreaInsets = useSafeAreaInsets();
+  // The run's page sits in the readable column on a foldable or a tablet, the
+  // result's frame with it; its header bar keeps the window's width.
+  const column = useReadableColumn();
   const succeeded = Boolean(outputUrl);
   const outputs = outputUrls.length > 0 ? outputUrls : outputUrl ? [outputUrl] : [];
   // Which output is on screen, kept for this run's outputs only: the next run opens on its primary.
@@ -6926,7 +6938,7 @@ function GenerationWorkspace({
           />
         </View>
 
-        <ScrollView keyboardShouldPersistTaps="never" contentContainerStyle={{ flexGrow: 1, padding: 18, paddingBottom: safeAreaInsets.bottom + 18, gap: 18 }}>
+        <ScrollView keyboardShouldPersistTaps="never" contentContainerStyle={{ flexGrow: 1, padding: 18, paddingHorizontal: 18 + column.inset, paddingBottom: safeAreaInsets.bottom + 18, gap: 18 }}>
           {succeeded && outputUrl ? (
             <>
               {/* The whole result, whatever its shape: cropping it to fill

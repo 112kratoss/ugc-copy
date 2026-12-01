@@ -44,6 +44,7 @@ import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
 import { CREDIT_BALANCE_LOADING_LABEL, UNKNOWN_AMOUNT_LABEL, formatCreditAmount } from '@/lib/pricing';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { appTheme } from '@/lib/theme';
+import { windowClassFor } from '@/lib/window-class';
 import { UNLOCKED_RECIPES_LABEL, UNLOCKED_RECIPES_PATH } from '@/lib/recipe-unlocked-notice';
 import { SUPPORT_CONVERSATION_PATH } from '@/lib/support-conversation-policy/support-conversation-policy';
 import { SUPPORT_HUB_WORDS } from '@/lib/support-hub-policy/support-hub-policy';
@@ -100,6 +101,13 @@ export function HomeSideMenu({
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
   const drawerWidth = Math.min(Math.max(width * 0.84, 280), 360, Math.max(0, width - 48));
+  // On a foldable or a tablet the drawer keeps its account button in view as a
+  // footer, with the rows scrolling between it and the status bar: held
+  // sideways a tablet is too short for the whole drawer, which cut the button
+  // in half at rest and scrolled the brand under the clock (Phase 0,
+  // `android-20`). A phone's window draws the drawer as it always has: one
+  // scroll, the button at its end.
+  const pinnedAccountButton = windowClassFor(width) !== 'compact';
   const displayName =
     profile?.displayName?.trim() ||
     user?.user_metadata?.full_name ||
@@ -262,6 +270,32 @@ export function HomeSideMenu({
       : entryTranslateX
   ), [dragX, entryTranslateX, progress]);
 
+  const accountButton = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={user ? 'Sign out' : 'Sign in'}
+      onPress={() => void handleAuthPress()}
+      style={({ pressed }) => ({
+        minHeight: 52,
+        borderRadius: appTheme.radii.md,
+        borderCurve: 'continuous',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 10,
+        borderWidth: 1,
+        borderColor: user ? theme.semantic.danger.border : theme.colors.primaryFill,
+        backgroundColor: user
+          ? (pressed ? theme.colors.surfaceStrong : theme.semantic.danger.background)
+          : (held('/auth', pressed) ? theme.colors.primaryFillPressed : theme.colors.primaryFill),
+        opacity: held('/auth', pressed) ? appTheme.opacity.pressed : 1,
+      })}
+    >
+      {user ? <LogOut size={20} color={theme.colors.danger} /> : <LogIn size={20} color={theme.colors.onPrimary} />}
+      <Text style={{ color: user ? theme.colors.danger : theme.colors.onPrimary, fontSize: 15, lineHeight: 20, fontWeight: '800' }}>{user ? 'Sign out' : 'Sign in'}</Text>
+    </Pressable>
+  );
+
   return (
     <ModalSurface
       visible={rendered}
@@ -291,6 +325,9 @@ export function HomeSideMenu({
           importantForAccessibility="yes"
           style={{
             width: drawerWidth,
+            // With the button pinned, the rows scroll below the status bar
+            // rather than under it.
+            paddingTop: pinnedAccountButton ? topInset : 0,
             borderRightWidth: 1,
             borderRightColor: theme.colors.border,
             backgroundColor: theme.colors.background,
@@ -304,8 +341,8 @@ export function HomeSideMenu({
             contentContainerStyle={{
               flexGrow: 1,
               gap: 16,
-              paddingTop: topInset + 12,
-              paddingBottom: bottomInset + 16,
+              paddingTop: (pinnedAccountButton ? 0 : topInset) + 12,
+              paddingBottom: pinnedAccountButton ? 16 : bottomInset + 16,
               paddingHorizontal: 16,
             }}
           >
@@ -446,32 +483,15 @@ export function HomeSideMenu({
               />
             </View>
 
-            <View style={{ flex: 1, minHeight: 16 }} />
+            {pinnedAccountButton ? null : <View style={{ flex: 1, minHeight: 16 }} />}
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={user ? 'Sign out' : 'Sign in'}
-              onPress={() => void handleAuthPress()}
-              style={({ pressed }) => ({
-                minHeight: 52,
-                borderRadius: appTheme.radii.md,
-                borderCurve: 'continuous',
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 10,
-                borderWidth: 1,
-                borderColor: user ? theme.semantic.danger.border : theme.colors.primaryFill,
-                backgroundColor: user
-                  ? (pressed ? theme.colors.surfaceStrong : theme.semantic.danger.background)
-                  : (held('/auth', pressed) ? theme.colors.primaryFillPressed : theme.colors.primaryFill),
-                opacity: held('/auth', pressed) ? appTheme.opacity.pressed : 1,
-              })}
-            >
-              {user ? <LogOut size={20} color={theme.colors.danger} /> : <LogIn size={20} color={theme.colors.onPrimary} />}
-              <Text style={{ color: user ? theme.colors.danger : theme.colors.onPrimary, fontSize: 15, lineHeight: 20, fontWeight: '800' }}>{user ? 'Sign out' : 'Sign in'}</Text>
-            </Pressable>
+            {pinnedAccountButton ? null : accountButton}
           </ScrollView>
+          {pinnedAccountButton ? (
+            <View style={{ paddingHorizontal: 16, paddingBottom: bottomInset + 16 }}>
+              {accountButton}
+            </View>
+          ) : null}
         </AnimatedView>
       </View>
     </ModalSurface>
