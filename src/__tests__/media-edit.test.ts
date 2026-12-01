@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Node's Blob and fetch, which an output is uploaded through: jsdom's Blob has no stream().
 import { spawnSync } from 'node:child_process';
-import { closeSync, openSync } from 'node:fs';
+import { closeSync, openSync, statSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -370,8 +370,8 @@ describe('media-edit joins and tracks', () => {
   });
 
   it('makes a join longer than one clip’s cap at 1280 with a faster preset, so four clips of 60 s fit its time', () => {
-    expect(joinEncodingFor(MEDIA_EDIT_MAX_INPUT_SECONDS)).toEqual({ maxEdge: MEDIA_EDIT_MAX_EDGE, preset: 'veryfast' });
-    expect(joinEncodingFor(MEDIA_EDIT_MAX_INPUT_SECONDS + 0.5)).toEqual({ maxEdge: MEDIA_EDIT_JOIN_LONG_MAX_EDGE, preset: 'superfast' });
+    expect(joinEncodingFor(MEDIA_EDIT_MAX_INPUT_SECONDS)).toEqual({ maxEdge: MEDIA_EDIT_MAX_EDGE, preset: 'veryfast', crf: 20 });
+    expect(joinEncodingFor(MEDIA_EDIT_MAX_INPUT_SECONDS + 0.5)).toEqual({ maxEdge: MEDIA_EDIT_JOIN_LONG_MAX_EDGE, preset: 'ultrafast', crf: 23 });
     expect(joinFrameFor({ width: 1080, height: 1920, frameRate: 30 }, MEDIA_EDIT_JOIN_LONG_MAX_EDGE))
       .toEqual({ width: 720, height: 1280, frameRate: 30 });
     const args = buildJoinArgs(
@@ -379,9 +379,10 @@ describe('media-edit joins and tracks', () => {
       '/o.mp4',
       { width: 720, height: 1280, frameRate: 30 },
       'fit',
-      'superfast',
+      { preset: 'ultrafast', crf: 23 },
     );
-    expect(args[args.indexOf('-preset') + 1]).toBe('superfast');
+    expect(args[args.indexOf('-preset') + 1]).toBe('ultrafast');
+    expect(args[args.indexOf('-crf') + 1]).toBe('23');
   });
 
   it('joins clips of different shapes, rates and sound into one, in the order given', async () => {
@@ -489,6 +490,95 @@ describe('media-edit joins and tracks', () => {
     }
   });
 
+  /** The mean loudness of a file's sound from `start` for `seconds`, in dB (about -91 for silence). */
+  async function meanVolume(file: string, start: number, seconds: number): Promise<number> {
+    const result = spawnSync(getFfmpegPath(), [
+      '-hide_banner', '-nostdin', '-ss', String(start), '-t', String(seconds), '-i', file, '-af', 'volumedetect', '-f', 'null', '-',
+    ], { encoding: 'utf8' });
+    const mean = /mean_volume: (-?\d+(?:\.\d+)?) dB/.exec(result.stderr);
+    if (!mean) throw new Error(`No loudness for ${file}: ${result.stderr.slice(-400)}`);
+    return Number(mean[1]);
+  }
+
+  it('repeats a shorter track only when asked, at the volume asked, and mixes over the clip’s own sound', async () => {
+    const clip = await staged(fixtures.silent);
+    const loud = await staged(fixtures.redThenBlue);
+    const track = await staged(tone, 'audio');
+    const make = (source: typeof clip, options: { mode: 'replace' | 'mix'; loop: boolean; trackVolume: number }, name: string) => addAudioTrack(
+      source.input,
+      track.input,
+      { clipSeconds: source.input.probe.durationSeconds!, clipHasAudio: source.input.probe.hasAudio, ...options },
+      (output) => copyOut(output, name),
+    );
+    try {
+      // The tone is 1 s and the clip 3 s: repeated, its last second has sound; played once, none.
+      const looped = await make(clip, { mode: 'replace', loop: true, trackVolume: 1 }, 'loud-looped.mp4');
+      const once = await make(clip, { mode: 'replace', loop: false, trackVolume: 1 }, 'loud-once.mp4');
+      expect(await meanVolume(looped, 2.2, 0.6)).toBeGreaterThan(-40);
+      expect(await meanVolume(once, 2.2, 0.6)).toBeLessThan(-80);
+      // Half the volume is about 6 dB quieter.
+      const half = await make(clip, { mode: 'replace', loop: false, trackVolume: 0.5 }, 'loud-half.mp4');
+      const drop = (await meanVolume(once, 0.1, 0.6)) - (await meanVolume(half, 0.1, 0.6));
+      expect(drop).toBeGreaterThan(4.5);
+      expect(drop).toBeLessThan(7.5);
+      // Over the clip's own tone, louder than the track in its place.
+      const mixed = await make(loud, { mode: 'mix', loop: false, trackVolume: 1 }, 'loud-mixed.mp4');
+      const replaced = await make(loud, { mode: 'replace', loop: false, trackVolume: 1 }, 'loud-replaced.mp4');
+      expect((await meanVolume(mixed, 0.1, 0.6)) - (await meanVolume(replaced, 0.1, 0.6))).toBeGreaterThan(1);
+    } finally {
+      clip.close();
+      loud.close();
+      track.close();
+    }
+  });
+
+  it('reads a phone clip stored on its side at the size it is shown, and joins it upright', async () => {
+    // A wide clip turned a quarter, as a phone stores a portrait one.
+    const turned = path.join(directory, 'turned.mp4');
+    const wide = path.join(directory, 'turned-source.mp4');
+    encode(wide, ['-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=10:d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p']);
+    const result = spawnSync(getFfmpegPath(), ['-hide_banner', '-loglevel', 'error', '-display_rotation', '90', '-i', wide, '-c', 'copy', '-y', turned], { encoding: 'utf8' });
+    expect(result.status, result.stderr).toBe(0);
+    const first = await staged(turned);
+    const second = await staged(tallBlue);
+    try {
+      expect(first.input.probe).toMatchObject({ width: 90, height: 160 });
+      const joined = await joinVideos([first.input, second.input], (made) => copyOut(made, 'turned-joined.mp4'));
+      expect(await probeFile(joined)).toMatchObject({ width: 90, height: 160 });
+    } finally {
+      first.close();
+      second.close();
+    }
+    // Only the stream's own side data turns it: never a metadata value, nor another stream's.
+    const described = (sideData: string) => [
+      '  Duration: 00:00:01.00, start: 0.000000, bitrate: 7 kb/s',
+      '  Stream #0:0[0x1](und): Video: h264 (High), yuv420p(progressive), 160x90 [SAR 1:1 DAR 16:9], 10 fps, 10 tbr',
+      sideData,
+      '  Stream #0:1[0x2](und): Audio: aac (LC), 48000 Hz, stereo, fltp',
+      '    Side data:',
+      '      displaymatrix: rotation of 90.00 degrees',
+    ].join('\n');
+    expect(parseMediaEditProbe(described('    Metadata:\n      handler_name    : displaymatrix: rotation of 90.00 degrees'))).toMatchObject({ width: 160, height: 90 });
+    expect(parseMediaEditProbe(described('    Side data:\n      displaymatrix: rotation of -90.00 degrees'))).toMatchObject({ width: 90, height: 160 });
+    expect(parseMediaEditProbe(described('    Side data:\n      displaymatrix: rotation of 180.00 degrees'))).toMatchObject({ width: 160, height: 90 });
+  });
+
+  it('crops a clip of another shape to fill the frame when asked, with no bars', async () => {
+    const first = await staged(fixtures.redThenBlue);
+    const second = await staged(tallBlue);
+    try {
+      const joined = await joinVideos([first.input, second.input], (made) => copyOut(made, 'filled.mp4'), 'fill');
+      const picture = await withInput(joined, (input) => takeVideoFrame(input, { at: 'seconds', seconds: 2.8 }, (made) => readFile(made.path)));
+      const { data, info } = await sharp(picture).raw().toBuffer({ resolveWithObject: true });
+      const offset = (Math.floor(info.height / 2) * info.width + 5) * info.channels;
+      // Where the fitted join has a black bar, the filled one is the clip's own blue.
+      expect(isBlue([data[offset]!, data[offset + 1]!, data[offset + 2]!])).toBe(true);
+    } finally {
+      first.close();
+      second.close();
+    }
+  });
+
   it('builds a track’s input as a track container and a mix only over a clip that has sound', () => {
     const args = buildAudioTrackArgs('/clip.mp4', '/track.mp3', '/out.mp4', { clipSeconds: 90, clipHasAudio: false, mode: 'mix', loop: true, trackVolume: 5 });
     const trackInput = args.lastIndexOf('-i');
@@ -501,6 +591,8 @@ describe('media-edit joins and tracks', () => {
     expect(buildAudioTrackArgs('/c.mp4', '/t.mp3', '/o.mp4', { clipSeconds: 3, clipHasAudio: true, mode: 'mix', loop: false, trackVolume: 1 })
       [args.indexOf('-filter_complex') + 1]).not.toContain('aloop');
     expect(graph).not.toContain('amix');
+    const mixed = buildAudioTrackArgs('/c.mp4', '/t.mp3', '/o.mp4', { clipSeconds: 3, clipHasAudio: true, mode: 'mix', loop: false, trackVolume: 1 });
+    expect(mixed[mixed.indexOf('-filter_complex') + 1]).toContain('amix=inputs=2:duration=first:normalize=0');
     // The result never runs past the cap, whatever length the clip was read as.
     expect(args[args.indexOf('-t') + 1]).toBe(`${MEDIA_EDIT_MAX_INPUT_SECONDS}.000`);
   });
@@ -509,7 +601,7 @@ describe('media-edit joins and tracks', () => {
 describe('withOwnedStoredClip', () => {
   const OWNED = 'generated_videos/user-1/workflow-input-1-clip.mp4';
 
-  function storage(options: { size?: number; infoError?: { message: string; status?: number }; signError?: boolean } = {}) {
+  function storage(options: { size?: number | null; infoError?: { message: string; status?: number }; signError?: boolean } = {}) {
     const calls: string[] = [];
     const supabase = {
       storage: {
@@ -518,7 +610,7 @@ describe('withOwnedStoredClip', () => {
             calls.push(`info ${bucket}/${filePath}`);
             return options.infoError
               ? { data: null, error: options.infoError }
-              : { data: { size: options.size ?? 1024 }, error: null };
+              : { data: options.size === null ? {} : { size: options.size ?? 1024 }, error: null };
           },
           createSignedUrl: async (filePath: string, seconds: number) => {
             calls.push(`sign ${bucket}/${filePath} ${seconds}`);
@@ -545,6 +637,25 @@ describe('withOwnedStoredClip', () => {
     });
     return cleanup;
   }
+
+  it('holds a clip storage gives no size for to the budget left, and counts it at its real size', async () => {
+    const { supabase } = storage({ size: null });
+    stages(fixtures.redThenBlue);
+    let staged: MediaEditInput | null = null;
+    await withOwnedStoredClip(
+      { supabase, userId: 'user-1', link: OWNED, allowedBuckets: ['generated_videos'], maxBytes: 5_000_000, overBudgetMessage: 'Over the join budget.' },
+      async (input) => { staged = input; },
+    );
+    expect(stagedRemoteMedia.stageAllowlistedRemoteMedia).toHaveBeenCalledWith(expect.objectContaining({ maxBytes: 5_000_000 }));
+    expect((staged as MediaEditInput | null)?.bytes).toBe(statSync(fixtures.redThenBlue).size);
+
+    // Refused by the stager for its size, it is over the budget, in the budget's words.
+    stagedRemoteMedia.stageAllowlistedRemoteMedia.mockRejectedValueOnce(new RemoteMediaSecurityError('Remote media exceeds the allowed size.', { status: 413 }));
+    await expect(withOwnedStoredClip(
+      { supabase, userId: 'user-1', link: OWNED, allowedBuckets: ['generated_videos'], maxBytes: 10, overBudgetMessage: 'Over the join budget.' },
+      async () => 'never',
+    )).rejects.toMatchObject({ problem: 'too-large', message: 'Over the join budget.' });
+  });
 
   it('stages a clip of the account’s own through a short link from its own storage, and lets it go after', async () => {
     const { supabase, calls } = storage();

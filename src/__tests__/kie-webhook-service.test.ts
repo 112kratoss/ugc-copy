@@ -121,6 +121,31 @@ describe('kie webhook service', () => {
     expect(scheduleAfter).not.toHaveBeenCalled();
   });
 
+  it('tells the workflow pass when the webhook’s function began, before the render was imported', async () => {
+    const { handleKieWebhookForRoute } = await import('@/lib/kie-webhook-service');
+    const started = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(started);
+    // The import takes two minutes of the function's time.
+    mocks.processGenerationOutputImportJobs.mockImplementationOnce(async () => {
+      clock.mockReturnValue(started + 120_000);
+      return { claimed: 1, completed: 1 };
+    });
+    try {
+      await handleKieWebhookForRoute({
+        createServiceClient,
+        env: { KIE_WEBHOOK_HMAC_KEY: 'hmac-key' },
+        nowSeconds: 1782039000,
+        request: signedKieRequest({ data: { taskId: 'task-1', state: 'success' } }),
+        scheduleAfter,
+      });
+      await vi.waitFor(() => {
+        expect(mocks.processWorkflowRunStepJobs).toHaveBeenCalledWith(expect.objectContaining({ invocationStartedAtMs: started }));
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('authenticates, enqueues, and schedules provider completion processing', async () => {
     const { handleKieWebhookForRoute } = await import('@/lib/kie-webhook-service');
     const payload = { data: { taskId: 'task-1', state: 'success' } };

@@ -2802,9 +2802,13 @@ export function getWorkflowTrimOutputSeconds(
 export function getWorkflowUtilityClipEdges(graph: WorkflowCanvasGraph, nodeId: string): WorkflowCanvasEdge[] {
   const incoming = getIncomingEdges(graph, nodeId);
   if (getNodeById(graph, nodeId)?.type === 'video-join') {
-    return incoming
-      .filter((edge) => isWorkflowJoinClipHandle(edge.targetHandle))
-      .sort((left, right) => String(left.targetHandle).localeCompare(String(right.targetHandle)));
+    // One clip per point, the first: a saved graph is not held to the connection rules, and a
+    // join is never more than its four points (review, 2026-12-02).
+    const byPoint = new Map<string, WorkflowCanvasEdge>();
+    for (const edge of incoming) {
+      if (isWorkflowJoinClipHandle(edge.targetHandle) && !byPoint.has(edge.targetHandle)) byPoint.set(edge.targetHandle, edge);
+    }
+    return [...byPoint.values()].sort((left, right) => String(left.targetHandle).localeCompare(String(right.targetHandle)));
   }
   return incoming.filter((edge) => edge.targetHandle === 'video');
 }
@@ -2843,30 +2847,51 @@ function utilityStepTitle(node: Pick<WorkflowCanvasNode, 'type' | 'data'>): stri
  * says so, as a utility step reads its clip: the generators' clip checks have always read a
  * clip through a checkpoint as one of unknown length, and published templates are held to that.
  */
+type KnownClipLengthOptions = {
+  throughCheckpoints?: boolean;
+  /** Each node's length once per walk, by the depth it is met at. */
+  memo?: Map<string, number | null>;
+};
+
 function getKnownWorkflowSourceVideoDurationSeconds(
   node: WorkflowCanvasNode | undefined,
   graph?: WorkflowCanvasGraph,
   depth = 0,
-  options: { throughCheckpoints?: boolean } = {},
+  options: KnownClipLengthOptions = {},
 ): number | null {
   if (!node) {
     return null;
   }
+  // Each node is followed once: a saved graph can lead one clip into many points of a chain of
+  // joins, which would otherwise be walked again for every path to it (review, 2026-12-02).
+  const memo = options.memo ?? new Map<string, number | null>();
+  const key = `${node.id}|${depth}|${options.throughCheckpoints ? 1 : 0}`;
+  if (memo.has(key)) return memo.get(key) ?? null;
+  const seconds = readKnownWorkflowSourceVideoDurationSeconds(node, graph, depth, { ...options, memo });
+  memo.set(key, seconds);
+  return seconds;
+}
 
+function readKnownWorkflowSourceVideoDurationSeconds(
+  node: WorkflowCanvasNode,
+  graph: WorkflowCanvasGraph | undefined,
+  depth: number,
+  options: KnownClipLengthOptions,
+): number | null {
   if (graph && depth < KNOWN_CLIP_LENGTH_MAX_DEPTH) {
     if (node.type === 'video-trim') {
       const data = normalizeNodeData('video-trim', node.data as Partial<WorkflowNodeData>) as VideoTrimNodeData;
       const [clipEdge] = getWorkflowUtilityClipEdges(graph, node.id);
       // A trim's length is its clip's, through a checkpoint too: no published template has one.
       const clipSeconds = clipEdge
-        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, clipEdge.source), graph, depth + 1, { throughCheckpoints: true })
+        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, clipEdge.source), graph, depth + 1, { throughCheckpoints: true, memo: options.memo })
         : null;
       return getWorkflowTrimOutputSeconds(data, clipSeconds);
     }
     if (node.type === 'video-join') {
       // The clips one after another: known when every clip's length is.
       const clipSeconds = getWorkflowUtilityClipEdges(graph, node.id).map((edge) => getKnownWorkflowSourceVideoDurationSeconds(
-        getNodeById(graph, edge.source), graph, depth + 1, { throughCheckpoints: true },
+        getNodeById(graph, edge.source), graph, depth + 1, { throughCheckpoints: true, memo: options.memo },
       ));
       return clipSeconds.length >= WORKFLOW_JOIN_MIN_CLIPS && clipSeconds.every((seconds): seconds is number => seconds !== null)
         ? Math.round(clipSeconds.reduce((total, seconds) => total + Math.min(seconds, WORKFLOW_UTILITY_MAX_INPUT_SECONDS), 0) * 1000) / 1000
@@ -2876,7 +2901,7 @@ function getKnownWorkflowSourceVideoDurationSeconds(
       // As long as its clip: the track is cut or repeated to it.
       const [clipEdge] = getWorkflowUtilityClipEdges(graph, node.id);
       return clipEdge
-        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, clipEdge.source), graph, depth + 1, { throughCheckpoints: true })
+        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, clipEdge.source), graph, depth + 1, { throughCheckpoints: true, memo: options.memo })
         : null;
     }
     if (node.type === 'approval-gate' && options.throughCheckpoints) {

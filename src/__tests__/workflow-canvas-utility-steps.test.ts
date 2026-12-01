@@ -10,6 +10,7 @@ import {
   getWorkflowNodeInputHandles,
   getWorkflowNodeOutputHandles,
   getWorkflowTrimOutputSeconds,
+  getWorkflowUtilityClipEdges,
   inspectWorkflowNodeCapabilities,
   inspectWorkflowNodeDependencies,
   isRunnableNode,
@@ -439,5 +440,61 @@ describe('canvas utility steps: join and add audio', () => {
       kind: 'quote',
       input: { kind: 'motion', settings: { duration: 7 } },
     });
+  });
+});
+
+describe('canvas utility steps: a saved graph past the connection rules', () => {
+  it('reads one clip per join point, the first, however many edges a saved graph has', () => {
+    const extra = Array.from({ length: 40 }, (_, index) => clipNode(5, `extra-${index}`));
+    const graph = graphOf(
+      [clipNode(8), clipNode(5, 'clip-2'), ...extra, stepNode('video-join')],
+      [
+        ['clip', 'video', 'video-join', 'clip-1'],
+        ...extra.map((node) => [node.id, 'video', 'video-join', 'clip-1'] as [string, WorkflowHandleType, string, WorkflowHandleType]),
+        ['clip-2', 'video', 'video-join', 'clip-2'],
+        ...extra.map((node) => [node.id, 'video', 'video-join', 'clip-2'] as [string, WorkflowHandleType, string, WorkflowHandleType]),
+      ],
+    );
+    const join = graph.nodes.find((node) => node.id === 'video-join')!;
+    expect(resolveJoinSources(graph)).toEqual(['clip', 'clip-2']);
+    // Its length is its two clips', and its run check passes as a join of two.
+    const frame = stepNode('video-frame', { position: 'at', atSeconds: 12.5 }, 'frame');
+    const withFrame = graphOf([...graph.nodes, frame], [
+      ...graph.edges.map((edge) => [edge.source, edge.sourceHandle as WorkflowHandleType, edge.target, edge.targetHandle as WorkflowHandleType] as [string, WorkflowHandleType, string, WorkflowHandleType]),
+      ['video-join', 'video', 'frame', 'video'],
+    ]);
+    expect(issuesOf(withFrame, 'frame')).toEqual([]);
+    expect(issuesOf(graph, join.id)).toEqual([]);
+
+    function resolveJoinSources(source: WorkflowCanvasGraph) {
+      return getWorkflowUtilityClipEdges(source, 'video-join').map((edge) => edge.source);
+    }
+  });
+
+  it('follows a chain of joins with many edges once per step, not once per path', () => {
+    // Eight joins, each fed the one before it on all four points, and the first fed one clip.
+    const joins = Array.from({ length: 8 }, (_, index) => stepNode('video-join', {}, `join-${index}`));
+    const edges: Array<[string, WorkflowHandleType, string, WorkflowHandleType]> = [];
+    for (const [index, join] of joins.entries()) {
+      for (const handle of WORKFLOW_JOIN_CLIP_HANDLES) {
+        edges.push([index === 0 ? 'clip' : joins[index - 1]!.id, 'video', join.id, handle]);
+      }
+    }
+    const frame = stepNode('video-frame', { position: 'at', atSeconds: 1 }, 'frame');
+    edges.push(['join-7', 'video', 'frame', 'video']);
+    const graph = graphOf([clipNode(1), ...joins, frame], edges);
+    // Counted by how often the walk reads the graph's edges, one read per step it takes.
+    let reads = 0;
+    const counted = new Proxy(graph, {
+      get(target, property, receiver) {
+        if (property === 'edges') reads += 1;
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    // Its clip is the eighth join, of 240 s: past the cap, which the walk had to reach to say.
+    expect(inspectWorkflowNodeCapabilities(counted, graph.nodes.find((node) => node.id === 'frame')!).issues.map((issue) => issue.code))
+      .toEqual(['clip-too-long']);
+    // Path by path it is 4^8 = 65,536 walks of the first join; once per step and depth, a few hundred reads.
+    expect(reads).toBeLessThan(2_000);
   });
 });

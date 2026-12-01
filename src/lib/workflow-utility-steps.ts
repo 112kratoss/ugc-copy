@@ -35,6 +35,7 @@ import {
   getWorkflowUtilityClipEdges,
   getWorkflowUtilityTrackEdges,
   normalizeNodeData,
+  WORKFLOW_JOIN_MAX_CLIPS,
   WORKFLOW_JOIN_MIN_CLIPS,
   type AudioInputNodeData,
   type VideoAudioNodeData,
@@ -230,6 +231,10 @@ export async function executeWorkflowUtilityNode(params: {
   // The files the step reads, named before anything is counted.
   if (join && clipSources.length < WORKFLOW_JOIN_MIN_CLIPS) {
     return failed(`${node.data.title || 'Join clips'} needs at least ${WORKFLOW_JOIN_MIN_CLIPS} clips. Connect them to its CLIP points in the order they play.`);
+  }
+  // Never more than its points: `getWorkflowUtilityClipEdges` keeps one clip per point.
+  if (join && clipSources.length > WORKFLOW_JOIN_MAX_CLIPS) {
+    return failed(`${node.data.title || 'Join clips'} takes at most ${WORKFLOW_JOIN_MAX_CLIPS} clips.`);
   }
   const clipLinks = clipSources.map((source) => (source ? clipLink(source) : null));
   const missingClip = clipLinks.findIndex((link) => !link);

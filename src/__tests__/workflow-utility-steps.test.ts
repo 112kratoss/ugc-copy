@@ -558,6 +558,28 @@ describe('executeWorkflowUtilityNode: joins and tracks', () => {
     expect(second).toHaveBeenCalledTimes(1);
   });
 
+  it('stages one clip per point, the first, however many edges a saved graph gives a point', async () => {
+    const { supabase, calls } = storage();
+    stages(redThenBlue);
+    stages(tallGreen);
+    const points = [
+      { handle: 'clip-1' as WorkflowHandleType, storagePath: 'generated_videos/user-1/workflow-input-1-clip.mp4' },
+      { handle: 'clip-2' as WorkflowHandleType, storagePath: 'generated_videos/user-1/workflow-input-2-clip.mp4' },
+      ...Array.from({ length: 30 }, (_, index) => ({
+        handle: (index % 2 ? 'clip-1' : 'clip-2') as WorkflowHandleType,
+        storagePath: `generated_videos/user-1/workflow-input-extra-${index}.mp4`,
+      })),
+    ];
+    const { graph, node } = joinGraph(points);
+
+    expect(await run({ supabase, graph, nodeId: node.id })).toMatchObject({ status: 'succeeded', output_snapshot: { clipSeconds: [2, 1] } });
+    expect(stagedRemoteMedia.stageAllowlistedRemoteMedia).toHaveBeenCalledTimes(2);
+    expect(calls.filter((call) => call.startsWith('sign'))).toEqual([
+      'sign generated_videos/user-1/workflow-input-1-clip.mp4',
+      'sign generated_videos/user-1/workflow-input-2-clip.mp4',
+    ]);
+  });
+
   it('holds a join’s clips together to one upload’s worth, and lets go of what it staged', async () => {
     const { supabase, calls, uploads } = storage({
       sizes: { 'generated_videos/user-1/workflow-input-1-clip.mp4': MEDIA_EDIT_JOIN_MAX_INPUT_BYTES - 1024 },

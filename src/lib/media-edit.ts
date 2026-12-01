@@ -117,19 +117,43 @@ export function buildMediaEditProbeArgs(inputPath: string, kind: 'video' | 'audi
   return ['-hide_banner', '-nostdin', ...input, '-i', inputPath];
 }
 
+/**
+ * The rotation a video stream is shown at, from its own block of ffmpeg's description (its side
+ * data, indented under it, before the next stream or section): never from a metadata value,
+ * whose continuation lines start with ": ".
+ */
+function readVideoStreamRotation(afterStreamLine: string): number | null {
+  for (const line of afterStreamLine.split(/\r?\n/).slice(1)) {
+    if (!/^ {4}/.test(line)) break;
+    const rotation = /^ {6}displaymatrix: rotation of (-?\d+(?:\.\d+)?) degrees\s*$/.exec(line);
+    if (rotation) return Number(rotation[1]);
+  }
+  return null;
+}
+
+function isQuarterTurned(rotation: number | null): boolean {
+  if (rotation === null || !Number.isFinite(rotation)) return false;
+  const quarter = Math.round(rotation / 90);
+  return Math.abs(rotation - quarter * 90) < 1 && Math.abs(quarter) % 2 === 1;
+}
+
 /** ffmpeg-static ships no ffprobe, so a clip is read from what ffmpeg says of its input. */
 export function parseMediaEditProbe(stderr: string): MediaEditProbe {
   // Only ffmpeg's own lines, at their own indent: the file's metadata is printed before them, so an
   // unanchored match would read a length (or a stream) any text field of the file claims.
   const duration = /^ {2}Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/m.exec(stderr);
   const seconds = duration ? Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]) : NaN;
-  const videoLine = /^ {2}Stream #\d+:\d+[^\n]*?: Video: [^\n]*/m.exec(stderr)?.[0] ?? null;
+  const videoMatch = /^ {2}Stream #\d+:\d+[^\n]*?: Video: [^\n]*/m.exec(stderr);
+  const videoLine = videoMatch?.[0] ?? null;
   const size = videoLine ? /, (\d{2,5})x(\d{2,5})[\s,[]/.exec(videoLine) : null;
   const rate = videoLine ? /, (\d+(?:\.\d+)?) fps[,\s]/.exec(videoLine) : null;
+  // A phone's portrait clip is stored on its side with a rotation, which ffmpeg applies before
+  // any filter sees the picture: the size it is shown at swaps the stored one's sides.
+  const turned = videoMatch ? isQuarterTurned(readVideoStreamRotation(stderr.slice(videoMatch.index + videoMatch[0].length))) : false;
   return {
     durationSeconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null,
-    width: size ? Number(size[1]) : null,
-    height: size ? Number(size[2]) : null,
+    width: size ? Number(size[turned ? 2 : 1]) : null,
+    height: size ? Number(size[turned ? 1 : 2]) : null,
     hasVideo: videoLine !== null,
     hasAudio: /^ {2}Stream #\d+:\d+[^\n]*?: Audio: /m.test(stderr),
     frameRate: rate && Number(rate[1]) > 0 ? Number(rate[1]) : null,
@@ -362,19 +386,21 @@ export const MEDIA_EDIT_JOIN_LONG_MAX_EDGE = 1280;
 const AUDIO_SAMPLE_RATE = 48_000;
 const STEREO = `aresample=${AUDIO_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo`;
 
-export type MediaEditJoinEncoding = { maxEdge: number; preset: 'veryfast' | 'superfast' };
+export type MediaEditJoinEncoding = { maxEdge: number; preset: 'veryfast' | 'ultrafast'; crf: number };
 
 /**
  * How a join is encoded, by the length it makes. Up to one clip's cap (60 s) it is made as a
- * trim is, at the long-edge cap with `veryfast`; longer, at 1280 with `superfast`, so four clips
- * of 60 s end inside `MEDIA_EDIT_JOIN_TIMEOUT_MS` on a function's one vCPU. Measured on one
- * thread (2026-12-02): 60 s of 1080×1920 took 21 s at 1920 with `veryfast` and 12 s at 1280
- * with `superfast`; a vCPU and real footage are each up to about twice as slow.
+ * trim is, at the long-edge cap with `veryfast`; longer, at 1280 with `ultrafast` (a little
+ * more compression asked, as it makes larger files), so four clips of 60 s end inside
+ * `MEDIA_EDIT_JOIN_TIMEOUT_MS`. Measured on one thread (2026-12-02): 60 s of 1080×1920 took
+ * 21 s at 1920 with `veryfast` and 10 s at 1280 with `ultrafast`. A function's vCPU, shared
+ * with the worker's other lane, and real footage can each be about twice as slow: 4 × 10 s × 4 =
+ * 160 s for the longest join (review, 2026-12-02: `superfast`'s 12 s came to 192 s).
  */
 export function joinEncodingFor(totalSeconds: number): MediaEditJoinEncoding {
   return totalSeconds <= MEDIA_EDIT_MAX_INPUT_SECONDS
-    ? { maxEdge: MEDIA_EDIT_MAX_EDGE, preset: 'veryfast' }
-    : { maxEdge: MEDIA_EDIT_JOIN_LONG_MAX_EDGE, preset: 'superfast' };
+    ? { maxEdge: MEDIA_EDIT_MAX_EDGE, preset: 'veryfast', crf: 20 }
+    : { maxEdge: MEDIA_EDIT_JOIN_LONG_MAX_EDGE, preset: 'ultrafast', crf: 23 };
 }
 
 /** The frame a join's clips are fitted to: the first clip's size, never above the long-edge cap. */
@@ -398,21 +424,21 @@ export function joinFrameFor(
 
 export type MediaEditJoinClip = { path: string; durationSeconds: number; hasAudio: boolean };
 
+/** How a clip of another shape takes the frame: whole, with black bars (`fit`), or cropped to fill it (`fill`). */
+export type MediaEditJoinFit = 'fit' | 'fill';
+
 /**
  * The clips one after another, in the order given: each fitted inside the frame without
  * stretching (black bars where its shape differs), at the frame's rate, its sound at 48 kHz
  * stereo or silence where it has none, each held to its own measured length so sound and
  * picture stay together across the cuts.
  */
-/** How a clip of another shape takes the frame: whole, with black bars (`fit`), or cropped to fill it (`fill`). */
-export type MediaEditJoinFit = 'fit' | 'fill';
-
 export function buildJoinArgs(
   clips: readonly MediaEditJoinClip[],
   outputPath: string,
   frame: MediaEditFrame,
   fit: MediaEditJoinFit = 'fit',
-  preset: MediaEditJoinEncoding['preset'] = 'veryfast',
+  encoding: Pick<MediaEditJoinEncoding, 'preset' | 'crf'> = { preset: 'veryfast', crf: 20 },
 ): string[] {
   const inputs = clips.flatMap((clip) => [...LOCAL_VIDEO_INPUT_OPTIONS, '-i', clip.path]);
   const shape = fit === 'fill'
@@ -435,7 +461,7 @@ export function buildJoinArgs(
     ...inputs,
     '-filter_complex', `${parts.join(';')};${concat}`,
     '-map', '[v]', '-map', '[a]',
-    '-c:v', 'libx264', '-preset', preset, '-crf', '20', '-pix_fmt', 'yuv420p',
+    '-c:v', 'libx264', '-preset', encoding.preset, '-crf', String(encoding.crf), '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', '-b:a', '192k',
     '-map_metadata', '-1',
     '-movflags', '+faststart',
@@ -474,7 +500,7 @@ export async function joinVideos<T>(
       timeoutMs: MEDIA_EDIT_JOIN_TIMEOUT_MS,
       tooSlowMessage: 'These clips took too long to join. Join fewer or shorter clips.',
     },
-    (outputPath) => buildJoinArgs(parts, outputPath, frame, fit, encoding.preset),
+    (outputPath) => buildJoinArgs(parts, outputPath, frame, fit, encoding),
     clips,
     consume,
   );
@@ -625,7 +651,10 @@ export async function withOwnedStoredMedia<T>(
     staged = await stageAllowlistedRemoteMedia({
       url: signed.signedUrl,
       kind: params.kind,
-      ...(typeof info.size === 'number' && info.size > 0 ? { maxBytes: info.size } : {}),
+      ...(typeof info.size === 'number' && info.size > 0
+        ? { maxBytes: info.size }
+        // No size from storage: no more than the budget left (the kind's own cap otherwise).
+        : typeof params.maxBytes === 'number' ? { maxBytes: Math.max(1, Math.min(params.maxBytes, kindCap)) } : {}),
     });
   } catch (error) {
     // The host is the project's own, so a refusal is the file's, unless storage answered busy.
@@ -634,17 +663,22 @@ export async function withOwnedStoredMedia<T>(
       throw new MediaEditInputError(
         /exceeds the allowed size/.test(error.message) ? 'too-large' : 'unreadable',
         /exceeds the allowed size/.test(error.message)
-          ? capMessage
+          // Over the budget left when storage gave no size, so that was the limit it was held to.
+          ? (typeof info.size !== 'number' && typeof params.maxBytes === 'number' ? params.overBudgetMessage ?? capMessage : capMessage)
           : `This ${noun} could not be read. Upload it again or make it again.`,
       );
     }
     throw error;
   }
   try {
+    // Its real size where storage gave none, so a join counts it against the budget left.
+    const bytes = typeof info.size === 'number' && info.size > 0
+      ? info.size
+      : await stat(staged.filePath).then((file) => file.size, () => undefined);
     return await work({
       path: staged.filePath,
       leaseFd: staged.readerLeaseFd,
-      ...(typeof info.size === 'number' && info.size > 0 ? { bytes: info.size } : {}),
+      ...(typeof bytes === 'number' && bytes > 0 ? { bytes } : {}),
     });
   } finally {
     await staged.cleanup();
