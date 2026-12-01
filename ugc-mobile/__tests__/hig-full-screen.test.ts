@@ -34,6 +34,7 @@ import {
   viewerTopScrim,
 } from '../lib/viewer-chrome';
 import { contrastRatio, MIN_BODY_CONTRAST } from '../lib/color-contrast';
+import { compactReelChromeLayout } from '../lib/reel-chrome-layout';
 import { appTheme, themes } from '../lib/theme';
 
 /**
@@ -138,7 +139,10 @@ describe('S6 — the viewer top strip is laid out from the safe area', () => {
     const spinner = viewer.slice(viewer.indexOf('sourceQuery.isFetching && activeItem'));
     expect(spinner).toContain('left: 30');
     const counter = chrome.slice(chrome.indexOf('Media count indicator'), chrome.indexOf('Right rail'));
-    expect(counter).toContain('right: 18');
+    // 18pt in from the trailing edge on a phone; from the media's frame on a
+    // wider window (lib/reel-chrome-layout.ts).
+    expect(counter).toContain('right: layout.counterRight');
+    expect(compactReelChromeLayout(34).counterRight).toBe(18);
   });
 });
 

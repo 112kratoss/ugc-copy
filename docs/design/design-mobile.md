@@ -527,6 +527,13 @@ Rules:
   - Own posts add Publish and a visibility control.
   - Paid posts add Unlock.
   - Remix follows the same rule as Home's cards: a free unlock is taken by the tap, a paid one opens the unlock sheet first.
+- **On wide windows** (`lib/reel-chrome-layout.ts`, foldables and tablets plan, 2026-12-02). A phone (any window under 600pt) keeps the places above: the rail 14pt in from the right edge, the caption from 18pt to 88pt in.
+  - Wider, the chrome follows the media's frame, not the screen's edges: on a tablet held sideways the caption sat at the far left and the rail at the far right, 200–400pt from the picture (Phase 0).
+  - The frame is the picture's own rectangle, widened to at least 360pt about its centre. A post is framed by its first picture for all its pages, so the rail never moves while paging through it; a written or audio post, and a picture of unknown size, is framed at 9:16.
+  - The rail stands 6pt outside the picture's right edge, on the black, when there is room for it there, as reels on large screens draw their actions. It then comes down to the caption's bottom line. With no room (a picture as wide as the window), it stays inside the frame's right edge, as on a phone.
+  - The caption starts 18pt inside the frame and is never wider than 480pt. The counter and the progress bar keep to the frame, and so does the plate of a written, audio or status slide.
+  - **Short windows** (a phone turned sideways, 411pt tall): the rail closes its gaps from 12pt to 4pt, then splits into up to three columns, the first nearest the picture, and never climbs into the top strip. Every count is counted as drawn, so a save or a comment never changes the fit under the finger.
+  - The reel, the window a post grows in out of its tile and the reel's loading shell draw the same layout from the same post, so the zoom's hand-off moves nothing.
 - **Chrome:**
   - The creator and caption sit on a shade at the bottom.
   - Pictures and videos that don't fill the screen sit on plain black bands (`mediaColors.mediaGround`), as in a video player. The same black fills any contained picture or video elsewhere, such as reference tiles and creator-profile videos. Nothing is blurred: `media-blur-guard.test.ts` allows no `blurRadius`.

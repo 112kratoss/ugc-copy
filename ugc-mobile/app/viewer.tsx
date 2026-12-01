@@ -83,6 +83,7 @@ import {
 import { itemsWithoutBlockedRemixCredits } from '@/lib/remix-credit/remix-credit';
 import { createLeavesMediaReport, leavesMediaPage, viewerNativeBackOptions, viewerNativeBarSoundOptions } from '@/lib/viewer-native-back';
 import { createReelHandoffPage, useReelChromePage, type ReelHandoffPage } from '@/lib/reel-chrome-page';
+import { reelChromeAspectRatio, reelChromeFrame, reelChromeLayoutFor, type ReelChromeLayout } from '@/lib/reel-chrome-layout';
 import { createReelClosing, useReelClosing, type ReelClosing } from '@/lib/reel-closing';
 import { reelLeaveFor } from '@/lib/reel-leave';
 import {
@@ -2617,6 +2618,12 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   onLeaveWindow?: (itemId: string) => void;
 }) {
   const ground = useContext(ViewerGroundContext);
+  // The system text size, which the rail's fit in a short window counts with.
+  const { fontScale } = useWindowDimensions();
+  // Where the chrome follows the media: the whole slide on a phone, the
+  // picture's frame on a wider window (lib/reel-chrome-layout.ts). The
+  // progress bar keeps to it with the caption.
+  const chromeFrame = reelChromeFrame({ width, height, aspectRatio: reelChromeAspectRatio(item) });
   // Joins the progress bar in this slide's chrome to the video playing on one
   // of its media pages (components/reel-progress-bar.tsx).
   const scrubber = useReelScrubberStore();
@@ -2810,7 +2817,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
             sits on a chip of its own). It has nothing to draw until a video on
             this slide plays. */}
         <MediaZoomChrome>
-          <ReelProgressBar store={scrubber} bottomInset={bottomInset} captionSlopBelow={captionSlopBelow} />
+          <ReelProgressBar store={scrubber} bottomInset={bottomInset} captionSlopBelow={captionSlopBelow} frame={chromeFrame} />
         </MediaZoomChrome>
       </Animated.View>
       <DoubleTapSaveHeart
@@ -2842,6 +2849,9 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
       <MediaZoomChrome>
         <ReelSlideChrome
           item={item}
+          width={width}
+          height={height}
+          fontScale={fontScale}
           topInset={topInset}
           bottomInset={bottomInset}
           pageIndex={draggedPageIndex}
@@ -3199,6 +3209,11 @@ function MediaSlidePage({
   width: number;
 }) {
   const ground = useContext(ViewerGroundContext);
+  const { fontScale } = useWindowDimensions();
+  // A written, audio or status page draws its plate in the frame the chrome
+  // follows: the phone's 22pt and 90pt, or a phone's width beside the rail on
+  // a wider window (lib/reel-chrome-layout.ts).
+  const plate = reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }).plate;
   return (
     <View style={{ width, height, backgroundColor: ground }}>
       {page.type === 'details' ? (
@@ -3223,11 +3238,11 @@ function MediaSlidePage({
           width={width}
         />
       ) : page.type === 'text' ? (
-        <TextSlide item={item} width={width} height={height} />
+        <TextSlide item={item} width={width} height={height} plate={plate} />
       ) : page.type === 'audio' ? (
-        <AudioSlide item={item} active={active} width={width} height={height} />
+        <AudioSlide item={item} active={active} width={width} height={height} plate={plate} />
       ) : page.type === 'status' ? (
-        <StatusSlide item={item} width={width} height={height} />
+        <StatusSlide item={item} width={width} height={height} plate={plate} />
       ) : (
         <ImmersiveMedia
           postId={item.id}
@@ -3974,14 +3989,14 @@ function ActiveVideoAttempt({
  * -- this is the reel's way of drawing a slide that is words rather than media
  * -- tinted by whether the run failed or is simply not finished.
  */
-function StatusSlide({ item, width, height }: { item: ImmersivePreviewItem; width: number; height: number }) {
+function StatusSlide({ item, width, height, plate }: { item: ImmersivePreviewItem; width: number; height: number; plate: ReelChromeLayout['plate'] }) {
   const theme = useAppTheme();
   const { title, body } = getImmersiveStatusSlide(item);
   const tone = item.runStatus === 'failed' ? theme.semantic.danger : theme.semantic.info;
 
   return (
     <View
-      style={{ width, height, justifyContent: 'center', paddingLeft: 22, paddingRight: 90, paddingBottom: 120, backgroundColor: theme.colors.app }}
+      style={{ width, height, justifyContent: 'center', paddingLeft: plate.left, paddingRight: plate.right, paddingBottom: 120, backgroundColor: theme.colors.app }}
     >
       <View style={{ borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.panel, padding: 20, gap: 13, overflow: 'hidden' }}>
         <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, backgroundColor: tone.foreground }} />
@@ -4021,14 +4036,14 @@ function StatusSlide({ item, width, height }: { item: ImmersivePreviewItem; widt
  * mute control, which is what makes autoplaying video acceptable, is not drawn
  * for sound.
  */
-function AudioSlide({ item, active, width, height }: { item: ImmersivePreviewItem; active: boolean; width: number; height: number }) {
+function AudioSlide({ item, active, width, height, plate }: { item: ImmersivePreviewItem; active: boolean; width: number; height: number; plate: ReelChromeLayout['plate'] }) {
   const theme = useAppTheme();
   const isFocused = useIsFocused();
   if (!item.audio) return null;
 
   return (
     <View
-      style={{ width, height, justifyContent: 'center', paddingLeft: 22, paddingRight: 90, paddingBottom: 120, backgroundColor: theme.colors.app }}
+      style={{ width, height, justifyContent: 'center', paddingLeft: plate.left, paddingRight: plate.right, paddingBottom: 120, backgroundColor: theme.colors.app }}
     >
       <View style={{ borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.panel, padding: 20, gap: 18, overflow: 'hidden' }}>
         <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, backgroundColor: theme.colors.motion }} />
@@ -4051,11 +4066,11 @@ function AudioSlide({ item, active, width, height }: { item: ImmersivePreviewIte
   );
 }
 
-function TextSlide({ item, width, height }: { item: ImmersivePreviewItem; width: number; height: number }) {
+function TextSlide({ item, width, height, plate }: { item: ImmersivePreviewItem; width: number; height: number; plate: ReelChromeLayout['plate'] }) {
   const theme = useAppTheme();
   return (
     <View
-      style={{ width, height, justifyContent: 'center', paddingLeft: 22, paddingRight: 90, paddingBottom: 120, backgroundColor: theme.colors.app }}
+      style={{ width, height, justifyContent: 'center', paddingLeft: plate.left, paddingRight: plate.right, paddingBottom: 120, backgroundColor: theme.colors.app }}
     >
       <View style={{ borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.panel, padding: 20, gap: 13, overflow: 'hidden' }}>
         <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, backgroundColor: theme.colors.primary }} />

@@ -25,6 +25,7 @@ import {
   reelScrubFraction,
   reelScrubLabel,
 } from '@/lib/reel-progress-view-model';
+import type { ReelChromeFrame } from '@/lib/reel-chrome-layout';
 import { createReelScrubController } from '@/lib/reel-scrub-controller';
 import { createReelScrubberStore, type ReelScrubberStore } from '@/lib/reel-scrubber-store';
 import { appTheme, mediaColors } from '@/lib/theme';
@@ -138,16 +139,24 @@ function attachedClipSeconds(player: VideoPlayer): number {
 const THUMB_SIZE = 14;
 const LINE_BOX_HEIGHT = REEL_PROGRESS_LINE_HELD_HEIGHT;
 const SCRUB_ACCESSIBILITY_ACTIONS = [{ name: 'increment' }, { name: 'decrement' }, { name: 'activate' }];
+/** A phone's bar: the slide's whole width. */
+const FULL_SLIDE: ReelChromeFrame = { left: 0, right: 0 };
 
 export function ReelProgressBar({
   store,
   bottomInset,
   captionSlopBelow,
+  frame: chromeFrame = FULL_SLIDE,
 }: {
   store: ReelVideoScrubberStore;
   bottomInset: number;
   /** How far the caption's last row reaches below it (`reelCaptionSlopBelow`): the bar's touch area begins under that. */
   captionSlopBelow?: number;
+  /**
+   * The media's frame the chrome follows (`reelChromeFrame`): the whole slide on
+   * a phone. The bar spans it, in line with the caption.
+   */
+  frame?: ReelChromeFrame;
 }) {
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
@@ -344,7 +353,7 @@ export function ReelProgressBar({
   return (
     <Reanimated.View
       pointerEvents={interactive ? 'box-none' : 'none'}
-      style={[{ position: 'absolute', left: 0, right: 0, bottom: frame.bottom, height: frame.height }, barStyle]}
+      style={[{ position: 'absolute', left: chromeFrame.left, right: chromeFrame.right, bottom: frame.bottom, height: frame.height }, barStyle]}
     >
       {/* The rail and caption fade with their shade while the bar is dragged,
           so the time sits on a shade of its own. */}
