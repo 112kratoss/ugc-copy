@@ -108,6 +108,7 @@ import { useReducedMotion } from '@/lib/motion';
 import { appleZoomOpenSourceId, appleZoomSourceId, type AppleZoomOpen } from '@/lib/apple-zoom';
 import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
 import { mediaColors } from '@/lib/theme';
+import { useAppTheme } from '@/lib/theme-context';
 import {
   AppleZoomReturnPictureView,
   AppleZoomSource,
@@ -117,6 +118,7 @@ import {
 } from '@/components/apple-zoom';
 import { forgetAppleZoomSurface, noteAppleZoomPopBegan, noteAppleZoomPopEnded, registerAppleZoomSurface } from '@/lib/apple-zoom-surface';
 import { LetterboxBands } from '@/components/letterbox-bands';
+import { reelScreenFor } from '@/lib/reel-panel-layout';
 import { TopScrim } from '@/components/top-scrim';
 import { resolvedTopInset } from '@/lib/safe-area';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -585,7 +587,9 @@ function prepareZoomPicture(
   ) return;
   stillOpacity.set(0);
   stillCarriesVideo.set(Boolean(video));
-  holdStill({ preview, geometry: { screen: layerScreen, tile: null, tileRadius: 0, aspectRatio }, standing, post, video });
+  // On the reel's pane: the window, or the window less the details panel
+  // beside it on an expanded window (lib/reel-panel-layout.ts).
+  holdStill({ preview, geometry: { screen: reelScreenFor(layerScreen), tile: null, tileRadius: 0, aspectRatio }, standing, post, video });
 }
 
 /**
@@ -1258,7 +1262,8 @@ export function useMediaZoomSource({
       // The layer measures itself when it is laid out; a module reloaded since
       // (development) has forgotten, and asks again.
       if (layerScreen.width <= 0) measureLayerNow?.();
-      const screen = layerScreen;
+      // The reel's pane: the window, or the window less the details panel.
+      const screen = reelScreenFor(layerScreen);
       if (!rect || screen.width <= 0 || screen.height <= 0) {
         openPlainly();
         return;
@@ -1346,7 +1351,7 @@ export function MediaZoomSourceView({
   // own rectangle.
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const pageFrame = useMemo(
-    () => (zoomed && appleZoomTile ? appleZoomPageFrame({ width: screenWidth, height: screenHeight }, source.aspectRatio, appleZoomTile) : null),
+    () => (zoomed && appleZoomTile ? appleZoomPageFrame(reelScreenFor({ width: screenWidth, height: screenHeight }), source.aspectRatio, appleZoomTile) : null),
     [appleZoomTile, screenHeight, screenWidth, source.aspectRatio, zoomed]
   );
   return (
@@ -2325,7 +2330,8 @@ export function useMediaZoomStage({
         requestAnimationFrame(() => measureTile(framesLeft - 1));
         return;
       }
-      if (!isReturnableRect(rect, screenRef.current)) {
+      // On the window, not the reel's pane: a tile beside the details panel is on screen too.
+      if (!isReturnableRect(rect, layerScreen.width > 0 ? layerScreen : screenRef.current)) {
         cannotFly();
         return;
       }
@@ -2756,6 +2762,16 @@ export function MediaZoomFlightLayer({
       ? 0
       : interpolate(flightProgress.value, [GROUND_RAMP_FROM, 1], [0, 1], Extrapolation.CLAMP),
   }));
+  // Beside the reel's pane on an expanded window, the details panel's side
+  // (lib/reel-panel-layout.ts): it comes up with the reel's own ground over the
+  // last stretch of an open and goes with it at a close's start, so the screen
+  // beneath never shows beside a landed picture, and the reel's own panel
+  // takes over from it at the hand-off with nothing changing.
+  const theme = useAppTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const panelGroundStyle = useAnimatedStyle(() => ({
+    opacity: stillOpacity.value * interpolate(flightProgress.value, [GROUND_RAMP_FROM, 1], [0, 1], Extrapolation.CLAMP),
+  }));
   // The bands stay out of a video's window while it is still the tile: the
   // tile shows through that window until the layer's video has drawn.
   const bandStyle = useAnimatedStyle(() => ({
@@ -2924,6 +2940,21 @@ export function MediaZoomFlightLayer({
             </Animated.View>
           )}
         </Animated.View>
+      ) : null}
+      {still && still.geometry.screen.width < windowWidth ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: still.geometry.screen.width,
+            right: 0,
+            borderLeftWidth: StyleSheet.hairlineWidth,
+            borderLeftColor: theme.colors.border,
+            backgroundColor: theme.colors.app,
+          }, panelGroundStyle]}
+        />
       ) : null}
     </View>
   );

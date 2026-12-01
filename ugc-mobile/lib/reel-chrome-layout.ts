@@ -132,9 +132,9 @@ export function reelRailSlotShape(id: ViewerActionSlotId): ReelRailSlotShape {
  * `getViewerActionSlots` less a Details slot for a post with no details page,
  * as `ReelSlideChrome` draws them.
  */
-export function reelRailShapes(item: ImmersivePreviewItem): ReelRailSlotShape[] {
+export function reelRailShapes(item: ImmersivePreviewItem, { detailsPage = true }: { detailsPage?: boolean } = {}): ReelRailSlotShape[] {
   const shapes = getViewerActionSlots(item)
-    .filter((slot) => slot.id !== 'details' || Boolean(item.details))
+    .filter((slot) => slot.id !== 'details' || (detailsPage && Boolean(item.details)))
     .map((slot) => reelRailSlotShape(slot.id));
   shapes.push('bare');
   return shapes;
@@ -369,7 +369,12 @@ export function reelNoteCardLayout(width: number): { cardWidth: number; side: nu
 }
 
 /** `reelChromeLayout` for a post, from what the slide knows of it. */
-export function reelChromeLayoutFor(item: ImmersivePreviewItem, size: Omit<ReelChromeLayoutInput, 'aspectRatio' | 'rail'>): ReelChromeLayout {
+export function reelChromeLayoutFor(
+  item: ImmersivePreviewItem,
+  size: Omit<ReelChromeLayoutInput, 'aspectRatio' | 'rail'>,
+  /** `detailsPage: false` beside the details panel, where the rail draws no Details. */
+  options: { detailsPage?: boolean } = {},
+): ReelChromeLayout {
   if (windowClassFor(size.width) === 'compact') return compactReelChromeLayout(size.bottomInset);
-  return reelChromeLayout({ ...size, aspectRatio: reelChromeAspectRatio(item), rail: reelRailShapes(item) });
+  return reelChromeLayout({ ...size, aspectRatio: reelChromeAspectRatio(item), rail: reelRailShapes(item, options) });
 }

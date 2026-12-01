@@ -75,6 +75,12 @@ export interface ReelSlideChromeProps {
   height: number;
   /** The system text size, which grows the rail's labels (`useWindowDimensions().fontScale`). */
   fontScale?: number;
+  /**
+   * Whether the post's details are a page a swipe left reaches (and the
+   * rail's Details turns to): false beside the details panel of an expanded
+   * window (lib/reel-panel-layout.ts), where they stand beside the media.
+   */
+  detailsPage?: boolean;
   topInset: number;
   bottomInset: number;
   /** The media page under the finger, for the counter. */
@@ -110,6 +116,7 @@ export function ReelSlideChrome({
   width,
   height,
   fontScale = 1,
+  detailsPage = true,
   topInset,
   bottomInset,
   pageIndex,
@@ -146,8 +153,8 @@ export function ReelSlideChrome({
   // Where the rail, caption and counter go: a phone's places, or the media's
   // frame on a wider window, with the rail in columns in a short one.
   const layout = useMemo(
-    () => reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }),
-    [bottomInset, fontScale, height, item, topInset, width],
+    () => reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }, { detailsPage }),
+    [bottomInset, detailsPage, fontScale, height, item, topInset, width],
   );
 
   // Just above the inset; lifted on a phone with none, so the reel's progress
@@ -210,7 +217,7 @@ export function ReelSlideChrome({
       );
     }
     if (slot.id === 'details') {
-      return hasImmersiveDetailsPage(item) ? (
+      return detailsPage && hasImmersiveDetailsPage(item) ? (
         <RailActionButton
           key={slot.id}
           icon={<FileText size={26} color="#ffffff" />}
