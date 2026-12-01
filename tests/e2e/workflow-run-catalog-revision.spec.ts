@@ -18,7 +18,8 @@ const RELEASED_REVISION = 'release-published-while-the-tab-was-open';
 // first wait for the canvas also covers the dev server compiling that chunk, which a cold CI
 // runner can take past the 10 s an expect allows (#985's run on 2026-11-30, its trace showing
 // the chunk still compiling, and #993's on 2026-12-01). A chunk held back 12 s fails the
-// default wait and passes this one.
+// default wait and passes this one. No `page.request` warm-up reaches it: the page's own script
+// asks for the chunk.
 const COLD_EDITOR = { timeout: 45_000 };
 const IMAGE_MODEL = 'nano-banana-2';
 const TIMESTAMP = '2026-10-03T04:00:00.000Z';
@@ -248,7 +249,8 @@ async function runImageStep(page: Page, events: string[]) {
 }
 
 test.describe('workflow run after a catalog release', () => {
-  // Room for the cold editor's wait above the config's 60 s per test.
+  // Room for the cold editor's wait above the config's 60 s per test, on both tests: with the
+  // suite sharded by test, either can be the first in its shard to open the canvas.
   test.describe.configure({ timeout: 120_000 });
 
   // The editor keeps reading the catalog in the background. A read that is
