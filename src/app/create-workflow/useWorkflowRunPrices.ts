@@ -13,6 +13,7 @@ import {
   isRunnableNode,
   isWorkflowUtilityNode,
   normalizeNodeData,
+  WORKFLOW_JOIN_MIN_CLIPS,
   type ImageGenerateNodeData,
   type MotionGenerateNodeData,
   type VideoGenerateNodeData,
@@ -80,6 +81,18 @@ function expectedClipSeconds(graph: WorkflowCanvasGraph, clipEdge: WorkflowCanva
     const data = normalizeNodeData('video-trim', source.data as Partial<WorkflowNodeData>) as VideoTrimNodeData;
     const [clipEdge] = getWorkflowUtilityClipEdges(graph, source.id);
     return getWorkflowTrimOutputSeconds(data, expectedClipSeconds(graph, clipEdge, depth + 1));
+  }
+  if (source?.type === 'video-join' && depth < 8) {
+    // A join's clips one after another: known when every clip's length is.
+    const seconds = getWorkflowUtilityClipEdges(graph, source.id).map((edge) => expectedClipSeconds(graph, edge, depth + 1));
+    return seconds.length >= WORKFLOW_JOIN_MIN_CLIPS && seconds.every((value): value is number => value !== null)
+      ? seconds.reduce((total, value) => total + value, 0)
+      : null;
+  }
+  if (source?.type === 'video-audio' && depth < 8) {
+    // As long as its clip: the track is cut, or repeated, to it.
+    const [clipEdge] = getWorkflowUtilityClipEdges(graph, source.id);
+    return expectedClipSeconds(graph, clipEdge, depth + 1);
   }
   return null;
 }

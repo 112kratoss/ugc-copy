@@ -6,7 +6,7 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { LOCAL_VIDEO_INPUT_OPTIONS } from '@/lib/media-demuxers';
+import { LOCAL_VIDEO_INPUT_OPTIONS, TRACK_DEMUXERS } from '@/lib/media-demuxers';
 import { mediaEncoderCommand, MediaOutputLimitError } from '@/lib/media-encoder-limit';
 import { MAX_REMOTE_MEDIA_BYTES, RemoteMediaSecurityError } from '@/lib/remote-media-security';
 import { stageAllowlistedRemoteMedia } from '@/lib/staged-remote-media';
@@ -93,6 +93,8 @@ export type MediaEditProbe = {
   height: number | null;
   hasVideo: boolean;
   hasAudio: boolean;
+  /** The video stream's frame rate, as ffmpeg reads it; null when it says none. */
+  frameRate: number | null;
 };
 
 /** What an operation made: a file in its own workspace, alive while the callback runs. */
@@ -107,8 +109,12 @@ export function formatMediaEditSeconds(seconds: number): string {
   return (Math.round(seconds * 1000) / 1000).toFixed(3);
 }
 
-export function buildMediaEditProbeArgs(inputPath: string): string[] {
-  return ['-hide_banner', '-nostdin', ...LOCAL_VIDEO_INPUT_OPTIONS, '-i', inputPath];
+/** A local file, read as a clip's container, or as a track's when `kind` is `audio`. */
+export function buildMediaEditProbeArgs(inputPath: string, kind: 'video' | 'audio' = 'video'): string[] {
+  const input = kind === 'audio'
+    ? ['-protocol_whitelist', 'file', '-format_whitelist', TRACK_DEMUXERS]
+    : LOCAL_VIDEO_INPUT_OPTIONS;
+  return ['-hide_banner', '-nostdin', ...input, '-i', inputPath];
 }
 
 /** ffmpeg-static ships no ffprobe, so a clip is read from what ffmpeg says of its input. */
@@ -119,12 +125,14 @@ export function parseMediaEditProbe(stderr: string): MediaEditProbe {
   const seconds = duration ? Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]) : NaN;
   const videoLine = /^ {2}Stream #\d+:\d+[^\n]*?: Video: [^\n]*/m.exec(stderr)?.[0] ?? null;
   const size = videoLine ? /, (\d{2,5})x(\d{2,5})[\s,[]/.exec(videoLine) : null;
+  const rate = videoLine ? /, (\d+(?:\.\d+)?) fps[,\s]/.exec(videoLine) : null;
   return {
     durationSeconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null,
     width: size ? Number(size[1]) : null,
     height: size ? Number(size[2]) : null,
     hasVideo: videoLine !== null,
     hasAudio: /^ {2}Stream #\d+:\d+[^\n]*?: Audio: /m.test(stderr),
+    frameRate: rate && Number(rate[1]) > 0 ? Number(rate[1]) : null,
   };
 }
 
@@ -184,7 +192,9 @@ export function buildTrimArgs(inputPath: string, outputPath: string, range: Medi
   ];
 }
 
-type RunOptions = { leaseFds: number[]; maxOutputBytes: number; timeoutMs: number };
+type RunOptions = { leaseFds: number[]; maxOutputBytes: number; timeoutMs: number; tooSlowMessage?: string };
+
+const TOO_SLOW_MESSAGE = 'This clip took too long to process. Try a shorter or smaller clip.';
 
 /**
  * Runs ffmpeg with its output held to `maxOutputBytes` and its time to `timeoutMs`, settled
@@ -214,7 +224,7 @@ async function runMediaEditFfmpeg(args: string[], options: RunOptions): Promise<
       }
       if (code === 0) { resolve(); return; }
       if (signal) {
-        reject(new MediaEditInputError('too-slow', 'This clip took too long to process. Try a shorter or smaller clip.'));
+        reject(new MediaEditInputError('too-slow', options.tooSlowMessage ?? TOO_SLOW_MESSAGE));
         return;
       }
       reject(ENCODER_START_EXIT_CODES.has(code ?? -1) || HOST_FAULT.test(stderr)
@@ -225,9 +235,9 @@ async function runMediaEditFfmpeg(args: string[], options: RunOptions): Promise<
 }
 
 /** What ffmpeg reads of the clip. A clip it cannot open at all has no video stream. */
-export async function probeMediaEditInput(input: MediaEditInput): Promise<MediaEditProbe> {
+export async function probeMediaEditInput(input: MediaEditInput, kind: 'video' | 'audio' = 'video'): Promise<MediaEditProbe> {
   const stderr = await new Promise<string>((resolve, reject) => {
-    const child = spawn(getFfmpegPath(), buildMediaEditProbeArgs(input.path), {
+    const child = spawn(getFfmpegPath(), buildMediaEditProbeArgs(input.path, kind), {
       stdio: ['ignore', 'ignore', 'pipe', input.leaseFd],
       timeout: MEDIA_EDIT_PROBE_TIMEOUT_MS,
       killSignal: 'SIGKILL',
@@ -263,9 +273,9 @@ export function assertMediaEditInput(probe: MediaEditProbe): number {
 }
 
 async function withOutputFile<T>(
-  output: Pick<MediaEditOutput, 'contentType' | 'extension'> & { maxBytes: number; timeoutMs: number },
+  output: Pick<MediaEditOutput, 'contentType' | 'extension'> & { maxBytes: number; timeoutMs: number; tooSlowMessage?: string },
   args: (outputPath: string) => string[],
-  input: MediaEditInput,
+  inputs: readonly MediaEditInput[],
   consume: (made: MediaEditOutput) => Promise<T>,
 ): Promise<T> {
   const workspace = await createMediaScratchWorkspace(output.maxBytes);
@@ -273,9 +283,10 @@ async function withOutputFile<T>(
     const outputPath = path.join(workspace.mediaDirectory, `output.${output.extension}`);
     try {
       await runMediaEditFfmpeg(args(outputPath), {
-        leaseFds: [input.leaseFd, workspace.readerLeaseFd],
+        leaseFds: [...inputs.map((input) => input.leaseFd), workspace.readerLeaseFd],
         maxOutputBytes: output.maxBytes,
         timeoutMs: output.timeoutMs,
+        ...(output.tooSlowMessage ? { tooSlowMessage: output.tooSlowMessage } : {}),
       });
     } catch (error) {
       if (error instanceof MediaOutputLimitError) {
@@ -304,7 +315,7 @@ export async function takeVideoFrame<T>(
   return withOutputFile(
     { contentType: 'image/jpeg', extension: 'jpg', maxBytes: MEDIA_EDIT_FRAME_MAX_OUTPUT_BYTES, timeoutMs: MEDIA_EDIT_FRAME_TIMEOUT_MS },
     (outputPath) => buildFrameArgs(input.path, outputPath, position),
-    input,
+    [input],
     consume,
   );
 }
@@ -331,9 +342,217 @@ export async function trimVideo<T>(
   return withOutputFile(
     { contentType: 'video/mp4', extension: 'mp4', maxBytes: clipOutputBudgetBytes(input.bytes), timeoutMs: MEDIA_EDIT_CLIP_TIMEOUT_MS },
     (outputPath) => buildTrimArgs(input.path, outputPath, range),
-    input,
+    [input],
     consume,
   );
+}
+
+/** A join takes at most this many clips (owner, 2026-12-01). */
+export const MEDIA_EDIT_JOIN_MAX_CLIPS = 4;
+/**
+ * A join's time limit: up to four clips of 60 s (`joinEncodingFor` keeps that inside it). The run
+ * worker starts a join only early enough in its invocation for this to end inside it
+ * (`latestWorkflowUtilityStepStartMs`, workflow-utility-steps.ts).
+ */
+export const MEDIA_EDIT_JOIN_TIMEOUT_MS = 180_000;
+/** The clips of a join together, staged at once: the scratch space holds one upload's worth. */
+export const MEDIA_EDIT_JOIN_MAX_INPUT_BYTES = MEDIA_EDIT_MAX_INPUT_BYTES;
+/** A join longer than one clip's cap is made with this long edge at most (`joinEncodingFor`). */
+export const MEDIA_EDIT_JOIN_LONG_MAX_EDGE = 1280;
+const AUDIO_SAMPLE_RATE = 48_000;
+const STEREO = `aresample=${AUDIO_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo`;
+
+export type MediaEditJoinEncoding = { maxEdge: number; preset: 'veryfast' | 'superfast' };
+
+/**
+ * How a join is encoded, by the length it makes. Up to one clip's cap (60 s) it is made as a
+ * trim is, at the long-edge cap with `veryfast`; longer, at 1280 with `superfast`, so four clips
+ * of 60 s end inside `MEDIA_EDIT_JOIN_TIMEOUT_MS` on a function's one vCPU. Measured on one
+ * thread (2026-12-02): 60 s of 1080×1920 took 21 s at 1920 with `veryfast` and 12 s at 1280
+ * with `superfast`; a vCPU and real footage are each up to about twice as slow.
+ */
+export function joinEncodingFor(totalSeconds: number): MediaEditJoinEncoding {
+  return totalSeconds <= MEDIA_EDIT_MAX_INPUT_SECONDS
+    ? { maxEdge: MEDIA_EDIT_MAX_EDGE, preset: 'veryfast' }
+    : { maxEdge: MEDIA_EDIT_JOIN_LONG_MAX_EDGE, preset: 'superfast' };
+}
+
+/** The frame a join's clips are fitted to: the first clip's size, never above the long-edge cap. */
+export type MediaEditFrame = { width: number; height: number; frameRate: number };
+
+/**
+ * The first clip's size inside `maxEdge` with even sides, and its frame rate held to 12-60 fps
+ * (30 when ffmpeg reads none). Clips made by different models differ in both.
+ */
+export function joinFrameFor(
+  first: Pick<MediaEditProbe, 'width' | 'height' | 'frameRate'>,
+  maxEdge: number = MEDIA_EDIT_MAX_EDGE,
+): MediaEditFrame {
+  const width = first.width && first.width > 0 ? first.width : 1080;
+  const height = first.height && first.height > 0 ? first.height : 1920;
+  const scale = Math.min(1, maxEdge / Math.max(width, height));
+  const even = (value: number) => Math.max(2, Math.floor((value * scale) / 2) * 2);
+  const rate = first.frameRate && first.frameRate > 0 ? Math.min(60, Math.max(12, first.frameRate)) : 30;
+  return { width: even(width), height: even(height), frameRate: Math.round(rate * 1000) / 1000 };
+}
+
+export type MediaEditJoinClip = { path: string; durationSeconds: number; hasAudio: boolean };
+
+/**
+ * The clips one after another, in the order given: each fitted inside the frame without
+ * stretching (black bars where its shape differs), at the frame's rate, its sound at 48 kHz
+ * stereo or silence where it has none, each held to its own measured length so sound and
+ * picture stay together across the cuts.
+ */
+/** How a clip of another shape takes the frame: whole, with black bars (`fit`), or cropped to fill it (`fill`). */
+export type MediaEditJoinFit = 'fit' | 'fill';
+
+export function buildJoinArgs(
+  clips: readonly MediaEditJoinClip[],
+  outputPath: string,
+  frame: MediaEditFrame,
+  fit: MediaEditJoinFit = 'fit',
+  preset: MediaEditJoinEncoding['preset'] = 'veryfast',
+): string[] {
+  const inputs = clips.flatMap((clip) => [...LOCAL_VIDEO_INPUT_OPTIONS, '-i', clip.path]);
+  const shape = fit === 'fill'
+    ? `scale=${frame.width}:${frame.height}:force_original_aspect_ratio=increase,crop=${frame.width}:${frame.height}`
+    : `scale=${frame.width}:${frame.height}:force_original_aspect_ratio=decrease,pad=${frame.width}:${frame.height}:(ow-iw)/2:(oh-ih)/2:color=black`;
+  const parts = clips.map((clip, index) => {
+    const seconds = formatMediaEditSeconds(Math.min(clip.durationSeconds, MEDIA_EDIT_MAX_INPUT_SECONDS));
+    // A picture that ends before its sound needs no padding: `concat` starts the next clip after
+    // the longer of the two, and the last frame shows until then.
+    const video = `[${index}:v:0]${shape},setsar=1,fps=${frame.frameRate},format=yuv420p,`
+      + `trim=duration=${seconds},setpts=PTS-STARTPTS[v${index}]`;
+    const audio = clip.hasAudio
+      ? `[${index}:a:0]${STEREO},atrim=duration=${seconds},apad=whole_dur=${seconds},asetpts=PTS-STARTPTS[a${index}]`
+      : `anullsrc=r=${AUDIO_SAMPLE_RATE}:cl=stereo,atrim=duration=${seconds}[a${index}]`;
+    return `${video};${audio}`;
+  });
+  const concat = `${clips.map((_, index) => `[v${index}][a${index}]`).join('')}concat=n=${clips.length}:v=1:a=1[v][a]`;
+  return [
+    '-hide_banner', '-nostdin', '-loglevel', 'error',
+    ...inputs,
+    '-filter_complex', `${parts.join(';')};${concat}`,
+    '-map', '[v]', '-map', '[a]',
+    '-c:v', 'libx264', '-preset', preset, '-crf', '20', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '192k',
+    '-map_metadata', '-1',
+    '-movflags', '+faststart',
+    '-f', 'mp4',
+    '-y', outputPath,
+  ];
+}
+
+/** A staged clip of a join, with what its probe read of it. */
+export type MediaEditJoinInput = MediaEditInput & { probe: MediaEditProbe };
+
+/** Two to four staged clips as one MP4, in the order given, fitted to the first. */
+export async function joinVideos<T>(
+  clips: readonly MediaEditJoinInput[],
+  consume: (joined: MediaEditOutput) => Promise<T>,
+  fit: MediaEditJoinFit = 'fit',
+): Promise<T> {
+  if (clips.length < 2 || clips.length > MEDIA_EDIT_JOIN_MAX_CLIPS) {
+    throw new MediaEditInputError('out-of-range', `A join takes 2 to ${MEDIA_EDIT_JOIN_MAX_CLIPS} clips.`);
+  }
+  const parts = clips.map((clip) => ({
+    path: clip.path,
+    durationSeconds: Math.min(clip.probe.durationSeconds ?? MEDIA_EDIT_MAX_INPUT_SECONDS, MEDIA_EDIT_MAX_INPUT_SECONDS),
+    hasAudio: clip.probe.hasAudio,
+  }));
+  const encoding = joinEncodingFor(parts.reduce((total, part) => total + part.durationSeconds, 0));
+  const frame = joinFrameFor(clips[0]!.probe, encoding.maxEdge);
+  const bytes = clips.every((clip) => typeof clip.bytes === 'number')
+    ? clips.reduce((total, clip) => total + (clip.bytes ?? 0), 0)
+    : undefined;
+  return withOutputFile(
+    {
+      contentType: 'video/mp4',
+      extension: 'mp4',
+      maxBytes: clipOutputBudgetBytes(bytes),
+      timeoutMs: MEDIA_EDIT_JOIN_TIMEOUT_MS,
+      tooSlowMessage: 'These clips took too long to join. Join fewer or shorter clips.',
+    },
+    (outputPath) => buildJoinArgs(parts, outputPath, frame, fit, encoding.preset),
+    clips,
+    consume,
+  );
+}
+
+/** Whether a track takes the clip's sound's place or plays over it. */
+export type MediaEditAudioMode = 'replace' | 'mix';
+
+export type MediaEditAudioTrackOptions = {
+  /** The clip's measured length, which the result keeps. */
+  clipSeconds: number;
+  clipHasAudio: boolean;
+  mode: MediaEditAudioMode;
+  /** Repeat a track shorter than the clip until the clip ends; otherwise silence follows it. */
+  loop: boolean;
+  /** The track's volume, 0 to 2 (1 as it is). */
+  trackVolume: number;
+};
+
+/**
+ * The clip with a track as its sound, or over its own sound, cut to the clip's length. The
+ * picture is re-encoded at the long-edge cap, as a trim's is; the track is read as a track
+ * container only (TRACK_DEMUXERS).
+ */
+export function buildAudioTrackArgs(
+  clipPath: string,
+  trackPath: string,
+  outputPath: string,
+  options: MediaEditAudioTrackOptions,
+): string[] {
+  const seconds = formatMediaEditSeconds(Math.min(options.clipSeconds, MEDIA_EDIT_MAX_INPUT_SECONDS));
+  const volume = (Number.isFinite(options.trackVolume) ? Math.min(2, Math.max(0, options.trackVolume)) : 1).toFixed(2);
+  // A track is repeated inside the graph (`aloop`, at most the cap's worth of samples held), never
+  // with `-stream_loop`: ffmpeg 6 does not exit when a looped input's end falls on the cut, as it
+  // does whenever the clip is a whole number of plays of the track. Cut to the clip's length,
+  // then padded with silence where the track (played once) is shorter.
+  const repeat = options.loop ? `,aloop=loop=-1:size=${MEDIA_EDIT_MAX_INPUT_SECONDS * AUDIO_SAMPLE_RATE}` : '';
+  const track = `[1:a:0]${STEREO}${repeat},volume=${volume},atrim=duration=${seconds},apad=whole_dur=${seconds}[t]`;
+  const sound = options.mode === 'mix' && options.clipHasAudio
+    ? `[0:a:0]${STEREO},atrim=duration=${seconds},apad=whole_dur=${seconds}[c];[c][t]amix=inputs=2:duration=first:normalize=0[a]`
+    : '[t]anull[a]';
+  return [
+    '-hide_banner', '-nostdin', '-loglevel', 'error',
+    ...LOCAL_VIDEO_INPUT_OPTIONS, '-i', clipPath,
+    '-protocol_whitelist', 'file', '-format_whitelist', TRACK_DEMUXERS, '-i', trackPath,
+    '-filter_complex', `[0:v:0]${buildEdgeCapScaleFilter()}[v];${track};${sound}`,
+    '-map', '[v]', '-map', '[a]',
+    '-t', seconds,
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '192k',
+    '-map_metadata', '-1',
+    '-movflags', '+faststart',
+    '-f', 'mp4',
+    '-y', outputPath,
+  ];
+}
+
+/** A staged clip with a staged track as its sound, or over it, as an MP4. */
+export async function addAudioTrack<T>(
+  clip: MediaEditInput,
+  track: MediaEditInput,
+  options: MediaEditAudioTrackOptions,
+  consume: (made: MediaEditOutput) => Promise<T>,
+): Promise<T> {
+  const bytes = typeof clip.bytes === 'number' && typeof track.bytes === 'number' ? clip.bytes + track.bytes : undefined;
+  return withOutputFile(
+    { contentType: 'video/mp4', extension: 'mp4', maxBytes: clipOutputBudgetBytes(bytes), timeoutMs: MEDIA_EDIT_CLIP_TIMEOUT_MS },
+    (outputPath) => buildAudioTrackArgs(clip.path, track.path, outputPath, options),
+    [clip, track],
+    consume,
+  );
+}
+
+/** What ffmpeg reads of a track: a sound stream and its length. */
+export function assertMediaEditTrack(probe: MediaEditProbe): void {
+  if (!probe.hasAudio) {
+    throw new MediaEditInputError('unreadable', 'This track has no sound ffmpeg can read. Upload it again or make it again.');
+  }
 }
 
 /**
@@ -344,46 +563,68 @@ export function mediaEditOutputBlob(output: MediaEditOutput): Promise<Blob> {
   return openAsBlob(output.path, { type: output.contentType });
 }
 
+/** What a staged file is, in the words a creator is told about it. */
+type StagedMediaKind = 'video' | 'audio';
+const MEDIA_NOUN: Record<StagedMediaKind, string> = { video: 'clip', audio: 'track' };
+/** A track's cap: an audio upload's (workflow-asset-upload-sign.ts), and a staged track's. */
+export const MEDIA_EDIT_MAX_TRACK_BYTES = MAX_REMOTE_MEDIA_BYTES.audio;
+
 /**
- * A clip of the account's own, staged to the server's scratch space for the callback: one in
- * a bucket under the account's folder, never anything else a graph or a request names, and
- * no larger than a clip upload may be. It is streamed to disk through a short-lived link from
- * the project's own storage host.
+ * A clip or a track of the account's own, staged to the server's scratch space for the callback:
+ * one in a bucket under the account's folder, never anything else a graph or a request names,
+ * and no larger than an upload of its kind may be, or than `maxBytes` when the caller holds
+ * several files to a budget of their own. It is streamed to disk through a short-lived link from
+ * the project's own storage host, in room for the file's real size.
  */
-export async function withOwnedStoredClip<T>(
-  params: { supabase: SupabaseClient; userId: string; link: string; allowedBuckets: readonly string[] },
+export async function withOwnedStoredMedia<T>(
+  params: {
+    supabase: SupabaseClient;
+    userId: string;
+    link: string;
+    allowedBuckets: readonly string[];
+    kind: StagedMediaKind;
+    /** A budget tighter than the kind's own cap, for one file of several. */
+    maxBytes?: number;
+    /** What to say when the file is over `maxBytes`. */
+    overBudgetMessage?: string;
+  },
   work: (input: MediaEditInput) => Promise<T>,
 ): Promise<T> {
+  const noun = MEDIA_NOUN[params.kind];
+  const kindCap = params.kind === 'video' ? MEDIA_EDIT_MAX_INPUT_BYTES : MEDIA_EDIT_MAX_TRACK_BYTES;
+  const capMessage = params.kind === 'video'
+    ? `Clips of up to ${Math.floor(kindCap / 1024 / 1024)} MB can be edited.`
+    : `Tracks of up to ${Math.floor(kindCap / 1024 / 1024)} MB can be used.`;
   const location = getUserOwnedStoredMediaLocation(params.link, params.userId, { allowedBuckets: params.allowedBuckets });
   if (!location) {
-    throw new MediaEditInputError('not-owned', 'This clip is not one of your files. Connect a clip you uploaded or made.');
+    throw new MediaEditInputError('not-owned', `This ${noun} is not one of your files. Connect a ${noun} you uploaded or made.`);
   }
   const bucket = params.supabase.storage.from(location.bucket);
   const { data: info, error: infoError } = await bucket.info(location.filePath);
   if (infoError || !info) {
-    // Gone from storage is the clip's; anything else is storage's, and is tried again.
+    // Gone from storage is the file's; anything else is storage's, and is tried again.
     if (infoError && /not.?found|404/i.test(`${infoError.message ?? ''} ${(infoError as { status?: unknown }).status ?? ''}`)) {
-      throw new MediaEditInputError('unreadable', 'This clip is no longer in your files. Upload it again or make it again.');
+      throw new MediaEditInputError('unreadable', `This ${noun} is no longer in your files. Upload it again or make it again.`);
     }
-    throw new Error(`The clip could not be found in storage: ${infoError?.message ?? 'no details'}`);
+    throw new Error(`The ${noun} could not be found in storage: ${infoError?.message ?? 'no details'}`);
   }
-  if (typeof info.size === 'number' && info.size > MEDIA_EDIT_MAX_INPUT_BYTES) {
-    throw new MediaEditInputError(
-      'too-large',
-      `Clips of up to ${Math.floor(MEDIA_EDIT_MAX_INPUT_BYTES / 1024 / 1024)} MB can be edited.`,
-    );
+  if (typeof info.size === 'number' && info.size > kindCap) {
+    throw new MediaEditInputError('too-large', capMessage);
+  }
+  if (typeof info.size === 'number' && typeof params.maxBytes === 'number' && info.size > params.maxBytes) {
+    throw new MediaEditInputError('too-large', params.overBudgetMessage ?? capMessage);
   }
   const { data: signed, error: signError } = await bucket.createSignedUrl(location.filePath, STAGING_LINK_SECONDS);
   if (signError || !signed?.signedUrl) {
-    throw new Error(`The clip could not be linked for staging: ${signError?.message ?? 'no link'}`);
+    throw new Error(`The ${noun} could not be linked for staging: ${signError?.message ?? 'no link'}`);
   }
   let staged: Awaited<ReturnType<typeof stageAllowlistedRemoteMedia>>;
   try {
-    // Staged in room for the file storage says it is, not for the largest clip there could be:
+    // Staged in room for the file storage says it is, not for the largest file there could be:
     // the scratch space is shared with everything else the instance serves.
     staged = await stageAllowlistedRemoteMedia({
       url: signed.signedUrl,
-      kind: 'video',
+      kind: params.kind,
       ...(typeof info.size === 'number' && info.size > 0 ? { maxBytes: info.size } : {}),
     });
   } catch (error) {
@@ -393,8 +634,8 @@ export async function withOwnedStoredClip<T>(
       throw new MediaEditInputError(
         /exceeds the allowed size/.test(error.message) ? 'too-large' : 'unreadable',
         /exceeds the allowed size/.test(error.message)
-          ? `Clips of up to ${Math.floor(MEDIA_EDIT_MAX_INPUT_BYTES / 1024 / 1024)} MB can be edited.`
-          : 'This clip could not be read. Upload it again or make it again.',
+          ? capMessage
+          : `This ${noun} could not be read. Upload it again or make it again.`,
       );
     }
     throw error;
@@ -408,4 +649,12 @@ export async function withOwnedStoredClip<T>(
   } finally {
     await staged.cleanup();
   }
+}
+
+/** A clip of the account's own, staged for the callback (`withOwnedStoredMedia`). */
+export async function withOwnedStoredClip<T>(
+  params: { supabase: SupabaseClient; userId: string; link: string; allowedBuckets: readonly string[]; maxBytes?: number; overBudgetMessage?: string },
+  work: (input: MediaEditInput) => Promise<T>,
+): Promise<T> {
+  return withOwnedStoredMedia({ ...params, kind: 'video' }, work);
 }

@@ -10,23 +10,37 @@ import {
   WORKFLOW_UTILITY_STEP_RATE_LIMIT,
 } from '@/lib/backend-rate-limit';
 import {
+  addAudioTrack,
   assertMediaEditInput,
+  assertMediaEditTrack,
+  joinVideos,
+  MEDIA_EDIT_CLIP_TIMEOUT_MS,
+  MEDIA_EDIT_FRAME_TIMEOUT_MS,
+  MEDIA_EDIT_JOIN_MAX_INPUT_BYTES,
+  MEDIA_EDIT_JOIN_TIMEOUT_MS,
   MediaEditInputError,
   mediaEditOutputBlob,
   probeMediaEditInput,
   takeVideoFrame,
   trimVideo,
   withOwnedStoredClip,
+  withOwnedStoredMedia,
   type MediaEditFramePosition,
+  type MediaEditJoinInput,
   type MediaEditOutput,
 } from '@/lib/media-edit';
 import {
   getNodeById,
   getNodeOutputUrl,
   getWorkflowUtilityClipEdges,
+  getWorkflowUtilityTrackEdges,
   normalizeNodeData,
+  WORKFLOW_JOIN_MIN_CLIPS,
+  type AudioInputNodeData,
+  type VideoAudioNodeData,
   type VideoFrameNodeData,
   type VideoInputNodeData,
+  type VideoJoinNodeData,
   type VideoTrimNodeData,
   type WorkflowCanvasGraph,
   type WorkflowCanvasNode,
@@ -56,6 +70,8 @@ export { WORKFLOW_OUTPUT_FILE_PREFIX };
  */
 const UTILITY_INPUT_BUCKETS = ['generated_videos'] as const;
 
+/** Where an Add audio step's track may be: a canvas audio upload or a voice, music or sound render. */
+const UTILITY_TRACK_BUCKETS = ['generated_audio'] as const;
 
 const OUTPUT_BUCKETS = { 'image/jpeg': 'generated_images', 'video/mp4': 'generated_videos' } as const;
 
@@ -70,6 +86,39 @@ export type WorkflowUtilityStepResult =
       input_snapshot: Record<string, unknown>;
       error_message: string;
     };
+
+/**
+ * The time a function that advances a run has: `maxDuration` 300 on every route that does (the
+ * run and approval routes, the Kie webhook, the worker's cron). A utility step runs inside one.
+ */
+export const WORKFLOW_WORKER_INVOCATION_MS = 300_000;
+
+/**
+ * What a utility step spends around ffmpeg's own limit: staging its files (a join's four, one
+ * after another), probing each, keeping the result, and writing the step before the function ends.
+ */
+export const WORKFLOW_UTILITY_STEP_OVERHEAD_MS = 60_000;
+
+/** The longest ffmpeg may take for a utility step (media-edit.ts). */
+export function workflowUtilityStepTimeLimitMs(node: Pick<WorkflowCanvasNode, 'type'>): number {
+  switch (node.type) {
+    case 'video-frame': return MEDIA_EDIT_FRAME_TIMEOUT_MS;
+    case 'video-join': return MEDIA_EDIT_JOIN_TIMEOUT_MS;
+    default: return MEDIA_EDIT_CLIP_TIMEOUT_MS;
+  }
+}
+
+/**
+ * The latest moment a utility step may start in a function that began at `invocationStartedAtMs`
+ * and still end inside it: a join (180 s) up to 60 s in, a trim or an Add audio (120 s) up to
+ * 120 s in, a frame (30 s) up to 210 s in. Counted from the function's start, not the advance's:
+ * the worker advances up to ten runs in one function, one after another, and the webhook first
+ * imports the render that finished (review, 2026-12-02). A step past it stays queued for the
+ * worker's next pass, which runs in a function of its own.
+ */
+export function latestWorkflowUtilityStepStartMs(node: Pick<WorkflowCanvasNode, 'type'>, invocationStartedAtMs: number): number {
+  return invocationStartedAtMs + WORKFLOW_WORKER_INVOCATION_MS - WORKFLOW_UTILITY_STEP_OVERHEAD_MS - workflowUtilityStepTimeLimitMs(node);
+}
 
 /**
  * The file a step's output is kept in, named for its run and its step so a step the worker
@@ -94,6 +143,16 @@ export function workflowUtilityOutputPath(params: {
 function clipLink(source: WorkflowCanvasNode): string | null {
   if (source.type === 'video-input') {
     const data = normalizeNodeData('video-input', source.data as Partial<WorkflowNodeData>) as VideoInputNodeData;
+    return data.storagePath;
+  }
+  const outputUrl = getNodeOutputUrl(source);
+  return outputUrl ? storedPathOfMediaRouteLink(outputUrl) : null;
+}
+
+/** A track's stored name, read the same way: an audio upload's `storagePath`, or a render's output. */
+function trackLink(source: WorkflowCanvasNode): string | null {
+  if (source.type === 'audio-input') {
+    const data = normalizeNodeData('audio-input', source.data as Partial<WorkflowNodeData>) as AudioInputNodeData;
     return data.storagePath;
   }
   const outputUrl = getNodeOutputUrl(source);
@@ -136,30 +195,51 @@ export async function executeWorkflowUtilityNode(params: {
   graph: WorkflowCanvasGraph;
 }): Promise<WorkflowUtilityStepResult> {
   const { supabase, userId, runId, node, graph } = params;
-  const [clipEdge] = getWorkflowUtilityClipEdges(graph, node.id);
-  const source = clipEdge ? getNodeById(graph, clipEdge.source) : undefined;
+  const clipSources = getWorkflowUtilityClipEdges(graph, node.id).map((edge) => getNodeById(graph, edge.source));
+  const [trackEdge] = getWorkflowUtilityTrackEdges(graph, node.id);
+  const trackSource = trackEdge ? getNodeById(graph, trackEdge.source) : undefined;
   const frame = node.type === 'video-frame'
     ? normalizeNodeData('video-frame', node.data as Partial<WorkflowNodeData>) as VideoFrameNodeData
     : null;
   const trim = node.type === 'video-trim'
     ? normalizeNodeData('video-trim', node.data as Partial<WorkflowNodeData>) as VideoTrimNodeData
     : null;
+  const join = node.type === 'video-join'
+    ? normalizeNodeData('video-join', node.data as Partial<WorkflowNodeData>) as VideoJoinNodeData
+    : null;
+  const audio = node.type === 'video-audio'
+    ? normalizeNodeData('video-audio', node.data as Partial<WorkflowNodeData>) as VideoAudioNodeData
+    : null;
   const inputSnapshot: Record<string, unknown> = {
-    sourceNodeId: source?.id ?? null,
+    ...(join
+      ? { sourceNodeIds: clipSources.map((source) => source?.id ?? null), fit: join.fit }
+      : { sourceNodeId: clipSources[0]?.id ?? null }),
     ...(frame ? { position: frame.position, ...(frame.position === 'at' ? { atSeconds: frame.atSeconds } : {}) } : {}),
     ...(trim ? { startSeconds: trim.startSeconds, endSeconds: trim.endSeconds } : {}),
+    ...(audio ? { trackNodeId: trackSource?.id ?? null, mode: audio.mode, loop: audio.loop, trackVolume: audio.trackVolume } : {}),
   };
-  if (!frame && !trim) {
-    return { status: 'failed', input_snapshot: inputSnapshot, error_message: 'This step cannot run here.' };
+  const failed = (message: string): WorkflowUtilityStepResult => ({
+    status: 'failed',
+    input_snapshot: inputSnapshot,
+    error_message: message,
+  });
+  if (!frame && !trim && !join && !audio) {
+    return failed('This step cannot run here.');
   }
 
-  const link = source ? clipLink(source) : null;
-  if (!link) {
-    return {
-      status: 'failed',
-      input_snapshot: inputSnapshot,
-      error_message: `${source?.data.title || 'The connected clip'} has no video yet. Run or upload it first.`,
-    };
+  // The files the step reads, named before anything is counted.
+  if (join && clipSources.length < WORKFLOW_JOIN_MIN_CLIPS) {
+    return failed(`${node.data.title || 'Join clips'} needs at least ${WORKFLOW_JOIN_MIN_CLIPS} clips. Connect them to its CLIP points in the order they play.`);
+  }
+  const clipLinks = clipSources.map((source) => (source ? clipLink(source) : null));
+  const missingClip = clipLinks.findIndex((link) => !link);
+  if (clipLinks.length === 0 || missingClip >= 0) {
+    const source = clipSources[Math.max(0, missingClip)];
+    return failed(`${source?.data.title || 'The connected clip'} has no video yet. Run or upload it first.`);
+  }
+  const trackLinkValue = audio && trackSource ? trackLink(trackSource) : null;
+  if (audio && !trackLinkValue) {
+    return failed(`${trackSource?.data.title || 'The connected track'} has no audio yet. Run or upload it first.`);
   }
 
   // A guest identity costs nothing to make, so a free cut is for accounts: otherwise each new
@@ -167,25 +247,17 @@ export async function executeWorkflowUtilityNode(params: {
   const { data: account, error: accountError } = await supabase.auth.admin.getUserById(userId);
   if (accountError) throw accountError;
   if (!account?.user || isGuestUser(account.user)) {
-    return {
-      status: 'failed',
-      input_snapshot: inputSnapshot,
-      error_message: 'Cutting clips is free for signed-in accounts. Sign in, then run this step again.',
-    };
+    return failed('Editing clips is free for signed-in accounts. Sign in, then run this step again.');
   }
 
-  // Counted before a byte of the clip is read: the step is free, so its count is what holds it.
+  // Counted before a byte of a file is read: the step is free, so its count is what holds it.
   let counted: Awaited<ReturnType<typeof enforceBackendRateLimit>>;
   try {
     counted = await enforceBackendRateLimit(supabase, { ...WORKFLOW_UTILITY_STEP_RATE_LIMIT, key: userId });
   } catch (error) {
     if (error instanceof BackendRateLimitError) {
       const minutes = Math.max(1, Math.ceil(error.retryAfterSeconds / 60));
-      return {
-        status: 'failed',
-        input_snapshot: inputSnapshot,
-        error_message: `You have made ${WORKFLOW_UTILITY_STEP_RATE_LIMIT.limit} edits in the last ${WORKFLOW_UTILITY_STEP_RATE_LIMIT.windowSeconds / 60} minutes. Run this step again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`,
-      };
+      return failed(`You have made ${WORKFLOW_UTILITY_STEP_RATE_LIMIT.limit} edits in the last ${WORKFLOW_UTILITY_STEP_RATE_LIMIT.windowSeconds / 60} minutes. Run this step again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`);
     }
     throw error;
   }
@@ -215,11 +287,64 @@ export async function executeWorkflowUtilityNode(params: {
       },
     };
   };
+  const rounded = (seconds: number) => Math.round(seconds * 1000) / 1000;
 
   try {
-    return await withOwnedStoredClip({ supabase, userId, link, allowedBuckets: UTILITY_INPUT_BUCKETS }, async (input) => {
+    if (join) {
+      // Each clip staged in turn, inside one budget for all of them: the scratch space holds
+      // about one upload's worth at a time.
+      const budgetMessage = `Clips of up to ${Math.floor(MEDIA_EDIT_JOIN_MAX_INPUT_BYTES / 1024 / 1024)} MB together can be joined.`;
+      const stageFrom = async (index: number, staged: MediaEditJoinInput[]): Promise<WorkflowUtilityStepResult> => {
+        if (index === clipLinks.length) {
+          const seconds = staged.map((clip) => clip.probe.durationSeconds ?? 0);
+          return joinVideos(staged, (made) => store(made, {
+            clipSeconds: seconds.map(rounded),
+            durationSeconds: rounded(seconds.reduce((total, value) => total + value, 0)),
+          }), join.fit);
+        }
+        const used = staged.reduce((total, clip) => total + (clip.bytes ?? 0), 0);
+        return withOwnedStoredClip({
+          supabase,
+          userId,
+          link: clipLinks[index]!,
+          allowedBuckets: UTILITY_INPUT_BUCKETS,
+          maxBytes: MEDIA_EDIT_JOIN_MAX_INPUT_BYTES - used,
+          overBudgetMessage: budgetMessage,
+        }, async (input) => {
+          const probe = await probeMediaEditInput(input);
+          assertMediaEditInput(probe);
+          return stageFrom(index + 1, [...staged, { ...input, probe }]);
+        });
+      };
+      return await stageFrom(0, []);
+    }
+
+    if (audio) {
+      return await withOwnedStoredClip({ supabase, userId, link: clipLinks[0]!, allowedBuckets: UTILITY_INPUT_BUCKETS }, async (clip) => {
+        const clipProbe = await probeMediaEditInput(clip);
+        const clipSeconds = assertMediaEditInput(clipProbe);
+        return withOwnedStoredMedia({
+          supabase,
+          userId,
+          link: trackLinkValue!,
+          allowedBuckets: UTILITY_TRACK_BUCKETS,
+          kind: 'audio',
+        }, async (track) => {
+          assertMediaEditTrack(await probeMediaEditInput(track, 'audio'));
+          return addAudioTrack(clip, track, {
+            clipSeconds,
+            clipHasAudio: clipProbe.hasAudio,
+            mode: audio.mode,
+            loop: audio.loop,
+            trackVolume: audio.trackVolume,
+          }, (made) => store(made, { clipSeconds: rounded(clipSeconds), durationSeconds: rounded(clipSeconds) }));
+        });
+      });
+    }
+
+    return await withOwnedStoredClip({ supabase, userId, link: clipLinks[0]!, allowedBuckets: UTILITY_INPUT_BUCKETS }, async (input) => {
       const clipSeconds = assertMediaEditInput(await probeMediaEditInput(input));
-      const clipFacts = { clipSeconds: Math.round(clipSeconds * 1000) / 1000 };
+      const clipFacts = { clipSeconds: rounded(clipSeconds) };
 
       if (frame) {
         if (frame.position === 'at' && frame.atSeconds >= clipSeconds) {
@@ -241,12 +366,12 @@ export async function executeWorkflowUtilityNode(params: {
       const lengthSeconds = (endSeconds ?? clipSeconds) - range.startSeconds;
       return trimVideo(input, { startSeconds: range.startSeconds, endSeconds }, (made) => store(made, {
         ...clipFacts,
-        durationSeconds: Math.round(lengthSeconds * 1000) / 1000,
+        durationSeconds: rounded(lengthSeconds),
       }));
     });
   } catch (error) {
     if (error instanceof MediaEditInputError) {
-      return { status: 'failed', input_snapshot: inputSnapshot, error_message: error.message };
+      return failed(error.message);
     }
     // The worker tries the step again, which counts it again: this try's count is given back.
     await refundBackendRateLimit(supabase, {

@@ -13,8 +13,17 @@ import {
   assertMediaEditInput,
   buildEdgeCapScaleFilter,
   buildFrameArgs,
+  addAudioTrack,
+  assertMediaEditTrack,
+  buildAudioTrackArgs,
+  buildJoinArgs,
   buildTrimArgs,
   clipOutputBudgetBytes,
+  joinEncodingFor,
+  joinFrameFor,
+  joinVideos,
+  MEDIA_EDIT_JOIN_LONG_MAX_EDGE,
+  MEDIA_EDIT_JOIN_MAX_CLIPS,
   MEDIA_EDIT_CLIP_MAX_OUTPUT_BYTES,
   MEDIA_EDIT_MAX_EDGE,
   MEDIA_EDIT_MAX_INPUT_BYTES,
@@ -28,7 +37,7 @@ import {
   withOwnedStoredClip,
   type MediaEditInput,
 } from '@/lib/media-edit';
-import { LOCAL_VIDEO_INPUT_OPTIONS } from '@/lib/media-demuxers';
+import { LOCAL_VIDEO_INPUT_OPTIONS, TRACK_DEMUXERS } from '@/lib/media-demuxers';
 import { RemoteMediaSecurityError } from '@/lib/remote-media-security';
 import { getFfmpegPath } from '@/lib/video-poster';
 
@@ -327,6 +336,173 @@ describe('media-edit on real clips', () => {
       expect(Buffer.from(sent[0]!).indexOf(bytes)).toBeGreaterThanOrEqual(0);
       expect(Buffer.from(sent[0]!).indexOf(original)).toBe(-1);
     }));
+  });
+});
+
+describe('media-edit joins and tracks', () => {
+  let tallBlue = '';
+  let tone = '';
+  beforeAll(() => {
+    tallBlue = path.join(directory, 'tall-blue.mp4');
+    encode(tallBlue, ['-f', 'lavfi', '-i', 'color=c=blue:s=90x160:r=25:d=1.5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p']);
+    tone = path.join(directory, 'tone.mp3');
+    encode(tone, ['-f', 'lavfi', '-i', 'sine=frequency=880:duration=1', '-c:a', 'libmp3lame']);
+  });
+
+  async function staged(file: string, kind: 'video' | 'audio' = 'video') {
+    const fd = openSync(file, 'r');
+    const input = { path: file, leaseFd: fd };
+    const probe = await probeMediaEditInput(input, kind);
+    return { input: { ...input, probe }, close: () => closeSync(fd) };
+  }
+
+  async function copyOut(made: { path: string }, name: string) {
+    const copy = path.join(directory, name);
+    await writeFile(copy, await readFile(made.path));
+    return copy;
+  }
+
+  it('fits a join to the first clip’s size and rate, inside the long-edge cap', () => {
+    expect(joinFrameFor({ width: 160, height: 90, frameRate: 10 })).toEqual({ width: 160, height: 90, frameRate: 12 });
+    expect(joinFrameFor({ width: 3840, height: 2160, frameRate: 29.97 })).toEqual({ width: 1920, height: 1080, frameRate: 29.97 });
+    expect(joinFrameFor({ width: 1081, height: 1921, frameRate: 120 })).toEqual({ width: 1080, height: 1920, frameRate: 60 });
+    expect(joinFrameFor({ width: null, height: null, frameRate: null })).toEqual({ width: 1080, height: 1920, frameRate: 30 });
+  });
+
+  it('makes a join longer than one clip’s cap at 1280 with a faster preset, so four clips of 60 s fit its time', () => {
+    expect(joinEncodingFor(MEDIA_EDIT_MAX_INPUT_SECONDS)).toEqual({ maxEdge: MEDIA_EDIT_MAX_EDGE, preset: 'veryfast' });
+    expect(joinEncodingFor(MEDIA_EDIT_MAX_INPUT_SECONDS + 0.5)).toEqual({ maxEdge: MEDIA_EDIT_JOIN_LONG_MAX_EDGE, preset: 'superfast' });
+    expect(joinFrameFor({ width: 1080, height: 1920, frameRate: 30 }, MEDIA_EDIT_JOIN_LONG_MAX_EDGE))
+      .toEqual({ width: 720, height: 1280, frameRate: 30 });
+    const args = buildJoinArgs(
+      [{ path: '/a.mp4', durationSeconds: 60, hasAudio: true }, { path: '/b.mp4', durationSeconds: 60, hasAudio: false }],
+      '/o.mp4',
+      { width: 720, height: 1280, frameRate: 30 },
+      'fit',
+      'superfast',
+    );
+    expect(args[args.indexOf('-preset') + 1]).toBe('superfast');
+  });
+
+  it('joins clips of different shapes, rates and sound into one, in the order given', async () => {
+    const first = await staged(fixtures.redThenBlue);
+    const second = await staged(tallBlue);
+    try {
+      const joined = await joinVideos([first.input, second.input], (made) => copyOut(made, 'joined.mp4'));
+      const probe = await probeFile(joined);
+      expect(probe).toMatchObject({ width: 160, height: 90, hasAudio: true });
+      expect(probe.durationSeconds).toBeCloseTo(3.5, 0);
+      const frameAt = (seconds: number) => withInput(joined, (input) => takeVideoFrame(input, { at: 'seconds', seconds }, (made) => readFile(made.path)));
+      expect(isRed(await middleColour(await frameAt(0.3)))).toBe(true);
+      expect(isBlue(await middleColour(await frameAt(1.4)))).toBe(true);
+      // The tall clip sits in the wide frame with black bars at its sides.
+      const [r, g, b] = await (async () => {
+        const picture = await frameAt(2.8);
+        const { data, info } = await sharp(picture).raw().toBuffer({ resolveWithObject: true });
+        const offset = (Math.floor(info.height / 2) * info.width + 5) * info.channels;
+        return [data[offset]!, data[offset + 1]!, data[offset + 2]!];
+      })();
+      expect(r < 40 && g < 40 && b < 40).toBe(true);
+      expect(isBlue(await middleColour(await frameAt(2.8)))).toBe(true);
+    } finally {
+      first.close();
+      second.close();
+    }
+  });
+
+  it('holds a clip’s last frame while its sound runs on, so the next clip starts with its own sound', async () => {
+    // A picture of 1 s with a sound of 2 s: the container says 2 s.
+    const shortPicture = path.join(directory, 'red-picture-long-sound.mp4');
+    encode(shortPicture, [
+      '-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=25:d=1',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+    ]);
+    const first = await staged(shortPicture);
+    const second = await staged(tallBlue);
+    try {
+      expect(first.input.probe.durationSeconds).toBeCloseTo(2, 0);
+      const joined = await joinVideos([first.input, second.input], (made) => copyOut(made, 'held-frame.mp4'));
+      expect((await probeFile(joined)).durationSeconds).toBeCloseTo(3.5, 0);
+      const frameAt = (seconds: number) => withInput(joined, (input) => takeVideoFrame(input, { at: 'seconds', seconds }, (made) => readFile(made.path)));
+      // Still the first clip's picture while its sound plays; the second clip from 2 s.
+      expect(isRed(await middleColour(await frameAt(1.6)))).toBe(true);
+      expect(isBlue(await middleColour(await frameAt(2.6)))).toBe(true);
+    } finally {
+      first.close();
+      second.close();
+    }
+  });
+
+  it('refuses a join of one clip, or of more than it takes', async () => {
+    const only = await staged(fixtures.silent);
+    try {
+      await expect(joinVideos([only.input], async () => 'never')).rejects.toMatchObject({ problem: 'out-of-range' });
+      await expect(joinVideos(Array.from({ length: MEDIA_EDIT_JOIN_MAX_CLIPS + 1 }, () => only.input), async () => 'never'))
+        .rejects.toMatchObject({ problem: 'out-of-range' });
+    } finally {
+      only.close();
+    }
+  });
+
+  it('reads a track as a track, and never as a clip', async () => {
+    const track = await staged(tone, 'audio');
+    try {
+      expect(track.input.probe).toMatchObject({ hasAudio: true, hasVideo: false });
+      expect(() => assertMediaEditTrack(track.input.probe)).not.toThrow();
+    } finally {
+      track.close();
+    }
+    const asClip = await staged(tone, 'video');
+    try {
+      expect(asClip.input.probe).toMatchObject({ hasAudio: false, hasVideo: false });
+    } finally {
+      asClip.close();
+    }
+  });
+
+  it('puts a track on a clip, in its sound’s place or over it, repeated or not, always at the clip’s length', async () => {
+    const clip = await staged(fixtures.silent);
+    const loud = await staged(fixtures.redThenBlue);
+    const track = await staged(tone, 'audio');
+    try {
+      // The silent clip is 3 s and the tone 1 s: three whole plays, where -stream_loop never exits.
+      for (const [source, options, name] of [
+        [clip, { mode: 'replace', loop: true, trackVolume: 1 }, 'replaced-looped.mp4'],
+        [clip, { mode: 'replace', loop: false, trackVolume: 0.5 }, 'replaced-once.mp4'],
+        [loud, { mode: 'mix', loop: false, trackVolume: 1 }, 'mixed.mp4'],
+      ] as const) {
+        const made = await addAudioTrack(source.input, track.input, {
+          clipSeconds: source.input.probe.durationSeconds!,
+          clipHasAudio: source.input.probe.hasAudio,
+          ...options,
+        }, (output) => copyOut(output, name));
+        const probe = await probeFile(made);
+        expect(probe.hasAudio, name).toBe(true);
+        expect(probe.durationSeconds, name).toBeCloseTo(source.input.probe.durationSeconds!, 0);
+        expect(probe.width, name).toBe(source.input.probe.width);
+      }
+    } finally {
+      clip.close();
+      loud.close();
+      track.close();
+    }
+  });
+
+  it('builds a track’s input as a track container and a mix only over a clip that has sound', () => {
+    const args = buildAudioTrackArgs('/clip.mp4', '/track.mp3', '/out.mp4', { clipSeconds: 90, clipHasAudio: false, mode: 'mix', loop: true, trackVolume: 5 });
+    const trackInput = args.lastIndexOf('-i');
+    expect(args.slice(trackInput - 4, trackInput)).toEqual(['-protocol_whitelist', 'file', '-format_whitelist', TRACK_DEMUXERS]);
+    // Repeated inside the graph, never with -stream_loop (ffmpeg 6 hangs on a loop ending at the cut).
+    expect(args).not.toContain('-stream_loop');
+    const graph = args[args.indexOf('-filter_complex') + 1]!;
+    expect(graph).toContain(`aloop=loop=-1:size=${MEDIA_EDIT_MAX_INPUT_SECONDS * 48000}`);
+    expect(graph).toContain('volume=2.00');
+    expect(buildAudioTrackArgs('/c.mp4', '/t.mp3', '/o.mp4', { clipSeconds: 3, clipHasAudio: true, mode: 'mix', loop: false, trackVolume: 1 })
+      [args.indexOf('-filter_complex') + 1]).not.toContain('aloop');
+    expect(graph).not.toContain('amix');
+    // The result never runs past the cap, whatever length the clip was read as.
+    expect(args[args.indexOf('-t') + 1]).toBe(`${MEDIA_EDIT_MAX_INPUT_SECONDS}.000`);
   });
 });
 

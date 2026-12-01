@@ -19,10 +19,14 @@ import {
   serializeWorkflowGraph,
   validateWorkflowConnectionForGraph,
   validateWorkflowTemplateAuthoringGraph,
+  WORKFLOW_JOIN_CLIP_HANDLES,
   WORKFLOW_UTILITY_MAX_INPUT_SECONDS,
+  type AudioInputNodeData,
+  type VideoAudioNodeData,
   type VideoFrameNodeData,
   type VideoGenerateNodeData,
   type VideoInputNodeData,
+  type VideoJoinNodeData,
   type VideoTrimNodeData,
   type WorkflowCanvasGraph,
   type WorkflowCanvasNode,
@@ -45,9 +49,23 @@ function clipNode(seconds: number | null, id = 'clip') {
   } as WorkflowCanvasNode;
 }
 
-function stepNode(kind: 'video-frame' | 'video-trim', data: Partial<VideoFrameNodeData & VideoTrimNodeData> = {}, id = kind) {
+function stepNode(
+  kind: 'video-frame' | 'video-trim' | 'video-join' | 'video-audio',
+  data: Partial<VideoFrameNodeData & VideoTrimNodeData & VideoJoinNodeData & VideoAudioNodeData> = {},
+  id: string = kind,
+) {
   const node = createWorkflowNode(kind, { x: 300, y: 0 });
   return { ...node, id, data: { ...node.data, ...data } } as WorkflowCanvasNode;
+}
+
+/** An uploaded track, with its node. */
+function trackNode(id = 'track') {
+  const node = createWorkflowNode('audio-input', { x: 0, y: 300 });
+  return {
+    ...node,
+    id,
+    data: { ...(node.data as AudioInputNodeData), storagePath: `generated_audio/user-1/workflow-input-1-${id}.mp3`, audioUrl: 'https://x.test/a.mp3' },
+  } as WorkflowCanvasNode;
 }
 
 function graphOf(nodes: WorkflowCanvasNode[], edges: Array<[string, WorkflowHandleType, string, WorkflowHandleType]>): WorkflowCanvasGraph {
@@ -239,5 +257,187 @@ describe('canvas utility steps: price', () => {
       [['clip', 'video', 'video-trim', 'video'], ['video-trim', 'video', 'motion', 'reference-video'], ['character', 'image', 'motion', 'reference-image']],
     );
     expect(planWorkflowStepPrice(unknown, unknown.nodes.find((node) => node.id === 'motion')!)).toMatchObject({ kind: 'unavailable' });
+  });
+});
+
+describe('canvas utility steps: join and add audio', () => {
+  const connect = (graph: WorkflowCanvasGraph, sourceNodeId: string, sourceHandle: WorkflowHandleType, targetNodeId: string, targetHandle: WorkflowHandleType) => (
+    validateWorkflowConnectionForGraph({ graph, sourceNodeId, sourceHandle, targetNodeId, targetHandle })
+  );
+
+  it('makes a join of two to four clips and an Add audio that replaces the clip’s sound once, at full volume', () => {
+    const join = createWorkflowNode('video-join', { x: 0, y: 0 });
+    const audio = createWorkflowNode('video-audio', { x: 0, y: 0 });
+    expect(join.data).toMatchObject({ title: 'Join clips', fit: 'fit' });
+    expect(audio.data).toMatchObject({ title: 'Add audio', mode: 'replace', loop: false, trackVolume: 1 });
+    expect([join, audio].every((node) => isRunnableNode(node) && isWorkflowUtilityNode(node))).toBe(true);
+    expect(getWorkflowNodeInputHandles('video-join')).toEqual([...WORKFLOW_JOIN_CLIP_HANDLES]);
+    expect(getWorkflowNodeOutputHandles('video-join')).toEqual(['video']);
+    expect(getWorkflowNodeInputHandles('video-audio')).toEqual(['video', 'audio']);
+    expect(getWorkflowNodeOutputHandles('video-audio')).toEqual(['video']);
+    expect(getNodePreviewKind('video-join')).toBe('video');
+    expect(getNodePreviewKind('video-audio')).toBe('video');
+  });
+
+  it('keeps only settings it can run with', () => {
+    expect(normalizeNodeData('video-join', { fit: 'stretch' } as unknown as Partial<WorkflowNodeData>)).toMatchObject({ fit: 'fit' });
+    expect(normalizeNodeData('video-join', { fit: 'fill' } as unknown as Partial<WorkflowNodeData>)).toMatchObject({ fit: 'fill' });
+    const odd = normalizeNodeData('video-audio', { mode: 'duck', loop: 'yes', trackVolume: 5 } as unknown as Partial<WorkflowNodeData>);
+    expect(odd).toMatchObject({ mode: 'replace', loop: false, trackVolume: 2 });
+    expect(normalizeNodeData('video-audio', { mode: 'mix', loop: true, trackVolume: -1 } as unknown as Partial<WorkflowNodeData>))
+      .toMatchObject({ mode: 'mix', loop: true, trackVolume: 0 });
+    expect(normalizeNodeData('video-audio', { trackVolume: Number.NaN } as unknown as Partial<WorkflowNodeData>)).toMatchObject({ trackVolume: 1 });
+  });
+
+  it('survives a save and a share with its settings, counts as a canvas that makes clips, and is refused by a published template', () => {
+    const graph = graphOf(
+      [clipNode(8), clipNode(5, 'clip-2'), trackNode(), stepNode('video-join', { fit: 'fill' }), stepNode('video-audio', { mode: 'mix', loop: true, trackVolume: 0.6 })],
+      [['clip', 'video', 'video-join', 'clip-1'], ['clip-2', 'video', 'video-join', 'clip-2'], ['video-join', 'video', 'video-audio', 'video'], ['track', 'audio', 'video-audio', 'audio']],
+    );
+    for (const serialized of [serializeWorkflowGraph(graph, { mode: 'client-save' }), createWorkflowShareSnapshotGraph(graph)]) {
+      expect(serialized.nodes.find((node) => node.id === 'video-join')!.data).toMatchObject({ fit: 'fill' });
+      expect(serialized.nodes.find((node) => node.id === 'video-audio')!.data).toMatchObject({ mode: 'mix', loop: true, trackVolume: 0.6 });
+      // The join keeps which clip goes on which point.
+      expect(serialized.edges.filter((edge) => edge.target === 'video-join').map((edge) => edge.targetHandle).sort()).toEqual(['clip-1', 'clip-2']);
+    }
+    expect(createWorkflowCanvasLibrarySummary(graph).output_kinds).toEqual(['video']);
+    for (const outputNodeId of ['video-join', 'video-audio']) {
+      const validation = validateWorkflowTemplateAuthoringGraph({ graph, outputNodeId });
+      expect(validation.valid, outputNodeId).toBe(false);
+      expect(validation.issues, outputNodeId).toContainEqual(expect.objectContaining({ code: 'unsupported-node', nodeId: outputNodeId }));
+    }
+  });
+
+  it('takes one clip on each CLIP point of a join, and only clips', () => {
+    const picture = createWorkflowNode('image-input', { x: 0, y: 400 });
+    const graph = graphOf(
+      [clipNode(8), clipNode(5, 'clip-2'), trackNode(), { ...picture, id: 'picture' } as WorkflowCanvasNode, stepNode('video-join')],
+      [['clip', 'video', 'video-join', 'clip-1']],
+    );
+    expect(connect(graph, 'clip-2', 'video', 'video-join', 'clip-2')).toEqual({ valid: true, message: null });
+    // Any free point, in any order: CLIP 4 before CLIP 2 is a join of CLIP 1 then CLIP 4.
+    expect(connect(graph, 'clip-2', 'video', 'video-join', 'clip-4').valid).toBe(true);
+    expect(connect(graph, 'clip-2', 'video', 'video-join', 'clip-1')).toEqual({
+      valid: false,
+      message: 'That point of Join clips has a clip. Connect this one to an empty point.',
+    });
+    for (const [source, handle] of [['picture', 'image'], ['track', 'audio']] as const) {
+      expect(connect(graph, source, handle, 'video-join', 'clip-2')).toEqual({
+        valid: false,
+        message: 'Join clips joins clips. Connect a video output to one of its CLIP points.',
+      });
+    }
+  });
+
+  it('takes one clip and one track on Add audio, each on its own point', () => {
+    const graph = graphOf(
+      [clipNode(8), clipNode(5, 'clip-2'), trackNode(), trackNode('track-2'), stepNode('video-audio')],
+      [['clip', 'video', 'video-audio', 'video'], ['track', 'audio', 'video-audio', 'audio']],
+    );
+    expect(connect(graph, 'track-2', 'audio', 'video-audio', 'audio')).toEqual({
+      valid: false,
+      message: 'Add audio takes one track. Remove the one it has to connect another.',
+    });
+    expect(connect(graph, 'clip-2', 'video', 'video-audio', 'video')).toEqual({
+      valid: false,
+      message: 'Add audio takes one clip. Remove the one it has to connect another.',
+    });
+    const empty = graphOf([clipNode(8), trackNode(), stepNode('video-audio')], []);
+    expect(connect(empty, 'clip', 'video', 'video-audio', 'audio')).toEqual({
+      valid: false,
+      message: 'Add audio takes a track on its AUDIO point. Connect an audio output to it.',
+    });
+    expect(connect(empty, 'track', 'audio', 'video-audio', 'video')).toEqual({
+      valid: false,
+      message: 'Add audio works on a clip. Connect a video output to it.',
+    });
+    expect(connect(empty, 'track', 'audio', 'video-audio', 'audio')).toEqual({ valid: true, message: null });
+    expect(connect(empty, 'clip', 'video', 'video-audio', 'video')).toEqual({ valid: true, message: null });
+  });
+
+  it('asks a join for two clips, each within the cap, and Add audio for a clip and a track', () => {
+    const one = graphOf([clipNode(8), stepNode('video-join')], [['clip', 'video', 'video-join', 'clip-1']]);
+    expect(issuesOf(one, 'video-join')).toEqual([{
+      code: 'clip-required',
+      message: 'Join clips needs at least 2 clips. Connect them to its CLIP points in the order they play.',
+    }]);
+    const long = graphOf(
+      [clipNode(8), clipNode(WORKFLOW_UTILITY_MAX_INPUT_SECONDS + 5, 'clip-2'), stepNode('video-join')],
+      [['clip', 'video', 'video-join', 'clip-1'], ['clip-2', 'video', 'video-join', 'clip-2']],
+    );
+    expect(issuesOf(long, 'video-join')).toEqual([{
+      code: 'clip-too-long',
+      message: `Clips of up to ${WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s can be joined; Video input is 65 s.`,
+    }]);
+    // Four clips of the cap each are a join of 240 s, which the owner allowed.
+    const four = graphOf(
+      [...['a', 'b', 'c', 'd'].map((id) => clipNode(WORKFLOW_UTILITY_MAX_INPUT_SECONDS, id)), stepNode('video-join')],
+      WORKFLOW_JOIN_CLIP_HANDLES.map((handle, index) => [['a', 'b', 'c', 'd'][index]!, 'video', 'video-join', handle] as [string, WorkflowHandleType, string, WorkflowHandleType]),
+    );
+    expect(issuesOf(four, 'video-join')).toEqual([]);
+
+    const noTrack = graphOf([clipNode(8), stepNode('video-audio')], [['clip', 'video', 'video-audio', 'video']]);
+    expect(issuesOf(noTrack, 'video-audio')).toEqual([{ code: 'track-required', message: 'Add audio needs a track. Connect an audio output to its AUDIO point.' }]);
+    expect(inspectWorkflowNodeDependencies(noTrack, noTrack.nodes.find((node) => node.id === 'video-audio')!).kind).toBe('blocked');
+    const noClip = graphOf([trackNode(), stepNode('video-audio')], [['track', 'audio', 'video-audio', 'audio']]);
+    expect(issuesOf(noClip, 'video-audio')).toEqual([{ code: 'clip-required', message: 'Add audio needs a clip. Connect a video to it.' }]);
+    const longClip = graphOf([clipNode(75), trackNode(), stepNode('video-audio')], [['clip', 'video', 'video-audio', 'video'], ['track', 'audio', 'video-audio', 'audio']]);
+    expect(issuesOf(longClip, 'video-audio').map((issue) => issue.code)).toEqual(['clip-too-long']);
+  });
+
+  it('knows a join’s length as its clips’ together, and an Add audio’s as its clip’s', () => {
+    const graph = graphOf(
+      [
+        clipNode(8),
+        clipNode(5, 'clip-2'),
+        trackNode(),
+        stepNode('video-join'),
+        stepNode('video-audio'),
+        stepNode('video-frame', { position: 'at', atSeconds: 12.5 }, 'frame-of-join'),
+        stepNode('video-frame', { position: 'at', atSeconds: 13 }, 'frame-of-audio'),
+      ],
+      [
+        ['clip', 'video', 'video-join', 'clip-1'],
+        ['clip-2', 'video', 'video-join', 'clip-2'],
+        ['video-join', 'video', 'video-audio', 'video'],
+        ['track', 'audio', 'video-audio', 'audio'],
+        ['video-join', 'video', 'frame-of-join', 'video'],
+        ['video-audio', 'video', 'frame-of-audio', 'video'],
+      ],
+    );
+    expect(issuesOf(graph, 'frame-of-join')).toEqual([]);
+    expect(issuesOf(graph, 'frame-of-audio')).toEqual([{ code: 'frame-past-clip-end', message: 'The clip is 13 s long. Pick a time inside it.' }]);
+  });
+
+  it('is free, and prices the motion step after it by the length it makes', () => {
+    const motion = createWorkflowNode('motion-generate', { x: 900, y: 0 });
+    const character = createWorkflowNode('image-input', { x: 0, y: 600 });
+    const graph = graphOf(
+      [
+        clipNode(4),
+        clipNode(3, 'clip-2'),
+        trackNode(),
+        stepNode('video-join'),
+        stepNode('video-audio'),
+        { ...motion, id: 'motion' } as WorkflowCanvasNode,
+        { ...character, id: 'character' } as WorkflowCanvasNode,
+      ],
+      [
+        ['clip', 'video', 'video-join', 'clip-1'],
+        ['clip-2', 'video', 'video-join', 'clip-2'],
+        ['video-join', 'video', 'video-audio', 'video'],
+        ['track', 'audio', 'video-audio', 'audio'],
+        ['video-audio', 'video', 'motion', 'reference-video'],
+        ['character', 'image', 'motion', 'reference-image'],
+      ],
+    );
+    for (const id of ['video-join', 'video-audio']) {
+      expect(planWorkflowStepPrice(graph, graph.nodes.find((node) => node.id === id)!), id).toEqual({ kind: 'free' });
+    }
+    // 4 s and 3 s joined, with a track on them: the motion step is quoted for 7 s.
+    expect(planWorkflowStepPrice(graph, graph.nodes.find((node) => node.id === 'motion')!)).toMatchObject({
+      kind: 'quote',
+      input: { kind: 'motion', settings: { duration: 7 } },
+    });
   });
 });

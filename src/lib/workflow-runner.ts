@@ -94,7 +94,7 @@ import { probeMediaDurationSeconds } from '@/lib/video-rendition';
 import { workflowVideoStepQuoteFacts, workflowVideoStepSendsReferenceMedia } from '@/lib/workflow-video-step-quote';
 import { catalogMotionInputSlots } from '../../ugc-mobile/lib/model-catalog/protocol';
 import { withProviderAdmissionTurn } from '@/lib/provider-admission';
-import { executeWorkflowUtilityNode } from '@/lib/workflow-utility-steps';
+import { executeWorkflowUtilityNode, latestWorkflowUtilityStepStartMs } from '@/lib/workflow-utility-steps';
 
 export interface WorkflowRunExecutionResult {
   runId: string;
@@ -692,6 +692,8 @@ export async function advanceWorkflowRunOnce(params: {
   supabase: SupabaseClient;
   canvasId: string;
   runId: string;
+  /** When the function this advance runs in began; a utility step starts only if it can end inside it. */
+  invocationStartedAtMs?: number;
 }) {
   const { canvasId, runId } = params;
   const monitorKey = getWorkflowRunMonitorKey(canvasId, runId);
@@ -1552,12 +1554,6 @@ function stepBusySince(step: HydratedRunStep): number | null {
   return Number.isFinite(time) ? time : null;
 }
 
-/**
- * How far into an advance a utility step may still start. With a cut's own time limit
- * (MEDIA_EDIT_CLIP_TIMEOUT_MS, 120 s) an advance ends inside the worker's 300 s invocation.
- */
-export const WORKFLOW_UTILITY_STEP_START_BUDGET_MS = 90_000;
-
 /** Best effort: a file left behind is a cost, not a fault the run can do anything about. */
 async function removeOrphanedUtilityOutput(supabase: SupabaseClient, outputUrl: unknown, runId: string) {
   const separator = typeof outputUrl === 'string' ? outputUrl.indexOf('/') : -1;
@@ -1576,9 +1572,12 @@ async function advanceWorkflowRunProgress(params: {
   supabase: SupabaseClient;
   canvasId: string;
   runId: string;
+  invocationStartedAtMs?: number;
 }) {
   const { supabase, canvasId, runId } = params;
   const advanceStartedAt = Date.now();
+  // The function this advance runs in began no later than the advance did.
+  const invocationStartedAt = Math.min(params.invocationStartedAtMs ?? advanceStartedAt, advanceStartedAt);
   const { run, graph, steps: originalSteps } = await loadWorkflowRunState({
     supabase,
     canvasId,
@@ -1690,10 +1689,10 @@ async function advanceWorkflowRunProgress(params: {
     }
 
     if (isWorkflowUtilityNode(node)) {
-      // A cut starts only early in an advance: the worker's batch shares one 300 s invocation
-      // with other accounts' runs, and a cut can take up to MEDIA_EDIT_CLIP_TIMEOUT_MS. One left
-      // queued here is cut when the run is next picked up (review, 2026-12-02).
-      if (Date.now() - advanceStartedAt > WORKFLOW_UTILITY_STEP_START_BUDGET_MS) {
+      // A cut starts only while it can still end inside the function: the worker's batch shares
+      // one 300 s invocation with other accounts' runs, and a cut can take its whole time limit.
+      // One left queued here is cut when the run is next picked up (review, 2026-12-02).
+      if (Date.now() > latestWorkflowUtilityStepStartMs(node, invocationStartedAt)) {
         workingGraph = updateNodeRunState(workingGraph, node.id, { status: 'queued', error: null });
         continue;
       }

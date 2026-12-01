@@ -154,6 +154,8 @@ describe('kie webhook service', () => {
         supabase: serviceClient,
         lockedBy: 'kie-webhook:task-1:1782039000000:workflow',
         limit: 2,
+        // By the clock: the workflow pass shares the webhook's function, import and all.
+        invocationStartedAtMs: expect.any(Number),
       });
       expect(mocks.processTemplateRunJobs).toHaveBeenCalledWith({
         client: serviceClient,

@@ -48,7 +48,9 @@ export type WorkflowNodeKind =
   | 'group'
   // Utility steps (plan §3.5): cut media on the server with ffmpeg, free.
   | 'video-frame'
-  | 'video-trim';
+  | 'video-trim'
+  | 'video-join'
+  | 'video-audio';
 
 export type WorkflowHandleType =
   | 'text'
@@ -64,7 +66,12 @@ export type WorkflowHandleType =
   | 'reference-video'
   | 'reference-audio'
   // A picture of a Kling O3 named subject: pictures sharing an @handle are one subject.
-  | 'subject-image';
+  | 'subject-image'
+  // A join's clips, in the order they play.
+  | 'clip-1'
+  | 'clip-2'
+  | 'clip-3'
+  | 'clip-4';
 
 export type WorkflowRunStatus = 'idle' | 'queued' | 'processing' | 'awaiting_approval' | 'succeeded' | 'failed' | 'blocked';
 
@@ -331,11 +338,43 @@ export interface VideoTrimNodeData extends BaseWorkflowNodeData {
   endSeconds: number | null;
 }
 
+/** How a join fits a clip of another shape to its first clip's frame: whole with black bars, or cropped to fill. */
+export type WorkflowJoinFit = 'fit' | 'fill';
+
+/**
+ * A utility step: two to four clips one after another, in the order of the points they come into
+ * (CLIP 1 to CLIP 4), each fitted to the first clip's size and frame rate.
+ */
+export interface VideoJoinNodeData extends BaseWorkflowNodeData {
+  fit: WorkflowJoinFit;
+}
+
+/** Whether an Add audio step's track takes the clip's sound's place or plays over it. */
+export type WorkflowAudioTrackMode = 'replace' | 'mix';
+
+/** A utility step: a track as a clip's sound, or over it, cut (or repeated, `loop`) to the clip's length. */
+export interface VideoAudioNodeData extends BaseWorkflowNodeData {
+  mode: WorkflowAudioTrackMode;
+  loop: boolean;
+  /** 0 to 2, 1 as the track is. */
+  trackVolume: number;
+}
+
+/** A join's points, in the order its clips play. */
+export const WORKFLOW_JOIN_CLIP_HANDLES = ['clip-1', 'clip-2', 'clip-3', 'clip-4'] as const;
+/** A join takes 2 to 4 clips (owner, 2026-12-01); `MEDIA_EDIT_JOIN_MAX_CLIPS` (media-edit.ts) is held equal. */
+export const WORKFLOW_JOIN_MIN_CLIPS = 2;
+export const WORKFLOW_JOIN_MAX_CLIPS = WORKFLOW_JOIN_CLIP_HANDLES.length;
+
+export function isWorkflowJoinClipHandle(value: unknown): value is typeof WORKFLOW_JOIN_CLIP_HANDLES[number] {
+  return (WORKFLOW_JOIN_CLIP_HANDLES as readonly string[]).includes(String(value));
+}
+
 /**
  * The utility steps. They run inside the run worker, on the server, with no provider and no
  * credits (owner, 2026-12-01: free, with caps), and published canvas templates refuse them.
  */
-export const WORKFLOW_UTILITY_NODE_KINDS = ['video-frame', 'video-trim'] as const;
+export const WORKFLOW_UTILITY_NODE_KINDS = ['video-frame', 'video-trim', 'video-join', 'video-audio'] as const;
 export type WorkflowUtilityNodeKind = typeof WORKFLOW_UTILITY_NODE_KINDS[number];
 
 /**
@@ -368,7 +407,9 @@ export type WorkflowNodeData =
   | ApprovalGateNodeData
   | GroupNodeData
   | VideoFrameNodeData
-  | VideoTrimNodeData;
+  | VideoTrimNodeData
+  | VideoJoinNodeData
+  | VideoAudioNodeData;
 
 export type WorkflowCanvasNode = Node<WorkflowNodeData, WorkflowNodeKind>;
 export type WorkflowCanvasEdge = Edge;
@@ -552,6 +593,14 @@ const WORKFLOW_NODE_HANDLE_SCHEMAS: Record<WorkflowNodeKind, WorkflowNodeHandleS
     inputs: ['video'],
     outputs: ['video'],
   },
+  'video-join': {
+    inputs: [...WORKFLOW_JOIN_CLIP_HANDLES],
+    outputs: ['video'],
+  },
+  'video-audio': {
+    inputs: ['video', 'audio'],
+    outputs: ['video'],
+  },
 };
 
 const EMPTY_RUN_STATE: WorkflowNodeRunState = {
@@ -721,6 +770,10 @@ function createNodeData(type: WorkflowNodeKind): WorkflowNodeData {
       return { title: 'Take a frame', subtitle: 'From a clip', position: 'last', atSeconds: 0, runState: createNodeRunState() };
     case 'video-trim':
       return { title: 'Trim', subtitle: 'Part of a clip', startSeconds: 0, endSeconds: null, runState: createNodeRunState() };
+    case 'video-join':
+      return { title: 'Join clips', subtitle: 'One after another', fit: 'fit', runState: createNodeRunState() };
+    case 'video-audio':
+      return { title: 'Add audio', subtitle: 'A track on a clip', mode: 'replace', loop: false, trackVolume: 1, runState: createNodeRunState() };
   }
 }
 
@@ -1381,6 +1434,33 @@ export function normalizeNodeData(type: WorkflowNodeKind, data?: Partial<Workflo
         runState,
       };
     }
+    case 'video-join': {
+      const join = data as Partial<VideoJoinNodeData> | undefined;
+      return {
+        ...(base as VideoJoinNodeData),
+        ...assistantMetadata,
+        title,
+        subtitle,
+        fit: join?.fit === 'fill' ? 'fill' : 'fit',
+        runState,
+      };
+    }
+    case 'video-audio': {
+      const audio = data as Partial<VideoAudioNodeData> | undefined;
+      const volume = typeof audio?.trackVolume === 'number' && Number.isFinite(audio.trackVolume)
+        ? Math.min(2, Math.max(0, Math.round(audio.trackVolume * 100) / 100))
+        : 1;
+      return {
+        ...(base as VideoAudioNodeData),
+        ...assistantMetadata,
+        title,
+        subtitle,
+        mode: audio?.mode === 'mix' ? 'mix' : 'replace',
+        loop: audio?.loop === true,
+        trackVolume: volume,
+        runState,
+      };
+    }
   }
 }
 
@@ -1809,6 +1889,9 @@ export function validateWorkflowConnection(sourceType: WorkflowHandleType | null
   if (sourceType === 'video' && targetType === 'reference-video') return true;
   if (sourceType === 'video' && targetType === 'video') return true;
   if (sourceType === 'audio' && targetType === 'reference-audio') return true;
+  // A utility step's inputs: a join's numbered clip points, and Add audio's track.
+  if (sourceType === 'video' && isWorkflowJoinClipHandle(targetType)) return true;
+  if (sourceType === 'audio' && targetType === 'audio') return true;
   return false;
 }
 
@@ -2184,7 +2267,8 @@ type WorkflowCapabilityIssueCode =
   | 'clip-too-long'
   | 'frame-past-clip-end'
   | 'trim-ends-before-start'
-  | 'trim-past-clip-end';
+  | 'trim-past-clip-end'
+  | 'track-required';
 
 interface WorkflowCapabilityIssue {
   code: WorkflowCapabilityIssueCode;
@@ -2711,9 +2795,46 @@ export function getWorkflowTrimOutputSeconds(
   return end !== null && end > data.startSeconds ? Math.round((end - data.startSeconds) * 1000) / 1000 : null;
 }
 
-/** The one clip a utility step takes, by its edge into the step's `video` point. */
+/**
+ * The clips a utility step takes, by their edges: a join's in the order of its points (CLIP 1 to
+ * CLIP 4), any other step's one clip on its `video` point.
+ */
 export function getWorkflowUtilityClipEdges(graph: WorkflowCanvasGraph, nodeId: string): WorkflowCanvasEdge[] {
-  return getIncomingEdges(graph, nodeId).filter((edge) => edge.targetHandle === 'video');
+  const incoming = getIncomingEdges(graph, nodeId);
+  if (getNodeById(graph, nodeId)?.type === 'video-join') {
+    return incoming
+      .filter((edge) => isWorkflowJoinClipHandle(edge.targetHandle))
+      .sort((left, right) => String(left.targetHandle).localeCompare(String(right.targetHandle)));
+  }
+  return incoming.filter((edge) => edge.targetHandle === 'video');
+}
+
+/** The track an Add audio step takes, by its edge into the step's `audio` point. */
+export function getWorkflowUtilityTrackEdges(graph: WorkflowCanvasGraph, nodeId: string): WorkflowCanvasEdge[] {
+  return getIncomingEdges(graph, nodeId).filter((edge) => edge.targetHandle === 'audio');
+}
+
+/** What a utility step takes on the point it was offered something else on. */
+function utilityStepPointMessage(node: Pick<WorkflowCanvasNode, 'type' | 'data'>, targetHandle: string | null | undefined): string {
+  const title = utilityStepTitle(node);
+  if (node.type === 'video-audio' && targetHandle === 'audio') {
+    return `${title} takes a track on its AUDIO point. Connect an audio output to it.`;
+  }
+  if (node.type === 'video-join') {
+    return `${title} joins clips. Connect a video output to one of its CLIP points.`;
+  }
+  return `${title} works on a clip. Connect a video output to it.`;
+}
+
+/** A utility step's name when its card has none of its own. */
+function utilityStepTitle(node: Pick<WorkflowCanvasNode, 'type' | 'data'>): string {
+  if (node.data.title) return node.data.title;
+  switch (node.type) {
+    case 'video-frame': return 'Take a frame';
+    case 'video-join': return 'Join clips';
+    case 'video-audio': return 'Add audio';
+    default: return 'Trim';
+  }
 }
 
 /**
@@ -2741,6 +2862,22 @@ function getKnownWorkflowSourceVideoDurationSeconds(
         ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, clipEdge.source), graph, depth + 1, { throughCheckpoints: true })
         : null;
       return getWorkflowTrimOutputSeconds(data, clipSeconds);
+    }
+    if (node.type === 'video-join') {
+      // The clips one after another: known when every clip's length is.
+      const clipSeconds = getWorkflowUtilityClipEdges(graph, node.id).map((edge) => getKnownWorkflowSourceVideoDurationSeconds(
+        getNodeById(graph, edge.source), graph, depth + 1, { throughCheckpoints: true },
+      ));
+      return clipSeconds.length >= WORKFLOW_JOIN_MIN_CLIPS && clipSeconds.every((seconds): seconds is number => seconds !== null)
+        ? Math.round(clipSeconds.reduce((total, seconds) => total + Math.min(seconds, WORKFLOW_UTILITY_MAX_INPUT_SECONDS), 0) * 1000) / 1000
+        : null;
+    }
+    if (node.type === 'video-audio') {
+      // As long as its clip: the track is cut or repeated to it.
+      const [clipEdge] = getWorkflowUtilityClipEdges(graph, node.id);
+      return clipEdge
+        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, clipEdge.source), graph, depth + 1, { throughCheckpoints: true })
+        : null;
     }
     if (node.type === 'approval-gate' && options.throughCheckpoints) {
       const passed = getIncomingEdges(graph, node.id).find((edge) => edge.targetHandle === 'video');
@@ -2834,14 +2971,38 @@ function formatClipSeconds(seconds: number): string {
 }
 
 /**
- * What a frame or trim step's run would refuse, said before it runs: a clip to work on, and
- * one only; a clip longer than the cap; a time or a range outside a clip whose length the canvas
- * knows. The server holds the run to the same rules with the clip's measured length
- * (workflow-utility-steps.ts), so a length the canvas does not know is checked there.
+ * What a utility step's run would refuse, said before it runs: a clip to work on, and one only
+ * (a join two to four, an Add audio a track as well); a clip longer than the cap; a time or a
+ * range outside a clip whose length the canvas knows. The server holds the run to the same rules
+ * with the clips' measured lengths (workflow-utility-steps.ts), so a length the canvas does not
+ * know is checked there.
  */
 function inspectWorkflowUtilityStep(graph: WorkflowCanvasGraph, node: WorkflowCanvasNode): WorkflowCapabilityIssue[] {
-  const title = node.data.title || (node.type === 'video-frame' ? 'Take a frame' : 'Trim');
+  const title = utilityStepTitle(node);
   const clipEdges = getWorkflowUtilityClipEdges(graph, node.id);
+  if (node.type === 'video-join') {
+    if (clipEdges.length < WORKFLOW_JOIN_MIN_CLIPS) {
+      return [{
+        code: 'clip-required',
+        message: `${title} needs at least ${WORKFLOW_JOIN_MIN_CLIPS} clips. Connect them to its CLIP points in the order they play.`,
+      }];
+    }
+    // Each clip is held to the cap, as one clip in is (owner, 2026-12-01).
+    for (const edge of clipEdges) {
+      const source = getNodeById(graph, edge.source);
+      const seconds = getKnownWorkflowSourceVideoDurationSeconds(source, graph, 0, { throughCheckpoints: true });
+      if (seconds !== null && seconds > WORKFLOW_UTILITY_MAX_INPUT_SECONDS) {
+        return [{
+          code: 'clip-too-long',
+          message: `Clips of up to ${WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s can be joined; ${source?.data.title || 'one clip'} is ${formatClipSeconds(seconds)}.`,
+        }];
+      }
+    }
+    return [];
+  }
+  if (node.type === 'video-audio' && getWorkflowUtilityTrackEdges(graph, node.id).length === 0) {
+    return [{ code: 'track-required', message: `${title} needs a track. Connect an audio output to its AUDIO point.` }];
+  }
   if (clipEdges.length === 0) {
     return [{ code: 'clip-required', message: `${title} needs a clip. Connect a video to it.` }];
   }
@@ -2857,6 +3018,10 @@ function inspectWorkflowUtilityStep(graph: WorkflowCanvasGraph, node: WorkflowCa
       code: 'clip-too-long',
       message: `Clips of up to ${WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s can be edited; ${source?.data.title || 'this clip'} is ${formatClipSeconds(clipSeconds)}.`,
     });
+  }
+
+  if (node.type === 'video-audio') {
+    return issues;
   }
 
   if (node.type === 'video-frame') {
@@ -3429,9 +3594,13 @@ export function validateWorkflowConnectionForGraph(params: {
   } = params;
 
   if (!sourceNodeId || !targetNodeId || !validateWorkflowConnection(sourceHandle, targetHandle)) {
+    // A utility step says what it takes on the point it was offered something else on.
+    const utilityTarget = targetNodeId ? getNodeById(graph, targetNodeId) : undefined;
     return {
       valid: false,
-      message: 'That connection is not supported. Try matching prompt, image, or video handles.',
+      message: utilityTarget && isWorkflowUtilityNode(utilityTarget)
+        ? utilityStepPointMessage(utilityTarget, targetHandle)
+        : 'That connection is not supported. Try matching prompt, image, or video handles.',
     };
   }
 
@@ -3494,14 +3663,31 @@ export function validateWorkflowConnectionForGraph(params: {
     }
   }
 
-  // A utility step works on one clip.
+  // A utility step takes a clip on each clip point, one each, and Add audio a track on its own.
   if (isWorkflowUtilityNode(targetNode)) {
-    const title = targetNode.data.title || (targetNode.type === 'video-frame' ? 'Take a frame' : 'Trim');
-    if (sourceHandle !== 'video' || targetHandle !== 'video') {
-      return { valid: false, message: `${title} works on a clip. Connect a video output to it.` };
-    }
-    if (getWorkflowUtilityClipEdges(graph, targetNode.id).length >= 1) {
-      return { valid: false, message: `${title} takes one clip. Remove the one it has to connect another.` };
+    const title = utilityStepTitle(targetNode);
+    const taken = (handle: string) => getIncomingEdges(graph, targetNode.id).some((edge) => edge.targetHandle === handle);
+    if (targetNode.type === 'video-audio' && targetHandle === 'audio') {
+      if (sourceHandle !== 'audio') {
+        return { valid: false, message: utilityStepPointMessage(targetNode, targetHandle) };
+      }
+      if (taken('audio')) {
+        return { valid: false, message: `${title} takes one track. Remove the one it has to connect another.` };
+      }
+    } else if (targetNode.type === 'video-join') {
+      if (sourceHandle !== 'video' || !isWorkflowJoinClipHandle(targetHandle)) {
+        return { valid: false, message: utilityStepPointMessage(targetNode, targetHandle) };
+      }
+      if (taken(targetHandle)) {
+        return { valid: false, message: `That point of ${title} has a clip. Connect this one to an empty point.` };
+      }
+    } else {
+      if (sourceHandle !== 'video' || targetHandle !== 'video') {
+        return { valid: false, message: utilityStepPointMessage(targetNode, targetHandle) };
+      }
+      if (taken('video')) {
+        return { valid: false, message: `${title} takes one clip. Remove the one it has to connect another.` };
+      }
     }
   }
 

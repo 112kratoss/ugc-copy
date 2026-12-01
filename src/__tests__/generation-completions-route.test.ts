@@ -323,7 +323,11 @@ describe('/api/cron/generation-completions route', () => {
       lockedBy: expect.stringMatching(/^generation-completions:.*:workflow$/),
       limit: 5,
       nowMs: expect.any(Number),
+      invocationStartedAtMs: expect.any(Number),
     });
+    // The wake shares this run's function, which began when the run did.
+    const [workflowWake] = mocks.processWorkflowRunStepJobs.mock.calls[0] as unknown as [{ nowMs: number; invocationStartedAtMs: number }];
+    expect(workflowWake.invocationStartedAtMs).toBe(workflowWake.nowMs);
     expect(mocks.processTemplateRunJobs).toHaveBeenCalledWith({
       client: { service: 'supabase' },
       lockedBy: expect.stringMatching(/^generation-completions:.*:template$/),

@@ -916,4 +916,193 @@ test.describe('workflow builder smoke tests', () => {
     await expect(page.getByRole('checkbox', { name: 'Keep to the end of the clip' })).toBeChecked();
     await expect(page.getByText(/^Free\. Works on clips of up to 60 s\./)).toBeVisible();
   });
+
+  // Join and Add audio (step 5 of the canvas plan): a join takes two to four clips on its CLIP
+  // points, in the order they play; Add audio a clip and a track, each on its own point.
+  test('joins two clips free, puts a track on the result, and says what a point takes', async ({ context, page }) => {
+    const idle = { status: 'idle', generationId: null, outputUrl: null, error: null, cost: null, updatedAt: null };
+    const JOIN_OUTPUT = 'generated_videos/workflow-user/workflow-output-run-join-1-video-join-1.mp4';
+    const clip = (id: string, title: string, y: number) => ({
+      id,
+      type: 'video-input',
+      position: { x: 40, y },
+      draggable: true,
+      data: {
+        title,
+        subtitle: 'Upload or connect video',
+        videoUrl: `https://example.supabase.co/storage/v1/object/sign/generated_videos/workflow-user/workflow-input-1-${id}.mp4?token=t`,
+        storagePath: `generated_videos/workflow-user/workflow-input-1-${id}.mp4`,
+        durationSeconds: 5,
+        runState: idle,
+      },
+    });
+    const canvas = {
+      id: 'canvas-join',
+      title: 'Join clips',
+      created_at: BASE_TIMESTAMP,
+      updated_at: BASE_TIMESTAMP,
+      revision: 0,
+      graph: {
+        version: 1,
+        viewport: { x: 0, y: 0, zoom: 0.7 },
+        nodes: [
+          clip('clip-a', 'Opening', 20),
+          clip('clip-b', 'Closing', 260),
+          {
+            id: 'audio-input-1',
+            type: 'audio-input',
+            position: { x: 40, y: 500 },
+            draggable: true,
+            data: {
+              title: 'Song',
+              subtitle: 'Upload audio',
+              audioUrl: 'https://example.supabase.co/storage/v1/object/sign/generated_audio/workflow-user/workflow-input-1-song.mp3?token=t',
+              storagePath: 'generated_audio/workflow-user/workflow-input-1-song.mp3',
+              runState: idle,
+            },
+          },
+          {
+            id: 'video-join-1',
+            type: 'video-join',
+            position: { x: 480, y: 20 },
+            draggable: true,
+            data: { title: 'Join clips', subtitle: 'One after another', fit: 'fit', runState: idle },
+          },
+          {
+            id: 'video-audio-1',
+            type: 'video-audio',
+            position: { x: 920, y: 20 },
+            draggable: true,
+            data: { title: 'Add audio', subtitle: 'A track on a clip', mode: 'replace', loop: false, trackVolume: 1, runState: idle },
+          },
+        ],
+        edges: [] as Array<Record<string, unknown>>,
+      },
+    };
+    const runRequests: Array<Record<string, unknown>> = [];
+
+    await context.addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
+    await page.route('**/api/workflow-canvases', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          canvases: [{ id: canvas.id, title: canvas.title, updated_at: canvas.updated_at, revision: canvas.revision }],
+        }),
+      });
+    });
+    await page.route('**/api/workflow-canvases/*', async (route) => {
+      const method = route.request().method();
+      if (method === 'PATCH') {
+        const payload = route.request().postDataJSON() as { graph?: typeof canvas.graph };
+        if (payload.graph) canvas.graph = payload.graph;
+        canvas.updated_at = UPDATED_TIMESTAMP;
+        canvas.revision += 1;
+      } else if (method !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ canvas }) });
+    });
+    // The worker's half (the join itself, the stored file) is workflow-utility-steps.test.ts's.
+    await page.route('**/api/workflow-canvases/*/run', async (route) => {
+      runRequests.push(route.request().postDataJSON() as Record<string, unknown>);
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ runId: 'run-join-1', status: 'processing' }) });
+    });
+    await page.route('**/api/workflow-canvases/*/runs/*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          run: {
+            id: 'run-join-1',
+            canvas_id: canvas.id,
+            start_node_id: 'video-join-1',
+            mode: 'node',
+            status: 'succeeded',
+            created_at: UPDATED_TIMESTAMP,
+            finished_at: UPDATED_TIMESTAMP,
+            steps: [{
+              id: 'step-join-1',
+              node_id: 'video-join-1',
+              status: 'succeeded',
+              generation_id: null,
+              input_snapshot: { sourceNodeIds: ['clip-a', 'clip-b'], fit: 'fit' },
+              output_snapshot: { outputUrl: JOIN_OUTPUT, outputKind: 'video', clipSeconds: [5, 5], durationSeconds: 10 },
+              error_message: null,
+              started_at: UPDATED_TIMESTAMP,
+              finished_at: UPDATED_TIMESTAMP,
+            }],
+          },
+        }),
+      });
+    });
+
+    await page.goto(`/create-workflow?canvas=${canvas.id}`);
+
+    const point = (nodeId: string, side: 'source' | 'target', handleId: string) => page.locator(
+      `.react-flow__node[data-id="${nodeId}"] .react-flow__handle.${side}[data-handleid="${handleId}"]`,
+    );
+    const drag = async (from: ReturnType<typeof point>, to: ReturnType<typeof point>) => {
+      const start = await from.boundingBox();
+      const end = await to.boundingBox();
+      expect(start).not.toBeNull();
+      expect(end).not.toBeNull();
+      await page.mouse.move(start!.x + start!.width / 2, start!.y + start!.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(end!.x + end!.width / 2, end!.y + end!.height / 2, { steps: 12 });
+      await page.mouse.up();
+    };
+    // The cards are drawn by the page's script alone, so they are there only once it has hydrated.
+    const join = page.locator('.react-flow__node[data-id="video-join-1"]');
+    const audio = page.locator('.react-flow__node[data-id="video-audio-1"]');
+    await expect(join.getByText('CLIP 4', { exact: true })).toBeVisible();
+    await expect(join.getByText('Free • 2 to 4 clips, each up to 60 s')).toBeVisible();
+    await expect(audio.getByText('AUDIO', { exact: true })).toBeVisible();
+
+    // Closing goes on CLIP 2 first and Opening on CLIP 1: the points, not the order, say what plays first.
+    await drag(point('clip-b', 'source', 'video'), point('video-join-1', 'target', 'clip-2'));
+    await drag(point('clip-a', 'source', 'video'), point('video-join-1', 'target', 'clip-1'));
+    await expect(page.locator('.react-flow__edge[aria-label^="Edge from clip-b to video-join-1"]')).toHaveCount(1);
+    await expect(page.locator('.react-flow__edge[aria-label^="Edge from clip-a to video-join-1"]')).toHaveCount(1);
+    await expect(page.getByText('That connection is not supported', { exact: false })).toHaveCount(0);
+
+    // The join's clip and the song go on their own points.
+    await drag(point('video-join-1', 'source', 'video'), point('video-audio-1', 'target', 'video'));
+    await drag(point('audio-input-1', 'source', 'audio'), point('video-audio-1', 'target', 'audio'));
+    await expect(page.locator('.react-flow__edge[aria-label^="Edge from video-join-1 to video-audio-1"]')).toHaveCount(1);
+    await expect(page.locator('.react-flow__edge[aria-label^="Edge from audio-input-1 to video-audio-1"]')).toHaveCount(1);
+
+    await join.getByText('Join clips', { exact: true }).click();
+    await join.getByRole('button', { name: 'Run node' }).click();
+    const runStep = page.getByRole('button', { name: 'Run this step · Free' });
+    await expect(runStep).toBeVisible();
+    await runStep.click();
+
+    await expect.poll(() => runRequests.length).toBe(1);
+    expect(runRequests[0]).toMatchObject({ startNodeId: 'video-join-1', mode: 'node' });
+    const download = join.getByRole('link', { name: 'Download the joined clip' });
+    await expect(download).toBeVisible();
+    await expect(download).toHaveAttribute(
+      'href',
+      '/api/media?bucket=generated_videos&path=workflow-user%2Fworkflow-output-run-join-1-video-join-1.mp4&download=1&filename=joined.mp4',
+    );
+
+    // Its settings open on a double click, and say what it costs and joins.
+    await join.getByText('Join clips', { exact: true }).dblclick();
+    await expect(page.getByRole('combobox', { name: 'Clips of another shape' })).toHaveValue('fit');
+    await expect(page.getByText(/^Free\. Joins 2 to 4 clips of up to 60 s each\./)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('combobox', { name: 'Clips of another shape' })).toHaveCount(0);
+
+    // Last, as the canvas keeps a refused connection's words over its corner until a run starts:
+    // a clip offered to Add audio's AUDIO point is refused in the step's own words.
+    await drag(point('clip-b', 'source', 'video'), point('video-audio-1', 'target', 'audio'));
+    await expect(page.getByText('Add audio takes a track on its AUDIO point. Connect an audio output to it.')).toBeVisible();
+    await expect(page.locator('.react-flow__edge[aria-label^="Edge from clip-b to video-audio-1"]')).toHaveCount(0);
+  });
 });

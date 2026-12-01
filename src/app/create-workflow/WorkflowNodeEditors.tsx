@@ -39,9 +39,11 @@ import type {
   NoteNodeData,
   SoundEffectsGenerateNodeData,
   TextInputNodeData,
+  VideoAudioNodeData,
   VideoFrameNodeData,
   VideoGenerateNodeData,
   VideoInputNodeData,
+  VideoJoinNodeData,
   VideoTrimNodeData,
   VoiceoverGenerateNodeData,
   WorkflowCanvasEdge,
@@ -65,8 +67,11 @@ import {
   WORKFLOW_SUBJECT_IMAGES_MAX,
   WORKFLOW_SUBJECT_IMAGES_MIN,
   WORKFLOW_SUBJECTS_MAX,
+  WORKFLOW_JOIN_MAX_CLIPS,
+  WORKFLOW_JOIN_MIN_CLIPS,
   WORKFLOW_SUBJECTS_VIDEO_MODEL,
   WORKFLOW_UTILITY_MAX_INPUT_SECONDS,
+  isWorkflowUtilityNodeKind,
   type WorkflowResolvedSubject,
   getResolvedWorkflowImageReferences,
   getIncomingEdges,
@@ -337,7 +342,13 @@ function NumberField({
 }
 
 /** What a utility step costs and takes, under its settings, and what would stop its run now. */
-function UtilityStepNote({ issue }: { issue: string | null }) {
+function UtilityStepNote({
+  issue,
+  caps = `Works on clips of up to ${WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s.`,
+}: {
+  issue: string | null;
+  caps?: string;
+}) {
   return (
     <>
       {issue ? (
@@ -346,7 +357,7 @@ function UtilityStepNote({ issue }: { issue: string | null }) {
         </p>
       ) : null}
       <p className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.06] px-4 py-3 text-xs leading-5 text-emerald-100">
-        Free. Works on clips of up to {WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s. The result stays on the canvas, where you can download it or connect it to the next step.
+        Free. {caps} The result stays on the canvas, where you can download it or connect it to the next step.
       </p>
     </>
   );
@@ -3012,11 +3023,63 @@ function NodeEditorContent({
         </>
       )}
 
+      {selectedKind === 'video-join' && (
+        <>
+          <SelectField
+            label="Clips of another shape"
+            value={(node.data as VideoJoinNodeData).fit}
+            onChange={(value) => onUpdateNode(node.id, { ...node.data, fit: value } as Partial<WorkflowNodeData>)}
+            options={[
+              { value: 'fit', label: 'Show whole, with black bars' },
+              { value: 'fill', label: 'Crop to fill the frame' },
+            ]}
+          />
+          <p className="text-xs leading-5 text-zinc-400">
+            Clips play in the order of the CLIP points they come into, at the first clip’s size and frame rate.
+          </p>
+          <UtilityStepNote
+            issue={capabilityValidation.issues[0]?.message ?? null}
+            caps={`Joins ${WORKFLOW_JOIN_MIN_CLIPS} to ${WORKFLOW_JOIN_MAX_CLIPS} clips of up to ${WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s each.`}
+          />
+        </>
+      )}
+
+      {selectedKind === 'video-audio' && (
+        <>
+          <SelectField
+            label="Track"
+            value={(node.data as VideoAudioNodeData).mode}
+            onChange={(value) => onUpdateNode(node.id, { ...node.data, mode: value } as Partial<WorkflowNodeData>)}
+            options={[
+              { value: 'replace', label: 'Replace the clip’s sound' },
+              { value: 'mix', label: 'Play over the clip’s sound' },
+            ]}
+          />
+          <CheckboxField
+            label="Repeat a shorter track to the end of the clip"
+            checked={(node.data as VideoAudioNodeData).loop}
+            onChange={(checked) => onUpdateNode(node.id, { ...node.data, loop: checked } as Partial<WorkflowNodeData>)}
+          />
+          <NumberField
+            label="Track volume (%)"
+            value={Math.round((node.data as VideoAudioNodeData).trackVolume * 100)}
+            min={0}
+            max={200}
+            step={5}
+            onChange={(value) => onUpdateNode(node.id, { ...node.data, trackVolume: value / 100 } as Partial<WorkflowNodeData>)}
+          />
+          <UtilityStepNote
+            issue={capabilityValidation.issues[0]?.message ?? null}
+            caps={`Works on clips of up to ${WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s; the track is cut to the clip’s length.`}
+          />
+        </>
+      )}
+
       <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-4">
         <div className="text-xs uppercase tracking-[0.18em] text-zinc-500">Latest run</div>
         <div className="mt-3 space-y-2 text-sm text-zinc-300">
           <div>Status: {node.data.runState.status}</div>
-          {selectedKind === 'video-frame' || selectedKind === 'video-trim' ? (
+          {isWorkflowUtilityNodeKind(selectedKind) ? (
             <div>Cost: Free</div>
           ) : (
             <>
