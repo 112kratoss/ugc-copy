@@ -35,7 +35,7 @@ import {
   getExecutionOrder,
   getIncomingEdges,
   getNodeById,
-  getNodeOutputUrl,
+  getNodeOutputUrlForHandle,
   getResolvedWorkflowImageReferences,
   getResolvedWorkflowSubjects,
   getResolvedWorkflowVideoReferences,
@@ -270,7 +270,7 @@ function getSeedanceReferenceCollections(
     }
 
     const source = getNodeById(graph, edge.source);
-    const outputUrl = source ? getNodeOutputUrl(source) : null;
+    const outputUrl = source ? getNodeOutputUrlForHandle(source, edge.sourceHandle) : null;
     const asset = getSeedanceAssetFromSourceNode(source);
     const referenceValue = getPreferredSeedanceReferenceValue(outputUrl, asset);
     if (!referenceValue) {
@@ -534,11 +534,14 @@ function buildStaticOutputSnapshot(node: WorkflowCanvasNode) {
 function applyStepToGraph(graph: WorkflowCanvasGraph, step: HydratedRunStep): WorkflowCanvasGraph {
   const outputUrl = (step.output_snapshot as { outputUrl?: string } | null)?.outputUrl || null;
   const cost = (step.output_snapshot as { cost?: number | null } | null)?.cost ?? null;
+  // A split's second part, which the step after its AFTER point reads.
+  const after = (step.output_snapshot as { outputs?: Record<string, unknown> } | null)?.outputs?.['video-after'];
 
   return updateNodeRunState(graph, step.node_id, {
     status: step.status,
     generationId: step.generation_id,
     outputUrl,
+    outputs: typeof after === 'string' && after ? { 'video-after': after } : undefined,
     error: step.error_message,
     cost,
     updatedAt: step.finished_at || step.started_at,
@@ -948,7 +951,7 @@ export async function executeWorkflowRunnableNode(params: {
     const data = normalizeNodeData('approval-gate', node.data as Partial<ApprovalGateNodeData>) as ApprovalGateNodeData;
     const sourceEdge = getIncomingEdges(graph, node.id)[0];
     const sourceNode = sourceEdge ? getNodeById(graph, sourceEdge.source) : null;
-    const pendingOutputUrl = sourceNode ? getNodeOutputUrl(sourceNode) : null;
+    const pendingOutputUrl = sourceNode ? getNodeOutputUrlForHandle(sourceNode, sourceEdge?.sourceHandle) : null;
     if (!pendingOutputUrl) {
       return buildBlockedError(`Approval checkpoint is missing its ${data.mediaKind} output.`);
     }
@@ -1737,6 +1740,8 @@ async function advanceWorkflowRunProgress(params: {
       // the cut kept, so nothing would ever remove it. It goes now.
       if ((written ?? []).length === 0 && outcome.status === 'succeeded') {
         await removeOrphanedUtilityOutput(supabase, outcome.output_snapshot.outputUrl, run.id);
+        const parts = outcome.output_snapshot.outputs as Record<string, unknown> | undefined;
+        if (parts?.['video-after']) await removeOrphanedUtilityOutput(supabase, parts['video-after'], run.id);
       }
       continue;
     }
