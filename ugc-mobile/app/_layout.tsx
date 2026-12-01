@@ -65,7 +65,12 @@ import {
 } from '@/lib/client-error-report';
 import { createClientErrorStore } from '@/lib/client-error-store';
 import { setMediaDiagnosticsReporter } from '@/lib/media-diagnostics';
-import { readPlaybackDevice, readPlaybackNetwork } from '@/lib/playback-device';
+import {
+  readPlaybackDevice,
+  readPlaybackNetwork,
+  readPlaybackWindowWidth,
+  subscribeToPlaybackWindow,
+} from '@/lib/playback-device';
 import { setPlaybackMetricsReporter } from '@/lib/playback-metrics';
 import { hasAppleZoomParam } from '@/lib/apple-zoom';
 import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
@@ -730,6 +735,8 @@ function MediaDiagnosticsCoordinator() {
     },
     device: readPlaybackDevice,
     network: readPlaybackNetwork,
+    windowWidth: readPlaybackWindowWidth,
+    subscribeToWindow: subscribeToPlaybackWindow,
     subscribeToBackground: (onBackground) => subscribeToAppForeground((foreground) => {
       if (!foreground) onBackground();
     }),

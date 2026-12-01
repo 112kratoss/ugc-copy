@@ -50,10 +50,20 @@ function report(overrides: Record<string, unknown> = {}) {
     sessionId: 'a1b2c3d4-e5f6',
     app: { version: '0.1.4', build: '72', update: '0558882d' },
     device: { platform: 'android', os: '15', model: 'samsung SM-S928B', network: 'wifi' },
+    windowClass: 'compact',
+    windowChanged: false,
     spanMs: 65_000,
     buckets: [bucket(), bucket({ surface: 'feed', kind: 'cold', stalls: 0, stallTotalMs: 0, stallMaxMs: 0 })],
     ...overrides,
   };
+}
+
+/** A report as a build from before the window fields sends it: neither key at all. */
+function reportWithoutWindow(overrides: Record<string, unknown> = {}) {
+  const body: Record<string, unknown> = report(overrides);
+  delete body.windowClass;
+  delete body.windowChanged;
+  return body;
 }
 
 function post(body: unknown, headers: Record<string, string> = { 'Content-Type': 'application/json' }) {
@@ -71,6 +81,8 @@ describe('parsePlaybackMetricsReport', () => {
         os_version: '15',
         device_model: 'samsung SM-S928B',
         network: 'wifi',
+        window_class: 'compact',
+        window_changed: false,
         app_version: '0.1.4',
         app_build: '72',
         app_update: '0558882d',
@@ -96,6 +108,39 @@ describe('parsePlaybackMetricsReport', () => {
     }));
 
     expect(rows?.[0]).toEqual(expect.objectContaining({ device_model: null, app_update: null, platform: 'ios', network: 'unknown' }));
+  });
+
+  it.each(['compact', 'medium', 'expanded'])('stores a session that started in a %s window on every row it sends', (windowClass) => {
+    const rows = parsePlaybackMetricsReport(report({ windowClass, windowChanged: true }));
+
+    expect(rows).toHaveLength(2);
+    for (const row of rows ?? []) {
+      expect(row).toEqual(expect.objectContaining({ window_class: windowClass, window_changed: true }));
+    }
+  });
+
+  it('stores neither for a build from before the window fields, which sends neither key', () => {
+    const rows = parsePlaybackMetricsReport(reportWithoutWindow());
+
+    expect(rows).toHaveLength(2);
+    expect(rows?.[0]).toEqual(expect.objectContaining({ window_class: null, window_changed: null }));
+  });
+
+  it('reads both sent as null as neither sent', () => {
+    expect(parsePlaybackMetricsReport(report({ windowClass: null, windowChanged: null }))?.[0])
+      .toEqual(expect.objectContaining({ window_class: null, window_changed: null }));
+  });
+
+  it.each([
+    ['a window class outside the three', report({ windowClass: 'large' })],
+    ['a window class in another case', report({ windowClass: 'Compact' })],
+    ['a window width where the class belongs', report({ windowClass: 673 })],
+    ['a window class without whether it changed', report({ windowChanged: undefined })],
+    ['whether the window changed without its class', report({ windowClass: undefined })],
+    ['a window class with a null changed', report({ windowChanged: null })],
+    ['a changed flag that is not a boolean', report({ windowChanged: 'true' })],
+  ])('refuses %s, as the table would', (_label, body) => {
+    expect(parsePlaybackMetricsReport(body)).toBeNull();
   });
 
   it.each([

@@ -4,12 +4,38 @@ import React from 'react';
 import renderer from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('react-native', () => ({ Platform: { OS: 'android', Version: 35, constants: {} } }));
+type DimensionsChange = { window: { width: number; height: number } };
+
+// React Native's Dimensions as the window readers see it: the window now, and change events.
+const dimensions = vi.hoisted(() => {
+  const listeners = new Set<(change: DimensionsChange) => void>();
+  const state = {
+    window: { width: 412, height: 915 },
+    listeners,
+    get: vi.fn((_dimension: 'window' | 'screen') => state.window),
+    addEventListener: vi.fn((_event: 'change', listener: (change: DimensionsChange) => void) => {
+      listeners.add(listener);
+      return { remove: vi.fn(() => listeners.delete(listener)) };
+    }),
+    resize(width: number, height: number) {
+      state.window = { width, height };
+      for (const listener of listeners) listener({ window: state.window });
+    },
+  };
+  return state;
+});
+
+vi.mock('react-native', () => ({
+  Platform: { OS: 'android', Version: 35, constants: {} },
+  Dimensions: { get: dimensions.get, addEventListener: dimensions.addEventListener },
+}));
 
 import {
   createNetworkKindStore,
   normalizeNetworkType,
   readPlaybackNetwork,
+  readPlaybackWindowWidth,
+  subscribeToPlaybackWindow,
   useNetworkKind,
   type NativeNetworkModule,
 } from '../lib/playback-device';
@@ -166,5 +192,25 @@ describe('where expo cannot load (this suite, or a binary without the module)', 
     await renderer.act(flush);
     expect(seen.at(-1)).toBe('unknown');
     renderer.act(() => tree.unmount());
+  });
+});
+
+describe('the window the metrics describe', () => {
+  it('reads the window\'s width, not the screen\'s', () => {
+    expect(readPlaybackWindowWidth()).toBe(412);
+    expect(dimensions.get).toHaveBeenLastCalledWith('window');
+  });
+
+  it('passes each new window width on, until unsubscribed', () => {
+    const widths: number[] = [];
+    const unsubscribe = subscribeToPlaybackWindow((width) => widths.push(width));
+
+    dimensions.resize(673, 841);
+    dimensions.resize(1280, 800);
+    unsubscribe();
+    dimensions.resize(412, 915);
+
+    expect(widths).toEqual([673, 1280]);
+    expect(dimensions.listeners.size).toBe(0);
   });
 });

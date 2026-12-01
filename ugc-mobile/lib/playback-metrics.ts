@@ -17,7 +17,16 @@
  * start is the time from the request to the first sign of motion — the first
  * rendered frame or the player reporting that it is playing, whichever the
  * surface sees first. A stall is `loading` after motion has been shown.
+ *
+ * Each report also says which window class (`lib/window-class.ts`) the session
+ * started in and whether a fold, a turn or a resize has put the window in
+ * another class since: how much of the fleet uses a foldable or a tablet
+ * (foldables and tablets plan, Phase 1 item 5). The class is the one read when
+ * the reporter is first registered, so every report of a session carries the
+ * same one.
  */
+
+import { windowClassFor, type WindowClass } from './window-class';
 
 export type PlaybackSurface = 'feed' | 'viewer';
 export type PlaybackStartKind = 'cold' | 'warm';
@@ -48,6 +57,13 @@ export type PlaybackMetricsReport = {
   sessionId: string;
   app: { version: string | null; build: string | null; update: string | null };
   device: { platform: 'ios' | 'android'; os: string; model: string | null; network: PlaybackNetwork };
+  /**
+   * The window class the session started in, and whether the window has been
+   * in another class since. Sent together, and left out together while no
+   * window width has been read.
+   */
+  windowClass?: WindowClass;
+  windowChanged?: boolean;
   /** Milliseconds of the session this report covers. */
   spanMs: number;
   buckets: PlaybackMetricsBucket[];
@@ -58,6 +74,10 @@ export type PlaybackMetricsReporter = {
   app: () => PlaybackMetricsReport['app'];
   device: () => Omit<PlaybackMetricsReport['device'], 'network'>;
   network: () => Promise<PlaybackNetwork>;
+  /** The app window's width (points on iOS, dp on Android), read at registration and at each flush. */
+  windowWidth: () => number;
+  /** Calls back with the window's new width whenever it changes; returns the unsubscribe. */
+  subscribeToWindow: (onWidth: (width: number) => void) => () => void;
   /** Calls back when the app leaves the foreground; returns the unsubscribe. */
   subscribeToBackground: (onBackground: () => void) => () => void;
   /** Sampling for the reservoir; injectable so tests are deterministic. */
@@ -71,6 +91,10 @@ const session = {
   id: createSessionId(),
   startedAt: Date.now(),
   spanFrom: Date.now(),
+  /** The class of the first window width read in the session; null until one is. */
+  windowClass: null as WindowClass | null,
+  /** Whether a later width put the window in another class. Once true, true for the session. */
+  windowChanged: false,
 };
 
 const buckets = new Map<string, PlaybackMetricsBucket>();
@@ -83,8 +107,30 @@ const reporting = {
   reporter: null as PlaybackMetricsReporter | null,
   timer: null as ReturnType<typeof setInterval> | null,
   unsubscribeBackground: null as (() => void) | null,
+  unsubscribeWindow: null as (() => void) | null,
   sentReports: 0,
 };
+
+/**
+ * A width the window had: the first sets the session's class, and any later
+ * one in another class marks the session changed. A width that is not a
+ * window's (zero, negative, not a number) is ignored.
+ */
+function noteWindowWidth(width: number) {
+  if (!Number.isFinite(width) || width <= 0) return;
+  const windowClass = windowClassFor(width);
+  if (session.windowClass === null) {
+    session.windowClass = windowClass;
+  } else if (windowClass !== session.windowClass) {
+    session.windowChanged = true;
+  }
+}
+
+function sessionWindow(): Pick<PlaybackMetricsReport, 'windowClass' | 'windowChanged'> {
+  return session.windowClass === null
+    ? {}
+    : { windowClass: session.windowClass, windowChanged: session.windowChanged };
+}
 
 function createSessionId() {
   const random = globalThis.crypto?.randomUUID?.();
@@ -183,10 +229,13 @@ export function flushPlaybackMetrics() {
   if (!reporter || !hasMetrics() || reporting.sentReports >= PLAYBACK_METRICS_REPORTS_PER_SESSION) return;
   reporting.sentReports += 1;
   const now = Date.now();
+  // Read again here too, so a change no event reported still counts.
+  noteWindowWidth(reporter.windowWidth());
   const report = {
     sessionId: session.id,
     app: reporter.app(),
     device: reporter.device(),
+    ...sessionWindow(),
     spanMs: Math.max(0, now - session.spanFrom),
     buckets: Array.from(buckets.values()).filter((bucket) => bucket.starts > 0 || bucket.stalls > 0),
   };
@@ -202,6 +251,8 @@ export function flushPlaybackMetrics() {
 export function setPlaybackMetricsReporter(reporter: PlaybackMetricsReporter) {
   unregister();
   reporting.reporter = reporter;
+  noteWindowWidth(reporter.windowWidth());
+  reporting.unsubscribeWindow = reporter.subscribeToWindow(noteWindowWidth);
   reporting.unsubscribeBackground = reporter.subscribeToBackground(flushPlaybackMetrics);
   reporting.timer = setInterval(flushPlaybackMetrics, PLAYBACK_METRICS_FLUSH_INTERVAL_MS);
   return () => {
@@ -211,6 +262,8 @@ export function setPlaybackMetricsReporter(reporter: PlaybackMetricsReporter) {
 }
 
 function unregister() {
+  reporting.unsubscribeWindow?.();
+  reporting.unsubscribeWindow = null;
   reporting.unsubscribeBackground?.();
   reporting.unsubscribeBackground = null;
   if (reporting.timer) clearInterval(reporting.timer);
@@ -224,6 +277,8 @@ export function readPlaybackMetrics() {
     startedAt: session.startedAt,
     buckets: Array.from(buckets.values()).map((bucket) => ({ ...bucket, samples: bucket.samples.slice() })),
     sentReports: reporting.sentReports,
+    windowClass: session.windowClass,
+    windowChanged: session.windowChanged,
   };
 }
 
@@ -235,4 +290,6 @@ export function clearPlaybackMetricsForTests() {
   playbackOf.clear();
   reporting.sentReports = 0;
   session.spanFrom = Date.now();
+  session.windowClass = null;
+  session.windowChanged = false;
 }

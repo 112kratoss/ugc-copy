@@ -631,7 +631,32 @@
     "reportPlaybackMetrics": {
       "method": "POST",
       "path": "/api/mobile/playback-metrics",
-      "auth": "none"
+      "auth": "none",
+      "windowClasses": ["compact", "medium", "expanded"],
+      "windowReport": {
+        "request": {
+          "sessionId": "session-1234",
+          "app": { "version": "0.1.10", "build": "80", "update": "0558882d" },
+          "device": { "platform": "android", "os": "16", "model": "samsung SM-F966B", "network": "wifi" },
+          "windowClass": "medium",
+          "windowChanged": true,
+          "spanMs": 65000,
+          "buckets": [{ "surface": "feed", "kind": "cold", "starts": 2, "startTotalMs": 480, "startMaxMs": 300, "samples": [180, 300], "stalls": 0, "stallTotalMs": 0, "stallMaxMs": 0 }]
+        },
+        "status": 204,
+        "stored": { "window_class": "medium", "window_changed": true }
+      },
+      "reportWithoutWindow": {
+        "request": {
+          "sessionId": "session-1234",
+          "app": { "version": "0.1.9", "build": "79", "update": "0558882d" },
+          "device": { "platform": "ios", "os": "26.1", "model": null, "network": "cellular" },
+          "spanMs": 65000,
+          "buckets": [{ "surface": "viewer", "kind": "warm", "starts": 1, "startTotalMs": 40, "startMaxMs": 40, "samples": [40], "stalls": 0, "stallTotalMs": 0, "stallMaxMs": 0 }]
+        },
+        "status": 204,
+        "stored": { "window_class": null, "window_changed": null }
+      }
     },
     "fetchModelCatalogCurrent": {
       "method": "GET",

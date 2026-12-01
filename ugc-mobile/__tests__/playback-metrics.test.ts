@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import mobileApiOperationsV1 from '../../contracts/mobile-api-operations-v1.json';
 import {
   PLAYBACK_METRICS_FLUSH_INTERVAL_MS,
   PLAYBACK_METRICS_REPORTS_PER_SESSION,
@@ -18,16 +19,39 @@ import {
   setPlaybackMetricsReporter,
   type PlaybackMetricsReport,
 } from '../lib/playback-metrics';
+import { windowClassFor } from '../lib/window-class';
 
-function reporter(overrides: Partial<Parameters<typeof setPlaybackMetricsReporter>[0]> = {}) {
+/** A phone held upright: 412 dp wide, a compact window. */
+const PHONE_WIDTH = 412;
+/** A Galaxy Z Fold's inner screen, unfolded: a medium window. */
+const UNFOLDED_WIDTH = 673;
+/** A tablet held sideways: an expanded window. */
+const TABLET_LANDSCAPE_WIDTH = 1280;
+
+function reporter(overrides: Partial<Parameters<typeof setPlaybackMetricsReporter>[0]> = {}, initialWidth = PHONE_WIDTH) {
   const background: { fire: () => void } = { fire: () => undefined };
+  // The width the window has now, and the change event the platform would send.
+  const window = {
+    width: initialWidth,
+    resize: (width: number) => {
+      window.width = width;
+      window.listener?.(width);
+    },
+    listener: null as ((width: number) => void) | null,
+  };
   const send = vi.fn(async (_report: PlaybackMetricsReport) => undefined);
   const unsubscribe = vi.fn();
+  const unsubscribeWindow = vi.fn();
   setPlaybackMetricsReporter({
     send,
     app: () => ({ version: '0.1.4', build: '72', update: '0558882d' }),
     device: () => ({ platform: 'android', os: '15', model: 'samsung SM-S928B' }),
     network: async () => 'wifi',
+    windowWidth: () => window.width,
+    subscribeToWindow: (onWidth) => {
+      window.listener = onWidth;
+      return unsubscribeWindow;
+    },
     subscribeToBackground: (onBackground) => {
       background.fire = onBackground;
       return unsubscribe;
@@ -35,7 +59,17 @@ function reporter(overrides: Partial<Parameters<typeof setPlaybackMetricsReporte
     random: () => 0,
     ...overrides,
   });
-  return { send, background, unsubscribe };
+  return { send, background, unsubscribe, unsubscribeWindow, window };
+}
+
+/** One start, so a flush has something to send. */
+function playOnce(key: string) {
+  beginPlaybackStart(key, { surface: 'feed', kind: 'cold' });
+  completePlaybackStart(key);
+}
+
+function sentReport(send: ReturnType<typeof reporter>['send'], call: number) {
+  return send.mock.calls[call][0];
 }
 
 async function settle() {
@@ -158,6 +192,8 @@ describe('playback metrics', () => {
       sessionId: expect.stringMatching(/^[A-Za-z0-9-]{8,13}$/),
       app: { version: '0.1.4', build: '72', update: '0558882d' },
       device: { platform: 'android', os: '15', model: 'samsung SM-S928B', network: 'wifi' },
+      windowClass: 'compact',
+      windowChanged: false,
       spanMs: 5_300,
       buckets: [
         { surface: 'feed', kind: 'cold', starts: 1, startTotalMs: 300, startMaxMs: 300, samples: [300], stalls: 0, stallTotalMs: 0, stallMaxMs: 0 },
@@ -210,5 +246,124 @@ describe('playback metrics', () => {
 
     clearPlaybackMetricsForTests();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('playback metrics window class', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+    clearPlaybackMetricsForTests();
+  });
+
+  afterEach(() => {
+    clearPlaybackMetricsForTests();
+    vi.useRealTimers();
+  });
+
+  it('reports the class the session started in, and keeps it changed once a fold has moved it', async () => {
+    const { send, window } = reporter();
+
+    playOnce('feed:a');
+    flushPlaybackMetrics();
+    window.resize(UNFOLDED_WIDTH);
+    playOnce('feed:b');
+    flushPlaybackMetrics();
+    // Folded again: the session started compact and has been medium, which stays true.
+    window.resize(PHONE_WIDTH);
+    playOnce('feed:c');
+    flushPlaybackMetrics();
+    await settle();
+
+    expect([0, 1, 2].map((call) => [sentReport(send, call).windowClass, sentReport(send, call).windowChanged])).toEqual([
+      ['compact', false],
+      ['compact', true],
+      ['compact', true],
+    ]);
+  });
+
+  it.each([
+    // An iPad mini upright is medium, sideways expanded.
+    ['into another class', 744, 1133, 'medium', true] as const,
+    // A 13-inch iPad is expanded either way.
+    ['within its class', 1032, 1376, 'expanded', false] as const,
+    ['within a phone\'s class', PHONE_WIDTH, 599, 'compact', false] as const,
+  ])('counts a turn %s only when the class changes', async (_label, startWidth, turnedWidth, windowClass, windowChanged) => {
+    const { send, window } = reporter({}, startWidth);
+    window.resize(turnedWidth);
+    playOnce('feed:a');
+    flushPlaybackMetrics();
+    await settle();
+
+    expect(sentReport(send, 0)).toEqual(expect.objectContaining({ windowClass, windowChanged }));
+  });
+
+  it('reads the width again at each flush, so a change no event reported still counts', async () => {
+    const { send, window } = reporter();
+    window.width = TABLET_LANDSCAPE_WIDTH;
+    playOnce('feed:a');
+    flushPlaybackMetrics();
+    await settle();
+
+    expect(sentReport(send, 0)).toEqual(expect.objectContaining({ windowClass: 'compact', windowChanged: true }));
+  });
+
+  it('starts a session on a tablet held sideways as expanded', async () => {
+    const { send } = reporter({}, TABLET_LANDSCAPE_WIDTH);
+    playOnce('feed:a');
+    flushPlaybackMetrics();
+    await settle();
+
+    expect(sentReport(send, 0)).toEqual(expect.objectContaining({ windowClass: 'expanded', windowChanged: false }));
+  });
+
+  it('ignores a width that is no window\'s, and leaves both fields out until one is read', async () => {
+    const { send, window } = reporter({}, 0);
+    window.listener?.(Number.NaN);
+    window.listener?.(-1);
+    playOnce('feed:a');
+    flushPlaybackMetrics();
+    // The window has its width by the next flush, with no event about it.
+    window.width = UNFOLDED_WIDTH;
+    playOnce('feed:b');
+    flushPlaybackMetrics();
+    await settle();
+
+    expect(sentReport(send, 0)).not.toHaveProperty('windowClass');
+    expect(sentReport(send, 0)).not.toHaveProperty('windowChanged');
+    expect(sentReport(send, 1)).toEqual(expect.objectContaining({ windowClass: 'medium', windowChanged: false }));
+  });
+
+  it('keeps the session\'s class when the reporter is registered again', async () => {
+    reporter();
+    const again = reporter({}, UNFOLDED_WIDTH);
+    playOnce('feed:a');
+    flushPlaybackMetrics();
+    await settle();
+
+    expect(sentReport(again.send, 0)).toEqual(expect.objectContaining({ windowClass: 'compact', windowChanged: true }));
+  });
+
+  it('stops listening to the window when it unregisters', () => {
+    const { unsubscribeWindow } = reporter();
+    expect(readPlaybackMetrics()).toEqual(expect.objectContaining({ windowClass: 'compact', windowChanged: false }));
+
+    clearPlaybackMetricsForTests();
+
+    expect(unsubscribeWindow).toHaveBeenCalledTimes(1);
+    expect(readPlaybackMetrics()).toEqual(expect.objectContaining({ windowClass: null, windowChanged: false }));
+  });
+
+  it('sends only classes the operations contract lists, under the keys its report carries', async () => {
+    const contract = mobileApiOperationsV1.operations.reportPlaybackMetrics;
+    const { send } = reporter();
+    playOnce('feed:a');
+    flushPlaybackMetrics();
+    await settle();
+
+    for (const width of [1, 599, 600, 839, 840, 4000]) {
+      expect(contract.windowClasses).toContain(windowClassFor(width));
+    }
+    expect(Object.keys(sentReport(send, 0)).sort()).toEqual(Object.keys(contract.windowReport.request).sort());
   });
 });
