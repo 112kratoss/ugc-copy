@@ -367,7 +367,7 @@ These screens push over the tabs:
 
 Every pushed screen has a real way back, including its loading and error states. Forms and settings should not feel like feed pages.
 
-**A creator's page** (`components/creator-profile-screen.tsx`) is drawn on a phone's page, 430pt at most and centred, in two columns. A wider window gets the whole width and as many columns as keep a tile about a phone's (`CREATOR_GRID` in `lib/profile-grid-layout.ts`): three unfolded, four on a tablet held upright, six held sideways. The header, the sticky tabs, the tools rows and the empty and blocked states sit in the readable column (640pt, centred), and a change of columns keeps the first tile on screen where it was, through FlashList's `maintainVisibleContentPosition`.
+**A creator's page** (`components/creator-profile-screen.tsx`) is drawn on a phone's page, 430pt at most and centred, in two columns. A wider window gets the whole width and as many columns as keep a tile about a phone's (`CREATOR_GRID` in `lib/profile-grid-layout.ts`): three unfolded, four on a tablet held upright, six held sideways. The header, the sticky tabs, the tools rows and the empty and blocked states sit in the readable column (640pt, centred), and the loading skeleton takes the page's columns. A change of columns keeps the first tile on screen where it was, as on Profile (rule 5 of `lib/keyed-masonry-layouts.ts`).
 
 ## Overlays
 
@@ -649,7 +649,7 @@ Create is a prompt-first single page for Image, Video and Motion, not a wizard.
 - **On a wider window** (foldables and tablets plan, 2026-12-02; `lib/profile-grid-layout.ts`):
   - The grid follows the window, not the device (`lib/window-class.ts`). A phone keeps its three columns, drawn exactly as before. A wider window gets as many as keep a tile about a phone's (`PROFILE_GRID`): four unfolded, five on a tablet held upright, eight held sideways, evenly spaced to the same 18pt edges.
   - The title, the header and its cards, the segmented control, the filter chips and an empty state sit in the readable column (640pt, centred, `readableColumnMaxWidth`), above a grid that spans the window. On a phone they run edge to edge as before.
-  - A fold, an unfold or a turn keeps the reader's place through FlashList's own `maintainVisibleContentPosition` (on for this list): it follows the first tile on screen by its key when the columns change.
+  - A fold, an unfold or a turn keeps the tile at the top of the screen where it was, drawn as the list lands: FlashList's own `maintainVisibleContentPosition` (on for this list) follows it by key, and rule 5 of `lib/keyed-masonry-layouts.ts` moves FlashList's offset in the same pass so it finds the tile however far down the grid (`__tests__/flash-list-grid-resize.test.ts`).
 
 ### Alerts
 

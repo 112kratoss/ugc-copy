@@ -84,11 +84,12 @@ describe('profileGridLayout', () => {
       expect(layout.spacing).toBe('around');
       const margins = profileTileMargins(layout, 0);
       expect(margins).toEqual({ marginLeft: PROFILE_GALLERY_GAP / 2, marginRight: PROFILE_GALLERY_GAP / 2 });
-      // Each slot holds a tile and a gap, less what flooring the tile took (under a point).
+      // A slot is FlashList's cell: the list's width inside its padding over the
+      // columns. It holds a tile and a gap, less what flooring the tile took (under a point).
+      expect(layout.slotWidth * layout.columns).toBeCloseTo(width - layout.listPadding * 2, 9);
       const slot = layout.tileWidth + PROFILE_GALLERY_GAP;
       expect(layout.slotWidth - slot).toBeGreaterThanOrEqual(0);
       expect(layout.slotWidth - slot).toBeLessThan(1);
-      expect(layout.slotWidth * layout.columns).toBeCloseTo(width - layout.listPadding * 2 - PROFILE_GALLERY_GAP, 5);
       // The list's padding plus half a gap: the 18 a phone's tiles start at.
       expect(layout.listPadding + (margins.marginLeft ?? 0)).toBe(18);
       expect(layout.headerInset).toBe(PROFILE_GALLERY_GAP / 2);

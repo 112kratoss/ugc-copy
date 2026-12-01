@@ -55,6 +55,7 @@ import { formatCompactCount } from '@/lib/home-view-model';
 import { MediaZoomSourceView, MediaZoomSurface, useMediaZoomSource } from '@/components/media-zoom';
 import { CREATOR_GRID_GAP, creatorGridLayout } from '@/lib/profile-grid-layout';
 import { readableColumnMaxWidth } from '@/lib/window-class';
+import { installKeyedMasonryLayouts } from '@/lib/keyed-masonry-layouts';
 import { mediaItemAspectRatio, showcaseMediaZoomPreview } from '@/lib/media-zoom-transition';
 import { buildImmersiveShowcaseItems, showcaseFeedItemOpenHref } from '@/lib/immersive-preview-view-model';
 import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
@@ -92,6 +93,11 @@ const TILE_PICTURE_ASPECT = 1.25;
 /** Where a text tile's writing starts when a recipe chip sits in its top corner. */
 const TEXT_PLATE_TOP_UNDER_CHIP = 44;
 const TILE_CAPTION_MIN_HEIGHT = 92;
+
+// Rule 5 of lib/keyed-masonry-layouts.ts keeps the grid's place through a fold,
+// an unfold or a turn. Metro evaluates a module only when it is first used, so
+// the patch is installed with this screen, not left to Explore's first visit.
+installKeyedMasonryLayouts();
 
 type CreatorTool = CreatorProfileStats['toolsUsed'][number];
 type CreatorListItem =
@@ -153,7 +159,8 @@ export function CreatorProfileScreen({
   // Two columns on a phone's page, as always; more across a wider window, each
   // tile about a phone's (`lib/profile-grid-layout.ts`). A change of columns
   // keeps the reader's place through FlashList's own
-  // `maintainVisibleContentPosition`, which this list leaves on.
+  // `maintainVisibleContentPosition`, which this list leaves on, with rule 5 of
+  // `lib/keyed-masonry-layouts.ts` drawing the tiles where its correction lands.
   const { columns, listPadding: horizontalPadding, tileWidth, listMaxWidth } = creatorGridLayout(width);
   // The header, the tabs and the rows that read across sit in the readable
   // column of a wider window, centred over the grid.
@@ -539,11 +546,7 @@ export function CreatorProfileScreen({
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         <Stack.Screen options={{ title: 'Creator' }} />
         {ownBar ? <CreatorTopBar topInset={topInset} /> : null}
-        {readableWidth === null ? <CreatorProfileSkeleton /> : (
-          <View style={{ flex: 1, width: '100%', maxWidth: readableWidth, alignSelf: 'center' }}>
-            <CreatorProfileSkeleton />
-          </View>
-        )}
+        <CreatorProfileSkeleton columns={columns} readableMaxWidth={readableWidth} />
       </View>
     );
   }

@@ -1955,7 +1955,8 @@ describe('ProfileDashboard media tiles routing', () => {
       // Padded half a gap less, each tile half a gap each side: 18 at the edges, 8 between.
       expect(list.props.contentContainerStyle.paddingHorizontal).toBe(14);
       const tile = list.props.renderItem({ item: queryState.ownerPosts[0], index: 3 });
-      expect(tile.props.style).toEqual({ width: 158, marginLeft: 4, marginRight: 4, marginBottom: 8 });
+      // FlashList's cell is (701 - 28) / 4 = 168.25: a tile of 160 and half a gap each side.
+      expect(tile.props.style).toEqual({ width: 160, marginLeft: 4, marginRight: 4, marginBottom: 8 });
       const header = list.props.ListHeaderComponent;
       expect(header.props.style).toMatchObject({ width: '100%', maxWidth: 648, paddingHorizontal: 4, alignSelf: 'center' });
     } finally {

@@ -34,12 +34,11 @@ function stripComments(source: string) {
 }
 
 const COLUMN_LITERALS = [
-  // numColumns={2}, numColumns: 2
-  /\bnumColumns\s*(?:=\s*\{\s*|:\s*)\d/g,
-  // columns={3}, columns: 3
-  /\bcolumns\s*(?:=\s*\{\s*|:\s*)\d/g,
-  // const PROFILE_GALLERY_COLUMNS = 3, const COLUMNS = 5
-  /\b(?:[A-Z][A-Z0-9_]*_)?COLUMNS\s*=\s*\d/g,
+  // numColumns={2}, numColumns: 2, numColumns={wide ? 3 : 2}, a number in either branch;
+  // columns={3} and columns: 3 the same
+  /\b(?:numColumns|columns)\s*(?:=\s*\{|:)\s*(?:\d|[^}\n]*\?\s*\d|[^}\n]*\?[^:}\n]*:\s*\d)/g,
+  // const PROFILE_GALLERY_COLUMNS = 3, const COLUMNS: number = 5, const columns = 2, let numColumns = 3
+  /\b(?:const|let|var)\s+(?:[A-Za-z_$][\w$]*_)?(?:COLUMNS|[Cc]olumns|numColumns)\s*(?::\s*[\w$]+\s*)?=\s*\d/g,
 ];
 
 export function columnLiterals(source: string): string[] {
@@ -81,6 +80,13 @@ describe('grid column counts', () => {
     expect(columnLiterals('<ProfileGridSkeleton columns={3} />')).toHaveLength(1);
     expect(columnLiterals('const PROFILE_GALLERY_COLUMNS = 3;')).toHaveLength(1);
     expect(columnLiterals('const COLUMNS = 5;')).toHaveLength(1);
+    expect(columnLiterals('const GRID_COLUMNS: number = 3;')).toHaveLength(1);
+    expect(columnLiterals('const columns = 2;')).toHaveLength(1);
+    expect(columnLiterals('let numColumns = 3;')).toHaveLength(1);
+    expect(columnLiterals('<FlashList numColumns={wide ? 3 : 2} />')).toHaveLength(1);
+    expect(columnLiterals('<FlashList numColumns={isTablet ? GRID.wide : 2} />')).toHaveLength(1);
+    expect(columnLiterals('<FlashList numColumns={large ? 1 : columns} />')).toHaveLength(1);
+    expect(columnLiterals('const columns = adaptiveGridColumns(width, GRID);')).toEqual([]);
     expect(columnLiterals('<FlashList numColumns={gridLayout.columns} />')).toEqual([]);
     expect(columnLiterals('<ProfileGridSkeleton columns={columns} />')).toEqual([]);
     expect(columnLiterals('// numColumns={2} was the phone\'s')).toEqual([]);

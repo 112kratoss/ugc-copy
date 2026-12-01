@@ -76,11 +76,14 @@ export function profileGridLayout(windowWidth: number): ProfileGridLayout {
     };
   }
   const columns = adaptiveGridColumns(windowWidth, PROFILE_GRID);
-  const slotWidth = (windowWidth - PROFILE_WIDE_PADDING * 2) / columns;
+  const listPadding = PROFILE_WIDE_PADDING - PROFILE_GALLERY_GAP / 2;
+  // FlashList's cell: the list's width inside its padding, shared between the
+  // columns. A tile fills it but for half a gap on each side.
+  const slotWidth = (windowWidth - listPadding * 2) / columns;
   const tileWidth = Math.floor(slotWidth - PROFILE_GALLERY_GAP);
   return {
     columns,
-    listPadding: PROFILE_WIDE_PADDING - PROFILE_GALLERY_GAP / 2,
+    listPadding,
     tileWidth,
     tileHeight: Math.round(tileWidth / PROFILE_GALLERY_ASPECT_RATIO),
     spacing: 'around',

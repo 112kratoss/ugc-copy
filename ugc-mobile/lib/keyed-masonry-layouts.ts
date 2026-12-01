@@ -1,3 +1,4 @@
+import { RVGridLayoutManagerImpl } from '@shopify/flash-list/dist/recyclerview/layout-managers/GridLayoutManager';
 import { RVMasonryLayoutManagerImpl } from '@shopify/flash-list/dist/recyclerview/layout-managers/MasonryLayoutManager';
 import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/RecyclerViewManager';
 
@@ -50,10 +51,26 @@ import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/Recyc
  *    commit, so it stops at the old end while the tiles are drawn at the post;
  *    the hook lands it there as the content reports its new size.
  *
+ * 5. A plain grid (not a masonry: Profile's, a creator page's) keeps its place
+ *    through a change of width too, by FlashList's own correction
+ *    (`maintainVisibleContentPosition`, left on for those lists). That
+ *    correction follows the first cell that was on screen by its key, but finds
+ *    it only among the cells drawn after the change, which are drawn around the
+ *    list's old offset: past the first screens of a grid the cell has moved
+ *    further than that, is not found, and the place is lost (an unfold three to
+ *    four columns deep in Profile showed posts 20 to 90 further on; review of
+ *    #1005). When it is found, the native list is scrolled to it after the cells
+ *    around the old offset were drawn, so it lands on cells not drawn yet. So the
+ *    list's own offset moves, in the same pass, by as much as that cell moved
+ *    (`startGridResize`, `finishGridResize`): the cells are drawn where the
+ *    correction will take the native list, the cell is found among them, and the
+ *    correction lands on them.
+ *
  * This reaches into FlashList's list manager and masonry layout by replacing
  * two methods of the first and three of the second. It is JavaScript only, so it ships in an OTA; the
- * test above fails when the installed FlashList is not the version this was
- * read against, or no longer has the fault.
+ * tests (`flash-list-keyed-layouts.test.ts`, `flash-list-grid-resize.test.ts`)
+ * fail when the installed FlashList is not the version this was read against,
+ * or no longer has the fault.
  */
 
 const KEPT_COLUMN = Symbol('keptColumn');
@@ -104,7 +121,10 @@ type ManagerInternals = {
     data?: readonly unknown[] | null;
     masonry?: boolean;
     keyExtractor?: (item: unknown, index: number) => string;
+    maintainVisibleContentPosition?: { disabled?: boolean };
   };
+  /** FlashList's: the cells on screen at the list's offset, first to last. */
+  computeVisibleIndices?: () => { startIndex: number };
   /** FlashList's getter: the `numColumns` the list was given. */
   numColumns?: number;
   layoutManager?: MasonryInternals;
@@ -493,6 +513,67 @@ function finishResize(manager: ManagerInternals, resize: ResizeStart) {
   manager.engagedIndicesTracker.scrollOffset = offset;
 }
 
+type GridResizeStart = {
+  /** The cell FlashList's own correction will follow: the first on screen, as it finds it. */
+  anchorIndex: number;
+  anchorY: number;
+  offsetBefore: number;
+  firstItemOffsetBefore: number;
+};
+
+type GridInternals = {
+  layouts: Layout[];
+  boundedSize: number;
+  maxColumns: number;
+};
+
+/**
+ * Before FlashList takes a new window size (rule 5): when a plain grid that
+ * keeps its place by FlashList's own correction is about to change its cells'
+ * width or its columns, notes the cell that correction will follow, where it
+ * is now. Null for any other list, and when the width and the columns stay.
+ */
+function startGridResize(manager: ManagerInternals, windowSize: unknown): GridResizeStart | null {
+  const layoutManager = manager.layoutManager as unknown;
+  if (!(layoutManager instanceof RVGridLayoutManagerImpl)) return null;
+  const grid = layoutManager as unknown as GridInternals;
+  const width = (windowSize as { width?: unknown } | null)?.width;
+  const { data, keyExtractor, maintainVisibleContentPosition } = manager.propsRef;
+  // The correction runs only for a list with keys, and with it left on.
+  if (!data?.length || !keyExtractor || maintainVisibleContentPosition?.disabled) return null;
+  if (typeof width !== 'number' || grid.layouts.length === 0 || typeof manager.computeVisibleIndices !== 'function') return null;
+  const columns = manager.numColumns ?? grid.maxColumns;
+  if (Math.abs(grid.boundedSize - width) < 0.5 && grid.maxColumns === columns) return null;
+  // The cell FlashList's correction tracks: the first on screen, by the same
+  // reckoning, at the list's offset and the layout as it is before the change.
+  const anchorIndex = manager.computeVisibleIndices().startIndex;
+  const anchor = grid.layouts[anchorIndex];
+  if (!(anchorIndex >= 0) || !anchor) return null;
+  return {
+    anchorIndex,
+    anchorY: anchor.y,
+    offsetBefore: manager.engagedIndicesTracker.scrollOffset,
+    firstItemOffsetBefore: manager.firstItemOffset,
+  };
+}
+
+/**
+ * After FlashList has placed the cells for the new width: moves the list's own
+ * offset by as much as the noted cell moved, which is how far FlashList's
+ * correction will scroll the native list once this pass commits, so the cells
+ * drawn now are the ones it lands on. The list's offset is counted from the
+ * first cell, so a header that grew or shrank with the width (the readable
+ * column) moves it the other way: nothing scrolls the native list for that.
+ */
+function finishGridResize(manager: ManagerInternals, resize: GridResizeStart) {
+  const grid = manager.layoutManager as unknown as GridInternals | undefined;
+  const anchor = grid?.layouts[resize.anchorIndex];
+  if (!anchor) return;
+  const moved = anchor.y - resize.anchorY;
+  const headerMoved = manager.firstItemOffset - resize.firstItemOffsetBefore;
+  manager.engagedIndicesTracker.scrollOffset = resize.offsetBefore + moved - headerMoved;
+}
+
 /**
  * How far out of order down the grid a tile of this layout can be: the most a
  * tile stands ahead of the shortest column where it is placed, and, when any
@@ -562,16 +643,20 @@ export function installKeyedMasonryLayouts(): (() => void) | null {
   // window size is taken here too, and with it the reader's place (rule 4).
   managerPrototype.updateLayoutParams = function updateLayoutParams(this: ManagerInternals, ...args: unknown[]) {
     let resize: ResizeStart | null = null;
+    let gridResize: GridResizeStart | null = null;
     try {
       resize = startResize(this, args[0]);
+      // A plain grid's place (rule 5); a masonry's is rule 4's.
+      if (!resize) gridResize = startGridResize(this, args[0]);
     } catch {
       resize = null;
+      gridResize = null;
     }
     stockUpdateLayoutParams.apply(this, args);
     setKeepsColumns(this, stateByManager.has(this));
-    if (!resize) return;
     try {
-      finishResize(this, resize);
+      if (resize) finishResize(this, resize);
+      else if (gridResize) finishGridResize(this, gridResize);
     } catch {
       // The list stays at its offset, as FlashList leaves it.
     }

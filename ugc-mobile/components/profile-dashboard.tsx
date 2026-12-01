@@ -121,6 +121,7 @@ import {
   profileTileMargins,
 } from '@/lib/profile-grid-layout';
 import { readableColumnMaxWidth } from '@/lib/window-class';
+import { installKeyedMasonryLayouts } from '@/lib/keyed-masonry-layouts';
 import { useProfileMediaRevalidation } from '@/lib/use-profile-media-revalidation';
 import { useCreatorPayoutState } from '@/lib/use-creator-payout-state';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
@@ -155,6 +156,11 @@ const PROFILE_GALLERY_REVEAL_ROWS = 3;
 // Profile has stood settled this long.
 const PROFILE_SWITCH_WARM_ROWS = 2;
 const PROFILE_SWITCH_WARM_DELAY_MS = 2000;
+
+// Rule 5 of lib/keyed-masonry-layouts.ts keeps the grid's place through a fold,
+// an unfold or a turn. Metro evaluates a module only when it is first used, so
+// the patch is installed with this screen, not left to Explore's first visit.
+installKeyedMasonryLayouts();
 
 export function ProfileDashboard({
   initialTab = DEFAULT_PROFILE_MEDIA_TAB,
@@ -827,7 +833,8 @@ function ProfileMediaList({
   // Three columns on a phone, as always; more in a wider window, each tile about
   // a phone's (`lib/profile-grid-layout.ts`). A change of columns keeps the
   // reader's place through FlashList's own `maintainVisibleContentPosition`,
-  // which this list leaves on: it follows the first tile on screen by its key.
+  // which this list leaves on, with rule 5 of `lib/keyed-masonry-layouts.ts`
+  // drawing the tiles where its correction lands.
   const gridLayout = profileGridLayout(width);
   const { columns, tileWidth: cardWidth, tileHeight: cardHeight } = gridLayout;
   // The header and the empty state read across: in a wider window they sit in
@@ -965,14 +972,25 @@ function ProfileMediaList({
           </View>
         )}
         ListEmptyComponent={isLoading ? (
-          <View style={gridLayout.spacing === 'around' ? { paddingHorizontal: PROFILE_GALLERY_GAP / 2 } : undefined}>
+          gridLayout.spacing === 'around' ? (
+            // The bones step as the cells will: a slot apart, half a gap in.
+            <View style={{ paddingHorizontal: PROFILE_GALLERY_GAP / 2 }}>
+              <ProfileGridSkeleton
+                columns={columns}
+                gap={PROFILE_GALLERY_GAP}
+                columnGap={gridLayout.slotWidth - cardWidth}
+                cardWidth={cardWidth}
+                cardHeight={cardHeight}
+              />
+            </View>
+          ) : (
             <ProfileGridSkeleton
               columns={columns}
               gap={PROFILE_GALLERY_GAP}
               cardWidth={cardWidth}
               cardHeight={cardHeight}
             />
-          </View>
+          )
         ) : readableColumn ? (
           <View style={readableColumn}>
             <ProfileMediaEmpty title={emptyTitle} body={emptyBody} />

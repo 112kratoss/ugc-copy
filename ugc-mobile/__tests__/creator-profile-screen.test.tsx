@@ -161,7 +161,7 @@ vi.mock('@/components/media-zoom', () => ({
   useMediaZoomSource: () => ({ capture: (open: (zoom: null) => void) => open(null), prepare: () => undefined }),
 }));
 vi.mock('@/components/skeleton', () => ({
-  CreatorProfileSkeleton: () => React.createElement('creator-profile-skeleton'),
+  CreatorProfileSkeleton: (props: MockProps) => React.createElement('creator-profile-skeleton', props),
   SkeletonBone: (props: MockProps) => React.createElement('skeleton-bone', props),
 }));
 
@@ -749,7 +749,16 @@ describe('a page opened from a post of theirs', () => {
     const tree = await renderScreen(newQueryClient());
 
     expect(byType(tree, 'creator-profile-skeleton')).toHaveLength(1);
+    expect(byType(tree, 'creator-profile-skeleton')[0].props).toMatchObject({ columns: 2, readableMaxWidth: null });
     expect(texts(tree)).not.toContain('@luna');
+  });
+
+  it("draws an unfolded window's skeleton in the page's columns, its header in the readable column", async () => {
+    mocks.width = 701;
+    heldRead();
+    const tree = await renderScreen(newQueryClient());
+
+    expect(byType(tree, 'creator-profile-skeleton')[0].props).toMatchObject({ columns: 3, readableMaxWidth: 640 });
   });
 
   it('says what failed in place of the header it drew when the read fails', async () => {
