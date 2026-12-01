@@ -642,7 +642,7 @@ describe('Showcase screen', () => {
     renderer.act(() => tree!.unmount());
   });
 
-  it('gives a tablet-wide window more columns, and the skeleton as many', () => {
+  it('gives a tablet-wide window four columns', () => {
     mockWindow.width = 800;
     try {
       let tree: renderer.ReactTestRenderer | undefined;

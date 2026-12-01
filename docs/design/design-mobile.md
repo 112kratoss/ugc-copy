@@ -511,7 +511,8 @@ Rules:
   - A phone keeps two columns.
   - A wider window gets as many as keep a pin about a phone's size (`SHOWCASE_GRID`): three on an unfolded foldable, four on a tablet held upright, five or six held sideways.
   - A pin's picture is capped at the phone's tallest shape (320 over the 189.7-wide pin), not at a fixed 320. A fixed cap cut tall pictures into wide strips on two stretched columns.
-  - A fold, an unfold or a turn keeps the reader on the post they were looking at (`lib/masonry-resize-place.ts`).
+  - A fold, an unfold or a turn keeps the reader on the post they were looking at, drawn in the same frame (rule 4 in `lib/keyed-masonry-layouts.ts`, followed by `useKeyedMasonryPlace`).
+  - In a wide grid the first page (12 posts) fills less than a screen, so Explore reads its second page as it opens (`lib/feed-pagination.ts`).
 
 ### The reel
 

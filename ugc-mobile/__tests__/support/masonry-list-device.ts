@@ -1,6 +1,5 @@
 import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/RecyclerViewManager';
 
-import type { ResizePlaceList } from '@/lib/masonry-resize-place';
 
 /**
  * A stand-in for the part of a phone FlashList's list manager talks to: it
@@ -8,7 +7,22 @@ import type { ResizePlaceList } from '@/lib/masonry-resize-place';
  * (as a cell's measurement does after a commit), scrolls, and changes the data.
  * The manager, its masonry layout and its draw window are FlashList's own.
  */
-export type DeviceTile = { id: string; height: number };
+export type DeviceTile = {
+  id: string;
+  /** The tile's height in a column `COLUMN_WIDTH` wide. */
+  height: number;
+  /**
+   * A picture's shape over a caption, for a tile whose height follows its width
+   * as an Explore pin's does: measured at any width as `width / ratio + footer`.
+   */
+  ratio?: number;
+  footer?: number;
+};
+
+/** What a cell measures in a column this wide. */
+function measuredHeight(tile: DeviceTile, columnWidth: number) {
+  return tile.ratio ? Math.round(columnWidth / tile.ratio) + (tile.footer ?? 0) : tile.height;
+}
 
 type Position = { x: number; y: number };
 
@@ -57,7 +71,7 @@ export function createMasonryListDevice(
         : Array.from(manager.getRenderStack().values()).map((entry) => entry.index);
       const measured = drawn
         .filter((index) => index < data.length)
-        .map((index) => ({ index, dimensions: { width: windowSize.width / columns, height: data[index].height } }));
+        .map((index) => ({ index, dimensions: { width: windowSize.width / columns, height: measuredHeight(data[index], windowSize.width / columns) } }));
       const again = manager.modifyChildrenLayout(measured, data.length);
       internals.isFirstPaintOnUiComplete = true;
       if (!again) return;
@@ -168,14 +182,18 @@ export function createMasonryListDevice(
       manager.updateLayoutParams(windowSize, 0);
       settle();
     },
-    /** The list as `lib/masonry-resize-place.ts` reads it, as FlashList's handle answers. */
-    list(): ResizePlaceList {
-      return {
-        getFirstVisibleIndex: () => manager.computeVisibleIndices().startIndex,
-        getLayout: (index: number) => manager.getLayout(index),
-        getFirstItemOffset: () => 0,
-        getAbsoluteLastScrollOffset: offset,
-      };
+    /**
+     * The tiles a native list scrolled straight to `at` would show blank: on
+     * screen there by the layout, and not among the cells drawn now.
+     */
+    holesAt(at: number) {
+      const drawn = new Set(Array.from(manager.getRenderStack().values()).map((entry) => entry.index));
+      let holes = 0;
+      data.forEach((_, index) => {
+        const layout = manager.getLayout(index);
+        if (layout.y + layout.height > at && layout.y < at + windowSize.height && !drawn.has(index)) holes += 1;
+      });
+      return holes;
     },
     layoutOf(id: string) {
       const index = data.findIndex((tile) => tile.id === id);
@@ -183,6 +201,23 @@ export function createMasonryListDevice(
       return { x: layout.x, y: layout.y, height: layout.height };
     },
   };
+}
+
+/**
+ * Tiles whose height follows their width, as Explore's pins do: a picture at a
+ * common shape over a caption that keeps its height. For a change of width.
+ */
+export function shapedDeviceTiles(count: number, prefix = 'pin'): DeviceTile[] {
+  const ratios = [1, 3 / 4, 9 / 16, 16 / 9, 4 / 5, 2 / 3];
+  let seed = 11;
+  const next = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  return Array.from({ length: count }, (_, index) => {
+    const ratio = ratios[Math.floor(next() * ratios.length)];
+    return { id: `${prefix}-${index}`, height: Math.round(COLUMN_WIDTH / ratio) + 44, ratio, footer: 44 };
+  });
 }
 
 /** Tiles at the shapes Explore draws: a column-wide picture at a common ratio over a caption. */

@@ -128,7 +128,6 @@ import type { AppleZoomOpen } from '@/lib/apple-zoom';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
 import { keyedMasonryData } from '@/lib/keyed-masonry-layouts';
 import { useKeyedMasonryPlace } from '@/lib/use-keyed-masonry-place';
-import { useMasonryResizePlace } from '@/lib/use-masonry-resize-place';
 
 type FeedFilterId = MobileShowcaseFeedFilterId;
 
@@ -545,15 +544,14 @@ export default function ShowcaseScreen() {
     () => keyedMasonryData(buildShowcaseMasonry(showcaseItems), laneScope),
     [showcaseItems, laneScope],
   );
-  const keyedMasonryPlace = useKeyedMasonryPlace(feedRef, cards);
-  // A fold, an unfold or a turn gives the grid new columns: the reader stays on
-  // the post they were looking at (lib/masonry-resize-place.ts).
-  const resizePlace = useMasonryResizePlace(feedRef, cards, width);
+  // Given the window's width too: a fold, an unfold or a turn gives the grid new
+  // columns, and the reader stays on the post they were looking at (rule 4 in
+  // lib/keyed-masonry-layouts.ts).
+  const keyedMasonryPlace = useKeyedMasonryPlace(feedRef, cards, width);
   const handleContentSizeChange = useCallback((contentWidth: number, contentHeight: number) => {
     keepScrollWithinContent(contentWidth, contentHeight);
     keyedMasonryPlace.onContentSizeChange();
-    resizePlace.onContentSizeChange();
-  }, [keepScrollWithinContent, keyedMasonryPlace, resizePlace]);
+  }, [keepScrollWithinContent, keyedMasonryPlace]);
   const showcasePageCount = showcaseQuery.data?.pages.length ?? 0;
   // Keyed off the rendered cards, not the ranked items: a page that is entirely
   // text posts renders nothing, and that has to read as empty, not as loaded.
@@ -748,7 +746,6 @@ export default function ShowcaseScreen() {
   // the status bar, one way or the other, reaches React.
   const trackListOffset = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     keyedMasonryPlace.onScroll(event.nativeEvent.contentOffset.y);
-    resizePlace.onScroll(event.nativeEvent.contentOffset.y);
     const scrolledOff = listHeaderHeight > 0
       && event.nativeEvent.contentOffset.y >= LIST_HEADER_TOP_GAP + listHeaderHeight;
     if (scrolledOff === listHeaderScrolledOffRef.current) return;
@@ -1026,7 +1023,6 @@ export default function ShowcaseScreen() {
         extraData={feedExtraData}
         onScrollBeginDrag={() => {
           keyedMasonryPlace.onScrollBeginDrag();
-          resizePlace.onScrollBeginDrag();
           dispatchActivation({ type: 'dragBegin' });
         }}
         onScrollEndDrag={(event) => dispatchActivation({
@@ -1245,13 +1241,14 @@ function showcaseFeedErrorBody(error: unknown) {
   return 'Check your connection, then try again.';
 }
 
-// The first two rows of pins rise into place as the feed lands; later cells
-// mount plain while scrolling.
-const SHOWCASE_REVEAL_COUNT = 6;
+// The first rows of pins rise into place as the feed lands (three rows of a
+// phone's two columns, and as many rows in a wider grid); later cells mount
+// plain while scrolling.
+const SHOWCASE_REVEAL_ROWS = 3;
 
 function MasonryCardCell({ children, layout, index = 0 }: { children: React.ReactNode; layout: ShowcaseGridLayout; index?: number }) {
   return (
-    <Reveal index={index} enabled={index < SHOWCASE_REVEAL_COUNT} style={{ paddingHorizontal: layout.columnGap / 2, paddingBottom: layout.pinGap }}>
+    <Reveal index={index} enabled={index < SHOWCASE_REVEAL_ROWS * layout.columns} style={{ paddingHorizontal: layout.columnGap / 2, paddingBottom: layout.pinGap }}>
       {children}
     </Reveal>
   );
