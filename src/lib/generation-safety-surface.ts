@@ -48,3 +48,20 @@ export function withGenerationSafetySurface<T>(surface: GenerationSafetySurface,
 export function currentGenerationSafetySurface(): GenerationSafetySurface {
   return scope.getStore() ?? 'app';
 }
+
+/**
+ * A start's settings with its surface recorded, for the results check that
+ * reads its render later, outside this scope (`generation-output-check`). A
+ * website start is marked `web`. Any other start carries no mark, and a mark
+ * copied from another run's settings (a remix reads its original's) is dropped,
+ * so only the start itself can exempt its render. Settings that are not an
+ * object stay as they are, except that a website start's become the mark alone.
+ */
+export function markGenerationSafetySurface(settings: unknown, surface: GenerationSafetySurface): unknown {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    return surface === 'web' ? { safetySurface: 'web' } : settings;
+  }
+  const rest = { ...(settings as Record<string, unknown>) };
+  delete rest.safetySurface;
+  return surface === 'web' ? { ...rest, safetySurface: 'web' } : rest;
+}

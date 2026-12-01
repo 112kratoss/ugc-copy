@@ -118,30 +118,40 @@ export async function createVideoModerationGrid(body: Blob): Promise<Buffer | nu
       createWriteStream(inputPath, { flags: 'wx' }),
     );
     await workspace.seal();
-    const durationSeconds = await probeVideoDurationSeconds(inputPath, workspace.readerLeaseFd).catch(() => null);
-    const tiles: Buffer[] = [];
-    for (const seconds of moderationSeekSeconds(durationSeconds)) {
-      try {
-        tiles.push(await createVideoModerationFrameFromFile(inputPath, formatSeekTime(seconds), workspace.readerLeaseFd));
-      } catch (error) {
-        if (error instanceof MediaOutputLimitError) throw error;
-        // Past the end of a short clip, or an undecodable frame: the others still count.
-      }
-    }
-    if (tiles.length === 0) return null;
-    return await sharp({
-      create: { width: MODERATION_TILE * 3, height: MODERATION_TILE * 3, channels: 3, background: '#000000' },
-    })
-      .composite(tiles.map((input, index) => ({
-        input,
-        left: (index % 3) * MODERATION_TILE,
-        top: Math.floor(index / 3) * MODERATION_TILE,
-      })))
-      .jpeg({ quality: 82 })
-      .toBuffer();
+    // Awaited, for the poster's reason above: the cleanup must not run while
+    // ffmpeg still reads the file.
+    return await createVideoModerationGridFromFile(inputPath, workspace.readerLeaseFd);
   } finally {
     await workspace.cleanup();
   }
+}
+
+/**
+ * The same grid of a clip already on disk: a render staged for its import,
+ * which the results check reads before it is stored (`generation-output-check`).
+ */
+export async function createVideoModerationGridFromFile(inputPath: string, sourceLeaseFd: number): Promise<Buffer | null> {
+  const durationSeconds = await probeVideoDurationSeconds(inputPath, sourceLeaseFd).catch(() => null);
+  const tiles: Buffer[] = [];
+  for (const seconds of moderationSeekSeconds(durationSeconds)) {
+    try {
+      tiles.push(await createVideoModerationFrameFromFile(inputPath, formatSeekTime(seconds), sourceLeaseFd));
+    } catch (error) {
+      if (error instanceof MediaOutputLimitError) throw error;
+      // Past the end of a short clip, or an undecodable frame: the others still count.
+    }
+  }
+  if (tiles.length === 0) return null;
+  return await sharp({
+    create: { width: MODERATION_TILE * 3, height: MODERATION_TILE * 3, channels: 3, background: '#000000' },
+  })
+    .composite(tiles.map((input, index) => ({
+      input,
+      left: (index % 3) * MODERATION_TILE,
+      top: Math.floor(index / 3) * MODERATION_TILE,
+    })))
+    .jpeg({ quality: 82 })
+    .toBuffer();
 }
 
 /** The clip's length from ffmpeg's own reading of the file; null when it says none. */

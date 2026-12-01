@@ -40,9 +40,16 @@ async function loadGeneration(client: SupabaseClient, id: string): Promise<Gener
   return data as GenerationRow;
 }
 
-async function importOne(client: SupabaseClient, job: GenerationOutputImportJob) {
+/**
+ * `blocked`: the results check refused the render (`generation-output-check`),
+ * and the run is failed and refunded. The job is done: trying it again would
+ * meet a failed run.
+ */
+type ImportOutcome = { generation: GenerationRow; outcome: 'succeeded' | 'blocked' };
+
+async function importOne(client: SupabaseClient, job: GenerationOutputImportJob): Promise<ImportOutcome> {
   const generation = await loadGeneration(client, job.generation_id);
-  if (generation.status === 'succeeded' && generation.output_url) return generation;
+  if (generation.status === 'succeeded' && generation.output_url) return { generation, outcome: 'succeeded' };
   if (generation.status === 'failed') {
     throw new Error('Generation settled as failed before its provider output could be imported.');
   }
@@ -55,10 +62,11 @@ async function importOne(client: SupabaseClient, job: GenerationOutputImportJob)
       job.output_urls,
       job.provider_completed_at,
     );
+    if (result.status === 'blocked') return { generation, outcome: 'blocked' };
     if (result.outputs.length === 0 || result.status !== 'succeeded') {
       throw new Error('No provider output was persisted.');
     }
-    return generation;
+    return { generation, outcome: 'succeeded' };
   }
 
   const status = await persistGeneratedOutput(
@@ -68,10 +76,11 @@ async function importOne(client: SupabaseClient, job: GenerationOutputImportJob)
     job.output_urls[0]!,
     job.provider_completed_at,
   );
+  if (status === 'blocked') return { generation, outcome: 'blocked' };
   if (status !== 'succeeded') {
     throw new Error(`Output persistence settled as ${status}.`);
   }
-  return generation;
+  return { generation, outcome: 'succeeded' };
 }
 
 /**
@@ -131,10 +140,16 @@ export async function processGenerationOutputImportJobs(params: {
     if (!job) break;
     summary.claimed += 1;
     try {
-      const generation = await importOne(params.client, job);
-      // The import now owns the success transition formerly handled by status
-      // polling. The notification's generation/status dedupe key covers retries.
-      await announceImportedOutput(params.client, generation);
+      const { generation, outcome } = await importOne(params.client, job);
+      if (outcome === 'blocked') {
+        // Told as any failed run is: its push says the credits came back. The
+        // notifier never throws, so it cannot undo the refund.
+        await notifyGenerationStatus(params.client, generation, 'failed');
+      } else {
+        // The import now owns the success transition formerly handled by status
+        // polling. The notification's generation/status dedupe key covers retries.
+        await announceImportedOutput(params.client, generation);
+      }
       await finishGenerationOutputImportJob({
         client: params.client,
         id: job.id,

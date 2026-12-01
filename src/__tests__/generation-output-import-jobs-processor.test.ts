@@ -155,6 +155,40 @@ describe('generation output import processor', () => {
     expect(mocks.finish).toHaveBeenCalledWith(expect.objectContaining({ succeeded: true }));
   });
 
+  it('finishes the job of a render the results check blocked, and tells the creator it failed', async () => {
+    // The run is already failed and refunded (generation-output-check): trying
+    // the job again would only meet a failed run, and the push says the credits
+    // came back as any failed run's does.
+    mocks.persistOne.mockResolvedValueOnce('blocked');
+    const { processGenerationOutputImportJobs } = await import(
+      '@/lib/generation-output-import-jobs-processor'
+    );
+    const summary = await processGenerationOutputImportJobs({
+      client: clientWithGeneration() as never,
+      lockedBy: 'import-worker',
+    });
+
+    expect(mocks.notify).toHaveBeenCalledTimes(1);
+    expect(mocks.notify).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'generation-1' }), 'failed');
+    expect(mocks.finish).toHaveBeenCalledWith(expect.objectContaining({ succeeded: true }));
+    expect(summary).toEqual({ claimed: 1, completed: 1, retried: 0, exhausted: 0 });
+  });
+
+  it('finishes a run of several renders the results check blocked the same way', async () => {
+    mocks.claim.mockReset().mockResolvedValue([]).mockResolvedValueOnce([{
+      ...job,
+      output_urls: ['https://provider.invalid/0.png', 'https://provider.invalid/1.png'],
+    }]);
+    mocks.persistList.mockResolvedValueOnce({ status: 'blocked', outputs: [] });
+    const { processGenerationOutputImportJobs } = await import(
+      '@/lib/generation-output-import-jobs-processor'
+    );
+    await processGenerationOutputImportJobs({ client: clientWithGeneration() as never, lockedBy: 'import-worker' });
+
+    expect(mocks.notify).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'generation-1' }), 'failed');
+    expect(mocks.finish).toHaveBeenCalledWith(expect.objectContaining({ succeeded: true }));
+  });
+
   it('retries storage failures without settling the generation as failed', async () => {
     mocks.persistOne.mockRejectedValue(new Error('storage unavailable'));
     mocks.finish.mockResolvedValue('retry_scheduled');
