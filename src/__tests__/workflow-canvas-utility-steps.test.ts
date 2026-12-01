@@ -57,7 +57,8 @@ function clipNode(seconds: number | null, id = 'clip') {
 
 function stepNode(
   kind: 'video-frame' | 'video-trim' | 'video-join' | 'video-audio' | 'video-split',
-  data: Partial<VideoFrameNodeData & VideoTrimNodeData & VideoJoinNodeData & VideoAudioNodeData & VideoSplitNodeData> = {},
+  // Any kind's settings: a frame's `atSeconds` is a number, a split's may be null.
+  data: Partial<VideoFrameNodeData & VideoTrimNodeData & VideoJoinNodeData & VideoAudioNodeData> | Partial<VideoSplitNodeData> = {},
   id: string = kind,
 ) {
   const node = createWorkflowNode(kind, { x: 300, y: 0 });

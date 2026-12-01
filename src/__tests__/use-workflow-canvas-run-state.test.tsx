@@ -171,7 +171,7 @@ describe('useWorkflowCanvasRunState', () => {
     const step = (after: string) => ({
       id: 'step-split',
       node_id: 'split-1',
-      status: 'succeeded',
+      status: 'succeeded' as const,
       generation_id: null,
       input_snapshot: null,
       output_snapshot: {

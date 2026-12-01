@@ -646,6 +646,7 @@ const STEP_START_SERVICES: Record<WorkflowNodeKind, StepStartService | null> = {
   'video-trim': null,
   'video-join': null,
   'video-audio': null,
+  'video-split': null,
 };
 
 /** One node of the kind as the canvas makes it, with the inputs it needs to start. */
