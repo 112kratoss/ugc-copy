@@ -441,6 +441,25 @@ describe('/api/cron/generation-completions route', () => {
     expect(mocks.refundStaleAiUsageCharges).toHaveBeenCalled();
   });
 
+  it('tells the workflow wake when the run’s function began, however long the drain before it took', async () => {
+    const started = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(started);
+    // The drain takes three minutes of the function's time.
+    mocks.processGenerationCompletionJobs.mockImplementationOnce(async () => {
+      clock.mockReturnValue(started + 180_000);
+      return { claimed: 1, completed: 1, retried: 0, failed: 0 };
+    });
+    try {
+      const { GET } = await import('@/app/api/cron/generation-completions/route');
+      await GET(new Request('http://localhost/api/cron/generation-completions', {
+        headers: { authorization: 'Bearer secret-123' },
+      }));
+      expect(mocks.processWorkflowRunStepJobs).toHaveBeenCalledWith(expect.objectContaining({ invocationStartedAtMs: started }));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('gives each stage a deadline inside the 300-second route, measured from the start of the run', async () => {
     const { GENERATION_COMPLETIONS_RUN_DEADLINES_MS } = await import('@/lib/backend-job-executions');
     const before = Date.now();

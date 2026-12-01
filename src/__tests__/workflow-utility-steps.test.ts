@@ -36,6 +36,8 @@ import {
 import {
   executeWorkflowUtilityNode,
   latestWorkflowUtilityStepStartMs,
+  workflowUtilityFfmpegDeadlineMs,
+  WorkflowUtilityStepOutOfTimeError,
   WORKFLOW_OUTPUT_FILE_PREFIX,
   WORKFLOW_WORKER_INVOCATION_MS,
   workflowUtilityOutputPath,
@@ -464,6 +466,29 @@ describe('executeWorkflowUtilityNode', () => {
     }]);
   });
 
+  it('starts no cut when staging left too little time for it, and gives back its count', async () => {
+    const { supabase, uploads, refunded } = storage();
+    const staged = stages(redThenBlue);
+    const { graph, node } = graphWith('video-trim');
+
+    await expect(executeWorkflowUtilityNode({
+      supabase, userId: 'user-1', runId: 'run-1', node, graph,
+      // The function ends before a trim's own time limit could.
+      ffmpegDeadlineMs: Date.now() + workflowUtilityStepTimeLimitMs({ type: 'video-trim' }) - 1_000,
+    })).rejects.toBeInstanceOf(WorkflowUtilityStepOutOfTimeError);
+    expect(uploads).toEqual([]);
+    expect(refunded).toHaveLength(1);
+    expect(staged).toHaveBeenCalledTimes(1);
+
+    // With its whole limit left, it runs.
+    const roomy = storage();
+    stages(redThenBlue);
+    expect(await executeWorkflowUtilityNode({
+      supabase: roomy.supabase, userId: 'user-1', runId: 'run-1', node, graph,
+      ffmpegDeadlineMs: workflowUtilityFfmpegDeadlineMs(Date.now()),
+    })).toMatchObject({ status: 'succeeded' });
+  });
+
   it('leaves a step storage could not keep to the worker’s next try', async () => {
     const { supabase } = storage({ uploadError: { message: 'upstream connect error' } });
     stages(redThenBlue);
@@ -591,6 +616,24 @@ describe('executeWorkflowUtilityNode: joins and tracks', () => {
       'sign generated_videos/user-1/workflow-input-1-clip.mp4',
       'sign generated_videos/user-1/workflow-input-2-clip.mp4',
     ]);
+  });
+
+  it('starts no join when staging its clips left too little time for it', async () => {
+    const { supabase, uploads } = storage();
+    const first = stages(redThenBlue);
+    const second = stages(tallGreen);
+    const { graph, node } = joinGraph([
+      { handle: 'clip-1', storagePath: 'generated_videos/user-1/workflow-input-1-clip.mp4' },
+      { handle: 'clip-2', storagePath: 'generated_videos/user-1/workflow-input-2-clip.mp4' },
+    ]);
+    await expect(executeWorkflowUtilityNode({
+      supabase, userId: 'user-1', runId: 'run-1', node, graph,
+      ffmpegDeadlineMs: Date.now() + workflowUtilityStepTimeLimitMs({ type: 'video-join' }) - 1_000,
+    })).rejects.toBeInstanceOf(WorkflowUtilityStepOutOfTimeError);
+    expect(uploads).toEqual([]);
+    // Both clips were let go.
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
   });
 
   it('holds a join’s clips together to one upload’s worth, and lets go of what it staged', async () => {
@@ -728,6 +771,21 @@ describe('when a utility step may start', () => {
     for (const type of ['video-frame', 'video-trim', 'video-join', 'video-audio'] as const) {
       expect(latestWorkflowUtilityStepStartMs({ type }, 1_000) + workflowUtilityStepTimeLimitMs({ type }))
         .toBeLessThan(1_000 + WORKFLOW_WORKER_INVOCATION_MS);
+    }
+  });
+
+  it('holds every route that advances a run to the function time the steps are counted against', async () => {
+    const { readFile: read } = await import('node:fs/promises');
+    for (const route of [
+      'src/app/api/workflow-canvases/[id]/run/route.ts',
+      'src/app/api/workflow-canvases/[id]/runs/[runId]/approval-steps/[stepId]/approve/route.ts',
+      'src/app/api/webhooks/kie/route.ts',
+      'src/app/api/cron/workflow-run-steps/route.ts',
+      'src/app/api/cron/backend-jobs/route.ts',
+      'src/app/api/cron/generation-completions/route.ts',
+    ]) {
+      const source = await read(path.join(process.cwd(), route), 'utf8');
+      expect(/export const maxDuration = (\d+);/.exec(source)?.[1], route).toBe(String(WORKFLOW_WORKER_INVOCATION_MS / 1000));
     }
   });
 });

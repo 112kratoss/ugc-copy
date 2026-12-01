@@ -94,7 +94,12 @@ import { probeMediaDurationSeconds } from '@/lib/video-rendition';
 import { workflowVideoStepQuoteFacts, workflowVideoStepSendsReferenceMedia } from '@/lib/workflow-video-step-quote';
 import { catalogMotionInputSlots } from '../../ugc-mobile/lib/model-catalog/protocol';
 import { withProviderAdmissionTurn } from '@/lib/provider-admission';
-import { executeWorkflowUtilityNode, latestWorkflowUtilityStepStartMs } from '@/lib/workflow-utility-steps';
+import {
+  executeWorkflowUtilityNode,
+  latestWorkflowUtilityStepStartMs,
+  workflowUtilityFfmpegDeadlineMs,
+  WorkflowUtilityStepOutOfTimeError,
+} from '@/lib/workflow-utility-steps';
 
 export interface WorkflowRunExecutionResult {
   runId: string;
@@ -1600,6 +1605,13 @@ async function advanceWorkflowRunProgress(params: {
   }
 
   const executionOrder = getExecutionOrder(workingGraph, run.start_node_id, run.mode);
+  // A utility step left queued because this function had no time left for it: the run's job is
+  // kept for the next pass even when the run reads as awaiting an approval, which would close it.
+  let heldForTime = false;
+  const holdForTime = (nodeId: string) => {
+    heldForTime = true;
+    workingGraph = updateNodeRunState(workingGraph, nodeId, { status: 'queued', error: null });
+  };
   const stepIndexByNodeId = new Map(hydratedSteps.map((step, index) => [step.node_id, index]));
   for (const nodeId of executionOrder) {
     const stepIndex = stepIndexByNodeId.get(nodeId);
@@ -1696,7 +1708,7 @@ async function advanceWorkflowRunProgress(params: {
       // one 300 s invocation with other accounts' runs, and a cut can take its whole time limit.
       // One left queued here is cut when the run is next picked up (review, 2026-12-02).
       if (Date.now() > latestWorkflowUtilityStepStartMs(node, invocationStartedAt)) {
-        workingGraph = updateNodeRunState(workingGraph, node.id, { status: 'queued', error: null });
+        holdForTime(node.id);
         continue;
       }
       // A utility step runs here, inside the worker, with no provider and no credits: its clip
@@ -1704,13 +1716,24 @@ async function advanceWorkflowRunProgress(params: {
       // the clip could not be used. A failure of storage or of the machine throws out of the
       // advance, the step stays queued, and the worker tries it again; its output is written to
       // the same file each try.
-      const outcome = await executeWorkflowUtilityNode({
-        supabase,
-        userId: run.user_id,
-        runId: run.id,
-        node,
-        graph: workingGraph,
-      });
+      let outcome: Awaited<ReturnType<typeof executeWorkflowUtilityNode>>;
+      try {
+        outcome = await executeWorkflowUtilityNode({
+          supabase,
+          userId: run.user_id,
+          runId: run.id,
+          node,
+          graph: workingGraph,
+          ffmpegDeadlineMs: workflowUtilityFfmpegDeadlineMs(invocationStartedAt),
+        });
+      } catch (error) {
+        // Its clip took long enough to stage that ffmpeg could no longer end inside the function.
+        if (error instanceof WorkflowUtilityStepOutOfTimeError) {
+          holdForTime(node.id);
+          continue;
+        }
+        throw error;
+      }
       const utilityStep: HydratedRunStep = {
         ...queuedStep,
         status: outcome.status,
@@ -1925,11 +1948,14 @@ async function advanceWorkflowRunProgress(params: {
     });
   }
 
-  return buildWorkflowRunResponse({
-    ...run,
-    status: nextRunStatus,
-    finished_at: nextFinishedAt,
-  }, hydratedSteps);
+  return {
+    ...buildWorkflowRunResponse({
+      ...run,
+      status: nextRunStatus,
+      finished_at: nextFinishedAt,
+    }, hydratedSteps),
+    ...(heldForTime ? { heldForTime: true } : {}),
+  };
 }
 
 /** What a step says when its run was ended on our side before the step ran. */
