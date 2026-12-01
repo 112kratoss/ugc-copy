@@ -23,7 +23,9 @@
  * another class since: how much of the fleet uses a foldable or a tablet
  * (foldables and tablets plan, Phase 1 item 5). The class is the one read when
  * the reporter is first registered, so every report of a session carries the
- * same one.
+ * same one. A session is one JS runtime: where a fold makes Android rebuild
+ * the activity, `lib/root-remount-reload.ts` reloads the JS, and the next
+ * session starts in the new class.
  */
 
 import { windowClassFor, type WindowClass } from './window-class';
@@ -74,9 +76,13 @@ export type PlaybackMetricsReporter = {
   app: () => PlaybackMetricsReport['app'];
   device: () => Omit<PlaybackMetricsReport['device'], 'network'>;
   network: () => Promise<PlaybackNetwork>;
-  /** The app window's width (points on iOS, dp on Android), read at registration and at each flush. */
+  /** The app window's width (points on iOS, dp on Android), read when the reporter registers. */
   windowWidth: () => number;
-  /** Calls back with the window's new width whenever it changes; returns the unsubscribe. */
+  /**
+   * Calls back with the window's new width whenever it changes; returns the
+   * unsubscribe. React Native's `Dimensions` answers `get` from the same values
+   * its change events carry, so the events see every width a read would.
+   */
   subscribeToWindow: (onWidth: (width: number) => void) => () => void;
   /** Calls back when the app leaves the foreground; returns the unsubscribe. */
   subscribeToBackground: (onBackground: () => void) => () => void;
@@ -229,8 +235,6 @@ export function flushPlaybackMetrics() {
   if (!reporter || !hasMetrics() || reporting.sentReports >= PLAYBACK_METRICS_REPORTS_PER_SESSION) return;
   reporting.sentReports += 1;
   const now = Date.now();
-  // Read again here too, so a change no event reported still counts.
-  noteWindowWidth(reporter.windowWidth());
   const report = {
     sessionId: session.id,
     app: reporter.app(),

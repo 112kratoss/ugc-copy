@@ -27,11 +27,20 @@ BEGIN;
 -- seconds rather than queue the route's inserts behind it.
 SET LOCAL lock_timeout = '5s';
 
+-- Safe to run twice, like 20261123152813: the file's own COMMIT can end the
+-- transaction the release's migration request runs it in, so a history write
+-- that failed after it would send the file again.
 ALTER TABLE public.playback_metrics
-  ADD COLUMN window_class text
-    CONSTRAINT playback_metrics_window_class_check
+  ADD COLUMN IF NOT EXISTS window_class text,
+  ADD COLUMN IF NOT EXISTS window_changed boolean;
+
+ALTER TABLE public.playback_metrics
+  DROP CONSTRAINT IF EXISTS playback_metrics_window_class_check,
+  DROP CONSTRAINT IF EXISTS playback_metrics_window_reported_together;
+
+ALTER TABLE public.playback_metrics
+  ADD CONSTRAINT playback_metrics_window_class_check
     CHECK (window_class IS NULL OR window_class IN ('compact', 'medium', 'expanded')),
-  ADD COLUMN window_changed boolean,
   ADD CONSTRAINT playback_metrics_window_reported_together
     CHECK ((window_class IS NULL) = (window_changed IS NULL));
 
@@ -39,6 +48,6 @@ COMMENT ON COLUMN public.playback_metrics.window_class IS
   'The window class the session started in (lib/window-class.ts: compact under 600, medium from 600, expanded from 840). Null from builds that do not send it.';
 
 COMMENT ON COLUMN public.playback_metrics.window_changed IS
-  'Whether the window had left the class it started in by this report: a fold, a turn or a resize. Null exactly when window_class is.';
+  'Whether the window had left the class it started in by this report: a fold, a turn or a resize. Null exactly when window_class is. A fold that makes Android rebuild the app''s activity reloads the JS (lib/root-remount-reload.ts) and starts a new session in the new class instead, so it is not counted here.';
 
 COMMIT;

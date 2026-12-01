@@ -298,16 +298,6 @@ describe('playback metrics window class', () => {
     expect(sentReport(send, 0)).toEqual(expect.objectContaining({ windowClass, windowChanged }));
   });
 
-  it('reads the width again at each flush, so a change no event reported still counts', async () => {
-    const { send, window } = reporter();
-    window.width = TABLET_LANDSCAPE_WIDTH;
-    playOnce('feed:a');
-    flushPlaybackMetrics();
-    await settle();
-
-    expect(sentReport(send, 0)).toEqual(expect.objectContaining({ windowClass: 'compact', windowChanged: true }));
-  });
-
   it('starts a session on a tablet held sideways as expanded', async () => {
     const { send } = reporter({}, TABLET_LANDSCAPE_WIDTH);
     playOnce('feed:a');
@@ -323,8 +313,7 @@ describe('playback metrics window class', () => {
     window.listener?.(-1);
     playOnce('feed:a');
     flushPlaybackMetrics();
-    // The window has its width by the next flush, with no event about it.
-    window.width = UNFOLDED_WIDTH;
+    window.resize(UNFOLDED_WIDTH);
     playOnce('feed:b');
     flushPlaybackMetrics();
     await settle();

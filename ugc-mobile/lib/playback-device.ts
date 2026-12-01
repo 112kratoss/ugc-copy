@@ -28,9 +28,9 @@ export function readPlaybackDevice(): { platform: 'ios' | 'android'; os: string;
 }
 
 /**
- * The app window's width, the one `useWindowDimensions` and the grids read:
- * half a tablet in split screen is half its width, and an iPad running the
- * iPhone app (`supportsTablet: false`) is an iPhone's.
+ * The app window's width as React Native reports it, the one
+ * `useWindowDimensions` and the grids read. An iPad running the iPhone app
+ * (`supportsTablet: false`) has an iPhone's window.
  */
 export function readPlaybackWindowWidth(): number {
   return Dimensions.get('window').width;
