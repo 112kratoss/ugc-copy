@@ -94,6 +94,9 @@ export const ORPHAN_SCANNED_TABLES: ReadonlyArray<{ table: string; key: readonly
   { table: 'generation_model_provider_checks', key: ['id'] },
   { table: 'generation_models', key: ['model_id'] },
   { table: 'generation_output_import_jobs', key: ['id'] },
+  // One-tap templates: a version's demo files are named in its `demo` column (`preset_media`).
+  { table: 'generation_preset_versions', key: ['id'] },
+  { table: 'generation_presets', key: ['id'] },
   { table: 'generation_spend_audits', key: ['id'] },
   { table: 'generation_start_requests', key: ['user_id', 'key_hash'] },
   { table: 'generations', key: ['id'] },

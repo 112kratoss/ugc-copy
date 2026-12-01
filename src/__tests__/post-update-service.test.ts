@@ -4996,6 +4996,19 @@ describe('the post of a template result', () => {
     }));
   });
 
+  it('refuses a recipe, free or paid, on a one-tap template\'s result', async () => {
+    const presetResult = { ...templateGeneration, template_run_id: null, template_run_step_id: null, preset_version_id: 'preset-version-3' };
+    for (const resourceBundle of [composerRecipe(), { ...composerRecipe(), accessMode: 'paid', priceUsdCents: 500 }]) {
+      const { result, dependencies } = await save({ resourceBundle }, presetResult);
+      expect(result).toEqual({
+        ok: false,
+        status: 400,
+        body: { error: 'Template results can publish media and a caption, but cannot share the private recipe or input files.' },
+      });
+      expect(dependencies.updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+    }
+  });
+
   it('takes a recipe on a creation made without a template', async () => {
     const { result } = await save(
       { resourceBundle: composerRecipe() },

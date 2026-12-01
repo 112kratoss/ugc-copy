@@ -12,6 +12,7 @@ import {
   generationModelConditionMatches,
   type GenerationModelOperationalConfig,
 } from '@/lib/generation-model-runtime';
+import type { PresetRunLink } from '@/lib/preset-result';
 import { isTemplateResultGeneration, type TemplateRunLink } from '@/lib/template-result';
 import {
   GENERATION_SETUP_LABELS,
@@ -43,7 +44,7 @@ import {
  */
 
 /** The columns a creation's line is read from beside its settings, and whether it is a template's result. */
-export const PUBLIC_GENERATION_SETUP_COLUMNS = 'model, template_run_id, template_run_step_id';
+export const PUBLIC_GENERATION_SETUP_COLUMNS = 'model, template_run_id, template_run_step_id, preset_version_id';
 
 /**
  * Each setting the line reads, as a path into the creation's workflow_settings,
@@ -96,7 +97,7 @@ export const PUBLIC_GENERATION_SETUP_PATHS = [
  * inputs, and whether it is a template's result. Its kind (image, video, motion) is its model's,
  * as the catalog lists it.
  */
-export type PublicGenerationSetupRow = TemplateRunLink & {
+export type PublicGenerationSetupRow = TemplateRunLink & PresetRunLink & {
   model?: string | null;
   workflow_settings?: unknown;
   /** The roles of the run's inputs (`generation_input_media`): `start_frame`, `reference_image`… */
@@ -120,6 +121,7 @@ export function readPublicGenerationSetupRow(answered: object): PublicGeneration
     model: typeof row.model === 'string' ? row.model : null,
     template_run_id: typeof row.template_run_id === 'string' ? row.template_run_id : null,
     template_run_step_id: typeof row.template_run_step_id === 'string' ? row.template_run_step_id : null,
+    preset_version_id: typeof row.preset_version_id === 'string' ? row.preset_version_id : null,
     workflow_settings: settings,
     input_roles: inputs.flatMap((input) => (isRecord(input) && typeof input.role === 'string' ? [input.role] : [])),
   };

@@ -199,7 +199,7 @@ describe('remixShowcasePostForRoute', () => {
     );
     expect(serviceClient.fromMock).toHaveBeenCalledWith('generations');
     expect(serviceClient.selectMock).toHaveBeenCalledWith(
-      'id, user_id, is_public, share_input_media_for_remix, category, creation_mode, model, prompt, workflow_settings, template_run_id, template_run_step_id, remix_recipe_mode',
+      'id, user_id, is_public, share_input_media_for_remix, category, creation_mode, model, prompt, workflow_settings, template_run_id, template_run_step_id, preset_version_id, remix_recipe_mode',
     );
     expect(serviceClient.eqMock).toHaveBeenCalledWith('id', 'gen-1');
     expect(serviceClient.rpcMock).not.toHaveBeenCalled();

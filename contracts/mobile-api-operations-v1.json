@@ -733,6 +733,26 @@
       "method": "POST",
       "path": "/api/posts/:postId/reveal",
       "auth": "required"
+    },
+    "listPresets": {
+      "method": "GET",
+      "path": "/api/presets",
+      "auth": "optional"
+    },
+    "getPreset": {
+      "method": "GET",
+      "path": "/api/presets/:slug",
+      "auth": "optional"
+    },
+    "quotePreset": {
+      "method": "POST",
+      "path": "/api/presets/:slug/quote",
+      "auth": "optional"
+    },
+    "startPresetRun": {
+      "method": "POST",
+      "path": "/api/presets/:slug/runs",
+      "auth": "required"
     }
   },
   "fallbackRoutes": [

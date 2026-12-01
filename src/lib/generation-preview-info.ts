@@ -10,6 +10,7 @@ import {
   type PublicGenerationSetupCatalog,
 } from '@/lib/public-generation-setup';
 import { resolveOwnedStoredMediaUrl } from '@/lib/server-helpers';
+import { isPresetResultGeneration, type PresetRunLink } from '@/lib/preset-result';
 import { isTemplateResultGeneration, shownGenerationModel, type TemplateRunLink } from '@/lib/template-result';
 import type { GenerationSetupEntry } from '../../ugc-mobile/lib/generation-setup/generation-setup';
 
@@ -28,7 +29,7 @@ export interface GenerationPreviewInfo {
   generationSetup?: GenerationSetupEntry[];
 }
 
-const PREVIEW_INFO_COLUMNS = 'id, user_id, model, preview_url, preview_width, preview_height, category, template_run_id, template_run_step_id';
+const PREVIEW_INFO_COLUMNS = 'id, user_id, model, preview_url, preview_width, preview_height, category, template_run_id, template_run_step_id, preset_version_id';
 
 function previewSizeFields(size: PreviewSize | null) {
   return { previewWidth: size?.width ?? null, previewHeight: size?.height ?? null };
@@ -79,7 +80,7 @@ export async function loadGenerationPreviewInfoMap(
   const uniqueIds = Array.from(new Set(generationIds.filter(Boolean)));
   if (uniqueIds.length === 0) return generationInfoMap;
 
-  type GenerationInfoRow = TemplateRunLink & {
+  type GenerationInfoRow = TemplateRunLink & PresetRunLink & {
     id: string;
     user_id: string | null;
     model: string;
@@ -118,7 +119,8 @@ export async function loadGenerationPreviewInfoMap(
       : null)
       .then((previewUrl): readonly [string, GenerationPreviewInfo] => [generation.id, {
         model: shownGenerationModel(generation),
-        templateResult: isTemplateResultGeneration(generation),
+        // A one-tap template's result is offered no Remix either: the template is its remix.
+        templateResult: isTemplateResultGeneration(generation) || isPresetResultGeneration(generation),
         previewUrl,
         // One rule for a usable size, shared with the backfill that writes
         // the column and the pipeline that measures it.

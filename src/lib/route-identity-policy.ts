@@ -60,6 +60,10 @@ const GUEST_ROUTES = [
   '/api/template-runs/[id]/inputs/finalize',
   '/api/template-runs/[id]/steps/[stepId]/retry',
   '/api/template-runs/[id]/approval-steps/[stepId]/approve',
+  // A one-tap template's run: one generation the server builds from the
+  // template and the caller's files, started, held and charged like the
+  // creators' own (generation-preset-run-route-adapter-service.ts).
+  '/api/presets/[slug]/runs',
   '/api/workflow-canvases',
   '/api/workflow-canvases/[id]',
   '/api/workflow-canvases/[id]/run',
@@ -254,6 +258,12 @@ const PUBLIC_ROUTES = [
   '/api/contact',
   '/api/fx',
   '/api/generation-models',
+  // One-tap templates: the list, one template and the price of a run with the
+  // caller's clip. A token only shows a template's testers its staged version
+  // and keys the rate limit on them; a visitor's read is kept by the edge.
+  '/api/presets',
+  '/api/presets/[slug]',
+  '/api/presets/[slug]/quote',
   '/api/model-catalog/v1/current',
   '/api/model-catalog/v1/models',
   '/api/model-catalog/v1/models/[id]',

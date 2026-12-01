@@ -1,4 +1,7 @@
 import { measureModelCatalogRelease } from '../../src/lib/model-catalog-release-policy';
+import { reviewLivePresetsForCatalog } from '../../src/lib/generation-preset-store';
+import { presetReleaseProblem } from '../../src/lib/generation-preset-validation';
+import { presetReleaseCheck } from './generation-preset-release-catalog';
 import { referenceMediaSlotMinSeconds, referenceMediaSlotNoun } from '../../src/lib/provider-input-limits';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -1761,6 +1764,33 @@ async function runPostReleaseTemplateReview(client: SupabaseClient): Promise<Jso
   }
 }
 
+/**
+ * One-tap templates whose model left the release just made active are
+ * disabled (`reviewLivePresetsForCatalog`), as canvas templates are above.
+ * Like that review, a failure is reported and never mistaken for a failed
+ * publish.
+ */
+async function runPostReleasePresetReview(client: SupabaseClient): Promise<JsonObject> {
+  try {
+    const release = presetReleaseCheck(await loadActiveCatalog(client));
+    const review = await reviewLivePresetsForCatalog(client, (version, preset) => presetReleaseProblem(
+      version,
+      { web: preset.available_web, mobile: preset.available_mobile },
+      release,
+    ));
+    return {
+      status: review.disabled.length ? 'attention' : 'clean',
+      reviewedCount: review.reviewedCount,
+      disabled: review.disabled,
+    };
+  } catch (error) {
+    return {
+      status: 'failed',
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 export async function runGenerationModelCatalogCli(
   args: string[],
   environment: NodeJS.ProcessEnv = process.env,
@@ -1807,6 +1837,7 @@ export async function runGenerationModelCatalogCli(
       expectedActive,
       status: isRecord(data) && typeof data.status === 'string' ? data.status : 'completed',
       templateReview: await runPostReleaseTemplateReview(client),
+      presetReview: await runPostReleasePresetReview(client),
     });
     return;
   }
@@ -1877,6 +1908,7 @@ export async function runGenerationModelCatalogCli(
       expectedActive,
       status: isRecord(data) && typeof data.status === 'string' ? data.status : 'published',
       templateReview: await runPostReleaseTemplateReview(client),
+      presetReview: await runPostReleasePresetReview(client),
     });
     return;
   }

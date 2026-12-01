@@ -294,6 +294,7 @@ describe('collectBackendCostReport', () => {
       'template_inputs',
       'template_assets',
       'support_attachments',
+      'preset_media',
     ]);
   });
 

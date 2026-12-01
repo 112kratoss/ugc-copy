@@ -47,6 +47,8 @@ describe('credit mutation security boundary', () => {
       'start_ai_usage_event(uuid, integer, text, text, text, text, text, text)',
       'settle_ai_usage_event(uuid, text, text, jsonb, text)',
       'start_generation(uuid, integer, text, text, text, integer, text, uuid, jsonb, text)',
+      // The one-tap templates' version of the start (20261130190651), which replaced the one above.
+      'start_generation(uuid, integer, text, text, text, integer, text, uuid, jsonb, text, uuid)',
       'attach_generation_provider_task(uuid, text)',
       'settle_generation_failed(text, timestamp with time zone, text)',
       'settle_generation_start_failed(uuid, text)',

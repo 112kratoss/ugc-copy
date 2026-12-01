@@ -18,6 +18,7 @@ export const STORAGE_BUCKET_IDS = [
   'template_inputs',
   'template_assets',
   'support_attachments',
+  'preset_media',
 ] as const;
 
 export type StorageBucketId = (typeof STORAGE_BUCKET_IDS)[number];

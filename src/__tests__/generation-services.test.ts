@@ -1820,6 +1820,77 @@ describe('generation services', () => {
     });
   });
 
+  // One-tap templates (generation-preset-scope.ts): the template's prompt is the provider's, never
+  // the row's, so no read of the creation has it to give out.
+  it('keeps a one-tap template\'s prompt off the row and records its version, while the provider gets it whole', async () => {
+    const { startVideoGeneration } = await import('@/lib/generation-services');
+    const { withGenerationPresetVersion } = await import('@/lib/generation-preset-scope');
+    let providerBody: Record<string, unknown> | null = null;
+    vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      providerBody = JSON.parse(String(init?.body));
+      return {
+        ok: true,
+        json: async () => ({ code: 200, data: { taskId: 'task-preset-video-1' } }),
+      } as Response;
+    });
+
+    const { supabase, generations, rpcCalls } = createSupabaseMock();
+    const start = (presetVersionId: string | null) => {
+      const run = () => startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        clientRequestKeyHash: (presetVersionId ? 'p' : 'q').repeat(64),
+        prompt: 'Put the person from the photo into the clip, in the clip\'s costume.',
+        model: 'kling-3.0-video',
+        duration: 5,
+        mode: 'std',
+        aspectRatio: '9:16',
+      });
+      return presetVersionId ? withGenerationPresetVersion(presetVersionId, run) : run();
+    };
+
+    await start('preset-version-1');
+    expect(providerBody).toMatchObject({
+      input: { prompt: 'Put the person from the photo into the clip, in the clip\'s costume.' },
+    });
+    expect(rpcCalls[0]).toEqual({
+      fn: 'start_generation',
+      args: expect.objectContaining({ p_prompt: null, p_preset_version_id: 'preset-version-1' }),
+    });
+    const recorded = rpcCalls[0].args.p_workflow_settings as Record<string, unknown>;
+    expect(recorded).toMatchObject({ model: 'kling-3.0-video', aspectRatio: '9:16', duration: 5 });
+    expect(Object.keys(recorded).filter((key) => /prompt/i.test(key))).toEqual([]);
+    expect(generations[0].prompt).toBeUndefined();
+
+    // Every other start calls the function exactly as before.
+    await start(null);
+    const ordinary = rpcCalls.filter((call) => call.fn === 'start_generation')[1];
+    expect(ordinary.args).not.toHaveProperty('p_preset_version_id');
+    expect(ordinary.args.p_prompt).toBe('Put the person from the photo into the clip, in the clip\'s costume.');
+  });
+
+  it('refuses a template step run inside a preset\'s scope rather than record either', async () => {
+    const { startVideoGeneration } = await import('@/lib/generation-services');
+    const { withGenerationPresetVersion } = await import('@/lib/generation-preset-scope');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { supabase, rpcCalls } = createSupabaseMock();
+    await expect(withGenerationPresetVersion('preset-version-1', () => startVideoGeneration({
+      supabase,
+      creditSupabase: supabase,
+      userId: 'user-1',
+      prompt: 'A template step.',
+      model: 'kling-3.0-video',
+      duration: 5,
+      mode: 'std',
+      aspectRatio: '9:16',
+      privateRecipe: true,
+      persistInputMedia: false,
+      templateContext: { runId: 'run-1', stepId: 'step-1' },
+    }))).rejects.toMatchObject({ message: 'A template step cannot run as a preset.' });
+    expect(rpcCalls.filter((call) => call.fn.startsWith('start_'))).toEqual([]);
+  });
+
   it('keeps a template video recipe out of the generation row while sending it to the provider', async () => {
     const { startVideoGeneration } = await import('@/lib/generation-services');
     let providerBody: Record<string, unknown> | null = null;

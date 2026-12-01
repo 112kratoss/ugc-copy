@@ -171,7 +171,12 @@ async function createUniqueSlug(client: SupabaseClient, name: string, templateId
     if (templateId) query = query.neq('id', templateId);
     const { data, error } = await query;
     if (error) throw error;
-    if (!data?.length) return candidate;
+    if (data?.length) continue;
+    // A one-tap template answers at /templates/<slug> first (`generation-preset-pages.ts`), so a
+    // slug a preset holds, live or staged, is taken here too (`ops:presets` refuses the reverse).
+    const { data: preset, error: presetError } = await client.from('generation_presets').select('id').eq('slug', candidate).limit(1);
+    if (presetError) throw presetError;
+    if (!preset?.length) return candidate;
   }
   return `${base.slice(0, 48)}-${randomUUID().slice(0, 8)}`;
 }

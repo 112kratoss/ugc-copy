@@ -13,6 +13,7 @@ const GENERATION: RemixAccessGeneration = {
   share_input_media_for_remix: true,
   template_run_id: null,
   template_run_step_id: null,
+  preset_version_id: null,
   remix_recipe_mode: null,
 };
 
@@ -747,6 +748,54 @@ describe('resolveRemixAccess', () => {
         ...templatePost,
         resourceBundle: { viewerCanAccess: false, allowRemix: true, items: [] },
       })).toEqual({ capability: 'none', target: null });
+    });
+  });
+
+  // A one-tap template's run keeps no prompt (generation-preset-scope.ts): the template is its remix.
+  describe('a one-tap template result', () => {
+    it.each([
+      ['its owner', 'creator-1', true],
+      ['anyone, on its public creation', 'viewer-1', true],
+      ['its owner, on a private one', 'creator-1', false],
+    ])('tells %s to use the template again, without reading its post', async (_label, viewerUserId, isPublic) => {
+      const { client, from } = createClient();
+
+      const decision = await resolveRemixAccess({
+        adminSupabase: client,
+        viewerUserId,
+        generation: { ...GENERATION, is_public: isPublic, preset_version_id: 'preset-version-1' },
+        dependencies: notBlocked(),
+      });
+
+      expect(decision).toEqual({ allowed: false, reason: 'template_result' });
+      expect(from).not.toHaveBeenCalledWith('posts');
+    });
+
+    it('answers anyone else as for a private source when the creation is private', async () => {
+      const { client } = createClient();
+
+      const decision = await resolveRemixAccess({
+        adminSupabase: client,
+        viewerUserId: 'viewer-1',
+        generation: { ...GENERATION, is_public: false, preset_version_id: 'preset-version-1' },
+        dependencies: notBlocked(),
+      });
+
+      expect(decision).toEqual({ allowed: false, reason: 'not_found' });
+    });
+
+    it('refuses a run\'s reuse of its files the same way', async () => {
+      const { client } = createClient();
+
+      const decision = await resolveRemixAccess({
+        adminSupabase: client,
+        viewerUserId: 'viewer-1',
+        generation: { ...GENERATION, preset_version_id: 'preset-version-1' },
+        purpose: 'reuse',
+        dependencies: notBlocked(),
+      });
+
+      expect(decision).toEqual({ allowed: false, reason: 'template_result' });
     });
   });
 
