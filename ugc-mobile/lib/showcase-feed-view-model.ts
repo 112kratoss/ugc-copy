@@ -6,6 +6,7 @@ import { FREE_RECIPE_LABEL, formatUnlockCreditPrice } from './pricing';
 import { isTextOnlyShowcasePost } from './showcase-display';
 import { getShowcaseRemixAccess } from './showcase-remix-access';
 import { appTheme } from './theme';
+import { adaptiveGridColumns, type AdaptiveGrid } from './window-class';
 
 export interface ShowcaseMasonryCard {
   id: string;
@@ -37,13 +38,32 @@ export interface ShowcaseMasonryUnlock {
 }
 
 export interface ShowcaseGridLayout {
+  /** How many columns the grid has at this window width (`SHOWCASE_GRID`). */
+  columns: number;
   columnGap: number;
   pinGap: number;
   mediaRadius: number;
 }
 
+/** What Explore's list pads its grid by on each side. */
+export const SHOWCASE_GRID_PADDING = 8;
+
+/**
+ * Explore's columns: two on a phone, as always; in a wider window as many as
+ * keep a pin about the size a phone shows it (189.7 wide on the Pixel 9a and
+ * S24), so unfolded is 3, a tablet upright 4, and sideways 5 or 6.
+ */
+export const SHOWCASE_GRID: AdaptiveGrid = {
+  compact: 2,
+  cellWidth: 220,
+  insetWidth: SHOWCASE_GRID_PADDING * 2,
+  max: 6,
+};
+
 const MIN_SHOWCASE_MEDIA_HEIGHT = 104;
 const MAX_SHOWCASE_MEDIA_HEIGHT = 320;
+/** 320 over the phone's 189.7-wide pin: the tallest shape a pin's picture takes. */
+const MAX_SHOWCASE_MEDIA_RATIO = MAX_SHOWCASE_MEDIA_HEIGHT / 189.7;
 const FALLBACK_VIDEO_ASPECT_RATIO = 16 / 9;
 
 /**
@@ -80,6 +100,7 @@ export function getShowcaseGridLayout(windowWidth: number): ShowcaseGridLayout {
   const compactPhone = windowWidth < 380;
 
   return {
+    columns: adaptiveGridColumns(windowWidth, SHOWCASE_GRID),
     columnGap: compactPhone ? 7 : 8,
     pinGap: compactPhone ? 14 : 16,
     mediaRadius: appTheme.radii.md,
@@ -87,15 +108,31 @@ export function getShowcaseGridLayout(windowWidth: number): ShowcaseGridLayout {
 }
 
 /**
- * The width of a pin in the two-column grid: half the list's width inside its
- * padding, less the gap, which every cell pads by half on each side
+ * The width of a pin: the list's width inside its padding shared between the
+ * columns, less the gap, which every cell pads by half on each side
  * (`MasonryCardCell`). Half the gap too little, the pin's picture and the
  * rectangle a reel shrinks back into stood 4 dp past the card's right edge,
  * clipped there at rest; a closing reel landed that much wide and then snapped
  * in (owner, S24, 2026-11-07).
  */
-export function showcaseCardWidth(windowWidth: number, horizontalPadding: number, columnGap: number) {
-  return (windowWidth - horizontalPadding * 2) / 2 - columnGap;
+export function showcaseCardWidth(
+  windowWidth: number,
+  horizontalPadding: number,
+  columnGap: number,
+  columns = SHOWCASE_GRID.compact,
+) {
+  return (windowWidth - horizontalPadding * 2) / columns - columnGap;
+}
+
+/**
+ * The tallest a pin's picture is drawn. In the phone's two columns it is 320,
+ * which a 9:16 clip on the 189.7-wide pin just about fills. With more columns
+ * it keeps that shape rather than that height: a pin wider than a phone's under
+ * the same 320 would cut a tall picture to a wide strip.
+ */
+export function showcaseMaxMediaHeight(columnWidth: number, columns: number) {
+  if (columns <= SHOWCASE_GRID.compact) return MAX_SHOWCASE_MEDIA_HEIGHT;
+  return Math.max(MAX_SHOWCASE_MEDIA_HEIGHT, Math.round(columnWidth * MAX_SHOWCASE_MEDIA_RATIO));
 }
 
 export function showcaseToMasonryCard(item: ShowcaseFeedItem): ShowcaseMasonryCard {
@@ -136,7 +173,8 @@ function cardTitle(item: ShowcaseFeedItem) {
 export function getShowcaseMediaHeight(
   card: ShowcaseMasonryCard,
   columnWidth: number,
-  resolvedAspectRatio?: number | null
+  resolvedAspectRatio?: number | null,
+  maxHeight = MAX_SHOWCASE_MEDIA_HEIGHT,
 ) {
   const aspectRatio = normalizeAspectRatio(resolvedAspectRatio)
     ?? card.aspectRatio
@@ -145,7 +183,7 @@ export function getShowcaseMediaHeight(
 
   return Math.round(Math.max(
     MIN_SHOWCASE_MEDIA_HEIGHT,
-    Math.min(MAX_SHOWCASE_MEDIA_HEIGHT, columnWidth / aspectRatio)
+    Math.min(maxHeight, columnWidth / aspectRatio)
   ));
 }
 

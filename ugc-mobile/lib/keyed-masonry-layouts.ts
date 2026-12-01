@@ -33,6 +33,22 @@ import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/Recyc
  *    the list's offset moves with the column on screen that moved least, so
  *    that column stays where it is (`takeKeyedMasonryShift`, applied to the
  *    native list by `useKeyedMasonryPlace`).
+ * 4. It is kept when the window's width changes too (a fold, an unfold, a turn:
+ *    new columns, or wider ones). FlashList re-places every tile and leaves the
+ *    list at its offset, which then shows other posts; and it draws the tiles
+ *    around that offset before the native list could be scrolled anywhere, so a
+ *    scroll made afterwards lands on tiles not drawn yet, blank for a few frames.
+ *    Instead the list's own offset moves, in the same pass, to where the post
+ *    that was at the top of the screen now starts (`takeKeyedMasonryResize`,
+ *    applied by `useKeyedMasonryPlace`), and the heights measured at the old
+ *    width grow or shrink with the tiles' width, as a picture's does, so tiles
+ *    measured but not drawn now are placed about where their next measurement
+ *    will put them (FlashList estimates the tiles it never measured again).
+ *    One case still shows a frame or two short: a change to fewer columns with
+ *    the reader near the end of the loaded grid. The grid grows taller, and
+ *    Android applies the native scroll before the taller content of the same
+ *    commit, so it stops at the old end while the tiles are drawn at the post;
+ *    the hook lands it there as the content reports its new size.
  *
  * This reaches into FlashList's list manager and masonry layout by replacing
  * two methods of the first and three of the second. It is JavaScript only, so it ships in an OTA; the
@@ -89,6 +105,8 @@ type ManagerInternals = {
     masonry?: boolean;
     keyExtractor?: (item: unknown, index: number) => string;
   };
+  /** FlashList's getter: the `numColumns` the list was given. */
+  numColumns?: number;
   layoutManager?: MasonryInternals;
   engagedIndicesTracker: { scrollOffset: number; drawDistance: number };
   firstItemOffset: number;
@@ -112,8 +130,18 @@ type ListState = {
 
 const LEFT_LAYOUTS_KEPT = 400;
 
+/** What a change of the window's width did to keep the reader's place (rule 4 above). */
+export type KeyedMasonryResize = {
+  /** How far the list moved its own offset. */
+  shift: number;
+  /** The post kept in place: its index in the data, and where its tile starts below the top of the list's window. */
+  anchorIndex: number;
+  anchorTop: number;
+};
+
 const scopeByData = new WeakMap<object, string>();
 const shiftByData = new WeakMap<object, number>();
+const resizeByData = new WeakMap<object, KeyedMasonryResize>();
 const stateByManager = new WeakMap<object, ListState>();
 
 /**
@@ -135,6 +163,19 @@ export function takeKeyedMasonryShift(data: readonly unknown[] | null | undefine
   const shift = shiftByData.get(data) ?? 0;
   shiftByData.delete(data);
   return shift;
+}
+
+/**
+ * What the list given `data` did, once, to keep the reader's place through a
+ * change of the window's width, or null when it changed nothing: the native
+ * list has to be scrolled to the list's offset, and kept on the post while the
+ * tiles drawn at the new width are measured.
+ */
+export function takeKeyedMasonryResize(data: readonly unknown[] | null | undefined): KeyedMasonryResize | null {
+  if (!data) return null;
+  const resize = resizeByData.get(data) ?? null;
+  resizeByData.delete(data);
+  return resize;
 }
 
 export type KeyedLayoutMove = {
@@ -286,11 +327,13 @@ function followPosts(manager: ManagerInternals) {
   }
 
   let newPosts = 0;
+  const returned: number[] = [];
   const after = move.from.map((index, nextIndex) => {
     if (index >= 0 && before[index]) return before[index];
     const returning = state.left.get(keys[nextIndex]);
     if (returning) {
       state.left.delete(keys[nextIndex]);
+      returned.push(nextIndex);
       return returning;
     }
     newPosts += 1;
@@ -310,6 +353,18 @@ function followPosts(manager: ManagerInternals) {
     layoutManager.spanTracker.push(...move.from.map((index) => (index >= 0 ? spansBefore[index] : undefined)));
   }
   noteSpans(layoutManager);
+  // A post that left before the window's width changed comes back at the
+  // grid's width now, its height scaled with it (rule 4): FlashList sets widths
+  // only when the width or the columns change, and a measured one never again,
+  // so it would stand wider or narrower than its column until drawn.
+  returned.forEach((index) => {
+    const layout = after[index];
+    const width = (layoutManager.boundedSize / layoutManager.maxColumns) * (layoutManager.spanTracker?.[index] ?? 1);
+    if (layout.width > 0 && Math.abs(layout.width - width) > 0.5) {
+      layout.height *= width / layout.width;
+      layout.width = width;
+    }
+  });
   layoutManager.recomputeLayouts(move.firstChanged, after.length - 1);
 
   const end = Math.max(start, Math.max(0, ...layoutManager.columnHeights) - windowHeight + state.tail);
@@ -354,6 +409,88 @@ function followPosts(manager: ManagerInternals) {
   if (Math.abs(offset - offsetBefore) < 0.5) return;
   shiftByData.set(data, offset - offsetBefore);
   tracker.scrollOffset = offset;
+}
+
+type ResizeStart = { anchorIndex: number; anchorTop: number; offsetBefore: number; startBefore: number };
+
+/**
+ * Before FlashList takes a new window size (rule 4): when a named feed's tiles
+ * are about to change width, notes the post at the top of the screen (the
+ * highest tile that starts on it; else the highest not wholly above it, a tile
+ * taller than the screen) and scales every remembered height by the tiles' new
+ * width over their old. Null when the width and the columns stay.
+ */
+function startResize(manager: ManagerInternals, windowSize: unknown): ResizeStart | null {
+  const layoutManager = manager.layoutManager;
+  const data = manager.propsRef.data;
+  const width = (windowSize as { width?: unknown } | null)?.width;
+  if (!data || !stateByManager.has(manager) || !isMasonry(layoutManager) || typeof width !== 'number') return null;
+  const columns = manager.numColumns ?? layoutManager.maxColumns;
+  const layouts = layoutManager.layouts;
+  if (layouts.length === 0 || columns < 1 || layoutManager.maxColumns < 1) return null;
+  if (Math.abs(layoutManager.boundedSize - width) < 0.5 && layoutManager.maxColumns === columns) return null;
+
+  const top = manager.engagedIndicesTracker.scrollOffset;
+  const bottom = top + layoutManager.windowSize.height;
+  let anchorIndex = -1;
+  let overlapping = -1;
+  layouts.forEach((layout, index) => {
+    if (!layout || layout.y + layout.height <= top) return;
+    if (overlapping < 0 || layout.y < layouts[overlapping].y) overlapping = index;
+    if (layout.y >= top && layout.y < bottom && (anchorIndex < 0 || layout.y < layouts[anchorIndex].y)) {
+      anchorIndex = index;
+    }
+  });
+  // A tile mostly above the screen could end wholly above it at a narrower width.
+  if (anchorIndex < 0) anchorIndex = overlapping;
+
+  const from = layoutManager.boundedSize / layoutManager.maxColumns;
+  const to = width / columns;
+  if (from > 0 && to > 0 && Math.abs(to - from) > 0.5) {
+    layouts.forEach((layout) => {
+      if (layout) layout.height *= to / from;
+    });
+  }
+  if (anchorIndex < 0) return null;
+  return {
+    anchorIndex,
+    anchorTop: layouts[anchorIndex].y - top,
+    offsetBefore: top,
+    startBefore: -manager.firstItemOffset,
+  };
+}
+
+/**
+ * After FlashList has placed the tiles for the new width: moves the list's own
+ * offset so the noted post's tile starts where it did on screen, kept within
+ * the grid as `followPosts` keeps it, before the tiles around it are drawn.
+ */
+function finishResize(manager: ManagerInternals, resize: ResizeStart) {
+  const layoutManager = manager.layoutManager;
+  const data = manager.propsRef.data;
+  if (!data || !isMasonry(layoutManager)) return;
+  const layout = layoutManager.layouts[resize.anchorIndex];
+  if (!layout) return;
+  const state = stateByManager.get(manager);
+  const start = -manager.firstItemOffset;
+  if (resize.offsetBefore <= resize.startBefore + 0.5) {
+    // At the top, or above it (an iPhone holding its refresh control open): the
+    // list stays there against the header as it is now, which may be taller or
+    // shorter at the new width. The native list does not move, so nothing is owed.
+    manager.engagedIndicesTracker.scrollOffset = start + (resize.offsetBefore - resize.startBefore);
+    return;
+  }
+  const end = Math.max(
+    start,
+    Math.max(0, ...layoutManager.columnHeights) - layoutManager.windowSize.height + (state?.tail ?? 0),
+  );
+  const offset = Math.min(Math.max(start, layout.y - resize.anchorTop), Math.max(end, start));
+  resizeByData.set(data, {
+    shift: offset - resize.offsetBefore,
+    anchorIndex: resize.anchorIndex,
+    anchorTop: resize.anchorTop,
+  });
+  manager.engagedIndicesTracker.scrollOffset = offset;
 }
 
 /**
@@ -421,10 +558,23 @@ export function installKeyedMasonryLayouts(): (() => void) | null {
     stockProcessDataUpdate.call(this);
   };
 
-  // The layout manager is made here, after the first data has been seen.
+  // The layout manager is made here, after the first data has been seen. A new
+  // window size is taken here too, and with it the reader's place (rule 4).
   managerPrototype.updateLayoutParams = function updateLayoutParams(this: ManagerInternals, ...args: unknown[]) {
+    let resize: ResizeStart | null = null;
+    try {
+      resize = startResize(this, args[0]);
+    } catch {
+      resize = null;
+    }
     stockUpdateLayoutParams.apply(this, args);
     setKeepsColumns(this, stateByManager.has(this));
+    if (!resize) return;
+    try {
+      finishResize(this, resize);
+    } catch {
+      // The list stays at its offset, as FlashList leaves it.
+    }
   };
 
   masonryPrototype.placeSingleColumnItem = function placeSingleColumnItem(this: MasonryInternals, layout: Layout) {

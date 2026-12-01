@@ -1,0 +1,51 @@
+/**
+ * How wide the app's window is, as one of three classes, and what a grid does
+ * at each (foldables and tablets plan, `archive/foldables-and-tablets-2026-12-01/`
+ * in the parent folder).
+ *
+ * The breakpoints are Material's window size classes: compact under 600, medium
+ * from 600, expanded from 840 (dp on Android, points on iOS). The class is read
+ * from the window, never from the device: half of a tablet in split screen is
+ * compact, an unfolded foldable is medium, a tablet held sideways is expanded,
+ * and every phone held upright is compact.
+ *
+ * Every rule built on it answers a compact window with the layout the app has
+ * always drawn on a phone, so a phone never changes; the tests hold each one to
+ * that.
+ */
+export type WindowClass = 'compact' | 'medium' | 'expanded';
+
+export const MEDIUM_WINDOW_MIN_WIDTH = 600;
+export const EXPANDED_WINDOW_MIN_WIDTH = 840;
+
+export function windowClassFor(windowWidth: number): WindowClass {
+  if (windowWidth >= EXPANDED_WINDOW_MIN_WIDTH) return 'expanded';
+  if (windowWidth >= MEDIUM_WINDOW_MIN_WIDTH) return 'medium';
+  return 'compact';
+}
+
+export interface AdaptiveGrid {
+  /** The columns a phone has always had. A compact window keeps them. */
+  compact: number;
+  /** The cell width a wider window aims for: about what a phone shows. */
+  cellWidth: number;
+  /** What the grid's padding takes from the window's width. */
+  insetWidth: number;
+  /** The most columns at any width. */
+  max: number;
+}
+
+/**
+ * How many columns a grid gets in a window this wide.
+ *
+ * A compact window keeps the phone's count. A wider one gets at least one more,
+ * and otherwise as many as keep each cell near `cellWidth`, up to `max`. Cells
+ * that stay about a phone's size keep a picture the shape it has on a phone,
+ * where two columns stretched across a tablet cut tall pictures into wide strips
+ * (Phase 0, 2026-12-01: a portrait picture drawn 620 × 320 on Explore).
+ */
+export function adaptiveGridColumns(windowWidth: number, grid: AdaptiveGrid): number {
+  if (windowClassFor(windowWidth) === 'compact') return grid.compact;
+  const fitted = Math.round((windowWidth - grid.insetWidth) / grid.cellWidth);
+  return Math.min(grid.max, Math.max(grid.compact + 1, fitted));
+}

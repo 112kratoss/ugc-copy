@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  adaptiveGridColumns,
+  EXPANDED_WINDOW_MIN_WIDTH,
+  MEDIUM_WINDOW_MIN_WIDTH,
+  windowClassFor,
+  type AdaptiveGrid,
+} from '../lib/window-class';
+
+describe('windowClassFor', () => {
+  it("reads Material's breakpoints off the window's width", () => {
+    expect(MEDIUM_WINDOW_MIN_WIDTH).toBe(600);
+    expect(EXPANDED_WINDOW_MIN_WIDTH).toBe(840);
+    expect(windowClassFor(360)).toBe('compact');
+    expect(windowClassFor(599.9)).toBe('compact');
+    expect(windowClassFor(600)).toBe('medium');
+    expect(windowClassFor(839)).toBe('medium');
+    expect(windowClassFor(840)).toBe('expanded');
+    expect(windowClassFor(1280)).toBe('expanded');
+  });
+
+  it('calls every phone held upright compact, and the sizes Phase 0 drew wider', () => {
+    // Galaxy S24 and Pixel 9a 411, iPhone 17 Pro Max 440, a small Android 360.
+    for (const phone of [360, 393, 411, 440]) expect(windowClassFor(phone)).toBe('compact');
+    expect(windowClassFor(701)).toBe('medium'); // unfolded foldable
+    expect(windowClassFor(800)).toBe('medium'); // 10-inch tablet upright
+    expect(windowClassFor(923)).toBe('expanded'); // a phone turned sideways
+  });
+});
+
+describe('adaptiveGridColumns', () => {
+  const grid: AdaptiveGrid = { compact: 2, cellWidth: 220, insetWidth: 16, max: 6 };
+
+  it('keeps the phone count in a compact window, whatever the cells would fit', () => {
+    for (let width = 0; width < MEDIUM_WINDOW_MIN_WIDTH; width += 1) {
+      expect(adaptiveGridColumns(width, grid)).toBe(2);
+    }
+  });
+
+  it('gives a wider window at least one column more than a phone', () => {
+    // 600 fits 2.65 cells of 220: rounded up to 3, and never fewer than 3 however wide the cells.
+    expect(adaptiveGridColumns(600, grid)).toBe(3);
+    expect(adaptiveGridColumns(600, { ...grid, cellWidth: 400 })).toBe(3);
+  });
+
+  it('fits as many cells of about the target width as the window holds, up to the most', () => {
+    expect(adaptiveGridColumns(701, grid)).toBe(3);
+    expect(adaptiveGridColumns(1024, grid)).toBe(5);
+    expect(adaptiveGridColumns(1280, grid)).toBe(6);
+    expect(adaptiveGridColumns(3000, grid)).toBe(6);
+  });
+
+  it('only ever adds columns as the window widens', () => {
+    let last = 0;
+    for (let width = 300; width <= 2400; width += 1) {
+      const columns = adaptiveGridColumns(width, grid);
+      expect(columns).toBeGreaterThanOrEqual(last);
+      last = columns;
+    }
+  });
+});

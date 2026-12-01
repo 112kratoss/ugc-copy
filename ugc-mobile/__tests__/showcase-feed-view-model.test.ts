@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildShowcaseMasonry, getShowcaseGridLayout, getShowcaseMediaHeight, showcaseCardWidth, showcaseToMasonryCard } from '../lib/showcase-feed-view-model';
+import {
+  buildShowcaseMasonry,
+  getShowcaseGridLayout,
+  getShowcaseMediaHeight,
+  SHOWCASE_GRID_PADDING,
+  showcaseCardWidth,
+  showcaseMaxMediaHeight,
+  showcaseToMasonryCard,
+} from '../lib/showcase-feed-view-model';
 import { applyShowcaseSaveStateToFeedResponse } from '../lib/showcase-save-cache';
 import type { ShowcaseFeedItem } from '../lib/types';
 
@@ -202,6 +210,7 @@ describe('showcase feed view model', () => {
   it('uses tight Pinterest-style masonry spacing without merging columns', () => {
     const layout = getShowcaseGridLayout(390);
 
+    expect(layout.columns).toBe(2);
     expect(layout.columnGap).toBeGreaterThanOrEqual(7);
     expect(layout.columnGap).toBeLessThanOrEqual(10);
     expect(layout.pinGap).toBeGreaterThanOrEqual(14);
@@ -379,6 +388,55 @@ describe('showcaseCardWidth', () => {
     // Two cards, two gaps' halves on each side, and the list's padding fill the width.
     const card = showcaseCardWidth(402, 8, 8);
     expect(card * 2 + 8 * 2 + 8 * 2).toBeCloseTo(402, 6);
+  });
+
+  it('shares the width between however many columns the grid has', () => {
+    const card = showcaseCardWidth(701, 8, 8, 3);
+    expect(card * 3 + 8 * 3 + 8 * 2).toBeCloseTo(701, 6);
+  });
+});
+
+describe('Explore in wider windows (foldables and tablets plan, Phase 1)', () => {
+  it('keeps the two columns it has always had in every phone-wide window', () => {
+    for (let width = 320; width < 600; width += 1) {
+      expect(getShowcaseGridLayout(width).columns).toBe(2);
+    }
+  });
+
+  it('gives the sizes Phase 0 drew more columns: unfolded 3, a tablet 4 upright and 6 sideways', () => {
+    // Pixel_9a resized on 2026-12-01: 701 unfolded, 800 and 1280 the tablet, 923 the phone turned.
+    expect(getShowcaseGridLayout(701).columns).toBe(3);
+    expect(getShowcaseGridLayout(800).columns).toBe(4);
+    expect(getShowcaseGridLayout(923).columns).toBe(4);
+    expect(getShowcaseGridLayout(1180).columns).toBe(5);
+    expect(getShowcaseGridLayout(1280).columns).toBe(6);
+    expect(getShowcaseGridLayout(2560).columns).toBe(6);
+  });
+
+  it('keeps a pin about the size a phone draws it, where two columns across a tablet made it 620 wide', () => {
+    for (let width = 600; width <= 1640; width += 1) {
+      const { columns, columnGap } = getShowcaseGridLayout(width);
+      const pin = showcaseCardWidth(width, SHOWCASE_GRID_PADDING, columnGap, columns);
+      expect(pin).toBeGreaterThan(180);
+      expect(pin).toBeLessThan(270);
+    }
+  });
+
+  it('caps a picture at 320 on a phone, and at the same shape on a wider pin', () => {
+    const [clip] = buildShowcaseMasonry([item({ id: 'tall-clip', category: 'video', mediaKind: 'video' })]);
+    const tall = 9 / 16;
+
+    expect(showcaseMaxMediaHeight(189.7, 2)).toBe(320);
+    expect(showcaseMaxMediaHeight(260, 2)).toBe(320);
+    expect(getShowcaseMediaHeight(clip, 189.7, tall, showcaseMaxMediaHeight(189.7, 2))).toBe(320);
+
+    // How much of a 9:16 clip's height a pin shows: on a phone, and on a tablet's wider pin.
+    const shown = (pin: number, columns: number) => (
+      getShowcaseMediaHeight(clip, pin, tall, showcaseMaxMediaHeight(pin, columns)) / (pin / tall)
+    );
+    expect(shown(240, 5)).toBeCloseTo(shown(189.7, 2), 2);
+    // Under the old fixed 320 the same pin showed far less of it.
+    expect(getShowcaseMediaHeight(clip, 240, tall) / (240 / tall)).toBeLessThan(0.76);
   });
 });
 
