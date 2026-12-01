@@ -105,7 +105,9 @@ import {
   getShowcaseMediaHeight,
   mergeAspectRatios,
   partitionAspectRatioUpdates,
+  SHOWCASE_GRID_PADDING,
   showcaseCardWidth,
+  showcaseMaxMediaHeight,
   type ShowcaseGridLayout,
   type ShowcaseMasonryCard,
 } from '@/lib/showcase-feed-view-model';
@@ -126,6 +128,7 @@ import type { AppleZoomOpen } from '@/lib/apple-zoom';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
 import { keyedMasonryData } from '@/lib/keyed-masonry-layouts';
 import { useKeyedMasonryPlace } from '@/lib/use-keyed-masonry-place';
+import { useMasonryResizePlace } from '@/lib/use-masonry-resize-place';
 
 type FeedFilterId = MobileShowcaseFeedFilterId;
 
@@ -166,7 +169,7 @@ const SKELETON_HEIGHTS = [
   [230, 260, 196],
 ];
 const LOAD_MORE_COOLDOWN_MS = 800;
-const FEED_HORIZONTAL_PADDING = 8;
+const FEED_HORIZONTAL_PADDING = SHOWCASE_GRID_PADDING;
 /** How far below the status bar the list header starts: the 12 in the list's `paddingTop: topInset + 12`. */
 const LIST_HEADER_TOP_GAP = 12;
 /** One relayout per tick instead of one per resolved preview image. */
@@ -543,10 +546,14 @@ export default function ShowcaseScreen() {
     [showcaseItems, laneScope],
   );
   const keyedMasonryPlace = useKeyedMasonryPlace(feedRef, cards);
+  // A fold, an unfold or a turn gives the grid new columns: the reader stays on
+  // the post they were looking at (lib/masonry-resize-place.ts).
+  const resizePlace = useMasonryResizePlace(feedRef, cards, width);
   const handleContentSizeChange = useCallback((contentWidth: number, contentHeight: number) => {
     keepScrollWithinContent(contentWidth, contentHeight);
     keyedMasonryPlace.onContentSizeChange();
-  }, [keepScrollWithinContent, keyedMasonryPlace]);
+    resizePlace.onContentSizeChange();
+  }, [keepScrollWithinContent, keyedMasonryPlace, resizePlace]);
   const showcasePageCount = showcaseQuery.data?.pages.length ?? 0;
   // Keyed off the rendered cards, not the ranked items: a page that is entirely
   // text posts renders nothing, and that has to read as empty, not as loaded.
@@ -741,6 +748,7 @@ export default function ShowcaseScreen() {
   // the status bar, one way or the other, reaches React.
   const trackListOffset = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     keyedMasonryPlace.onScroll(event.nativeEvent.contentOffset.y);
+    resizePlace.onScroll(event.nativeEvent.contentOffset.y);
     const scrolledOff = listHeaderHeight > 0
       && event.nativeEvent.contentOffset.y >= LIST_HEADER_TOP_GAP + listHeaderHeight;
     if (scrolledOff === listHeaderScrolledOffRef.current) return;
@@ -1018,6 +1026,7 @@ export default function ShowcaseScreen() {
         extraData={feedExtraData}
         onScrollBeginDrag={() => {
           keyedMasonryPlace.onScrollBeginDrag();
+          resizePlace.onScrollBeginDrag();
           dispatchActivation({ type: 'dragBegin' });
         }}
         onScrollEndDrag={(event) => dispatchActivation({
@@ -1038,7 +1047,9 @@ export default function ShowcaseScreen() {
         // which knows a filter switch from a post leaving.
         maintainVisibleContentPosition={{ disabled: true }}
         masonry
-        numColumns={2}
+        // Two on a phone; more in a wider window, so a pin stays about a
+        // phone's size (`SHOWCASE_GRID`).
+        numColumns={gridLayout.columns}
         // Keep the ranked data array intact, but allow visual column placement
         // to diverge from strict alternation so variable-height cards stay balanced.
         optimizeItemArrangement={true}
@@ -1419,9 +1430,11 @@ function FeedFilterTab({
 }
 
 function ShowcaseSkeletonGrid({ layout }: { layout: ShowcaseGridLayout }) {
+  // As many columns as the grid it stands in for; a phone's two are the two above.
+  const columns = Array.from({ length: layout.columns }, (_, index) => SKELETON_HEIGHTS[index % SKELETON_HEIGHTS.length]);
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: layout.columnGap }}>
-      {SKELETON_HEIGHTS.map((column, columnIndex) => (
+      {columns.map((column, columnIndex) => (
         <View key={columnIndex} style={{ flex: 1, minWidth: 0, gap: layout.pinGap }}>
           {column.map((height, index) => (
             <SkeletonPin key={`${columnIndex}-${height}-${index}`} height={height} layout={layout} />
@@ -1488,8 +1501,13 @@ const MasonryPin = memo(function MasonryPin({
 }) {
   const theme = useAppTheme();
   const { width } = useWindowDimensions();
-  const columnWidth = showcaseCardWidth(width, FEED_HORIZONTAL_PADDING, layout.columnGap);
-  const mediaHeight = getShowcaseMediaHeight(card, columnWidth, resolvedAspectRatio);
+  const columnWidth = showcaseCardWidth(width, FEED_HORIZONTAL_PADDING, layout.columnGap, layout.columns);
+  const mediaHeight = getShowcaseMediaHeight(
+    card,
+    columnWidth,
+    resolvedAspectRatio,
+    showcaseMaxMediaHeight(columnWidth, layout.columns),
+  );
   const accent = accentColor(card.accent, theme.colors);
   const isVideoCard = isShowcaseVideoPreviewCandidate(card.item);
   const activationStore = useContext(FeedVideoActivationContext);

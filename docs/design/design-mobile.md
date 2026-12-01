@@ -507,6 +507,11 @@ Rules:
 
 - A post whose preview is still rendering keeps its place in the grid.
 - A tile opens the reel with a zoom from the tile itself.
+- **Columns follow the window, not the device** (`lib/window-class.ts`, foldables and tablets plan, 2026-12-01).
+  - A phone keeps two columns.
+  - A wider window gets as many as keep a pin about a phone's size (`SHOWCASE_GRID`): three on an unfolded foldable, four on a tablet held upright, five or six held sideways.
+  - A pin's picture is capped at the phone's tallest shape (320 over the 189.7-wide pin), not at a fixed 320. A fixed cap cut tall pictures into wide strips on two stretched columns.
+  - A fold, an unfold or a turn keeps the reader on the post they were looking at (`lib/masonry-resize-place.ts`).
 
 ### The reel
 

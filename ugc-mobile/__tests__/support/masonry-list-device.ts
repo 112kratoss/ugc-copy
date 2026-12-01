@@ -1,5 +1,7 @@
 import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/RecyclerViewManager';
 
+import type { ResizePlaceList } from '@/lib/masonry-resize-place';
+
 /**
  * A stand-in for the part of a phone FlashList's list manager talks to: it
  * draws the tiles the manager asks for, reports each one's real height back
@@ -25,10 +27,13 @@ export function createMasonryListDevice(
   name: (data: readonly DeviceTile[]) => readonly DeviceTile[] = (data) => data,
 ) {
   let data = name(initial);
+  // The window and the columns change only with `resize`, as a fold or a turn changes them.
+  let windowSize = { ...DEVICE_WINDOW };
+  let columns = 2;
   const props = () => ({
     data,
     masonry: true,
-    numColumns: 2,
+    numColumns: columns,
     optimizeItemArrangement: true,
     // Explore's (`SHOWCASE_DRAW_DISTANCE`): how far past the screen tiles are drawn.
     drawDistance: DEVICE_DRAW_DISTANCE,
@@ -42,7 +47,7 @@ export function createMasonryListDevice(
   // layout that follows gives the list its window (`useRecyclerViewManager`).
   manager.updateProps(props() as never);
   manager.processDataUpdate();
-  manager.updateLayoutParams(DEVICE_WINDOW, 0);
+  manager.updateLayoutParams(windowSize, 0);
 
   /** Cells measure and report until the manager asks for no further render. */
   const settle = () => {
@@ -52,7 +57,7 @@ export function createMasonryListDevice(
         : Array.from(manager.getRenderStack().values()).map((entry) => entry.index);
       const measured = drawn
         .filter((index) => index < data.length)
-        .map((index) => ({ index, dimensions: { width: COLUMN_WIDTH, height: data[index].height } }));
+        .map((index) => ({ index, dimensions: { width: windowSize.width / columns, height: data[index].height } }));
       const again = manager.modifyChildrenLayout(measured, data.length);
       internals.isFirstPaintOnUiComplete = true;
       if (!again) return;
@@ -71,7 +76,7 @@ export function createMasonryListDevice(
     const top = offset();
     data.forEach((_, index) => {
       const layout = manager.getLayout(index);
-      if (layout.y + layout.height > top && layout.y < top + DEVICE_WINDOW.height && !drawn.has(index)) undrawn += 1;
+      if (layout.y + layout.height > top && layout.y < top + windowSize.height && !drawn.has(index)) undrawn += 1;
     });
   };
 
@@ -81,7 +86,7 @@ export function createMasonryListDevice(
     const seen = new Map<string, Position>();
     data.forEach((tile, index) => {
       const layout = manager.getLayout(index);
-      if (layout.y + layout.height > top && layout.y < top + DEVICE_WINDOW.height) {
+      if (layout.y + layout.height > top && layout.y < top + windowSize.height) {
         seen.set(tile.id, { x: layout.x, y: layout.y - top });
       }
     });
@@ -150,6 +155,27 @@ export function createMasonryListDevice(
         const layout = manager.getLayout(index);
         return [tile.id, { x: layout.x, y: layout.y, height: layout.height }] as const;
       }));
+    },
+    /**
+     * The window takes a new width and the grid new columns, as a fold, an unfold
+     * or a turn gives it: FlashList places every tile again and the list stays at
+     * the same offset. Tiles keep their heights; a test of the place needs no more.
+     */
+    resize(next: { width: number; height: number }, nextColumns: number) {
+      windowSize = { ...next };
+      columns = nextColumns;
+      manager.updateProps(props() as never);
+      manager.updateLayoutParams(windowSize, 0);
+      settle();
+    },
+    /** The list as `lib/masonry-resize-place.ts` reads it, as FlashList's handle answers. */
+    list(): ResizePlaceList {
+      return {
+        getFirstVisibleIndex: () => manager.computeVisibleIndices().startIndex,
+        getLayout: (index: number) => manager.getLayout(index),
+        getFirstItemOffset: () => 0,
+        getAbsoluteLastScrollOffset: offset,
+      };
     },
     layoutOf(id: string) {
       const index = data.findIndex((tile) => tile.id === id);
