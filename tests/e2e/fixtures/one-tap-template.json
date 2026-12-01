@@ -2,7 +2,10 @@
   "$comment": [
     "A one-tap template the E2E server's Supabase stub answers (tests/e2e/support/supabase-server-stub.cjs):",
     "its preset row and its live version, for /templates/e2e-one-tap, which one-tap-template-page.spec.ts draws.",
-    "The prompt is a placeholder: the page is never sent it."
+    "The prompt is a placeholder: the page is never sent it.",
+    "Seedance 2 Mini at 480p, priced by the clip (about 48 credits for a 10-second clip): the E2E session",
+    "holds 25 credits, and a clip of 5 seconds costs 24, so a spec can run it under the owner's rule that a",
+    "balance known to be short is sold credits in Generate's place."
   ],
   "preset": {
     "id": "e2e00001-0000-4000-8000-0000000000a1",
@@ -28,7 +31,7 @@
         "key": "photo",
         "kind": "image",
         "slot": "imageReferences",
-        "handle": "@me",
+        "handle": null,
         "label": "Your photo",
         "tip": "A clear head-and-shoulders photo, facing the camera.",
         "required": true
@@ -38,7 +41,7 @@
         "kind": "video",
         "slot": "videoReferences",
         "label": "Transition video",
-        "tip": "Up to 30 seconds; the first 10 seconds are used.",
+        "tip": "4 to 15 seconds.",
         "required": true,
         "sampleSeconds": 10
       }
@@ -58,10 +61,10 @@
       }
     },
     "model_kind": "video",
-    "model_id": "gemini-omni-video",
+    "model_id": "seedance-2-mini",
     "settings": {
       "aspectRatio": "9:16",
-      "resolution": "720p",
+      "resolution": "480p",
       "referenceMode": "elements"
     },
     "prompt": "E2E PLACEHOLDER PROMPT, never sent to a page",

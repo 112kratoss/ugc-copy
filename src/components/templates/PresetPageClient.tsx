@@ -37,6 +37,7 @@ import {
   presetBoxesReady,
   presetClipProblem,
   presetGenerateLabel,
+  presetMainAction,
   presetPriceChangedWords,
   presetQuoteBody,
   presetShownPrice,
@@ -45,6 +46,7 @@ import {
   presetStartPrice,
   readPresetQuote,
   readPresetStartResponse,
+  readPresetSummary,
   type PresetBox,
   type PresetFilledBox,
   type PresetMedia,
@@ -159,6 +161,11 @@ export default function PresetPageClient({
   const [heldStart, setHeldStart] = useState<PendingPresetStart | null>(null);
   // What the server said to the last Check again, when it said nothing of the first attempt.
   const [checkNote, setCheckNote] = useState<string | null>(null);
+  // The template's own price read again after a price refusal, for the version it was read for:
+  // a flat template starts at it whatever files come next (#992's recheck), with no page refresh,
+  // which a failed read would turn into the error page.
+  const [freshPrice, setFreshPrice] = useState<{ version: number; price: PresetSummary['price'] } | null>(null);
+  const price = freshPrice && freshPrice.version === preset.version ? freshPrice.price : preset.price;
   const pollAbort = useRef<AbortController | null>(null);
   const previewUrls = useRef(new Set<string>());
 
@@ -183,14 +190,16 @@ export default function PresetPageClient({
     : null;
   // A length-priced template asks for its quote once every clip is measured; any template asks
   // again after a start's refusal said its price moved.
-  const wantsQuote = quoteKey !== null && ready && (preset.price?.followsLength === true || repriceKey === quoteKey);
+  const wantsQuote = quoteKey !== null && ready && (price?.followsLength === true || repriceKey === quoteKey);
   const quoteForFiles = quote && quote.key === quoteKey ? quote : null;
   const quotedCredits = quoteForFiles?.credits ?? null;
-  const startPrice = wantsQuote && quotedCredits === null ? null : presetStartPrice(preset.price, quotedCredits);
-  const shownPrice = presetShownPrice(preset.price, quotedCredits);
+  const startPrice = wantsQuote && quotedCredits === null ? null : presetStartPrice(price, quotedCredits);
+  const shownPrice = presetShownPrice(price, quotedCredits);
   const busy = run.phase === 'uploading' || run.phase === 'starting' || run.phase === 'running';
   // While a start may have begun, or a run goes on unseen, the boxes and Generate wait: the button asks again.
   const held = !busy && (pendingStart !== null || run.phase === 'background');
+  // Owner, 2026-11-02: a balance known to be short of the run is sold credits in Generate's place.
+  const mainAction = presetMainAction({ signedIn: Boolean(session), held, busy, ready, startPrice, balance: credits });
 
   // The app-wide poller leaves a run this page shows to the page, and its end to the page's own words.
   const shownRunId = run.phase === 'running' || run.phase === 'background' || run.phase === 'succeeded' || run.phase === 'failed'
@@ -367,10 +376,18 @@ export default function PresetPageClient({
         const key = `${preset.version}|${JSON.stringify(measured)}`;
         setRepriceKey(key);
         setQuote(outcome.credits !== null ? { key, credits: outcome.credits, error: null } : null);
+        // With no figure in the answer, the same files are quoted anew, a length-priced template's
+        // too, whose quote was already asked for under the same key.
+        if (outcome.credits === null) setQuoteAttempt((count) => count + 1);
         setRun({ phase: 'repriced', message: presetPriceChangedWords(outcome.credits) });
         // The template's own price is read again, so a flat template keeps the new one whatever
-        // files come next, and after a reload.
-        router.refresh();
+        // files come next. A read that fails leaves the quote of these files, which still holds.
+        void fetch(`/api/presets/${encodeURIComponent(preset.slug)}?version=${preset.version}`)
+          .then(async (response) => {
+            const summary = response.ok ? readPresetSummary(((await readJsonResponse(response)) as { preset?: unknown }).preset) : null;
+            if (summary && summary.version === preset.version) setFreshPrice({ version: summary.version, price: summary.price });
+          })
+          .catch(() => undefined);
         return;
       }
       case 'reload':
@@ -390,7 +407,7 @@ export default function PresetPageClient({
       case 'refused':
         setRun({ phase: 'failed', message: outcome.message });
     }
-  }, [boxes, credits, followRun, preset.boxes, preset.version, router, session?.access_token]);
+  }, [boxes, credits, followRun, preset.boxes, preset.slug, preset.version, router, session?.access_token]);
 
   const signIn = useCallback(() => {
     const version = requestedVersion ?? (preset.staged ? String(preset.version) : null);
@@ -528,9 +545,13 @@ export default function PresetPageClient({
                 </>
               ) : null}
             </div>
-            {held ? (
+            {mainAction === 'check-again' ? (
               <Button variant="primary" className="mt-4 w-full" icon={RefreshCw} iconPosition="start" onClick={checkAgain}>
                 Check again
+              </Button>
+            ) : mainAction === 'top-up' && startPrice !== null && credits !== null ? (
+              <Button variant="primary" className="mt-4 w-full" onClick={() => openCreditTopUp({ cost: startPrice, balance: credits })}>
+                Top Up Credits
               </Button>
             ) : (
               <Button
@@ -563,7 +584,7 @@ export default function PresetPageClient({
                   <StatusCallout
                     tone="warning"
                     title="Did it start?"
-                    body={checkNote ? `${checkNote} ${PRESET_UNCONFIRMED_WORDS}` : PRESET_UNCONFIRMED_WORDS}
+                    body={checkNote ?? PRESET_UNCONFIRMED_WORDS}
                     action={<Button href="/creations" variant="secondary">Open Studio</Button>}
                   />
                   <div className="flex flex-wrap items-center gap-3">

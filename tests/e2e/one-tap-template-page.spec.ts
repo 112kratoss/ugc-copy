@@ -8,7 +8,10 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
  * file it takes, the price, and the run, for /templates/e2e-one-tap, whose preset row and live
  * version the dev server's Supabase stub answers (tests/e2e/fixtures/one-tap-template.json). The
  * page is drawn by the server from those rows and prices the run with the code catalog, as the E2E
- * server's catalog is: Gemini Omni Video with a clip, 168 credits whatever its length.
+ * server's catalog is: Seedance 2 Mini at 480p, priced by the clip ("About 48 credits for a 10-second
+ * clip"). The page asks the quote of the person's clip, answered here: 24 credits unless a spec says
+ * otherwise, under the E2E session's 25, since a balance known to be short of the run is sold credits
+ * in Generate's place (owner, 2026-11-02).
  *
  * The run's requests are the browser's, answered here: the upload's sign, put, finalize and read
  * link, the template's start, and the status route the start names.
@@ -100,13 +103,13 @@ test('a visitor sees the template, its price and its boxes, and nothing of how i
   await expect(page.getByRole('heading', { name: 'Your photo' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Transition video' })).toBeVisible();
   await expect(page.getByText('Use a photo of yourself, or of someone who agreed.')).toBeVisible();
-  await expect(page.getByText('168 credits', { exact: true })).toBeVisible();
+  await expect(page.getByText('About 48 credits for a 10-second clip', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign in to generate' })).toBeVisible();
   await expect(page.getByAltText('Example result')).toBeVisible();
 
   const html = await page.content();
   expect(html).not.toContain('E2E PLACEHOLDER PROMPT');
-  expect(html).not.toContain('gemini-omni-video');
+  expect(html).not.toContain('seedance-2-mini');
   expect(html).not.toContain('imageReferences');
 });
 
@@ -164,9 +167,9 @@ async function answerRun(page: Page, { runs, quote }: { runs: (count: number) =>
       started.push({ body: request.postDataJSON() as Record<string, unknown>, key: request.headers()['idempotency-key'] });
       return route.fulfill(runs(started.length));
     }
-    if (pathname === `/api/presets/${SLUG}/quote` && quote) {
+    if (pathname === `/api/presets/${SLUG}/quote`) {
       quoted.push(request.postDataJSON());
-      return route.fulfill(quote(quoted.length));
+      return route.fulfill((quote ?? (() => ({ json: { version: 3, costCredits: 24 } })))(quoted.length));
     }
     if (pathname === '/api/generate-video' && search === '?id=kie-task-e2e') {
       return route.fulfill({ json: { status: 'succeeded', output: 'https://example.supabase.co/storage/v1/object/public/generated/result.png' } });
@@ -185,16 +188,17 @@ async function fillBoxes(page: Page) {
 
 test('a clip shorter than the template takes holds Generate, and a fitting one starts the run and shows the result', async ({ page, context }) => {
   await signIn(context);
-  const { started } = await answerRun(page, { runs: () => STARTED(168) });
+  const { started } = await answerRun(page, { runs: () => STARTED(24) });
 
   await openTemplate(page);
-  const generate = page.getByRole('button', { name: 'Generate · 168 credits' });
-  await expect(generate).toBeDisabled(COLD_PAGE);
+  // Priced by the clip: no figure on Generate until the person's clip is quoted.
+  await expect(page.getByRole('button', { name: 'Generate', exact: true })).toBeDisabled(COLD_PAGE);
+  const generate = page.getByRole('button', { name: 'Generate · 24 credits' });
 
   await page.locator('#template-input-photo').setInputFiles(PHOTO);
   await page.locator('#template-input-clip').setInputFiles(SHORT_CLIP);
   await expect(page.getByText('Use a clip of at least 4 seconds.')).toBeVisible();
-  await expect(generate).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Generate', exact: true })).toBeDisabled();
 
   await page.locator('#template-input-clip').setInputFiles(CLIP);
   await expect(page.getByText('Use a clip of at least 4 seconds.')).toBeHidden();
@@ -218,7 +222,7 @@ test('a clip shorter than the template takes holds Generate, and a fitting one s
         durationSeconds: expect.closeTo(5, 1) as unknown as number,
       },
     ],
-    expectedCostCredits: 168,
+    expectedCostCredits: 24,
   });
 });
 
@@ -226,12 +230,12 @@ test('a clip shorter than the template takes holds Generate, and a fitting one s
 test('a start whose answer is lost is asked again under the same key and body, through a reload too', async ({ page, context }) => {
   await signIn(context);
   const { started } = await answerRun(page, {
-    runs: (count) => (count === 1 ? { status: 504, contentType: 'text/html', body: '<html><body>Gateway Timeout</body></html>' } : STARTED(168)),
+    runs: (count) => (count === 1 ? { status: 504, contentType: 'text/html', body: '<html><body>Gateway Timeout</body></html>' } : STARTED(24)),
   });
 
   await openTemplate(page);
   await fillBoxes(page);
-  await page.getByRole('button', { name: 'Generate · 168 credits' }).click();
+  await page.getByRole('button', { name: 'Generate · 24 credits' }).click();
 
   const checkAgain = page.getByRole('button', { name: 'Check again' });
   await expect(page.getByText('Did it start?')).toBeVisible(COLD_PAGE);
@@ -257,23 +261,24 @@ test('a price that rose since the page drew it is asked again, and the next pres
   const { started, quoted } = await answerRun(page, {
     runs: (count) => (count === 1
       ? { status: 409, json: { code: 'cost_changed', error: 'The price of this run changed. Check the updated cost and generate again.' } }
-      : STARTED(190)),
-    quote: () => ({ json: { version: 3, costCredits: 190 } }),
+      : STARTED(25)),
+    // The clip's quote, then the same files priced again after the refusal.
+    quote: (count) => ({ json: { version: 3, costCredits: count === 1 ? 24 : 25 } }),
   });
 
   await openTemplate(page);
   await fillBoxes(page);
-  await page.getByRole('button', { name: 'Generate · 168 credits' }).click();
+  await page.getByRole('button', { name: 'Generate · 24 credits' }).click();
 
   await expect(page.getByText('The price changed')).toBeVisible(COLD_PAGE);
-  const generate = page.getByRole('button', { name: 'Generate · 190 credits' });
+  const generate = page.getByRole('button', { name: 'Generate · 25 credits' });
   await expect(generate).toBeEnabled(COLD_PAGE);
-  expect(quoted).toHaveLength(1);
+  expect(quoted).toHaveLength(2);
   await generate.click();
 
   await expect(page.getByRole('link', { name: 'Post' })).toBeVisible(COLD_PAGE);
   expect(started).toHaveLength(2);
-  expect(started[1].body.expectedCostCredits).toBe(190);
+  expect(started[1].body.expectedCostCredits).toBe(25);
   // The refused start held nothing, so the next press is a run of its own.
   expect(started[1].key).not.toBe(started[0].key);
 });
@@ -284,7 +289,7 @@ test('a short balance opens the Top Up sheet on the page, and charges nothing', 
 
   await openTemplate(page);
   await fillBoxes(page);
-  await page.getByRole('button', { name: 'Generate · 168 credits' }).click();
+  await page.getByRole('button', { name: 'Generate · 24 credits' }).click();
 
   await expect(page.getByRole('dialog', { name: 'Top up credits' })).toBeVisible(COLD_PAGE);
   await expect(page).toHaveURL(new RegExp(`/templates/${SLUG}$`));
@@ -303,16 +308,33 @@ test('a Check again refused before its key is looked up keeps the start, and Sta
 
   await openTemplate(page);
   await fillBoxes(page);
-  await page.getByRole('button', { name: 'Generate · 168 credits' }).click();
+  await page.getByRole('button', { name: 'Generate · 24 credits' }).click();
   await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible(COLD_PAGE);
 
   await page.getByRole('button', { name: 'Check again' }).click();
-  await expect(page.getByText(/This template was just updated/)).toBeVisible(COLD_PAGE);
+  // Words for the check, never the first start's "Check it again, then generate".
+  await expect(page.getByText(/The template changed since this run was sent/)).toBeVisible(COLD_PAGE);
   await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
   expect(started).toHaveLength(2);
   expect(started[1].key).toBe(started[0].key);
 
   await page.getByRole('button', { name: 'Start a new run' }).click();
-  await expect(page.getByRole('button', { name: 'Generate · 168 credits' })).toBeEnabled(COLD_PAGE);
+  await expect(page.getByRole('button', { name: 'Generate · 24 credits' })).toBeEnabled(COLD_PAGE);
   await expect(page.getByText('Did it start?')).toHaveCount(0);
+});
+
+// Owner, 2026-11-02: a balance known to be short of the run is sold credits in Generate's place,
+// before any file goes up.
+test('a balance the page knows is short of the clip\'s price offers Top Up Credits in Generate\'s place', async ({ page, context }) => {
+  await signIn(context);
+  const { started } = await answerRun(page, {
+    runs: () => STARTED(60),
+    quote: () => ({ json: { version: 3, costCredits: 60 } }),
+  });
+
+  await openTemplate(page);
+  await fillBoxes(page);
+  await page.getByRole('button', { name: 'Top Up Credits' }).click();
+  await expect(page.getByRole('dialog', { name: 'Top up credits' })).toBeVisible(COLD_PAGE);
+  expect(started).toHaveLength(0);
 });
