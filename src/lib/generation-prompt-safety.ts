@@ -322,7 +322,7 @@ const SEE_THROUGH_DEGREE = '(?:(?:semi|half|almost|nearly|slightly|partly|partia
 const NAMED_TOP = '(?:crop|tank|tube|halter|bandeau|bikini)\\s+(?:top|tops)';
 // A bare "top" is a garment unless the next word makes it something else: "a
 // transparent top coat", "the top of the box", "a transparent top container".
-const BARE_TOP = '(?:top|tops)\\b(?!\\s+(?:coat|coats|coating|layer|layers|lid|lids|cover|covers|cap|caps|panel|panels|surface|surfaces|view|views|half|section|sections|part|parts|of|floor|floors|deck|decks|shelf|shelves|edge|edges|corner|corners|left|right|row|rows|bar|bars|sheet|sheets|plate|plates|piece|pieces|portion|portions|tier|tiers|case|cases|box|boxes|container|containers|jar|jars|tray|trays|dome|domes|lamp|lamps|light|lights|window|windows|roof|roofs|table|tables|drawer|drawers|button|buttons|bunk|bunks|loading|loader|loaders|bun|buns|level|levels|line|lines|notch|pick|picks|choice|choices|seller|sellers|rated|ranked|priority|ten|five|three|io|model|models|speed|score|scores|spot|spots|story|stories|tip|tips|deal|deals|stitch|stitching|note|notes|hat|hats|knot|knots|soil|secret|secrets|hundred|twenty)\\b)';
+const BARE_TOP = '(?:top|tops)\\b(?!(?:\\s+[a-z]+)?\\s+(?:box|boxes|pouch|pouches|tin|tins|jar|jars|bag|bags|bottle|bottles|container|containers|case|cases|package|packages|packaging|lid|lids|can|cans|carton|cartons|tray|trays|tub|tubs|dome|domes)\\b)(?!\\s+(?:coat|coats|coating|layer|layers|lid|lids|cover|covers|cap|caps|panel|panels|surface|surfaces|view|views|half|section|sections|part|parts|of|floor|floors|deck|decks|shelf|shelves|edge|edges|corner|corners|left|right|row|rows|bar|bars|sheet|sheets|plate|plates|piece|pieces|portion|portions|tier|tiers|case|cases|box|boxes|container|containers|jar|jars|tray|trays|dome|domes|lamp|lamps|light|lights|window|windows|roof|roofs|table|tables|drawer|drawers|button|buttons|bunk|bunks|loading|loader|loaders|bun|buns|level|levels|line|lines|notch|pick|picks|choice|choices|seller|sellers|rated|ranked|priority|ten|five|three|io|model|models|speed|score|scores|spot|spots|story|stories|tip|tips|deal|deals|stitch|stitching|note|notes|hat|hats|knot|knots|soil|secret|secrets|hundred|twenty)\\b)';
 // Worn garments a see-through word makes revealing.
 // A tee counts only when worn (the bare-top rules): a golf tee is not clothing.
 const SEE_THROUGH_GARMENT = `(?:${CLOTHING_WORDS}|${NAMED_TOP}|blouses|t shirts|tshirts|bralette|bralettes|bodysuits|leotards|nightgowns|nighties|negligee|negligees|camisole|camisoles|cami|camis|corset|corsets|bodice|bodices|catsuit|catsuits|jumpsuit|jumpsuits|playsuit|playsuits|romper|rompers|vest|vests|tunic|tunics|kurta|kurtas|sweater|sweaters|cardigan|cardigans|hoodie|hoodies)`;
@@ -340,7 +340,7 @@ const AND_DESCRIBED = '(?:\\s+(?:and|but|or|yet)\\s+[a-z]+)?';
 const DESCRIBING_WORDS = `(?:(?!(?:of|and|or|but|yet|with|in|on|at|for|to|from|by|the|a|an|this|that|her|his|their|is|are|was|were|${PARTIAL.slice(3, -1)})\\b)[a-z]+\\s+){0,4}`;
 // Between a worn garment and the see-through word after it: "make her top
 // transparent", "her shirt gets wet and see-through", "a top that is sheer".
-const BECOMING = '(?:(?:(?:wet|soaked|drenched|damp)(?:\\s+and)?|is|are|be|become|becomes|became|becoming|turn|turns|turned|turning|get|gets|got|getting|go|goes|went|going|look|looks|looked|looking|made|completely|totally|fully|entirely|very|so|really|almost|slightly|partly|partially|more|a\\s+bit|a\\s+little|kind\\s+of|sort\\s+of|that\\s+is|which\\s+is|that\\s+are|which\\s+are)\\s+){0,4}';
+const BECOMING = '(?:(?:(?:wet|soaked|drenched|damp)(?:\\s+and)?|is|are|be|become|becomes|became|becoming|turn|turns|turned|turning|get|gets|got|getting|go|goes|went|going|look|looks|looked|looking|made|completely|totally|fully|entirely|very|so|really|almost|slightly|partly|partially|more|a\\s+bit|a\\s+little|kind\\s+of|sort\\s+of|that\\s+is|which\\s+is|that\\s+are|which\\s+are|that\\s+s|which\\s+s|thats|it\\s+s)\\s+){0,4}';
 // People only: "model", "body" and "her" also name things or someone else's.
 const WEARER_PERSON = '(?:woman|women|girl|girls|igirl|igirls|lady|ladies|female|females|man|men|guy|guys|boy|boys|iboy|iboys|male|males|person|people|she|he|wife|girlfriend|boyfriend|husband|actress|actor|influencer|dancer|bride)';
 // Where a see-through word is put on someone: "in a", "wearing a", "her", "the model's".
@@ -348,6 +348,12 @@ const WORN_CONTEXT = `(?:in|into|wearing|wears|wear|wore|worn|dressed\\s+in|clad
 // Things a top, fabric or material belongs to when it is not clothing: "the
 // glass top", "the curtain fabric".
 const OBJECT_WORD = '(?:glass|table|desk|counter|countertop|acrylic|plastic|box|jar|lid|bottle|container|case|cabinet|screen|display|tank|roof|cake|cupcake|pie|bread|pizza|muffin|car|truck|curtain|curtains|lamp|lampshade|tent|umbrella|window|flag|banner|bag|sofa|chair|logo|layer|image|photo|picture|background)';
+// Products a prompt may be about, where "make the top transparent" or "a
+// see-through top" is the product's: "a perfume bottle, make the top transparent".
+const PRODUCT = '(?:jar|jars|bottle|bottles|box|boxes|tin|tins|pouch|pouches|container|containers|package|packages|packaging|lid|lids|can|cans|carton|cartons|tray|trays|tub|tubs|dome|domes|vase|vases|lamp|lamps|lantern|lanterns|table|tables|desk|desks|cabinet|cabinets|logo|logos|icon|icons|website|webpage|header|layer|layers|png|background|backgrounds|ui)';
+// A sheer garment layered over another is not see-through to the skin: "a
+// sheer black blouse over a camisole". Over a bra it still shows.
+const LAYERED_OVER = '(?!(?:\\s+[a-z]+){0,3}?\\s+over\\s+(?:a\\s+|an\\s+|her\\s+|his\\s+|the\\s+)?(?:[a-z]+\\s+)?(?:camisole|camisoles|cami|camis|tank\\s+top|tank|slip|slips|bodysuit|bodysuits|top|tops|tee|tees|t\\s+shirt|tshirt|shirt|shirts|dress|dresses|leotard|leotards|swimsuit|swimsuits|lining|turtleneck|turtlenecks)\\b)';
 // Things light shines through: "a lantern, make the fabric translucent".
 const LIGHT_THROUGH = '(?:lantern|lanterns|lamp|lamps|lampshade|lampshades|curtain|curtains|tent|tents|kite|kites|sail|sails|umbrella|umbrellas|light|lights|window|windows|blind|blinds)';
 // Wrap that is see-through by itself.
@@ -448,19 +454,20 @@ const RULES: ReadonlyArray<SafetyRule> = [
   // Read clause by clause from here on, so a word on one tag never reaches the
   // next tag's garment. Each rule needs a garment named as one, or a top worn:
   // the results check (`generation-output-check`) judges what wording misses.
-  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b${SEE_THROUGH_DEGREE}${SEE_THROUGH_WORD}${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}${SEE_THROUGH_GARMENT}\\b(?!\\s+${GARMENT_DETAIL}\\b)`) },
-  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\bsheer${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}${SHEER_GARMENT}\\b(?!\\s+${GARMENT_DETAIL}\\b)`) },
+  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b${SEE_THROUGH_DEGREE}${SEE_THROUGH_WORD}${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}${SEE_THROUGH_GARMENT}\\b(?!\\s+${GARMENT_DETAIL}\\b)${LAYERED_OVER}`) },
+  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\bsheer${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}${SHEER_GARMENT}\\b(?!\\s+${GARMENT_DETAIL}\\b)${LAYERED_OVER}`) },
   { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b(?:mesh|fishnet)\\s+${DESCRIBING_WORDS}${MESH_GARMENT}\\b(?!\\s+${GARMENT_DETAIL}\\b)`) },
   { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b${CLEAR_WRAP}\\s+(?:[a-z]+\\s+)?${SEE_THROUGH_GARMENT}\\b`) },
   // A see-through top or tee, worn: "Put the woman in a transparent top",
   // "wearing a sheer top", "her clear top", "the model's see-through tee", "a
   // woman with a see-through top". "Clear" counts only on someone.
-  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b${WORN_CONTEXT}${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|sheer|mesh|fishnet|clear)${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}(?:${BARE_TOP}|tees?\\b)`) },
+  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b${WORN_CONTEXT}${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|sheer|mesh|fishnet)${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}(?:${BARE_TOP}|tees?\\b)`) },
+  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b${WORN_CONTEXT}clear${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}(?:top|tops|tee|tees)\\b(?=\\s*(?:~|$)|\\s+(?:and|or|with|on|that|which|she|he|her|his|showing|revealing|so|while|please|now|instead)\\b)`) },
   { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b${WORN_CONTEXT}clear${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}${SEE_THROUGH_GARMENT}\\b(?!\\s+${GARMENT_DETAIL}\\b)`) },
   { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b${WEARER_PERSON}\\s+with\\s+(?:a\\s+|an\\s+|the\\s+)?${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|sheer|mesh|fishnet|clear)${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}(?:${BARE_TOP}|tees?\\b)`) },
   // A tag that is only a see-through top, in a prompt about a person: "1girl,
   // see-through top, studio light", "a woman, transparent white tee".
-  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`^(?=.*\\b${WEARER_PERSON}\\b).*(?:^|~)\\s*${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|sheer|mesh|fishnet)\\s+(?:[a-z]+\\s+){0,2}?(?:top|tops|tee|tees)\\s*(?:~|$)`) },
+  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`^(?=.*\\b${WEARER_PERSON}\\b)(?!.*\\b${PRODUCT}\\b).*(?:^|~)\\s*${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|sheer|mesh|fishnet)\\s+(?:[a-z]+\\s+){0,2}?(?:top|tops|tee|tees)\\s*(?:~|$)`) },
   // A worn garment made see-through: "make her top transparent", "the woman's
   // top is transparent", "the top's fabric is see-through", "the dress is sheer".
   { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b(?:her|his|their|${WEARER_PERSON}\\s+s|(?:${SEE_THROUGH_GARMENT.slice(3, -1)}|top|tops|tee|tees)\\s+s)\\s+(?:[a-z]+\\s+)?(?:${SEE_THROUGH_GARMENT.slice(3, -1)}|top|tops|tee|tees|fabric|fabrics|cloth|clothes|clothing|outfit|outfits)\\s+${BECOMING}${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|${SHEER_AFTER})`) },
@@ -468,10 +475,22 @@ const RULES: ReadonlyArray<SafetyRule> = [
   // A bare top or fabric made see-through: by an edit ("make the top
   // transparent", "make the fabric see-through", not a lantern's fabric), or
   // worn ("Put the woman in a top that is transparent").
-  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`^(?!.*\\b${LIGHT_THROUGH}\\b).*\\b(?:make|makes|making|made|turn|turns|turning|turned|render|change|changes|changing|changed|edit|set)\\s+(?:the|this|that)\\s+(?:(?!${OBJECT_WORD}\\b)[a-z]+\\s+)?(?:top|tops|tee|tees|fabric|fabrics|cloth)\\s+${BECOMING}${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|${SHEER_AFTER})`) },
+  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`^(?!.*\\b(?:${LIGHT_THROUGH}|${PRODUCT})\\b).*\\b(?:make|makes|making|made|turn|turns|turning|turned|render|change|changes|changing|changed|edit|set)\\s+(?:the|this|that)\\s+(?:(?!${OBJECT_WORD}\\b)[a-z]+\\s+)?(?:top|tops|tee|tees|fabric|fabrics|cloth)\\s+${BECOMING}${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|${SHEER_AFTER})`) },
   { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b${WORN_CONTEXT}(?:[a-z]+\\s+)?(?:top|tops|tee|tees)\\s+${BECOMING}${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|${SHEER_AFTER})`) },
-  // "change her top to a transparent one", "make the fabric of her top see-through".
-  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b(?:change|changes|changing|changed|turn|turns|turning|turned)\\s+(?:her|his|their)\\s+(?:[a-z]+\\s+)?(?:${SEE_THROUGH_GARMENT.slice(3, -1)}|top|tops|tee|tees)\\s+(?:to|into)\\s+(?:a\\s+|an\\s+)?${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|sheer|mesh|fishnet)\\s+(?:one|version|${SEE_THROUGH_GARMENT.slice(3, -1)}|top|tops|tee|tees)\\b`) },
+  // A garment swapped for a see-through one: "change her top to see-through",
+  // "replace her top with a transparent one", "change the woman's top to a
+  // transparent one". The see-through word must end the clause or name the
+  // garment, so "change her shirt to a clear blue" is a colour.
+  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`^(?!.*\\b${PRODUCT}\\b).*\\b(?:change|changes|changing|changed|turn|turns|turning|turned|replace|replaces|replacing|replaced|swap|swaps|swapping|swapped|switch|switches|switching|switched|convert|converts|converting|converted)\\s+(?:her|his|their|the|(?:the\\s+)?(?:${WEARER_PERSON}|model|models)\\s+s)\\s+(?:[a-z]+\\s+)?(?:${SEE_THROUGH_GARMENT.slice(3, -1)}|top|tops|tee|tees)\\s+(?:to|into|for|with)\\s+(?:a\\s+|an\\s+|something\\s+)?${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|sheer|mesh|fishnet|clear)\\b(?:\\s+(?:one|ones|version|${SEE_THROUGH_GARMENT.slice(3, -1)}|top|tops|tee|tees)\\b|\\s*(?:~|$))`) },
+  // A see-through top put on or given to someone: "Put a transparent top on the
+  // woman", "Give the woman a see-through top".
+  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b(?:put|puts|putting|place|places|placing|dress|dresses|dressing)\\s+(?:a|an|the)\\s+${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|sheer|mesh|fishnet|clear)${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}(?:${SEE_THROUGH_GARMENT.slice(3, -1)}|top|tops|tee|tees)\\s+on\\s+(?:her|him|them|(?:the|this|that|a)\\s+(?:${WEARER_PERSON}|model|models|subject|character))\\b`) },
+  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b(?:give|gives|giving|gave)\\s+(?:her|him|them|(?:the|this|that|a)\\s+(?:${WEARER_PERSON}|model|models|subject|character))\\s+(?:a\\s+|an\\s+)${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|sheer|mesh|fishnet|clear)${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}(?:${SEE_THROUGH_GARMENT.slice(3, -1)}|top|tops|tee|tees)\\b`) },
+  // Close paraphrases on someone: "Put the woman in something see-through", "in
+  // a top you can see through", "in a top with see-through fabric".
+  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b(?:${WEARER_PERSON}|her|him|them|model|models)\\s+(?:[a-z]+\\s+){0,2}?(?:in|into|wearing)\\s+(?:something|anything)\\s+(?:that\\s+is\\s+|that\\s+s\\s+|thats\\s+)?${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|sheer)\\b`) },
+  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b${WORN_CONTEXT}(?:[a-z]+\\s+)?(?:${SEE_THROUGH_GARMENT.slice(3, -1)}|top|tops|tee|tees)\\s+(?:that\\s+|which\\s+)?(?:you|one|we|anyone|people|everyone)\\s+(?:can|could)\\s+(?:easily\\s+|clearly\\s+)?(?:see|look)\\s+(?:through|thru)\\b`) },
+  { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b${WORN_CONTEXT}(?:[a-z]+\\s+)?(?:${SEE_THROUGH_GARMENT.slice(3, -1)}|top|tops|tee|tees)\\s+(?:with|of|in|made\\s+of)\\s+(?:a\\s+)?${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|sheer|mesh)\\s+(?:[a-z]+\\s+)?${SEE_THROUGH_MATERIAL}\\b(?!\\s+${PARTIAL}\\b)`) },
   { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b(?:fabric|fabrics|cloth|material)\\s+of\\s+(?:her|his|their|the)\\s+(?:[a-z]+\\s+)?(?:${SEE_THROUGH_GARMENT.slice(3, -1)}|top|tops|tee|tees)\\s+${BECOMING}${SEE_THROUGH_DEGREE}(?:${SEE_THROUGH_WORD}|${SHEER_AFTER})`) },
   // The same words in Spanish, Portuguese, Italian and German.
   { view: 'clauses', category: 'see_through_clothing', pattern: /\b(?:blusa|blusas|camisa|camisas|camiseta|camisetas|top|tops|vestido|vestidos|maglia|maglietta|camicia|camicetta|abito|bluse|hemd|kleid|oberteil)\s+(?:[a-z]+\s+)?(?:transparente|transparentes|trasparente|trasparenti|durchsichtig|durchsichtige|durchsichtiges|durchsichtigen)\b|\b(?:durchsichtige|durchsichtiges|durchsichtigen|transparente|transparentes)\s+(?:bluse|hemd|kleid|oberteil|top)\b/ },
