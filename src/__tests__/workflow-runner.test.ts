@@ -135,7 +135,9 @@ const executeWorkflowUtilityNodeMock = vi.fn(async (..._args: unknown[]): Promis
   void _args;
   throw new Error('This test runs no utility step.');
 });
-vi.mock('@/lib/workflow-utility-steps', () => ({
+vi.mock('@/lib/workflow-utility-steps', async (importOriginal) => ({
+  // The time a step may start by is the real one.
+  ...(await importOriginal<typeof import('@/lib/workflow-utility-steps')>()),
   executeWorkflowUtilityNode: (...args: unknown[]) => executeWorkflowUtilityNodeMock(...args),
 }));
 
@@ -1839,12 +1841,13 @@ describe('workflow-runner recovery', () => {
       state.steps.unshift({ id: 'step-clip', node_id: clip.id, status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null });
       state.steps.push({ id: 'step-frame-z', node_id: 'video-frame-z', status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null });
       const supabase = createSupabaseMock(state);
-      const { advanceWorkflowRunOnce, WORKFLOW_UTILITY_STEP_START_BUDGET_MS } = await import('@/lib/workflow-runner');
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      const { latestWorkflowUtilityStepStartMs } = await import('@/lib/workflow-utility-steps');
       let now = Date.parse('2026-12-02T10:00:00.000Z');
       vi.spyOn(Date, 'now').mockImplementation(() => now);
-      // The first cut takes the whole budget.
+      // The first cut takes the function's time up to past the latest a frame may start.
       executeWorkflowUtilityNodeMock.mockImplementationOnce(async () => {
-        now += WORKFLOW_UTILITY_STEP_START_BUDGET_MS + 1;
+        now = latestWorkflowUtilityStepStartMs({ type: 'video-frame' }, now) + 1;
         return {
           status: 'succeeded',
           input_snapshot: { position: 'last' },
@@ -1882,6 +1885,43 @@ describe('workflow-runner recovery', () => {
       await advanceWorkflowRunOnce({ supabase: createSupabaseMock(fresh) as never, canvasId: fresh.run.canvas_id, runId: fresh.run.id });
       expect(executeWorkflowUtilityNodeMock).toHaveBeenCalledTimes(3);
       expect(fresh.steps.find((step) => step.id === 'step-frame-z')).toMatchObject({ status: 'succeeded' });
+    });
+
+    it('counts its time from the start of the function the advance runs in, not of the advance', async () => {
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      const { latestWorkflowUtilityStepStartMs } = await import('@/lib/workflow-utility-steps');
+      const now = Date.parse('2026-12-02T10:00:00.000Z');
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      // How far into a function a frame may still start (its 30 s, and the room around it).
+      const frameRoom = latestWorkflowUtilityStepStartMs({ type: 'video-frame' }, 0);
+
+      // A worker pass whose function began too long ago for a frame to end inside it: the advance
+      // itself has only just begun (the runs before it in the batch took the time).
+      const late = createFrameChainState();
+      await advanceWorkflowRunOnce({
+        supabase: createSupabaseMock(late) as never,
+        canvasId: late.run.canvas_id,
+        runId: late.run.id,
+        invocationStartedAtMs: now - frameRoom - 1,
+      });
+      expect(executeWorkflowUtilityNodeMock).not.toHaveBeenCalled();
+      expect(late.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'queued', output_snapshot: null });
+
+      // A moment later in the same function's life, it is cut.
+      executeWorkflowUtilityNodeMock.mockResolvedValueOnce({
+        status: 'succeeded',
+        input_snapshot: { position: 'last' },
+        output_snapshot: { outputUrl: FRAME_OUTPUT, outputKind: 'image' },
+      });
+      const early = createFrameChainState();
+      await advanceWorkflowRunOnce({
+        supabase: createSupabaseMock(early) as never,
+        canvasId: early.run.canvas_id,
+        runId: early.run.id,
+        invocationStartedAtMs: now - frameRoom + 1,
+      });
+      expect(executeWorkflowUtilityNodeMock).toHaveBeenCalledTimes(1);
+      expect(early.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'succeeded' });
     });
 
     it('removes what it cut when its run went while it was cutting', async () => {

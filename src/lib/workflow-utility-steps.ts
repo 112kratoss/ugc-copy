@@ -11,6 +11,8 @@ import {
 } from '@/lib/backend-rate-limit';
 import {
   assertMediaEditInput,
+  MEDIA_EDIT_CLIP_TIMEOUT_MS,
+  MEDIA_EDIT_FRAME_TIMEOUT_MS,
   MediaEditInputError,
   mediaEditOutputBlob,
   probeMediaEditInput,
@@ -70,6 +72,35 @@ export type WorkflowUtilityStepResult =
       input_snapshot: Record<string, unknown>;
       error_message: string;
     };
+
+/**
+ * The time a function that advances a run has: `maxDuration` 300 on every route that does (the
+ * run and approval routes, the Kie webhook, the worker's cron). A utility step runs inside one.
+ */
+export const WORKFLOW_WORKER_INVOCATION_MS = 300_000;
+
+/**
+ * What a utility step spends around ffmpeg's own limit: staging its clip, probing it, keeping the
+ * result, and writing the step before the function ends.
+ */
+export const WORKFLOW_UTILITY_STEP_OVERHEAD_MS = 60_000;
+
+/** The longest ffmpeg may take for a utility step (media-edit.ts). */
+export function workflowUtilityStepTimeLimitMs(node: Pick<WorkflowCanvasNode, 'type'>): number {
+  return node.type === 'video-frame' ? MEDIA_EDIT_FRAME_TIMEOUT_MS : MEDIA_EDIT_CLIP_TIMEOUT_MS;
+}
+
+/**
+ * The latest moment a utility step may start in a function that began at `invocationStartedAtMs`
+ * and still end inside it: a trim (120 s) up to 120 s in, a frame (30 s) up to 210 s in. Counted
+ * from the function's start, not the advance's: the worker advances up to ten runs in one
+ * function, one after another, and the webhook first imports the render that finished (review,
+ * 2026-12-02). A step past it stays queued for the worker's next pass, which runs in a function
+ * of its own.
+ */
+export function latestWorkflowUtilityStepStartMs(node: Pick<WorkflowCanvasNode, 'type'>, invocationStartedAtMs: number): number {
+  return invocationStartedAtMs + WORKFLOW_WORKER_INVOCATION_MS - WORKFLOW_UTILITY_STEP_OVERHEAD_MS - workflowUtilityStepTimeLimitMs(node);
+}
 
 /**
  * The file a step's output is kept in, named for its run and its step so a step the worker

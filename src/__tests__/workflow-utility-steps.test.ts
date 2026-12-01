@@ -9,7 +9,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { MEDIA_EDIT_MAX_INPUT_SECONDS, probeMediaEditInput } from '@/lib/media-edit';
+import {
+  MEDIA_EDIT_CLIP_TIMEOUT_MS,
+  MEDIA_EDIT_FRAME_TIMEOUT_MS,
+  MEDIA_EDIT_MAX_INPUT_SECONDS,
+  probeMediaEditInput,
+} from '@/lib/media-edit';
 import { getFfmpegPath } from '@/lib/video-poster';
 import {
   createCanvasEdge,
@@ -24,8 +29,11 @@ import {
 } from '@/lib/workflow-canvas';
 import {
   executeWorkflowUtilityNode,
+  latestWorkflowUtilityStepStartMs,
   WORKFLOW_OUTPUT_FILE_PREFIX,
+  WORKFLOW_WORKER_INVOCATION_MS,
   workflowUtilityOutputPath,
+  workflowUtilityStepTimeLimitMs,
 } from '@/lib/workflow-utility-steps';
 
 // The clip is staged as staged-remote-media stages any (its tests fetch through it); here it is a fixture.
@@ -436,5 +444,19 @@ describe('executeWorkflowUtilityNode', () => {
     const { graph, node } = graphWith('video-frame');
 
     await expect(run({ supabase, graph, nodeId: node.id })).rejects.toThrow('The step\'s output could not be stored: upstream connect error');
+  });
+});
+
+describe('when a utility step may start', () => {
+  it('starts a step only while its whole time limit, and the room around it, fits in the function', () => {
+    expect(workflowUtilityStepTimeLimitMs({ type: 'video-frame' })).toBe(MEDIA_EDIT_FRAME_TIMEOUT_MS);
+    expect(workflowUtilityStepTimeLimitMs({ type: 'video-trim' })).toBe(MEDIA_EDIT_CLIP_TIMEOUT_MS);
+    // Seconds into a 300 s function: a trim by 120 s, a frame by 210 s.
+    expect(latestWorkflowUtilityStepStartMs({ type: 'video-trim' }, 0)).toBe(120_000);
+    expect(latestWorkflowUtilityStepStartMs({ type: 'video-frame' }, 0)).toBe(210_000);
+    for (const type of ['video-frame', 'video-trim'] as const) {
+      expect(latestWorkflowUtilityStepStartMs({ type }, 1_000) + workflowUtilityStepTimeLimitMs({ type }))
+        .toBeLessThan(1_000 + WORKFLOW_WORKER_INVOCATION_MS);
+    }
   });
 });

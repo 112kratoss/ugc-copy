@@ -144,11 +144,12 @@ async function processOne(params: {
   job: WorkflowRunStepJob;
   lockedBy: string;
   nowMs: number;
+  invocationStartedAtMs: number;
   advanceRun: AdvanceWorkflowRun;
   endGivenUpRun: EndGivenUpWorkflowRun;
   summary: WorkflowRunStepProcessSummary;
 }): Promise<void> {
-  const { supabase, job, lockedBy, nowMs, advanceRun, endGivenUpRun, summary } = params;
+  const { supabase, job, lockedBy, nowMs, invocationStartedAtMs, advanceRun, endGivenUpRun, summary } = params;
   let heartbeatInFlight = false;
   let leaseLost = false;
   const heartbeatDuringAdvance = async () => {
@@ -175,6 +176,7 @@ async function processOne(params: {
       supabase,
       canvasId: job.canvas_id,
       runId: job.run_id,
+      invocationStartedAtMs,
     });
 
     // Losing the lease mid-advance means another worker has taken over. Stop
@@ -241,6 +243,11 @@ export async function processWorkflowRunStepJobs(params: {
   limit?: number;
   concurrency?: number;
   nowMs?: number;
+  /**
+   * When the function this pass runs in began, by the clock (a caller's `nowMs` may be fixed).
+   * Every advance of the batch shares that function's time; this pass's own start when left out.
+   */
+  invocationStartedAtMs?: number;
   advanceRun?: AdvanceWorkflowRun;
   endGivenUpRun?: EndGivenUpWorkflowRun;
 }): Promise<WorkflowRunStepProcessSummary> {
@@ -250,6 +257,7 @@ export async function processWorkflowRunStepJobs(params: {
     limit = WORKFLOW_RUN_STEP_BATCH_LIMIT,
     concurrency = WORKFLOW_RUN_STEP_CONCURRENCY,
     nowMs = Date.now(),
+    invocationStartedAtMs = Date.now(),
     advanceRun = advanceWorkflowRunOnce,
     endGivenUpRun = endGivenUpWorkflowRun,
   } = params;
@@ -278,7 +286,7 @@ export async function processWorkflowRunStepJobs(params: {
     for (;;) {
       const job = queue.shift();
       if (!job) return;
-      await processOne({ supabase, job, lockedBy, nowMs, advanceRun, endGivenUpRun, summary });
+      await processOne({ supabase, job, lockedBy, nowMs, invocationStartedAtMs, advanceRun, endGivenUpRun, summary });
     }
   });
 
