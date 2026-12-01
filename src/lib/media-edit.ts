@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { spawn } from 'node:child_process';
-import { openAsBlob } from 'node:fs';
+import { closeSync, openAsBlob, openSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -296,32 +296,17 @@ export function assertMediaEditInput(probe: MediaEditProbe): number {
   return probe.durationSeconds;
 }
 
-type OutputOptions = Pick<MediaEditOutput, 'contentType' | 'extension'> & {
-  /** Each file's ceiling (the encoder's file size limit); the workspace has room for all of them. */
-  maxBytes: number;
-  timeoutMs: number;
-  tooSlowMessage?: string;
-};
-
-/**
- * Runs one ffmpeg that writes `count` files of one kind into a workspace of their own, and hands
- * them to the callback while the workspace lives.
- */
-async function withOutputFiles<T>(
-  output: OutputOptions,
-  count: number,
-  args: (outputPaths: string[]) => string[],
+async function withOutputFile<T>(
+  output: Pick<MediaEditOutput, 'contentType' | 'extension'> & { maxBytes: number; timeoutMs: number; tooSlowMessage?: string },
+  args: (outputPath: string) => string[],
   inputs: readonly MediaEditInput[],
-  consume: (made: MediaEditOutput[]) => Promise<T>,
+  consume: (made: MediaEditOutput) => Promise<T>,
 ): Promise<T> {
-  const workspace = await createMediaScratchWorkspace(output.maxBytes * count);
+  const workspace = await createMediaScratchWorkspace(output.maxBytes);
   try {
-    const outputPaths = Array.from({ length: count }, (_, index) => path.join(
-      workspace.mediaDirectory,
-      count === 1 ? `output.${output.extension}` : `output-${index + 1}.${output.extension}`,
-    ));
+    const outputPath = path.join(workspace.mediaDirectory, `output.${output.extension}`);
     try {
-      await runMediaEditFfmpeg(args(outputPaths), {
+      await runMediaEditFfmpeg(args(outputPath), {
         leaseFds: [...inputs.map((input) => input.leaseFd), workspace.readerLeaseFd],
         maxOutputBytes: output.maxBytes,
         timeoutMs: output.timeoutMs,
@@ -333,29 +318,16 @@ async function withOutputFiles<T>(
       }
       throw error;
     }
-    const made: MediaEditOutput[] = [];
-    for (const outputPath of outputPaths) {
-      // A seek past the clip's end writes nothing and still exits 0.
-      const bytes = await stat(outputPath).then((info) => info.size, () => 0);
-      if (bytes === 0) {
-        throw new MediaEditInputError('out-of-range', 'Nothing was found at that point of the clip. Pick a time inside it.');
-      }
-      made.push({ path: outputPath, bytes, contentType: output.contentType, extension: output.extension });
+    // A seek past the clip's end writes nothing and still exits 0.
+    const bytes = await stat(outputPath).then((info) => info.size, () => 0);
+    if (bytes === 0) {
+      throw new MediaEditInputError('out-of-range', 'Nothing was found at that point of the clip. Pick a time inside it.');
     }
-    // Awaited, not returned: the workspace has to outlive the callback's use of the files.
-    return await consume(made);
+    // Awaited, not returned: the workspace has to outlive the callback's use of the file.
+    return await consume({ path: outputPath, bytes, contentType: output.contentType, extension: output.extension });
   } finally {
     await workspace.cleanup();
   }
-}
-
-function withOutputFile<T>(
-  output: OutputOptions,
-  args: (outputPath: string) => string[],
-  inputs: readonly MediaEditInput[],
-  consume: (made: MediaEditOutput) => Promise<T>,
-): Promise<T> {
-  return withOutputFiles(output, 1, ([outputPath]) => args(outputPath!), inputs, ([made]) => consume(made!));
 }
 
 /** One frame of a staged clip, as a JPEG the callback may read or upload. */
@@ -390,9 +362,10 @@ export async function trimVideo<T>(
   input: MediaEditInput,
   range: MediaEditTrimRange,
   consume: (clip: MediaEditOutput) => Promise<T>,
+  timeoutMs: number = MEDIA_EDIT_CLIP_TIMEOUT_MS,
 ): Promise<T> {
   return withOutputFile(
-    { contentType: 'video/mp4', extension: 'mp4', maxBytes: clipOutputBudgetBytes(input.bytes), timeoutMs: MEDIA_EDIT_CLIP_TIMEOUT_MS },
+    { contentType: 'video/mp4', extension: 'mp4', maxBytes: clipOutputBudgetBytes(input.bytes), timeoutMs },
     (outputPath) => buildTrimArgs(input.path, outputPath, range),
     [input],
     consume,
@@ -449,22 +422,28 @@ export function parseSceneScan(log: string): MediaEditSceneScore[] {
 }
 
 /**
- * Where to cut: the strongest change of picture at least `MEDIA_EDIT_SCENE_CUT_THRESHOLD`, with
- * at least `MEDIA_EDIT_SPLIT_MIN_PART_SECONDS` on each side of it; null when the clip has none.
+ * Where to cut: at the strongest change of picture at least `MEDIA_EDIT_SCENE_CUT_THRESHOLD`, half
+ * a frame before the new shot's first frame (rounded down to the millisecond), so the part before
+ * ends on the old shot's last frame and the part after starts on the new one's first; at least
+ * `MEDIA_EDIT_SPLIT_MIN_PART_SECONDS` from either end; null when the clip has none. Rounded to the
+ * nearest millisecond, a frame at 2.041667 s cut at 2.042 s went to the wrong part (review,
+ * 2026-12-02).
  */
-export function pickSceneCut(scores: readonly MediaEditSceneScore[], clipSeconds: number): number | null {
-  let best: MediaEditSceneScore | null = null;
+export function pickSceneCut(scores: readonly MediaEditSceneScore[], clipSeconds: number, frameRate?: number | null): number | null {
+  const halfFrame = frameRate && frameRate > 0 ? 0.5 / frameRate : 0;
+  let best: { cut: number; score: number } | null = null;
   for (const candidate of scores) {
     if (candidate.score < MEDIA_EDIT_SCENE_CUT_THRESHOLD) continue;
-    if (candidate.seconds < MEDIA_EDIT_SPLIT_MIN_PART_SECONDS) continue;
-    if (candidate.seconds > clipSeconds - MEDIA_EDIT_SPLIT_MIN_PART_SECONDS) continue;
-    if (!best || candidate.score > best.score) best = candidate;
+    const cutAt = Math.floor((candidate.seconds - halfFrame) * 1000) / 1000;
+    if (cutAt < MEDIA_EDIT_SPLIT_MIN_PART_SECONDS) continue;
+    if (cutAt > clipSeconds - MEDIA_EDIT_SPLIT_MIN_PART_SECONDS) continue;
+    if (!best || candidate.score > best.score) best = { cut: cutAt, score: candidate.score };
   }
-  return best ? Math.round(best.seconds * 1000) / 1000 : null;
+  return best ? best.cut : null;
 }
 
-/** The time of the clip's strongest cut (`pickSceneCut`), or null when it has none. */
-export async function findSceneCut(input: MediaEditInput, clipSeconds: number): Promise<number | null> {
+/** Where the clip's strongest cut falls (`pickSceneCut`), or null when it has none. */
+export async function findSceneCut(input: MediaEditInput, clipSeconds: number, frameRate?: number | null): Promise<number | null> {
   const log = await new Promise<string>((resolve, reject) => {
     const child = spawn(getFfmpegPath(), buildSceneScanArgs(input.path), {
       stdio: ['ignore', 'ignore', 'pipe', input.leaseFd],
@@ -493,44 +472,30 @@ export async function findSceneCut(input: MediaEditInput, clipSeconds: number): 
       resolve(text);
     });
   });
-  return pickSceneCut(parseSceneScan(log), clipSeconds);
+  return pickSceneCut(parseSceneScan(log), clipSeconds, frameRate);
 }
+
+/** What a split does with its two parts, each while its own file lives. */
+export type MediaEditSplitConsumers<T> = {
+  /** The part from the cut to the clip's end (at most the 60 s cap), made first. */
+  after: (after: MediaEditOutput) => Promise<void>;
+  /** The part before the cut, made second; what it returns is the split's. */
+  before: (before: MediaEditOutput) => Promise<T>;
+};
 
 /**
- * The clip in two at `cutSeconds`, re-encoded so each part starts and ends on the exact frame, in
- * one ffmpeg run: the part before the cut and the part from it to the clip's end (at most the
- * 60 s cap), each with its sound when the clip has any.
+ * A staged clip in two at `cutSeconds`, each part re-encoded so it starts and ends on the exact
+ * frame, as a trim is, with its sound when the clip has any. The parts are made one after the
+ * other, each in a workspace of its own that goes before the next is made, so a split needs the
+ * room of one trim, never two (review, 2026-12-02: two outputs of up to 200 MiB each could never
+ * fit beside a large clip); they share one trim's time limit. Each part must have a picture: a
+ * file ffmpeg finished with no frame in it is not kept as a part.
  */
-export function buildSplitArgs(
-  inputPath: string,
-  outputPaths: readonly [string, string],
-  cutSeconds: number,
-  clipSeconds: number,
-): string[] {
-  const end = Math.min(clipSeconds, MEDIA_EDIT_MAX_INPUT_SECONDS);
-  const encode = [
-    '-vf', buildEdgeCapScaleFilter(),
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
-    '-c:a', 'aac', '-b:a', '192k',
-    '-map_metadata', '-1',
-    '-movflags', '+faststart',
-    '-f', 'mp4',
-  ];
-  return [
-    '-hide_banner', '-nostdin', '-loglevel', 'error', '-y',
-    ...LOCAL_VIDEO_INPUT_OPTIONS, '-i', inputPath,
-    '-ss', formatMediaEditSeconds(cutSeconds), ...LOCAL_VIDEO_INPUT_OPTIONS, '-i', inputPath,
-    '-map', '0:v:0', '-map', '0:a:0?', '-t', formatMediaEditSeconds(cutSeconds), ...encode, outputPaths[0],
-    '-map', '1:v:0', '-map', '1:a:0?', '-t', formatMediaEditSeconds(Math.max(0, end - cutSeconds)), ...encode, outputPaths[1],
-  ];
-}
-
-/** A staged clip in two at `cutSeconds`: the part before the cut and the part after it, as MP4s. */
 export async function splitVideo<T>(
   input: MediaEditInput,
   cutSeconds: number,
   clipSeconds: number,
-  consume: (before: MediaEditOutput, after: MediaEditOutput) => Promise<T>,
+  consume: MediaEditSplitConsumers<T>,
 ): Promise<T> {
   if (cutSeconds < MEDIA_EDIT_SPLIT_MIN_PART_SECONDS || cutSeconds > clipSeconds - MEDIA_EDIT_SPLIT_MIN_PART_SECONDS) {
     throw new MediaEditInputError(
@@ -538,13 +503,39 @@ export async function splitVideo<T>(
       `The clip is ${Math.round(clipSeconds * 10) / 10} s long. Split it at least ${MEDIA_EDIT_SPLIT_MIN_PART_SECONDS} s from either end.`,
     );
   }
-  return withOutputFiles(
-    { contentType: 'video/mp4', extension: 'mp4', maxBytes: clipOutputBudgetBytes(input.bytes), timeoutMs: MEDIA_EDIT_CLIP_TIMEOUT_MS },
-    2,
-    ([before, after]) => buildSplitArgs(input.path, [before!, after!], cutSeconds, clipSeconds),
-    [input],
-    ([before, after]) => consume(before!, after!),
-  );
+  const deadline = Date.now() + MEDIA_EDIT_CLIP_TIMEOUT_MS;
+  const timeLeft = () => {
+    const left = deadline - Date.now();
+    if (left <= 0) throw new MediaEditInputError('too-slow', TOO_SLOW_MESSAGE);
+    return left;
+  };
+  await trimVideo(input, { startSeconds: cutSeconds, endSeconds: null }, async (after) => {
+    await assertMediaEditPart(after, 'after');
+    await consume.after(after);
+  }, timeLeft());
+  return trimVideo(input, { startSeconds: 0, endSeconds: cutSeconds }, async (before) => {
+    await assertMediaEditPart(before, 'before');
+    return consume.before(before);
+  }, timeLeft());
+}
+
+/**
+ * A part of a split must have a picture: its first frame is taken to see. A part cut where the
+ * clip's sound outlasts its picture comes out with no video stream, or one ffmpeg finished with
+ * no frame in it (review, 2026-12-02); either is no part.
+ */
+async function assertMediaEditPart(part: MediaEditOutput, side: 'before' | 'after'): Promise<void> {
+  const leaseFd = openSync(part.path, 'r');
+  try {
+    await takeVideoFrame({ path: part.path, leaseFd }, { at: 'first' }, async () => undefined);
+  } catch (error) {
+    if (error instanceof MediaEditInputError) {
+      throw new MediaEditInputError('out-of-range', `The part ${side} the cut has no picture. Split the clip at another point.`);
+    }
+    throw error;
+  } finally {
+    closeSync(leaseFd);
+  }
 }
 
 /** A join takes at most this many clips (owner, 2026-12-01). */

@@ -364,25 +364,35 @@ export async function executeWorkflowUtilityNode(params: {
 
     if (split) {
       return await withOwnedStoredClip({ supabase, userId, link: clipLinks[0]!, allowedBuckets: UTILITY_INPUT_BUCKETS }, async (input) => {
-        const clipSeconds = assertMediaEditInput(await probeMediaEditInput(input));
+        const probe = await probeMediaEditInput(input);
+        const clipSeconds = assertMediaEditInput(probe);
         // The strongest change of picture, or the creator's time where there is none or they chose one.
-        const found = split.cutAt === 'scene' ? await findSceneCut(input, clipSeconds) : null;
+        let found: number | null = null;
+        if (split.cutAt === 'scene') {
+          try {
+            found = await findSceneCut(input, clipSeconds, probe.frameRate);
+          } catch (error) {
+            // A scan that ran out of time cuts at the creator's time when they set one (review, 2026-12-02).
+            if (!(error instanceof MediaEditInputError && error.problem === 'too-slow' && split.atSeconds !== null)) throw error;
+          }
+        }
         const cutSeconds = found ?? split.atSeconds;
         if (cutSeconds === null) {
           throw new MediaEditInputError('out-of-range', 'No cut was found in this clip. Set a time to split it at.');
         }
         const end = Math.min(clipSeconds, MEDIA_EDIT_MAX_INPUT_SECONDS);
-        return splitVideo(input, cutSeconds, clipSeconds, async (before, after) => {
-          // The second part first: a retry writes both files again, under the same names.
-          const afterUrl = await upload(after, 'after');
-          return store(before, {
+        // The second part is made and kept first: a retry writes both files again, under the same names.
+        let afterUrl = '';
+        return splitVideo(input, cutSeconds, clipSeconds, {
+          after: async (after) => { afterUrl = await upload(after, 'after'); },
+          before: (before) => store(before, {
             clipSeconds: rounded(clipSeconds),
             cutSeconds: rounded(cutSeconds),
             cutFoundBy: found !== null ? 'scene' : 'time',
             durationSeconds: rounded(cutSeconds),
             afterSeconds: rounded(end - cutSeconds),
             outputs: { 'video-after': afterUrl },
-          });
+          }),
         });
       });
     }

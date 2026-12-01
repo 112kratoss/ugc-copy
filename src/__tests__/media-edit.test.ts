@@ -18,7 +18,6 @@ import {
   buildAudioTrackArgs,
   buildJoinArgs,
   buildSceneScanArgs,
-  buildSplitArgs,
   buildTrimArgs,
   clipOutputBudgetBytes,
   findSceneCut,
@@ -32,6 +31,7 @@ import {
   MEDIA_EDIT_JOIN_LONG_MAX_EDGE,
   MEDIA_EDIT_JOIN_MAX_CLIPS,
   MEDIA_EDIT_CLIP_MAX_OUTPUT_BYTES,
+  MEDIA_EDIT_FRAME_MAX_OUTPUT_BYTES,
   MEDIA_EDIT_MAX_EDGE,
   MEDIA_EDIT_MAX_INPUT_BYTES,
   MEDIA_EDIT_MAX_INPUT_SECONDS,
@@ -51,6 +51,26 @@ import { getFfmpegPath } from '@/lib/video-poster';
 // The remote half is staged-remote-media's own (its tests fetch through it); here it stages fixtures.
 const stagedRemoteMedia = vi.hoisted(() => ({ stageAllowlistedRemoteMedia: vi.fn() }));
 vi.mock('@/lib/staged-remote-media', () => stagedRemoteMedia);
+
+const scratchRoom = vi.hoisted(() => ({ held: 0, most: 0 }));
+vi.mock('@/lib/staging-workspace', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/staging-workspace')>();
+  return {
+    ...actual,
+    createMediaScratchWorkspace: async (maxBytes: number) => {
+      const workspace = await actual.createMediaScratchWorkspace(maxBytes);
+      scratchRoom.held += maxBytes;
+      scratchRoom.most = Math.max(scratchRoom.most, scratchRoom.held);
+      return {
+        ...workspace,
+        cleanup: async () => {
+          scratchRoom.held -= maxBytes;
+          await workspace.cleanup();
+        },
+      };
+    },
+  };
+});
 
 let directory: string;
 const fixtures = {
@@ -787,14 +807,20 @@ describe('media-edit splits', () => {
     expect(pickSceneCut([], 5)).toBeNull();
   });
 
+  async function splitParts(file: string, cutSeconds: number, clipSeconds: number) {
+    let after: Buffer | null = null;
+    const before = await withInput(file, (input) => splitVideo(input, cutSeconds, clipSeconds, {
+      after: async (part) => { after = await readFile(part.path); },
+      before: (part) => readFile(part.path),
+    }));
+    return { before, after: after as Buffer | null };
+  }
+
   it('splits a clip at its cut into the part before and the part after, each with its own picture and sound', async () => {
-    const made = await withInput(fixtures.redThenBlue, (input) => splitVideo(input, 1, 2, async (before, after) => ({
-      before: await readFile(before.path),
-      after: await readFile(after.path),
-    })));
+    const made = await splitParts(fixtures.redThenBlue, 1, 2);
     const parts: Record<'before' | 'after', string> = { before: path.join(directory, 'split-before.mp4'), after: path.join(directory, 'split-after.mp4') };
     await writeFile(parts.before, made.before);
-    await writeFile(parts.after, made.after);
+    await writeFile(parts.after, made.after!);
     for (const name of ['before', 'after'] as const) {
       const probe = await probeFile(parts[name]);
       expect(probe.durationSeconds, name).toBeCloseTo(1, 0);
@@ -804,13 +830,71 @@ describe('media-edit splits', () => {
     }
   });
 
-  it('refuses a cut that would leave less than half a second on a side, and holds the second part to the cap', async () => {
+  it('refuses a cut that would leave less than half a second on a side', async () => {
+    const never = { after: async () => undefined, before: async () => 'never' };
     await withInput(fixtures.redThenBlue, async (input) => {
-      await expect(splitVideo(input, MEDIA_EDIT_SPLIT_MIN_PART_SECONDS - 0.1, 2, async () => 'never')).rejects.toMatchObject({ problem: 'out-of-range' });
-      await expect(splitVideo(input, 1.7, 2, async () => 'never')).rejects.toMatchObject({ problem: 'out-of-range' });
+      await expect(splitVideo(input, MEDIA_EDIT_SPLIT_MIN_PART_SECONDS - 0.1, 2, never)).rejects.toMatchObject({ problem: 'out-of-range' });
+      await expect(splitVideo(input, 1.7, 2, never)).rejects.toMatchObject({ problem: 'out-of-range' });
     });
-    const args = buildSplitArgs('/clip.mp4', ['/a.mp4', '/b.mp4'], 20, 90);
-    const lengths = args.flatMap((arg, index) => (arg === '-t' ? [args[index + 1]] : []));
-    expect(lengths).toEqual(['20.000', `${(MEDIA_EDIT_MAX_INPUT_SECONDS - 20).toFixed(3)}`]);
+  });
+
+  it('makes its parts one after the other, never holding more scratch room than one trim and its check', async () => {
+    scratchRoom.most = 0;
+    const bytes = statSync(fixtures.redThenBlue).size;
+    await withInput(fixtures.redThenBlue, (input) => splitVideo({ ...input, bytes }, 1, 2, {
+      after: async () => undefined,
+      before: async () => undefined,
+    }));
+    // A part's room (as a trim's) and its first-frame check, never two parts' at once.
+    expect(scratchRoom.most).toBeLessThanOrEqual(clipOutputBudgetBytes(bytes) + MEDIA_EDIT_FRAME_MAX_OUTPUT_BYTES);
+    expect(scratchRoom.most).toBeLessThan(2 * clipOutputBudgetBytes(bytes));
+  });
+
+  it('cuts where the new shot starts, never giving a part a frame of the other, at 24 fps', async () => {
+    // 49 red frames then blue at 24 fps: the blue starts at 2.041667 s, which ffmpeg prints as
+    // 2.04167 and the nearest millisecond, 2.042, puts on the red side of the cut.
+    const shots = path.join(directory, 'red-49-then-blue-24fps.mp4');
+    encode(shots, [
+      '-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=24:d=2.0416667',
+      '-f', 'lavfi', '-i', 'color=c=blue:s=160x90:r=24:d=1',
+      '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]',
+      '-map', '[v]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+    ]);
+    const cut = await withInput(shots, async (input) => {
+      const probe = await probeMediaEditInput(input);
+      return findSceneCut(input, probe.durationSeconds!, probe.frameRate);
+    });
+    expect(cut).not.toBeNull();
+    expect(cut!).toBeLessThan(49 / 24);
+    expect(cut!).toBeGreaterThan(48 / 24);
+    const made = await splitParts(shots, cut!, 49 / 24 + 1);
+    const parts = { before: path.join(directory, 'shots-before.mp4'), after: path.join(directory, 'shots-after.mp4') };
+    await writeFile(parts.before, made.before);
+    await writeFile(parts.after, made.after!);
+    const lastOfBefore = await withInput(parts.before, (input) => takeVideoFrame(input, { at: 'last' }, (out) => readFile(out.path)));
+    const firstOfAfter = await withInput(parts.after, (input) => takeVideoFrame(input, { at: 'first' }, (out) => readFile(out.path)));
+    expect(isRed(await middleColour(lastOfBefore))).toBe(true);
+    expect(isBlue(await middleColour(firstOfAfter))).toBe(true);
+    // Half a frame before the found frame, rounded down: never the nearest millisecond.
+    expect(pickSceneCut([{ seconds: 2.04167, score: 0.9 }], 5, 24)).toBe(2.02);
+    expect(pickSceneCut([{ seconds: 2.04167, score: 0.9 }], 5)).toBe(2.041);
+  });
+
+  it('keeps no part with no picture: a cut where the sound outlasts the picture', async () => {
+    // A picture of 1 s with a sound of 3 s: the container says 3 s.
+    const shortPicture = path.join(directory, 'split-short-picture.mp4');
+    encode(shortPicture, [
+      '-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=10:d=1',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+    ]);
+    const kept = vi.fn();
+    await withInput(shortPicture, async (input) => {
+      await expect(splitVideo(input, 2, 3, { after: kept, before: kept })).rejects.toMatchObject({
+        problem: 'out-of-range',
+        message: 'The part after the cut has no picture. Split the clip at another point.',
+      });
+    });
+    expect(kept).not.toHaveBeenCalled();
   });
 });

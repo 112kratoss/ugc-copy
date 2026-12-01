@@ -46,6 +46,18 @@ import {
 const stagedRemoteMedia = vi.hoisted(() => ({ stageAllowlistedRemoteMedia: vi.fn() }));
 vi.mock('@/lib/staged-remote-media', () => stagedRemoteMedia);
 
+const sceneScan = vi.hoisted(() => ({ outOfTime: false }));
+vi.mock('@/lib/media-edit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/media-edit')>();
+  return {
+    ...actual,
+    findSceneCut: async (...args: Parameters<typeof actual.findSceneCut>) => {
+      if (sceneScan.outOfTime) throw new actual.MediaEditInputError('too-slow', 'This clip took too long to look through for its cut. Set a time to split it at.');
+      return actual.findSceneCut(...args);
+    },
+  };
+});
+
 let directory: string;
 let redThenBlue = '';
 let tooLong = '';
@@ -753,8 +765,9 @@ describe('executeWorkflowUtilityNode: split at the cut', () => {
       },
     });
     const snapshot = (result as unknown as { output_snapshot: { cutSeconds: number; durationSeconds: number; afterSeconds: number } }).output_snapshot;
-    expect(snapshot.cutSeconds).toBeCloseTo(1, 1);
-    expect(snapshot.durationSeconds + snapshot.afterSeconds).toBeCloseTo(2, 2);
+    // The blue starts at 1 s; at 10 fps the cut is half a frame before it.
+    expect(snapshot.cutSeconds).toBe(0.95);
+    expect(snapshot.durationSeconds).toBe(0.95);
     expect(calls.filter((call) => call.startsWith('upload'))).toEqual([`upload generated_videos/${after}`, `upload generated_videos/${before}`]);
     const first = await probeUpload(uploads.find((upload) => upload.filePath === before)!.bytes, 'split-before-upload.mp4');
     const second = await probeUpload(uploads.find((upload) => upload.filePath === after)!.bytes, 'split-after-upload.mp4');
@@ -780,6 +793,29 @@ describe('executeWorkflowUtilityNode: split at the cut', () => {
       status: 'succeeded',
       output_snapshot: { cutSeconds: 0.5, cutFoundBy: 'time' },
     });
+  });
+
+  it('cuts at the creator’s time when looking for the cut runs out of time, and says so when there is none', async () => {
+    sceneScan.outOfTime = true;
+    try {
+      const withTime = storage();
+      stages(redThenBlue);
+      const fallback = splitGraph({ cutAt: 'scene', atSeconds: 0.7 });
+      expect(await run({ supabase: withTime.supabase, graph: fallback.graph, nodeId: fallback.node.id })).toMatchObject({
+        status: 'succeeded',
+        output_snapshot: { cutSeconds: 0.7, cutFoundBy: 'time' },
+      });
+
+      const withoutTime = storage();
+      stages(redThenBlue);
+      const none = splitGraph();
+      expect(await run({ supabase: withoutTime.supabase, graph: none.graph, nodeId: none.node.id })).toMatchObject({
+        status: 'failed',
+        error_message: 'This clip took too long to look through for its cut. Set a time to split it at.',
+      });
+    } finally {
+      sceneScan.outOfTime = false;
+    }
   });
 
   it('says so when it finds no cut and has no time, or the time leaves too little on a side', async () => {
