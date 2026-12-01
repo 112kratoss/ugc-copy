@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Node's Blob, which an output is uploaded through: jsdom's has no stream().
 import { spawnSync } from 'node:child_process';
-import { closeSync, openSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, rmSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,6 +59,13 @@ vi.mock('@/lib/media-edit', async (importOriginal) => {
     },
   };
 });
+
+// This file's staging keeps to a root of its own. The capacity scan of a shared root opens other
+// files' workspaces, and one removed under it reads as unsafe (a race in staging-workspace.ts):
+// with many cuts here, a run of the whole suite could meet it.
+const ownTmp = mkdtempSync(path.join(os.tmpdir(), 'utility-steps-staging-'));
+process.env.TMPDIR = ownTmp;
+afterAll(() => rmSync(ownTmp, { recursive: true, force: true }));
 
 let directory: string;
 let redThenBlue = '';
