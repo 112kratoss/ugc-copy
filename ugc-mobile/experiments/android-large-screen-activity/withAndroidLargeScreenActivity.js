@@ -17,12 +17,15 @@ const {
  * 2. Phones keep portrait. Since 2026-08-29 (`d8a3aa63a`) the manifest locks no
  *    orientation, as Play's large-screen check asks, so a phone with auto-rotate
  *    on turns the app sideways, where the dock covers the feed and the reel's
- *    rail is cut (Phase 0). The activity asks for portrait while the screen's
+ *    rail is cut (Phase 0). The activity asks for portrait while the display's
  *    shorter side is under 600dp, and for no orientation once it is 600dp or
  *    more (a tablet, an unfolded foldable), checked again at every change of
- *    configuration. Android 16 ignores such a request on screens of 600dp or
- *    more for apps that target API 36, so on those the release is what Android
- *    does anyway; on older large screens it is what lets them turn.
+ *    configuration. The display, not the app's window: half of a tablet in split
+ *    screen is a narrow window on a large display, and an app fixed to portrait
+ *    there is letterboxed into a strip on Android 12L to 15. Android 16 ignores
+ *    such a request on displays of 600dp or more for apps that target API 36, so
+ *    on those the release is what Android does anyway; on older large screens it
+ *    is what lets them turn.
  */
 
 const PLUGIN_NAME = 'withAndroidLargeScreenActivity';
@@ -54,16 +57,29 @@ function compactPortraitLockMethods() {
     '  }',
     '',
     '  /**',
-    `   * Phones keep portrait; a screen whose shorter side is ${COMPACT_SCREEN_MAX_DP}dp or more (a tablet, an`,
+    `   * Phones keep portrait; a display whose shorter side is ${COMPACT_SCREEN_MAX_DP}dp or more (a tablet, an`,
     '   * unfolded foldable) turns freely, as Android 16 makes it for apps targeting API 36.',
     '   */',
     '  private fun applyCompactPortraitLock() {',
-    `    val wanted = if (resources.configuration.smallestScreenWidthDp < ${COMPACT_SCREEN_MAX_DP}) {`,
+    `    val wanted = if (displayShorterSideDp() < ${COMPACT_SCREEN_MAX_DP}) {`,
     '      android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT',
     '    } else {',
     '      android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED',
     '    }',
     '    if (requestedOrientation != wanted) requestedOrientation = wanted',
+    '  }',
+    '',
+    '  /** The display\'s shorter side in dp, whatever the window: in split screen the window is a part of it. */',
+    '  private fun displayShorterSideDp(): Float {',
+    '    val bounds = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {',
+    '      windowManager.maximumWindowMetrics.bounds',
+    '    } else {',
+    '      val metrics = android.util.DisplayMetrics()',
+    '      @Suppress("DEPRECATION")',
+    '      windowManager.defaultDisplay.getRealMetrics(metrics)',
+    '      android.graphics.Rect(0, 0, metrics.widthPixels, metrics.heightPixels)',
+    '    }',
+    '    return minOf(bounds.width(), bounds.height()) / resources.displayMetrics.density',
     '  }',
     `  ${END_MARK}`,
   ].map((line, index) => (index === 0 ? `  ${line}` : line)).join('\n');

@@ -2,7 +2,9 @@
 
 Status: **planned and parked (2026-12-02). Not yet built or run.** This is Phase 2 of the foldables and tablets plan (`archive/foldables-and-tablets-2026-12-01/` in the parent folder). The owner gave full permission for the plan on 2026-12-02. It is decision 2 there, recommended once Phase 1 passes on the iPad Air 11-inch.
 
-Today the app is iPhone-only (`ios.supportsTablet: false`, portrait only), and an iPad runs it in a compatibility window. That window is what Apple's reviewer has seen on an iPad Air 11-inch (M3). The edits in `app-json-changes.json` make it an iPad app. They move the iOS runtime fingerprint, so they wait here for an iOS store build: updates published from main keep reaching iOS 0.1.10 (runtime `b15a04bb`).
+Today the app is iPhone-only (`ios.supportsTablet: false`, portrait only), and an iPad runs it in a compatibility window. That window is what Apple's reviewer has seen on an iPad Air 11-inch (M3). The edits in `app-json-changes.json` make it an iPad app.
+
+They change `app.json`, which `@expo/fingerprint` hashes into **both** platforms' runtime fingerprints. So they wait here for a release of both platforms, and updates published from main keep reaching iOS 0.1.10 (runtime `b15a04bb`) and Android meanwhile. Graduating them for one platform's build strands the other's updates; see `../android-large-screen-activity/README.md`, "When to apply", for the shared choice.
 
 ## What changes
 
@@ -20,16 +22,15 @@ The JavaScript is ready for it. The layouts read the window's width through `lib
    - in a resized window (iPadOS windowing);
    - with Stage Manager.
    Cover sign-in, Home, Explore, the reel, the post page, comments, Create, the composer, Profile, Credits and Settings.
-3. **The scene lifecycle.** Apple's TN3187 says apps built with the SDK after iOS 26 must use scenes or they will not launch. Expo SDK 55 builds without them. Check what Expo's next SDK does before the first build on Xcode 27, which is now on the dev Mac (27.2).
+3. **The scene lifecycle, for every iOS build and not only an iPad one.** Apple's TN3187 says apps built with the SDK after iOS 26 must use scenes or they will not launch. Expo SDK 55's generated project has no scene manifest, so any build on Xcode 27 (now on the dev Mac, 27.2) is exposed: the iPhone app as much as the iPad one. Check which Xcode the EAS image for the next store build uses, and what Expo's next SDK does, before that build.
 4. **The iPhone Duo.** It needs the iOS 27 simulator runtime: `xcodebuild -downloadPlatform iOS`, started 2026-12-02. Check it closed, half-open and open with the simulator panel's `set_posture`, both before these edits (an iPhone-only app on its open screen) and after.
 5. **Apple's app-resizability skill** (`xcrun agent skills export --output-dir ~/.claude/skills`, Xcode 27). The owner runs it, and a session started afterwards loads it. Read it before the build.
 
 ## How to apply (at the iOS store build)
 
 1. Make the two edits from `app-json-changes.json` in `app.json`.
-2. Update the iPad orientation assertion in `__tests__/android-config.test.ts`.
-3. Move this README's status line to the top as "Graduated on …".
-4. `__tests__/ios-ipad-native.test.ts` follows the edits either way.
+2. Move this README's status line to the top as "Graduated on …".
+3. `__tests__/ios-ipad-native.test.ts` follows the edits either way. `__tests__/android-config.test.ts` checks only the iPhone key, which does not change.
 
 ## How to check
 
@@ -37,4 +38,6 @@ Build a dev client with the edits. It needs a path without a space for CocoaPods
 
 ## How to reverse
 
-Leave `app.json` as it is. Once shipped, a later build can only remove iPad support through a new store version, and iPad users then keep the version they have, so decide before the first build.
+Before it ships: leave `app.json` as it is.
+
+After it ships, it cannot be undone. App Store Connect refuses an update that drops a device family the previous version supported, so once a version with iPad support is on the store, every later version keeps it. It is a one-way product decision, the owner's decision 2 in the plan. Make it before the first build that carries it.

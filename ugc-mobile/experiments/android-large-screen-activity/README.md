@@ -14,12 +14,26 @@ The plugin sits here, outside `plugins/` and outside `app.json`'s plugin list, s
    - Some foldables change density between their two screens. A display-size setting does too.
 2. **Phones keep portrait.**
    - Since 2026-08-29 (`d8a3aa63a`, "resolve Play quality warnings") the manifest locks no orientation, as Play's large-screen check asks. So a phone with auto-rotate on turns the app sideways. There, Home's dock covers the feed and the reel's rail is cut off at both ends (Phase 0, `phase0/android-01`–`03`).
-   - The activity asks for portrait while `smallestScreenWidthDp` is under 600, and for no orientation at 600 or more. It checks again in `onConfigurationChanged`, so folding or unfolding a foldable re-decides.
-   - Android 16 ignores such requests on screens of 600dp or more for apps targeting API 36 (this app does), so on those screens Android already lets the app turn. On older large screens (a foldable on Android 14 or 15), releasing the lock is what lets them turn.
+   - The activity asks for portrait while the **display's** shorter side is under 600dp, and for no orientation at 600dp or more.
+     - It measures with `windowManager.maximumWindowMetrics` from Android 11, and the display's real metrics before that.
+     - It measures the display, not the window. Half of a tablet in split screen is a narrow window on a large display, and on Android 12L to 15 an app fixed to portrait there is letterboxed into a strip (the first review caught this).
+     - It checks again in `onConfigurationChanged`, so folding or unfolding a foldable re-decides: the outer screen is a phone and the inner one is not.
+   - Android 16 ignores such requests on displays of 600dp or more for apps targeting API 36 (this app does), so on those displays Android already lets the app turn. On older large screens (a foldable on Android 14 or 15), releasing the lock is what lets them turn.
    - The manifest stays without a lock, so Play's large-screen check stays clear.
-   - In split screen Android ignores orientation requests, so a narrow half of a tablet is not forced upright.
 
 iOS needs neither change. `app.json` locks iPhones to portrait (`UISupportedInterfaceOrientations`). iPad is the separate experiment in `../ios-ipad-native/`.
+
+## When to apply: it moves both fingerprints
+
+`@expo/fingerprint` hashes the whole app config, and every plugin file it loads, into **both** platforms' runtime fingerprints. So adding this plugin to `app.json` moves the iOS runtime as well as Android's.
+
+Graduated for an Android-only build (the Android 0.1.10 build waiting on Play), it would stop updates published from main from reaching iOS 0.1.10 (runtime `b15a04bb`) until the next iOS store build. The only way round that is publishing iOS updates from an older ref.
+
+The choice is the owner's. Either:
+- cut the Android 0.1.10 build and an iOS 0.1.11 build together, both carrying it (with `../ios-ipad-native/`), which keeps to the owner's rule that one store build carries all native changes; or
+- leave it parked through the Android-only build and graduate it at the next release of both platforms.
+
+`experiments/fingerprint-dev-only/README.md` describes the same trade-off for a one-platform release. The guard test cannot see an Android-only build at 0.1.10 (no version bump), so this README and the store-build notes carry the reminder.
 
 ## How to apply (at the store build)
 

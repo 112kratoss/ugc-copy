@@ -18,7 +18,10 @@ const plugin = require(join(projectRoot, shipped ? shippedAt : parkedAt)) as {
   addDensityConfigChange: (manifest: unknown) => unknown;
 };
 
-/** The main activity Expo SDK 55's template writes, as `expo prebuild` left it in `android/` (2026-09-04). */
+/**
+ * The main activity `expo prebuild` generated in `ugc-mobile/android/` (2026-09-04), whole: the
+ * splash block, the delegate and the back handling around the `onCreate` the plugin follows.
+ */
 const TEMPLATE_MAIN_ACTIVITY = `package com.magicbooklet.mobile
 import expo.modules.splashscreen.SplashScreenManager
 
@@ -26,14 +29,63 @@ import android.os.Build
 import android.os.Bundle
 
 import com.facebook.react.ReactActivity
+import com.facebook.react.ReactActivityDelegate
+import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
+import com.facebook.react.defaults.DefaultReactActivityDelegate
+
+import expo.modules.ReactActivityDelegateWrapper
 
 class MainActivity : ReactActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
+    // Set the theme to AppTheme BEFORE onCreate to support
+    // coloring the background, status bar, and navigation bar.
+    // This is required for expo-splash-screen.
+    // setTheme(R.style.AppTheme);
+    // @generated begin expo-splashscreen - expo prebuild (DO NOT MODIFY) sync-f3ff59a738c56c9a6119210cb55f0b613eb8b6af
     SplashScreenManager.registerOnActivity(this)
+    // @generated end expo-splashscreen
     super.onCreate(null)
   }
 
+  /**
+   * Returns the name of the main component registered from JavaScript. This is used to schedule
+   * rendering of the component.
+   */
   override fun getMainComponentName(): String = "main"
+
+  /**
+   * Returns the instance of the [ReactActivityDelegate]. We use [DefaultReactActivityDelegate]
+   * which allows you to enable New Architecture with a single boolean flags [fabricEnabled]
+   */
+  override fun createReactActivityDelegate(): ReactActivityDelegate {
+    return ReactActivityDelegateWrapper(
+          this,
+          BuildConfig.IS_NEW_ARCHITECTURE_ENABLED,
+          object : DefaultReactActivityDelegate(
+              this,
+              mainComponentName,
+              fabricEnabled
+          ){})
+  }
+
+  /**
+    * Align the back button behavior with Android S
+    * where moving root activities to background instead of finishing activities.
+    * @see <a href="https://developer.android.com/reference/android/app/Activity#onBackPressed()">onBackPressed</a>
+    */
+  override fun invokeDefaultOnBackPressed() {
+      if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
+          if (!moveTaskToBack(false)) {
+              // For non-root activities, use the default implementation to finish them.
+              super.invokeDefaultOnBackPressed()
+          }
+          return
+      }
+
+      // Use the default back button implementation on Android S
+      // because it's doing more than [Activity.moveTaskToBack] in fact.
+      super.invokeDefaultOnBackPressed()
+  }
 }
 `;
 
@@ -75,7 +127,8 @@ describe('Android large-screen activity', () => {
 
   it('is still parked only because 0.1.10 is the newest store version', () => {
     // A version past 0.1.10 is the next store build: it carries this, or says why not.
-    // The Android 0.1.10 build, still to be cut, should carry it too: graduate it before dispatching that build.
+    // An Android-only build at 0.1.10 cannot be seen from here, and graduating for it would move
+    // the iOS runtime too (the README's "When to apply"): that choice is the owner's.
     if (parked) {
       expect(JSON.parse(read('app.json')).expo.version).toBe('0.1.10');
     }
@@ -93,7 +146,15 @@ describe('Android large-screen activity', () => {
     const patched = plugin.addCompactPortraitLock(TEMPLATE_MAIN_ACTIVITY);
     expect(patched).toContain('super.onCreate(null)\n    applyCompactPortraitLock()');
     expect(patched).toContain('override fun onConfigurationChanged(newConfig: android.content.res.Configuration)');
-    expect(patched).toContain('smallestScreenWidthDp < 600');
+    // The display's shorter side, not the window's: half of a tablet in split screen is a narrow window.
+    expect(patched).toContain('displayShorterSideDp() < 600');
+    expect(patched).toContain('windowManager.maximumWindowMetrics.bounds');
+    expect(patched).toContain('getRealMetrics(metrics)');
+    expect(patched).not.toContain('smallestScreenWidthDp');
+    // The template's own parts are all still there.
+    for (const kept of ['SplashScreenManager.registerOnActivity(this)', 'createReactActivityDelegate', 'invokeDefaultOnBackPressed']) {
+      expect(patched).toContain(kept);
+    }
     expect(patched).toContain('SCREEN_ORIENTATION_PORTRAIT');
     expect(patched).toContain('SCREEN_ORIENTATION_UNSPECIFIED');
     // Inside the class, which still closes once at the end.
