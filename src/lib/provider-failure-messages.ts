@@ -41,6 +41,23 @@ const PROVIDER_FAILURE_RULES: readonly ProviderFailureRule[] = [
       'This model would not accept the reference image because it looks like a photo of a real person. Try a reference image without a recognisable face, or generate this with a different video model.',
     retryable: false,
   },
+  {
+    // A model's own safety filter turned down the prompt, an input or what it made.
+    // GPT Image 2 says the picture "may violate OpenAI's content policies", Flux 2 Pro
+    // that the prompt "was flagged by website as violating content policies", Nano
+    // Banana 2 and Seedream that "the input or output was flagged as sensitive", and
+    // OpenAI's image API documents "rejected as a result of our safety system". Shown
+    // as is, they named the provider and spoke as its maker. The same run meets the
+    // same filter, so it is not offered again. The credits are left to the creator
+    // pages, which already say they are back.
+    patterns: [
+      /content[ _-]?polic(?:y|ies)/i,
+      /flagged as sensitive/i,
+      /safety system/i,
+    ],
+    message: 'This model’s safety check blocked this creation. Change your prompt or picture and try again.',
+    retryable: false,
+  },
 ];
 
 /**
