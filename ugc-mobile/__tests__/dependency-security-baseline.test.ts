@@ -6,8 +6,14 @@ const projectRoot = process.cwd();
 const packageJson = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8')) as {
   overrides?: Record<string, string>;
 };
+type LockEntry = {
+  version?: string;
+  dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+};
 const packageLock = JSON.parse(readFileSync(join(projectRoot, 'package-lock.json'), 'utf8')) as {
-  packages?: Record<string, { version?: string }>;
+  packages?: Record<string, LockEntry>;
 };
 
 /**
@@ -17,7 +23,9 @@ const packageLock = JSON.parse(readFileSync(join(projectRoot, 'package-lock.json
  * names what still covers it.
  */
 const FLOORS: Record<string, Record<string, string>> = {
-  'brace-expansion': { 5: '5.0.9' },
+  // GHSA-6j4f-fj2g-mc7p (below 5.0.10), GHSA-qhr7-859c-m2p7 (below 5.0.11) and
+  // GHSA-q2hr-2g5m-vwhr (below 5.0.12).
+  'brace-expansion': { 5: '5.0.12' },
   nanoid: { 3: '3.3.18' },
   postcss: { 8: '8.5.23' },
   // GHSA-2883-xcg3-v3hh covers 3.0.0 to 3.15.1 and 4.0.0 to 4.3.1. Expo SDK
@@ -49,7 +57,21 @@ function versionAtLeast(version: string, minimum: string) {
 
 describe('mobile dependency security baseline', () => {
   it('pins brace-expansion with an override', () => {
-    expect(packageJson.overrides?.['brace-expansion']).toBe('5.0.9');
+    expect(packageJson.overrides?.['brace-expansion']).toBe('5.0.13');
+  });
+
+  // The override hands every caller line 5, whose CommonJS build exports
+  // `{ expand }` where lines 1 to 4 exported the function itself. Main keeps a
+  // patch that makes the export callable for minimatch 3; SDK 58's only caller
+  // is minimatch 10, which reads `expand`, so the patch is not carried. A caller
+  // of an older line fails here until that patch comes back.
+  it('gives the pinned brace-expansion only to callers of its line-5 API', () => {
+    const callers = Object.entries(packageLock.packages ?? {}).flatMap(([location, entry]) => {
+      const range = { ...entry.peerDependencies, ...entry.optionalDependencies, ...entry.dependencies }['brace-expansion'];
+      return range ? [{ location, range }] : [];
+    });
+    expect(callers.length).toBeGreaterThan(0);
+    expect(callers.filter(({ range }) => !/^[\^~]?5\./.test(range))).toEqual([]);
   });
 
   // A package no longer installed has nothing left to remediate; a nested copy
