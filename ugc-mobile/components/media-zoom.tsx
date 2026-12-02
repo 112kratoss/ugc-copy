@@ -118,7 +118,7 @@ import {
 } from '@/components/apple-zoom';
 import { forgetAppleZoomSurface, noteAppleZoomPopBegan, noteAppleZoomPopEnded, registerAppleZoomSurface } from '@/lib/apple-zoom-surface';
 import { LetterboxBands } from '@/components/letterbox-bands';
-import { reelScreenFor } from '@/lib/reel-panel-layout';
+import { crossesIntoPanel, reelScreenFor } from '@/lib/reel-panel-layout';
 import { TopScrim } from '@/components/top-scrim';
 import { resolvedTopInset } from '@/lib/safe-area';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -2330,17 +2330,24 @@ export function useMediaZoomStage({
         requestAnimationFrame(() => measureTile(framesLeft - 1));
         return;
       }
-      // On the window, not the reel's pane: a tile beside the details panel is on screen too.
-      if (!isReturnableRect(rect, layerScreen.width > 0 ? layerScreen : screenRef.current)) {
+      const alone = pictureOnly && !beforeHandoff;
+      const live = !beforeHandoff && !alone;
+      // Where the close can fly. A picture flown by the layer (alone, or before
+      // the hand-off) crosses the whole window, so a tile beside the details
+      // panel of an expanded window is in reach. The reel shrinking itself (a
+      // clip, a post swiped to) does so inside its stage, which is the pane
+      // beside the panel (lib/reel-panel-layout.ts): its tile must lie in the
+      // pane, or the window slid under the panel and was cut at the pane's edge
+      // (review of #1011), and such a close is the plain fade instead.
+      const reach = live ? screenRef.current : layerScreen.width > 0 ? layerScreen : screenRef.current;
+      if (!isReturnableRect(rect, reach) || (live && crossesIntoPanel(rect, screenRef.current, layerScreen))) {
         cannotFly();
         return;
       }
-      const alone = pictureOnly && !beforeHandoff;
       if (nativeZoom && !alone) {
         cannotFly();
         return;
       }
-      const live = !beforeHandoff && !alone;
       const geometry: ZoomGeometry = {
         screen: screenRef.current,
         tile: rect,

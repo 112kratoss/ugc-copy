@@ -8,8 +8,9 @@ import { useSyncExternalStore } from 'react';
  * light status bar and dark navigation bar stood over the light grid (review
  * of #947).
  *
- * Held apart from the reel's state and read by the system bars alone, so the
- * close setting off does not draw the reel again on its first frames.
+ * Held apart from the reel's state and read by the system bars and the details
+ * panel of an expanded window alone, so the close setting off does not draw the
+ * reel again on its first frames.
  */
 export interface ReelClosing {
   isClosing: () => boolean;

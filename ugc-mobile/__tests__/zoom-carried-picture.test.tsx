@@ -293,7 +293,8 @@ describe('the reel slide that draws it', () => {
   });
 
   it("draws the slide's rail and caption after its media, and the reel's shade and Back after the slides", () => {
-    const onePage = slide.slice(slide.indexOf('if (pages.length <= 1) {'), slide.indexOf('</View>\n    );\n  }'));
+    const onePage = slide.slice(slide.indexOf('if (!paged) {'), slide.indexOf('</View>\n    );\n  }'));
+    expect(slide.indexOf('if (!paged) {')).toBeGreaterThan(-1);
     expect(onePage.indexOf('{renderChrome()}')).toBeGreaterThan(onePage.indexOf('<MediaSlidePage'));
     const pages = slide.slice(slide.indexOf('<Animated.FlatList\n        ref={horizontalRef}'));
     expect(pages.indexOf('{renderChrome()}')).toBeGreaterThan(pages.indexOf('<MediaSlidePage'));

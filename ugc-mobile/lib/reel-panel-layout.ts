@@ -53,3 +53,17 @@ export function reelScreenFor(window: { width: number; height: number }): { widt
   const panel = reelPanelLayout(window);
   return panel ? { width: panel.reelWidth, height: window.height } : { width: window.width, height: window.height };
 }
+
+/**
+ * Whether a tile reaches past the reel's pane into the details panel beside it
+ * (`window` wider than `pane`). A close the reel draws itself shrinks inside its
+ * pane and cannot follow a tile there (components/media-zoom.tsx). Never on a
+ * window with no panel, whose pane is the window.
+ */
+export function crossesIntoPanel(
+  tile: { x: number; width: number },
+  pane: { width: number },
+  window: { width: number },
+) {
+  return window.width > pane.width + 0.5 && tile.x + tile.width > pane.width + 0.5;
+}

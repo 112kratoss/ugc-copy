@@ -108,19 +108,21 @@ export default function PostScreen() {
   const { width: windowWidth, height } = useWindowDimensions();
   // On an expanded window the details stand beside the post, as beside the
   // reel (lib/reel-panel-layout.ts): the post and its thread take the rest of
-  // the window, and there is no page to swipe to.
+  // the window, and there is no page to swipe to. A post with no details keeps
+  // the whole window (`width`, below).
   const detailsPanel = reelPanelLayout({ width: windowWidth, height });
-  const width = detailsPanel?.reelWidth ?? windowWidth;
   const pagerRef = useRef<FlatList<'post' | 'details'>>(null);
   // The arrow belongs to the post page: on the way to Details it leaves with
   // that page, under the finger, instead of standing over the Details header,
   // and comes back with it. Followed on the native side, as the reel's is.
   const [pagerScrollX] = useState(() => new Animated.Value(0, { useNativeDriver: true }));
+  // The pager pages only where the details are a page of their own, a page as
+  // wide as the window.
   const backShift = useMemo(() => pagerScrollX.interpolate({
-    inputRange: [0, width],
-    outputRange: [0, -width],
+    inputRange: [0, windowWidth],
+    outputRange: [0, -windowWidth],
     extrapolate: 'clamp',
-  }), [pagerScrollX, width]);
+  }), [pagerScrollX, windowWidth]);
   const onPagerScroll = useMemo(() => Animated.event(
     [{ nativeEvent: { contentOffset: { x: pagerScrollX } } }],
     { useNativeDriver: true },
@@ -305,6 +307,7 @@ export default function PostScreen() {
   const detailsItem = item && isCoveredNsfwPost(item) ? revealedItem : item;
   const hasDetails = Boolean(detailsItem && hasImmersiveDetailsPage(detailsItem));
   const detailsBeside = Boolean(detailsPanel) && hasDetails;
+  const width = detailsBeside && detailsPanel ? detailsPanel.reelWidth : windowWidth;
   const pages = useMemo<Array<'post' | 'details'>>(
     () => (hasDetails && !detailsBeside ? ['post', 'details'] : ['post']),
     [detailsBeside, hasDetails]

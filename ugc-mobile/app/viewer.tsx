@@ -447,7 +447,6 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   const reelWidth = detailsPanel?.reelWidth ?? width;
   const reelScreen = useMemo(() => ({ width: reelWidth, height }), [height, reelWidth]);
   const detailsPage = !detailsPanel;
-  const reelClosed = useReelClosing(closing);
   const insets = useSafeAreaInsets();
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
@@ -1072,11 +1071,21 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // Gated on focus: the listener would otherwise outlive a push to a creator
   // profile or the sign-in screen and swallow their back key.
   useHardwareBack(isFocused && detailsOpenForActive, showMediaForActive);
+  // Beside the details panel the thread is open in the panel, over no media:
+  // Back is back to the details, not out of the reel, and only while the reel
+  // has the screen (a profile pushed from the thread keeps its own back key).
+  const panelThreadOpen = Boolean(detailsPanel) && Boolean(activeItem) && commentsOpenItemId === activeItem?.id;
+  const closePanelThread = useCallback(() => {
+    setCommentsReplyToId(null);
+    setCommentsOpenItemId(null);
+  }, []);
+  useHardwareBack(isFocused && panelThreadOpen, closePanelThread);
   // Android's back key leaves the reel the way its own Back control does, so
   // the post shrinks into the tile it came from instead of being cut away. A
-  // sheet or the details page answers the key first and keeps this switched off.
+  // sheet, the details page or the panel's thread answers the key first and
+  // keeps this switched off.
   useHardwareBack(
-    isFocused && !detailsOpenForActive && !overlayOpenItemId,
+    isFocused && !detailsOpenForActive && !overlayOpenItemId && !panelThreadOpen,
     zoom.dismiss
   );
   const feedSessionId = (laneBacked ? laneSource.feedSessionId : sourceQuery.data?.feedSessionId) ?? routeFeedSessionId ?? null;
@@ -2060,6 +2069,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
             setEndSlidePage(items.length);
             setActionsOpenItemId(null);
             setUnlockRemixOpenItemId(null);
+            if (detailsPanel) closePanelThread();
             return;
           }
           if (endSlidePage !== null) setEndSlidePage(null);
@@ -2084,6 +2094,10 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           setActiveIndex(clampedIndex);
           setActionsOpenItemId(null);
           setUnlockRemixOpenItemId(null);
+          // Beside the panel the reel swipes with a thread open. It belongs to
+          // the post it was opened on: the next post lands with its details,
+          // and a reply named for the last one is not carried to it.
+          if (detailsPanel) closePanelThread();
         }}
         onScrollToIndexFailed={({ index }) => {
           requestAnimationFrame(() => {
@@ -2321,7 +2335,8 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     </View>
     </MediaZoomStage>
     {detailsPanel ? (
-      activeItem ? (
+      // The closing slide is no post's: the panel stands empty beside it.
+      activeItem && !onEndSlide ? (
         <ReelDetailsPanel
           item={activeItem}
           width={detailsPanel.panelWidth}
@@ -2329,7 +2344,8 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           topInset={topInset}
           bottomInset={bottomInset}
           // In as the reel lands, out as its close sets off.
-          shown={zoom.landed && zoom.drawn && !reelClosed}
+          landed={zoom.landed && zoom.drawn}
+          closing={closing}
           groundStyle={zoom.groundStyle}
           stageStyle={zoom.stageStyle}
           commentsOpen={commentsOpenItemId === activeItem.id}
@@ -2354,7 +2370,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           remixLoading={remixingItemId === activeItem.id}
           saveLoading={saveMutation.isPending && saveMutation.variables?.postId === activeItem.showcasePostId}
         />
-      ) : <ReelDetailsPanelGround width={detailsPanel.panelWidth} />
+      ) : <ReelDetailsPanelGround width={detailsPanel.panelWidth} groundStyle={zoom.groundStyle} stageStyle={zoom.stageStyle} />
     ) : null}
     </View>
     </ViewerActionsMenuProvider>
@@ -2774,6 +2790,11 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   }, [authReturnTo, toggleFollow, user]);
 
   const pages = useMemo(() => buildImmersiveSlidePages(item, { detailsPage }), [detailsPage, item]);
+  // A turn across an expanded window takes the details page out of the slide or
+  // puts it back. The slide keeps the shape a phone draws it in, a pager with its
+  // details page or a page alone, so its media page stays mounted and a clip
+  // keeps its place through the turn instead of starting over (review of #1011).
+  const paged = useMemo(() => buildImmersiveSlidePages(item).length > 1, [item]);
   const currentHorizontalIndex = Math.max(0, pages.findIndex((page) => slidePageKey(page) === pageKey));
   // Apply the requested page when the native scroll view is created, so Read
   // more never flashes the media page before its first layout.
@@ -2977,7 +2998,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
     );
   };
 
-  if (pages.length <= 1) {
+  if (!paged) {
     return (
       <ReelScrubberContext.Provider value={scrubber}>
       <View collapsable={false} onLayout={onLayoutAsNeighbour} accessibilityElementsHidden={!active} importantForAccessibility={active ? 'auto' : 'no-hide-descendants'} style={{ width, height }}>
@@ -3084,7 +3105,9 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
           />
           </View>
         ))}
-        scrollEnabled={active}
+        // Beside the details panel a slide may be its media page alone, with
+        // nowhere to go sideways.
+        scrollEnabled={active && pages.length > 1}
         showsHorizontalScrollIndicator={false}
         style={{ width, height, backgroundColor: ground }}
         windowSize={IMMERSIVE_HORIZONTAL_LIST_TUNING.windowSize}

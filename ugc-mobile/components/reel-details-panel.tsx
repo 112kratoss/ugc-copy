@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useDeferredValue, useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import Reanimated from 'react-native-reanimated';
 
@@ -9,6 +9,8 @@ import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
 import { BackGlyph } from '@/lib/platform-glyphs';
 import { getDetailsTitle, type PostDetailsSection } from '@/lib/post-details-view-model';
+import { useReelClosing, type ReelClosing } from '@/lib/reel-closing';
+import { REEL_DETAILS_PAGE_PARTS, REEL_SLIDE_BUILD_STEP_MS } from '@/lib/reel-slide-build';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 
@@ -24,16 +26,27 @@ import { useAppTheme } from '@/lib/theme-context';
  * the sheet's is on a phone, so a reader paging through posts reads no threads.
  *
  * It belongs to the reel, so it is dark in both schemes, as the details page is.
- * It fades in as the reel arrives and out as it leaves (`shown`), never popping
- * in beside a reel still growing out of its tile.
+ * It fades in as the reel lands and out as its close sets off, never popping in
+ * beside a reel still growing out of its tile. It listens for the close itself,
+ * so a reel without a panel (every phone) is not drawn again as one begins.
+ *
+ * The details page is 75 to 90 views and a recipe read: built whole in the
+ * render a swipe lands in, it held the frames that land it (review of #1011).
+ * So the panel follows the post in a deferred render with the post's facts
+ * alone, then adds the page's other parts one at a time while the reel rests on
+ * the post, at the steps the reel builds its swipe-left pages in
+ * (lib/reel-slide-build.ts). Its reads (the recipe, the settings, the stills)
+ * start with the second part, so a reader swiping on reads nothing.
  */
+
 export function ReelDetailsPanel({
   item,
   width,
   height,
   topInset,
   bottomInset,
-  shown,
+  landed,
+  closing,
   groundStyle,
   stageStyle,
   commentsOpen,
@@ -57,8 +70,10 @@ export function ReelDetailsPanel({
   height: number;
   topInset: number;
   bottomInset: number;
-  /** The reel is up, not growing out of its tile or shrinking back into it. */
-  shown: boolean;
+  /** The reel has landed: not growing out of its tile any more. */
+  landed: boolean;
+  /** The reel's close, which takes the panel out as it sets off (lib/reel-closing.ts). */
+  closing: ReelClosing;
   /**
    * The reel's own ground as its zoom runs (`useMediaZoomStage`'s `groundStyle`
    * and `stageStyle`): the panel's side darkens with the reel as a post grows
@@ -86,7 +101,20 @@ export function ReelDetailsPanel({
 }) {
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
+  const closed = useReelClosing(closing);
+  const shown = landed && !closed;
   const [appearance] = useState(() => new Animated.Value(shown ? 1 : 0, { useNativeDriver: true }));
+
+  // The post the panel draws, a render behind the reel, and how many parts of
+  // its page are built: its facts on landing, a part more each step at rest.
+  const shownItem = useDeferredValue(item);
+  const [build, setBuild] = useState(() => ({ id: item.id, parts: 1 }));
+  const parts = build.id === shownItem.id ? build.parts : 1;
+  useEffect(() => {
+    if (!shown || parts >= REEL_DETAILS_PAGE_PARTS) return undefined;
+    const timer = setTimeout(() => setBuild({ id: shownItem.id, parts: parts + 1 }), REEL_SLIDE_BUILD_STEP_MS);
+    return () => clearTimeout(timer);
+  }, [parts, shown, shownItem.id]);
 
   useEffect(() => {
     const animation = Animated.timing(appearance, {
@@ -100,20 +128,11 @@ export function ReelDetailsPanel({
   }, [appearance, reducedMotion, shown]);
 
   const translateX = appearance.interpolate({ inputRange: [0, 1], outputRange: [reducedMotion ? 0 : 12, 0] });
-  const threadPostId = item.canComment ? item.showcasePostId ?? null : null;
+  const threadPostId = shownItem.canComment ? shownItem.showcasePostId ?? null : null;
 
   return (
     <View style={{ width, height }}>
-    <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, stageStyle]}>
-      <Reanimated.View
-        style={[{
-          flex: 1,
-          borderLeftWidth: StyleSheet.hairlineWidth,
-          borderLeftColor: theme.colors.border,
-          backgroundColor: theme.colors.app,
-        }, groundStyle]}
-      />
-    </Reanimated.View>
+    <PanelGround groundStyle={groundStyle} stageStyle={stageStyle} />
     <Animated.View
       pointerEvents={shown ? 'auto' : 'none'}
       accessibilityElementsHidden={!shown}
@@ -130,16 +149,16 @@ export function ReelDetailsPanel({
           <View style={{ paddingTop: topInset + 4, paddingBottom: 6, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <IconButton icon={BackGlyph} label="Back to details" onPress={onCloseComments} />
             <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.text, ...appTheme.type.cardTitle, fontWeight: '800' }}>
-              {getDetailsTitle(item)}
+              {getDetailsTitle(shownItem)}
             </Text>
           </View>
           <PostComments
             key={threadPostId}
             presentation="panel"
             postId={threadPostId}
-            postCreatorId={item.creatorId ?? null}
-            postTitle={item.title}
-            commentCount={item.commentCount}
+            postCreatorId={shownItem.creatorId ?? null}
+            postTitle={shownItem.title}
+            commentCount={shownItem.commentCount}
             authReturnTo={authReturnTo}
             deliveryId={deliveryId}
             initialReplyToId={initialReplyToId}
@@ -150,12 +169,12 @@ export function ReelDetailsPanel({
       ) : (
         <View style={{ flex: 1 }}>
           <PostDetailsPage
-            key={item.id}
-            active
+            key={shownItem.id}
+            active={parts > 1}
             authReturnTo={authReturnTo}
             bottomInset={bottomInset}
             height={height}
-            item={item}
+            item={shownItem}
             initialSection={initialSection}
             onActionsOpen={onActionsOpen}
             onComments={threadPostId ? onOpenComments : undefined}
@@ -163,6 +182,7 @@ export function ReelDetailsPanel({
             onRecreate={onRecreate}
             onSave={onSave}
             onShare={onShare}
+            parts={parts}
             remixLoading={remixLoading}
             saveLoading={saveLoading}
             topInset={topInset}
@@ -176,20 +196,40 @@ export function ReelDetailsPanel({
 }
 
 /**
- * The panel's place while no post stands in it (the reel's first load), so the
- * reel is laid out in its pane from the first frame and does not move over
- * when the post arrives.
+ * The panel's place while no post stands in it: the reel's first load, so the
+ * reel is laid out in its pane from the first frame and does not move over when
+ * the post arrives, and the reel's closing slide. Given the reel's ground, it
+ * clears with the reel as a close shrinks it.
  */
-export function ReelDetailsPanelGround({ width }: { width: number }) {
+export function ReelDetailsPanelGround({
+  width,
+  groundStyle,
+  stageStyle,
+}: {
+  width: number;
+  groundStyle?: StyleProp<ViewStyle>;
+  stageStyle?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <View style={{ width }}>
+      <PanelGround groundStyle={groundStyle} stageStyle={stageStyle} />
+    </View>
+  );
+}
+
+/** The panel's dark ground and its edge, drawn with the reel's ground as the zoom runs. */
+function PanelGround({ groundStyle, stageStyle }: { groundStyle?: StyleProp<ViewStyle>; stageStyle?: StyleProp<ViewStyle> }) {
   const theme = useAppTheme();
   return (
-    <View
-      style={{
-        width,
-        borderLeftWidth: StyleSheet.hairlineWidth,
-        borderLeftColor: theme.colors.border,
-        backgroundColor: theme.colors.app,
-      }}
-    />
+    <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, stageStyle]}>
+      <Reanimated.View
+        style={[{
+          flex: 1,
+          borderLeftWidth: StyleSheet.hairlineWidth,
+          borderLeftColor: theme.colors.border,
+          backgroundColor: theme.colors.app,
+        }, groundStyle]}
+      />
+    </Reanimated.View>
   );
 }

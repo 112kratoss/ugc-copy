@@ -3,7 +3,7 @@
 
 import React from 'react';
 import renderer from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ImmersivePreviewItem } from '../lib/immersive-preview-view-model';
 
@@ -42,7 +42,9 @@ vi.mock('@/components/comments-sheet', () => ({
   PostComments: (props: MockProps) => React.createElement('post-comments', props),
 }));
 
-import { ReelDetailsPanel } from '../components/reel-details-panel';
+import { ReelDetailsPanel, ReelDetailsPanelGround } from '../components/reel-details-panel';
+import { createReelClosing } from '../lib/reel-closing';
+import { REEL_SLIDE_BUILD_STEP_MS } from '../lib/reel-slide-build';
 
 function post(overrides: Partial<ImmersivePreviewItem> = {}): ImmersivePreviewItem {
   return {
@@ -68,41 +70,111 @@ function renderPanel(props: Partial<React.ComponentProps<typeof ReelDetailsPanel
     onSave: vi.fn(),
     onShare: vi.fn(),
   };
+  const closing = createReelClosing();
+  const element = (next: Partial<React.ComponentProps<typeof ReelDetailsPanel>> = {}) => (
+    <ReelDetailsPanel
+      item={post()}
+      width={410}
+      height={800}
+      topInset={24}
+      bottomInset={48}
+      landed
+      closing={closing}
+      commentsOpen={false}
+      authReturnTo="/viewer?source=showcase-feed&initialId=post-1"
+      deliveryId={null}
+      initialReplyToId={null}
+      remixLoading={false}
+      saveLoading={false}
+      {...handlers}
+      {...props}
+      {...next}
+    />
+  );
   let tree!: renderer.ReactTestRenderer;
   renderer.act(() => {
-    tree = renderer.create(
-      <ReelDetailsPanel
-        item={post()}
-        width={410}
-        height={800}
-        topInset={24}
-        bottomInset={48}
-        shown
-        commentsOpen={false}
-        authReturnTo="/viewer?source=showcase-feed&initialId=post-1"
-        deliveryId={null}
-        initialReplyToId={null}
-        remixLoading={false}
-        saveLoading={false}
-        {...handlers}
-        {...props}
-      />,
-    );
+    tree = renderer.create(element());
   });
-  return { tree, handlers };
+  const rerender = (next: Partial<React.ComponentProps<typeof ReelDetailsPanel>>) => {
+    renderer.act(() => {
+      tree.update(element(next));
+    });
+  };
+  return { tree, handlers, closing, rerender };
+}
+
+/** The reel rests on the post for one step of the build. */
+function restOneStep() {
+  renderer.act(() => {
+    vi.advanceTimersByTime(REEL_SLIDE_BUILD_STEP_MS);
+  });
 }
 
 describe('the details panel beside the reel', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('shows the post\'s details, whole and without a way back, as the swipe-left page did', () => {
     const { tree, handlers } = renderPanel();
+    restOneStep();
+    restOneStep();
     const details = tree.root.findByType('post-details-page' as never);
     expect(details.props.active).toBe(true);
+    expect(details.props.parts).toBe(3);
     expect(details.props.width).toBe(410);
     // No page to go back from: the panel stands beside the media.
     expect(details.props.onBack).toBeUndefined();
     // Its Comments button opens the thread in the panel.
     expect(details.props.onComments).toBe(handlers.onOpenComments);
     expect(tree.root.findAllByType('post-comments' as never)).toHaveLength(0);
+  });
+
+  it('lands with the post\'s facts alone, and builds the rest and reads only while the reel rests on it', () => {
+    const { tree } = renderPanel();
+    const page = () => tree.root.findByType('post-details-page' as never);
+    // The landing draws the facts, and reads nothing: not the recipe, the
+    // settings or the stills (`active`).
+    expect(page().props.parts).toBe(1);
+    expect(page().props.active).toBe(false);
+    restOneStep();
+    expect(page().props.parts).toBe(2);
+    expect(page().props.active).toBe(true);
+    restOneStep();
+    expect(page().props.parts).toBe(3);
+    restOneStep();
+    expect(page().props.parts).toBe(3);
+  });
+
+  it('starts again from the facts on the post a swipe lands on', () => {
+    const { tree, rerender } = renderPanel();
+    restOneStep();
+    restOneStep();
+    rerender({ item: post({ id: 'post-2', showcasePostId: 'post-2', title: 'Night market' }) });
+    const page = tree.root.findByType('post-details-page' as never);
+    expect(page.props.item.id).toBe('post-2');
+    expect(page.props.parts).toBe(1);
+    expect(page.props.active).toBe(false);
+    // A reader swiping on before the step builds and reads nothing more.
+    rerender({ item: post({ id: 'post-3', showcasePostId: 'post-3', title: 'Lanterns' }) });
+    renderer.act(() => {
+      vi.advanceTimersByTime(REEL_SLIDE_BUILD_STEP_MS - 1);
+    });
+    expect(tree.root.findByType('post-details-page' as never).props.parts).toBe(1);
+    restOneStep();
+    expect(tree.root.findByType('post-details-page' as never).props.parts).toBe(2);
+  });
+
+  it('builds nothing more while the reel has not landed', () => {
+    const { tree } = renderPanel({ landed: false });
+    restOneStep();
+    restOneStep();
+    const page = tree.root.findByType('post-details-page' as never);
+    expect(page.props.parts).toBe(1);
+    expect(page.props.active).toBe(false);
   });
 
   it('opens the thread in place of the details, and reads it only then', () => {
@@ -133,11 +205,37 @@ describe('the details panel beside the reel', () => {
     expect(layers[1].props.style).toEqual(expect.arrayContaining([groundStyle]));
   });
 
-  it('takes no touches and hides from a screen reader while the reel is not up', () => {
-    const { tree } = renderPanel({ shown: false });
+  it('takes no touches and hides from a screen reader until the reel lands', () => {
+    const { tree } = renderPanel({ landed: false });
     const surface = tree.root.findByType('animated-view' as never);
     expect(surface.props.pointerEvents).toBe('none');
     expect(surface.props.accessibilityElementsHidden).toBe(true);
     expect(surface.props.importantForAccessibility).toBe('no-hide-descendants');
+  });
+
+  it('goes as the reel\'s close sets off, which it hears for itself', () => {
+    const { tree, closing } = renderPanel();
+    expect(tree.root.findByType('animated-view' as never).props.pointerEvents).toBe('auto');
+    renderer.act(() => {
+      closing.setClosing();
+    });
+    const surface = tree.root.findByType('animated-view' as never);
+    expect(surface.props.pointerEvents).toBe('none');
+    expect(surface.props.accessibilityElementsHidden).toBe(true);
+  });
+});
+
+describe('the panel\'s place with no post in it', () => {
+  it('keeps the panel\'s width, and clears with the reel\'s ground when given it', () => {
+    const groundStyle = { opacity: 0.2 };
+    const stageStyle = { opacity: 0.7 };
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(<ReelDetailsPanelGround width={410} groundStyle={groundStyle} stageStyle={stageStyle} />);
+    });
+    expect(tree.root.findAllByType('view' as never)[0].props.style).toEqual({ width: 410 });
+    const layers = tree.root.findAllByType('reanimated-view' as never);
+    expect(layers[0].props.style).toEqual(expect.arrayContaining([stageStyle]));
+    expect(layers[1].props.style).toEqual(expect.arrayContaining([groundStyle]));
   });
 });
