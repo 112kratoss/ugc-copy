@@ -52,8 +52,13 @@ vi.mock('react-native', () => ({
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
   useWindowDimensions: () => React.useSyncExternalStore(windowState.subscribe, windowState.read),
 }));
+/** The window's safe-area insets: the left one is what the rail and the sidebar run under. */
+const insetsState = vi.hoisted(() => ({ insets: { top: 24, bottom: 34, left: 0, right: 0 } }));
 vi.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ top: 24, bottom: 34, left: 0, right: 0 }),
+  useSafeAreaInsets: () => insetsState.insets,
+}));
+vi.mock('@react-native-async-storage/async-storage', () => ({
+  default: { getItem: async () => null, setItem: async () => undefined },
 }));
 
 import { Screen } from '../components/ui';
@@ -65,14 +70,16 @@ import {
   useContentFrame,
 } from '../lib/use-content-frame';
 import { useReadableColumn } from '../lib/use-readable-column';
+import { resetSidebarPreferenceForTests, setSidebarFolded } from '../lib/sidebar-preference';
 
 /**
  * `useContentFrame()` is the room a screen has: inside the tabs the frame the
  * tabs layout provides, outside them the window, and the window again under
  * `CoversNavigation` (Create, which covers the rail as it covers the dock).
- * These hold the plumbing: a screen reads the frame, a frame narrower than the
- * window (what a rail makes) reaches it, and a mounted tree follows the window
- * through a fold without being mounted anew.
+ * These hold the plumbing: a screen reads the frame the shell leaves it (the
+ * dock's whole window on a phone, the room beside the rail or the sidebar on a
+ * wider one), and a mounted tree follows the window, the left inset and the
+ * folded sidebar without being mounted anew.
  */
 
 interface Probe {
@@ -145,12 +152,14 @@ const beside = (shell: AppShellLayout) => (children: React.ReactNode) => (
 const covering = (outer: (children: React.ReactNode) => React.ReactElement) => (children: React.ReactNode) =>
   outer(<CoversNavigation>{children}</CoversNavigation>);
 
-/** A tablet held sideways with an 80pt rail at its side: the shape W1 gives it. */
+/** A tablet held sideways with the 80pt rail at its side: the sidebar folded. */
 const RAIL_SHELL: AppShellLayout = {
   window: { width: 1280, height: 800 },
   navigation: 'rail',
   navigationWidth: 80,
-  frame: { width: 1200, height: 800 },
+  navigationInset: 0,
+  holdsSidebar: true,
+  frame: { width: 1200, height: 800, windowClass: 'expanded' },
 };
 
 function screenPadding(wrap: (children: React.ReactNode) => React.ReactElement, insideTab: boolean) {
@@ -170,146 +179,186 @@ function screenPadding(wrap: (children: React.ReactNode) => React.ReactElement, 
   return { side: style.paddingHorizontal, bottom: style.paddingBottom };
 }
 
-describe('useContentFrame', () => {
-  let consoleError: MockInstance<typeof console.error>;
-  beforeEach(() => {
-    windowState.size = { width: 411, height: 923, scale: 2.625, fontScale: 1 };
-    const print = console.error.bind(console);
-    consoleError = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-      if (typeof args[0] === 'string' && args[0].startsWith('react-test-renderer is deprecated')) return;
-      print(...args);
-    });
+function quietRendererWarning() {
+  const print = console.error.bind(console);
+  return vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+    if (typeof args[0] === 'string' && args[0].startsWith('react-test-renderer is deprecated')) return;
+    print(...args);
   });
-  afterEach(() => consoleError.mockRestore());
+}
 
-  it('is the window inside the tabs at every width the plan checks', () => {
-    for (const [width, height] of [[411, 923], [599, 900], [600, 960], [701, 841], [800, 1280], [840, 1180], [1280, 800]]) {
+let consoleError: MockInstance<typeof console.error>;
+beforeEach(() => {
+  windowState.size = { width: 411, height: 923, scale: 2.625, fontScale: 1 };
+  insetsState.insets = { top: 24, bottom: 34, left: 0, right: 0 };
+  resetSidebarPreferenceForTests();
+  consoleError = quietRendererWarning();
+});
+afterEach(() => consoleError.mockRestore());
+
+describe('useContentFrame', () => {
+  it('is the room beside the navigation inside the tabs, at every width the plan checks', () => {
+    const rooms: [number, number, ContentFrame, string][] = [
+      [411, 923, { width: 411, height: 923, windowClass: 'compact' }, 'dock'],
+      [599, 900, { width: 599, height: 900, windowClass: 'compact' }, 'dock'],
+      [600, 960, { width: 520, height: 960, windowClass: 'medium' }, 'rail'],
+      [701, 841, { width: 621, height: 841, windowClass: 'medium' }, 'rail'],
+      [800, 1280, { width: 584, height: 1280, windowClass: 'medium' }, 'sidebar'],
+      [840, 1180, { width: 624, height: 1180, windowClass: 'expanded' }, 'sidebar'],
+      [1280, 800, { width: 1064, height: 800, windowClass: 'expanded' }, 'sidebar'],
+      [923, 411, { width: 843, height: 411, windowClass: 'expanded' }, 'rail'],
+    ];
+    for (const [width, height, frame, navigation] of rooms) {
       windowState.size = { ...windowState.size, width, height };
       const probe = probeIn(inTabs);
-      expect(probe.frame).toEqual({ width, height });
-      expect(probe.shell.navigation).toBe('dock');
-      expect(probe.shell.navigationWidth).toBe(0);
+      expect(probe.frame).toEqual(frame);
+      expect(probe.shell.navigation).toBe(navigation);
     }
   });
 
   it('is the window outside the tabs: a pushed screen, a sheet, a screen drawn alone', () => {
-    for (const [width, height] of [[411, 923], [701, 841], [1280, 800]]) {
+    for (const [width, height, windowClass] of [[411, 923, 'compact'], [701, 841, 'medium'], [1280, 800, 'expanded']] as const) {
       windowState.size = { ...windowState.size, width, height };
       const probe = probeIn(alone);
-      expect(probe.frame).toEqual({ width, height });
+      expect(probe.frame).toEqual({ width, height, windowClass });
       expect(probe.shell.navigation).toBe('dock');
     }
   });
 
   it('follows the window through a fold and an unfold, in one mounted tree', () => {
     const probe = mountProbe(inTabs);
-    expect(probe.latest.frame).toEqual({ width: 411, height: 923 });
+    expect(probe.latest.frame).toEqual({ width: 411, height: 923, windowClass: 'compact' });
     resizeWindow(701, 841);
-    expect(probe.latest.frame).toEqual({ width: 701, height: 841 });
+    expect(probe.latest.shell.navigation).toBe('rail');
+    expect(probe.latest.frame).toEqual({ width: 621, height: 841, windowClass: 'medium' });
     resizeWindow(411, 923);
-    expect(probe.latest.frame).toEqual({ width: 411, height: 923 });
+    expect(probe.latest.shell.navigation).toBe('dock');
+    expect(probe.latest.frame).toEqual({ width: 411, height: 923, windowClass: 'compact' });
     resizeWindow(1280, 800);
-    expect(probe.latest.frame).toEqual({ width: 1280, height: 800 });
+    expect(probe.latest.shell.navigation).toBe('sidebar');
+    expect(probe.latest.frame).toEqual({ width: 1064, height: 800, windowClass: 'expanded' });
     // The same reader, laid out again at each size: nothing was mounted anew.
     expect(probe.mounts).toBe(1);
     probe.unmount();
   });
 
+  it('follows the sidebar folded and opened again, in one mounted tree', () => {
+    windowState.size = { width: 1280, height: 800, scale: 2, fontScale: 1 };
+    const probe = mountProbe(inTabs);
+    expect(probe.latest.shell.navigation).toBe('sidebar');
+    renderer.act(() => setSidebarFolded(true));
+    expect(probe.latest.shell.navigation).toBe('rail');
+    expect(probe.latest.frame.width).toBe(1200);
+    renderer.act(() => setSidebarFolded(false));
+    expect(probe.latest.frame.width).toBe(1064);
+    expect(probe.mounts).toBe(1);
+    probe.unmount();
+  });
+
+  it("starts the frame after the window's left inset, which the navigation runs under", () => {
+    windowState.size = { width: 923, height: 411, scale: 2.625, fontScale: 1 };
+    insetsState.insets = { top: 0, bottom: 24, left: 32, right: 0 };
+    const probe = probeIn(inTabs);
+    expect(probe.shell.navigationWidth).toBe(112);
+    expect(probe.frame.width).toBe(811);
+    // A phone upright ignores it: the dock spans the window as it always has.
+    windowState.size = { width: 411, height: 923, scale: 2.625, fontScale: 1 };
+    expect(probeIn(inTabs).frame.width).toBe(411);
+  });
+
   it("is the tabs' frame, not the window, when the navigation takes room at the side", () => {
     windowState.size = { width: 1280, height: 800, scale: 2, fontScale: 1 };
     const probe = probeIn(beside(RAIL_SHELL));
-    expect(probe.frame).toEqual({ width: 1200, height: 800 });
+    expect(probe.frame).toEqual({ width: 1200, height: 800, windowClass: 'expanded' });
     expect(probe.shell).toBe(RAIL_SHELL);
   });
 });
 
 describe('a screen that covers the navigation (Create)', () => {
-  let consoleError: MockInstance<typeof console.error>;
-  beforeEach(() => {
-    windowState.size = { width: 411, height: 923, scale: 2.625, fontScale: 1 };
-    const print = console.error.bind(console);
-    consoleError = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-      if (typeof args[0] === 'string' && args[0].startsWith('react-test-renderer is deprecated')) return;
-      print(...args);
-    });
-  });
-  afterEach(() => consoleError.mockRestore());
-
-  it('is laid out in the window beside the rail, as outside the tabs', () => {
+  it('is laid out in the window beside the rail and the sidebar, as outside the tabs', () => {
     windowState.size = { width: 1280, height: 800, scale: 2, fontScale: 1 };
-    const probe = probeIn(covering(beside(RAIL_SHELL)));
-    expect(probe.frame).toEqual({ width: 1280, height: 800 });
-    expect(probe.shell.navigation).toBe('dock');
-    expect(probe.shell.navigationWidth).toBe(0);
-    // The window's readable column: 640 wide, 320 in from each side, not centred in the rail's 1200.
-    expect(probe.column).toEqual({ width: 640, inset: 320 });
-    expect(probe.column).toEqual(probeIn(alone).column);
+    for (const outer of [beside(RAIL_SHELL), inTabs]) {
+      const probe = probeIn(covering(outer));
+      expect(probe.frame).toEqual({ width: 1280, height: 800, windowClass: 'expanded' });
+      expect(probe.shell.navigation).toBe('dock');
+      expect(probe.shell.navigationWidth).toBe(0);
+      // The window's readable column: 640 wide, 320 in from each side, not centred in the room beside the navigation.
+      expect(probe.column).toEqual({ width: 640, inset: 320 });
+      expect(probe.column).toEqual(probeIn(alone).column);
+    }
   });
 
   it("pads its Screen from the window, as Create's pushed route does", () => {
     windowState.size = { width: 1280, height: 800, scale: 2, fontScale: 1 };
-    expect(screenPadding(covering(beside(RAIL_SHELL)), true)).toEqual(screenPadding(alone, true));
-    expect(screenPadding(covering(beside(RAIL_SHELL)), false)).toEqual(screenPadding(alone, false));
+    for (const outer of [beside(RAIL_SHELL), inTabs]) {
+      expect(screenPadding(covering(outer), true)).toEqual(screenPadding(alone, true));
+      expect(screenPadding(covering(outer), false)).toEqual(screenPadding(alone, false));
+    }
   });
 
   it('follows the window through a fold in one mounted tree', () => {
     const probe = mountProbe(covering(inTabs));
-    expect(probe.latest.frame).toEqual({ width: 411, height: 923 });
+    expect(probe.latest.frame).toEqual({ width: 411, height: 923, windowClass: 'compact' });
     resizeWindow(701, 841);
-    expect(probe.latest.frame).toEqual({ width: 701, height: 841 });
+    expect(probe.latest.frame).toEqual({ width: 701, height: 841, windowClass: 'medium' });
     resizeWindow(411, 923);
-    expect(probe.latest.frame).toEqual({ width: 411, height: 923 });
+    expect(probe.latest.frame).toEqual({ width: 411, height: 923, windowClass: 'compact' });
     expect(probe.mounts).toBe(1);
     probe.unmount();
   });
 });
 
 describe('what reads the frame', () => {
-  let consoleError: MockInstance<typeof console.error>;
-  beforeEach(() => {
-    const print = console.error.bind(console);
-    consoleError = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-      if (typeof args[0] === 'string' && args[0].startsWith('react-test-renderer is deprecated')) return;
-      print(...args);
-    });
-  });
-  afterEach(() => consoleError.mockRestore());
-
   it('centres the readable column in the frame', () => {
     windowState.size = { width: 1280, height: 800, scale: 2, fontScale: 1 };
     // The window's column: 640 wide, 320 in from each side.
-    expect(probeIn(inTabs).column).toEqual({ width: 640, inset: 320 });
     expect(probeIn(alone).column).toEqual({ width: 640, inset: 320 });
-    // Beside a rail: 640 wide, centred in the 1200 left beside it.
+    // Beside the sidebar: 640 wide, centred in the 1064 left beside it.
+    expect(probeIn(inTabs).column).toEqual({ width: 640, inset: 212 });
+    // Beside the rail: centred in the 1200.
     expect(probeIn(beside(RAIL_SHELL)).column).toEqual({ width: 640, inset: 280 });
   });
 
   it("keeps a phone's column the phone's width with no inset", () => {
-    windowState.size = { width: 411, height: 923, scale: 2.625, fontScale: 1 };
     expect(probeIn(inTabs).column).toEqual({ width: 411, inset: 0 });
   });
 
-  it("pads a tab's Screen exactly as before on a phone and inside the tabs at every class", () => {
-    for (const [width, height] of [[411, 923], [701, 841], [800, 1280], [1280, 800]]) {
-      windowState.size = { width, height, scale: 2, fontScale: 1 };
+  it("reads a medium window's frame under 600 as a medium window's, not a phone's", () => {
+    // 640 leaves 560 beside the rail: the column is the frame's 560, capped at 640, with no inset.
+    windowState.size = { width: 640, height: 900, scale: 2, fontScale: 1 };
+    expect(probeIn(inTabs).frame).toEqual({ width: 560, height: 900, windowClass: 'medium' });
+    expect(probeIn(inTabs).column).toEqual({ width: 560, inset: 0 });
+  });
+
+  it("pads a tab's Screen exactly as before on a phone", () => {
+    for (const width of [360, 393, 411, 599]) {
+      windowState.size = { width, height: 900, scale: 2, fontScale: 1 };
       const padding = screenPadding(inTabs, true);
-      const inset = width < 600 ? 0 : (width - 640) / 2;
-      expect(padding.side).toBe(appTheme.spacing.screen + inset);
+      expect(padding.side).toBe(appTheme.spacing.screen);
       // iOS's inset as given: 34.
       expect(padding.bottom).toBe(getMagicTabBarMetrics(width, 34).contentBottomPadding);
     }
   });
 
-  it("pads a tab's Screen from the frame and the shell's room when the navigation is beside it", () => {
+  it("pads a tab's Screen from the frame and the shell's room beside the rail and the sidebar", () => {
+    const rooms: [number, number, number][] = [
+      // window width, height, the readable column's inset in the frame
+      [701, 841, 0],
+      [800, 1280, 0],
+      [1280, 800, 212],
+    ];
+    for (const [width, height, inset] of rooms) {
+      windowState.size = { width, height, scale: 2, fontScale: 1 };
+      const padding = screenPadding(inTabs, true);
+      expect(padding.side).toBe(appTheme.spacing.screen + inset);
+      // Nothing floats over the content beside a rail or a sidebar: only the home indicator's room.
+      expect(padding.bottom).toBe(34);
+    }
     windowState.size = { width: 1280, height: 800, scale: 2, fontScale: 1 };
-    const padding = screenPadding(beside(RAIL_SHELL), true);
-    expect(padding.side).toBe(appTheme.spacing.screen + 280);
-    // Nothing floats over the content beside a rail: only the home indicator's room.
-    expect(padding.bottom).toBe(34);
+    expect(screenPadding(beside(RAIL_SHELL), true)).toEqual({ side: appTheme.spacing.screen + 280, bottom: 34 });
   });
 
   it("leaves a pushed screen's Screen at its own bottom padding", () => {
-    windowState.size = { width: 411, height: 923, scale: 2.625, fontScale: 1 };
     expect(screenPadding(alone, false)).toEqual({ side: appTheme.spacing.screen, bottom: 36 });
     expect(screenPadding(inTabs, false)).toEqual({ side: appTheme.spacing.screen, bottom: 36 });
   });

@@ -13,13 +13,15 @@ export interface ReadableColumn {
  * the one way a screen of rows and fields keeps them together on a foldable or
  * a tablet. The room is the content frame (`lib/use-content-frame.tsx`): on a
  * tab screen what the navigation leaves beside it, on a pushed screen the
- * window. A screen adds `inset` to the side padding it already has, on its
+ * window; the kind of column is the window's class, so beside the rail a frame
+ * under 600 is still a medium window's. A screen adds `inset` to the side
+ * padding it already has, on its
  * scroll content and on any bar of buttons it pins, and sizes anything it
  * measures from that room (a carousel's cards, a photo's widest) from `width`
  * instead. A compact window answers its own width and no inset, so the screen
  * draws on a phone exactly as it did before.
  */
 export function useReadableColumn(): ReadableColumn {
-  const { width } = useContentFrame();
-  return { width: readableColumnWidth(width), inset: readableColumnInset(width) };
+  const { width, windowClass } = useContentFrame();
+  return { width: readableColumnWidth(width, windowClass), inset: readableColumnInset(width, windowClass) };
 }

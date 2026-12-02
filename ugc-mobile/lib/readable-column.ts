@@ -1,4 +1,4 @@
-import { readableColumnMaxWidth, windowClassFor } from './window-class';
+import { readableColumnMaxWidth, windowClassFor, type WindowClass } from './window-class';
 
 /**
  * Where a screen's content sits on a wide window (foldables and tablets plan,
@@ -23,20 +23,23 @@ import { readableColumnMaxWidth, windowClassFor } from './window-class';
  */
 
 /**
- * The readable column's width in this window: the window's own on a compact
- * one, and on a wider one the window's up to `READABLE_COLUMN_MAX_WIDTH`.
+ * The readable column's width in this room (a window, or a tab screen's frame):
+ * the room's own in a compact window, and in a wider one the room's up to
+ * `READABLE_COLUMN_MAX_WIDTH`. `windowClass` is the window's class, which a
+ * width given alone is read as: beside the rail a frame under 600 is still a
+ * medium window's (#1018's review, finding 4).
  */
-export function readableColumnWidth(windowWidth: number): number {
-  const max = readableColumnMaxWidth(windowWidth);
-  return max === null ? windowWidth : Math.min(windowWidth, max);
+export function readableColumnWidth(width: number, windowClass: WindowClass = windowClassFor(width)): number {
+  const max = readableColumnMaxWidth(width, windowClass);
+  return max === null ? width : Math.min(width, max);
 }
 
 /**
- * How far in from each side of the window the readable column starts: the
- * padding a screen adds to its own on each side. 0 on a compact window.
+ * How far in from each side of the room the readable column starts: the
+ * padding a screen adds to its own on each side. 0 in a compact window.
  */
-export function readableColumnInset(windowWidth: number): number {
-  return (windowWidth - readableColumnWidth(windowWidth)) / 2;
+export function readableColumnInset(width: number, windowClass: WindowClass = windowClassFor(width)): number {
+  return (width - readableColumnWidth(width, windowClass)) / 2;
 }
 
 /**
@@ -73,14 +76,17 @@ export interface HomeFeedColumn {
 
 /**
  * Home's column in a frame this wide: Home's content frame, the room the
- * navigation leaves the tab (`lib/use-content-frame.tsx`), which until a rail
- * takes room at the side is the window. A compact one keeps the column where
- * it has always been, against the left edge (`inset` 0): a phone is never
- * wider than the column, and the hard rule is that a phone draws as today.
+ * navigation leaves the tab (`lib/use-content-frame.tsx`). A compact window
+ * keeps the column where it has always been, against the left edge (`inset`
+ * 0): a phone is never wider than the column, and the hard rule is that a phone
+ * draws as today. A medium or expanded window centres it in the frame, however
+ * narrow the frame: beside the rail a 600pt window leaves 520, and the column
+ * stands 45 in from the rail rather than against it (#1018's review, finding
+ * 4). `windowClass` is the window's class, which a width given alone is read as.
  */
-export function homeFeedColumn(frameWidth: number): HomeFeedColumn {
+export function homeFeedColumn(frameWidth: number, windowClass: WindowClass = windowClassFor(frameWidth)): HomeFeedColumn {
   const width = Math.min(frameWidth, HOME_FEED_COLUMN_MAX_WIDTH);
-  if (windowClassFor(frameWidth) === 'compact') return { width, inset: 0 };
+  if (windowClass === 'compact') return { width, inset: 0 };
   return { width, inset: (frameWidth - width) / 2 };
 }
 
@@ -95,10 +101,15 @@ export const WIDE_WINDOW_MEDIA_HEIGHT_SHARE = 0.8;
  * In Home's 430 column it binds only on such short wide windows; a tablet or a
  * foldable never reaches it (see `HOME_FEED_COLUMN_MAX_WIDTH` for what it does
  * to a phone's turn). Given Home's content frame (`lib/use-content-frame.tsx`),
- * as tall as the window beside every form of the navigation.
+ * as tall as the window beside every form of the navigation, and the window's
+ * class, which a width given alone is read as.
  */
-export function feedMediaMaxHeight(frameWidth: number, frameHeight: number): number | null {
-  if (windowClassFor(frameWidth) === 'compact') return null;
+export function feedMediaMaxHeight(
+  frameWidth: number,
+  frameHeight: number,
+  windowClass: WindowClass = windowClassFor(frameWidth),
+): number | null {
+  if (windowClass === 'compact') return null;
   return Math.round(frameHeight * WIDE_WINDOW_MEDIA_HEIGHT_SHARE);
 }
 

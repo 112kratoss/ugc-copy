@@ -60,4 +60,13 @@ describe('shouldOpenWorkspaceSideMenu', () => {
       start: { x: 16, y: 196 },
     })).toBe(false);
   });
+
+  it('measures the zone from the screen edge, and nothing left of it is in it', () => {
+    // Points are the screen's (the layer turns the window's into them): left of
+    // 0 is the navigation beside the screen, where the screen is not drawn but
+    // for a frame of a sidebar's fold.
+    expect(shouldTrackWorkspaceSideMenuTouchStart({ start: { x: 0, y: 196 } })).toBe(true);
+    expect(shouldTrackWorkspaceSideMenuTouchStart({ start: { x: -1, y: 196 } })).toBe(false);
+    expect(shouldTrackWorkspaceSideMenuTouchStart({ start: { x: -126, y: 196 } })).toBe(false);
+  });
 });

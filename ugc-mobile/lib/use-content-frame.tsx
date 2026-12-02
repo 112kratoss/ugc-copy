@@ -1,41 +1,30 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { useContext, useMemo, type ReactNode } from 'react';
 import { useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AppShellContext } from './app-shell-context';
 import { appShellFor, dockShellFor, type AppShellLayout, type ContentFrame } from './app-shell-layout';
+import { useSidebarFolded } from './sidebar-preference';
+
+export { AppShellContext, CoversNavigation } from './app-shell-context';
 
 /**
- * The tabs' shell (`lib/app-shell-layout.ts`), from the tabs layout down to
- * every tab screen. Null outside the tabs. Exported for tests, which give a
- * screen a frame narrower than its window; the app sets it only through
- * `AppShellProvider`.
- */
-export const AppShellContext = createContext<AppShellLayout | null>(null);
-
-/**
- * Gives the tab screens the shell for the window as it is now. Drawn by
- * `app/(tabs)/_layout.tsx` around the tabs, so every tab screen and what it
- * draws is inside it, and nothing pushed over the tabs is.
+ * Gives the tab screens the shell for the window as it is now: its size, its
+ * left safe-area inset (which the rail and the sidebar run under) and whether
+ * the person folded the sidebar. Drawn by `app/(tabs)/_layout.tsx` around the
+ * tabs, so every tab screen and what it draws is inside it, and nothing pushed
+ * over the tabs is. A fold, a turn or a fold of the sidebar gives the same
+ * screens a new shell; nothing is mounted anew.
  */
 export function AppShellProvider({ children }: { children: ReactNode }) {
   const { width, height } = useWindowDimensions();
-  const shell = useMemo(() => appShellFor({ width, height }), [width, height]);
+  const { left } = useSafeAreaInsets();
+  const sidebarFolded = useSidebarFolded();
+  const shell = useMemo(
+    () => appShellFor({ width, height }, { leftInset: left, sidebarFolded }),
+    [width, height, left, sidebarFolded],
+  );
   return <AppShellContext.Provider value={shell}>{children}</AppShellContext.Provider>;
-}
-
-/**
- * Says that what it draws covers the tabs' navigation, as Create does: the
- * plan's decision D3 has the reel, Create, the composer and every pushed screen
- * cover the rail and the sidebar as they cover the dock. Everything under it is
- * laid out in the window, as outside the tabs: `useContentFrame()` answers the
- * window and `useAppShell()` the dock's shell of it. So a screen drawn both on a
- * tab and on a pushed route (Create's creators, also at `create/[tool]`) lays
- * out the same in both, and none of it is centred in room the rail would leave.
- * `app/(tabs)/_layout.tsx` keeps a covering route's scene the whole window and
- * hides the navigation over it; `__tests__/tab-screens-read-content-frame.test.ts`
- * holds the Create route to drawing this.
- */
-export function CoversNavigation({ children }: { children: ReactNode }) {
-  return <AppShellContext.Provider value={null}>{children}</AppShellContext.Provider>;
 }
 
 /**
@@ -54,8 +43,10 @@ export function useAppShell(): AppShellLayout {
 
 /**
  * The room this screen is laid out in: inside the tabs, the window less what
- * the navigation takes at its side; outside them, the window. Tab screens read
- * this where they read `useWindowDimensions` for a size
+ * the navigation takes at its side; outside them, the window. With it, the
+ * window's class (`windowClass`), which every layout rule is given beside the
+ * frame's width: the class decides the kind of layout, the frame its sizes.
+ * Tab screens read this where they read `useWindowDimensions` for a size
  * (`__tests__/tab-screens-read-content-frame.test.ts` holds them to it), and
  * keep reading the window for the text size and the pixel density.
  */

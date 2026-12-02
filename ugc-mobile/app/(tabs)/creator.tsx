@@ -3,8 +3,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { AiDataConsentOnOpen } from '@/components/ai-data-consent-on-open';
 import { ContentPolicyGate } from '@/components/content-policy-gate';
 import { MediaCreationScreen } from '@/components/media-creation-screen';
+import { CoversNavigation } from '@/lib/app-shell-context';
 import type { CreatorToolId } from '@/lib/types';
-import { CoversNavigation } from '@/lib/use-content-frame';
 
 function firstParam(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;

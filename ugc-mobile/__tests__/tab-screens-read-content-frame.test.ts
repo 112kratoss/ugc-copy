@@ -189,6 +189,52 @@ export function windowSizeReads(source: string): string[] {
   return reads;
 }
 
+/**
+ * The rules that lay a tab screen out in its frame, and how many arguments a
+ * call gives when it passes the window's class, always the last (#1018's
+ * review, finding 4). Given a width alone a rule reads it as a window's, which
+ * beside the rail is wrong: a 600pt window leaves a frame of 520, a phone's
+ * width, in a medium window.
+ */
+const FRAME_RULES: Record<string, number> = {
+  adaptiveGridColumns: 3,
+  readableColumnMaxWidth: 2,
+  readableColumnWidth: 2,
+  readableColumnInset: 2,
+  homeFeedColumn: 2,
+  feedMediaMaxHeight: 3,
+  profileGridLayout: 2,
+  getShowcaseGridLayout: 2,
+};
+
+/** How many arguments each call of `name` in `source` is given (its own definition left out). */
+export function callArgumentCounts(source: string, name: string): number[] {
+  const code = withoutImports(withoutComments(source));
+  const counts: number[] = [];
+  for (const match of code.matchAll(new RegExp(`(?<![\\w$.])${escapeRegExp(name)}\\s*\\(`, 'g'))) {
+    if (/\bfunction\s*$/.test(code.slice(0, match.index))) continue;
+    const parts: string[] = [];
+    let current = '';
+    let depth = 0;
+    for (let index = (match.index ?? 0) + match[0].length; index < code.length; index += 1) {
+      const character = code[index];
+      if ('([{'.includes(character)) depth += 1;
+      else if (')]}'.includes(character)) {
+        if (depth === 0) break;
+        depth -= 1;
+      } else if (character === ',' && depth === 0) {
+        parts.push(current);
+        current = '';
+        continue;
+      }
+      current += character;
+    }
+    parts.push(current);
+    counts.push(parts.filter((part) => part.trim().length > 0).length);
+  }
+  return counts;
+}
+
 function read(file: string) {
   return readFileSync(join(ROOT, file), 'utf8');
 }
@@ -324,6 +370,19 @@ describe('importsOf', () => {
   });
 });
 
+describe('callArgumentCounts', () => {
+  it("counts a call's arguments, nested calls and lists as one each, and skips the definition", () => {
+    expect(callArgumentCounts('const column = homeFeedColumn(width);', 'homeFeedColumn')).toEqual([1]);
+    expect(callArgumentCounts('homeFeedColumn(frame.width, frame.windowClass)', 'homeFeedColumn')).toEqual([2]);
+    expect(callArgumentCounts('useMemo(() => getShowcaseGridLayout(width, windowClass), [width, windowClass])', 'getShowcaseGridLayout'))
+      .toEqual([2]);
+    expect(callArgumentCounts('f(a, g(b, c), [d, e], { x: 1, y: 2 },)', 'f')).toEqual([4]);
+    expect(callArgumentCounts('export function homeFeedColumn(frameWidth: number, windowClass = windowClassFor(frameWidth)) {}', 'homeFeedColumn'))
+      .toEqual([]);
+    expect(callArgumentCounts('layout.homeFeedColumn(width); myhomeFeedColumn(width);', 'homeFeedColumn')).toEqual([]);
+  });
+});
+
 describe('tab screens read the content frame', () => {
   const modules = tabScreenModules();
 
@@ -354,6 +413,23 @@ describe('tab screens read the content frame', () => {
       .filter((entry) => entry.reads.length > 0)
       .map((entry) => `${entry.file}: ${entry.reads.join(', ')}`);
     expect(offenders).toEqual([]);
+  });
+
+  it("gives every frame rule on a tab screen the window's class, never the frame's width alone", () => {
+    const offenders: string[] = [];
+    let calls = 0;
+    for (const file of modules) {
+      const source = read(file);
+      for (const [rule, full] of Object.entries(FRAME_RULES)) {
+        for (const count of callArgumentCounts(source, rule)) {
+          calls += 1;
+          if (count < full) offenders.push(`${file}: ${rule} given ${count} of ${full} arguments`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+    // Home, Explore, Profile, the readable column and the rules' own calls of each other.
+    expect(calls).toBeGreaterThanOrEqual(10);
   });
 
   it('keeps no stale exemption: each is read exactly as often as it allows', () => {
