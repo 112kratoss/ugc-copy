@@ -36,10 +36,17 @@ describe('the reel beside its details panel', () => {
     expect(viewer).toContain('  const zoom = useMediaZoomStage({\n    screen: reelScreen,\n');
     expect(viewer).toContain('<MediaZoomStage stage={zoom} screen={reelScreen} groundClear={groundClear}>');
     expect(zoom.match(/reelScreenFor\(layerScreen\)/g)).toHaveLength(2);
-    // A picture the flight layer carries crosses the whole window; a close the
-    // reel shrinks itself stays in its pane, and fades where its tile is not.
-    expect(zoom).toContain('const reach = live ? screenRef.current : layerScreen.width > 0 ? layerScreen : screenRef.current;');
-    expect(zoom).toContain('if (!isReturnableRect(rect, reach) || (live && crossesIntoPanel(rect, screenRef.current, layerScreen))) {');
+    // The viewer says whether a panel stands; with none, every close is judged
+    // on the reel's screen as before (the layer's size takes in Android's
+    // navigation bar on 14 and older). Beside it, a picture the flight layer
+    // carries crosses the whole layer; a close the reel shrinks itself stays in
+    // its pane, and fades where its tile reaches into the panel, the tile shown
+    // again under the fade.
+    expect(viewer).toContain('  const zoom = useMediaZoomStage({\n    screen: reelScreen,\n    besidePanel: Boolean(detailsPanel),\n');
+    expect(zoom).toContain('const reach = panelBeside && !live && layerScreen.width > 0 ? layerScreen : screenRef.current;');
+    expect(zoom).toContain('const intoPanel = panelBeside && live && rect !== null && crossesIntoPanel(rect, screenRef.current);');
+    expect(zoom).toContain('if (!isReturnableRect(rect, reach) || intoPanel) {');
+    expect(zoom).toContain('        if (intoPanel) {\n          clearHiddenZoomSources();\n          hiddenItemRef.current = null;\n        }\n        cannotFly();');
     expect(zoomChrome).toContain('const { width, height } = reelScreenFor(window);');
     expect(zoomChrome).toContain('const detailsPage = !reelPanelLayout(window);');
   });
@@ -51,7 +58,7 @@ describe('the reel beside its details panel', () => {
   });
 
   it('brings the panel in as the reel lands and takes it out as its close sets off', () => {
-    expect(viewer).toContain('landed={zoom.landed && zoom.drawn}\n          closing={closing}');
+    expect(viewer).toContain('landed={zoom.landed && zoom.drawn}\n          closing={closing}\n          reelStill={reelMotion.still}');
     // The panel hears the close for itself: the reel is not drawn again as it sets off.
     expect(viewer.match(/useReelClosing\(closing\)/g)).toHaveLength(1);
     expect(viewer).toContain('function ReelSystemBars({ closing }: { closing: ReelClosing }) {\n  const isFocused = useIsFocused();\n  const closed = useReelClosing(closing);');

@@ -71,6 +71,8 @@ function renderPanel(props: Partial<React.ComponentProps<typeof ReelDetailsPanel
     onShare: vi.fn(),
   };
   const closing = createReelClosing();
+  const motion = { still: true };
+  const reelStill = () => motion.still;
   const element = (next: Partial<React.ComponentProps<typeof ReelDetailsPanel>> = {}) => (
     <ReelDetailsPanel
       item={post()}
@@ -80,6 +82,7 @@ function renderPanel(props: Partial<React.ComponentProps<typeof ReelDetailsPanel
       bottomInset={48}
       landed
       closing={closing}
+      reelStill={reelStill}
       commentsOpen={false}
       authReturnTo="/viewer?source=showcase-feed&initialId=post-1"
       deliveryId={null}
@@ -100,7 +103,7 @@ function renderPanel(props: Partial<React.ComponentProps<typeof ReelDetailsPanel
       tree.update(element(next));
     });
   };
-  return { tree, handlers, closing, rerender };
+  return { tree, handlers, closing, motion, rerender };
 }
 
 /** The reel rests on the post for one step of the build. */
@@ -166,6 +169,27 @@ describe('the details panel beside the reel', () => {
     expect(tree.root.findByType('post-details-page' as never).props.parts).toBe(1);
     restOneStep();
     expect(tree.root.findByType('post-details-page' as never).props.parts).toBe(2);
+  });
+
+  it('holds its steps while the reel moves, and takes them once it rests', () => {
+    const { tree, motion } = renderPanel();
+    const page = () => tree.root.findByType('post-details-page' as never);
+    motion.still = false;
+    restOneStep();
+    restOneStep();
+    expect(page().props.parts).toBe(1);
+    expect(page().props.active).toBe(false);
+    motion.still = true;
+    restOneStep();
+    expect(page().props.parts).toBe(2);
+  });
+
+  it('draws a post opened on one of its sections whole at once, so its lead card does not push the page down', () => {
+    const { tree } = renderPanel({ initialSection: 'resources' });
+    const page = tree.root.findByType('post-details-page' as never);
+    expect(page.props.parts).toBe(3);
+    expect(page.props.active).toBe(true);
+    expect(page.props.initialSection).toBe('resources');
   });
 
   it('builds nothing more while the reel has not landed', () => {

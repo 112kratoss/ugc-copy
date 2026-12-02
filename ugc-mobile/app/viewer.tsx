@@ -921,6 +921,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   const leaveReel = useLeaveReel();
   const zoom = useMediaZoomStage({
     screen: reelScreen,
+    besidePanel: Boolean(detailsPanel),
     initialItemId: initialId,
     activeItemId: activeItem?.id ?? null,
     aspectRatio: activeMedia.aspectRatio,
@@ -2346,6 +2347,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           // In as the reel lands, out as its close sets off.
           landed={zoom.landed && zoom.drawn}
           closing={closing}
+          reelStill={reelMotion.still}
           groundStyle={zoom.groundStyle}
           stageStyle={zoom.stageStyle}
           commentsOpen={commentsOpenItemId === activeItem.id}

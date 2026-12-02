@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import Reanimated from 'react-native-reanimated';
 
@@ -32,11 +32,13 @@ import { useAppTheme } from '@/lib/theme-context';
  *
  * The details page is 75 to 90 views and a recipe read: built whole in the
  * render a swipe lands in, it held the frames that land it (review of #1011).
- * So the panel follows the post in a deferred render with the post's facts
- * alone, then adds the page's other parts one at a time while the reel rests on
- * the post, at the steps the reel builds its swipe-left pages in
- * (lib/reel-slide-build.ts). Its reads (the recipe, the settings, the stills)
- * start with the second part, so a reader swiping on reads nothing.
+ * So a post lands in the panel with its facts alone, and the page's other parts
+ * are added one at a time while the reel rests on it, at the steps and on the
+ * rest the reel builds its swipe-left pages on (lib/reel-slide-build.ts). Its
+ * reads (the recipe, the settings, the stills) start with the second part, so a
+ * reader swiping on builds and reads nothing more. A post opened on one of its
+ * sections (a recipe link leads with the recipe) is drawn whole at once: its
+ * lead card arriving last pushed the page down.
  */
 
 export function ReelDetailsPanel({
@@ -47,6 +49,7 @@ export function ReelDetailsPanel({
   bottomInset,
   landed,
   closing,
+  reelStill,
   groundStyle,
   stageStyle,
   commentsOpen,
@@ -74,6 +77,8 @@ export function ReelDetailsPanel({
   landed: boolean;
   /** The reel's close, which takes the panel out as it sets off (lib/reel-closing.ts). */
   closing: ReelClosing;
+  /** Whether the reel and its sideways lists are at rest (`createReelMotion`'s `still`). */
+  reelStill: () => boolean;
   /**
    * The reel's own ground as its zoom runs (`useMediaZoomStage`'s `groundStyle`
    * and `stageStyle`): the panel's side darkens with the reel as a post grows
@@ -105,16 +110,24 @@ export function ReelDetailsPanel({
   const shown = landed && !closed;
   const [appearance] = useState(() => new Animated.Value(shown ? 1 : 0, { useNativeDriver: true }));
 
-  // The post the panel draws, a render behind the reel, and how many parts of
-  // its page are built: its facts on landing, a part more each step at rest.
-  const shownItem = useDeferredValue(item);
+  // How many parts of the post's page are built: its facts on landing, a part
+  // more each step the reel rests, the whole page for a post opened on a section.
   const [build, setBuild] = useState(() => ({ id: item.id, parts: 1 }));
-  const parts = build.id === shownItem.id ? build.parts : 1;
+  const parts = initialSection ? REEL_DETAILS_PAGE_PARTS : build.id === item.id ? build.parts : 1;
   useEffect(() => {
     if (!shown || parts >= REEL_DETAILS_PAGE_PARTS) return undefined;
-    const timer = setTimeout(() => setBuild({ id: shownItem.id, parts: parts + 1 }), REEL_SLIDE_BUILD_STEP_MS);
+    let timer: ReturnType<typeof setTimeout>;
+    const step = () => {
+      // A drag or a snap holds the step, as it holds the reel's own.
+      if (!reelStill()) {
+        timer = setTimeout(step, REEL_SLIDE_BUILD_STEP_MS);
+        return;
+      }
+      setBuild({ id: item.id, parts: parts + 1 });
+    };
+    timer = setTimeout(step, REEL_SLIDE_BUILD_STEP_MS);
     return () => clearTimeout(timer);
-  }, [parts, shown, shownItem.id]);
+  }, [item.id, parts, reelStill, shown]);
 
   useEffect(() => {
     const animation = Animated.timing(appearance, {
@@ -128,7 +141,7 @@ export function ReelDetailsPanel({
   }, [appearance, reducedMotion, shown]);
 
   const translateX = appearance.interpolate({ inputRange: [0, 1], outputRange: [reducedMotion ? 0 : 12, 0] });
-  const threadPostId = shownItem.canComment ? shownItem.showcasePostId ?? null : null;
+  const threadPostId = item.canComment ? item.showcasePostId ?? null : null;
 
   return (
     <View style={{ width, height }}>
@@ -149,16 +162,16 @@ export function ReelDetailsPanel({
           <View style={{ paddingTop: topInset + 4, paddingBottom: 6, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <IconButton icon={BackGlyph} label="Back to details" onPress={onCloseComments} />
             <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.text, ...appTheme.type.cardTitle, fontWeight: '800' }}>
-              {getDetailsTitle(shownItem)}
+              {getDetailsTitle(item)}
             </Text>
           </View>
           <PostComments
             key={threadPostId}
             presentation="panel"
             postId={threadPostId}
-            postCreatorId={shownItem.creatorId ?? null}
-            postTitle={shownItem.title}
-            commentCount={shownItem.commentCount}
+            postCreatorId={item.creatorId ?? null}
+            postTitle={item.title}
+            commentCount={item.commentCount}
             authReturnTo={authReturnTo}
             deliveryId={deliveryId}
             initialReplyToId={initialReplyToId}
@@ -169,12 +182,12 @@ export function ReelDetailsPanel({
       ) : (
         <View style={{ flex: 1 }}>
           <PostDetailsPage
-            key={shownItem.id}
+            key={item.id}
             active={parts > 1}
             authReturnTo={authReturnTo}
             bottomInset={bottomInset}
             height={height}
-            item={shownItem}
+            item={item}
             initialSection={initialSection}
             onActionsOpen={onActionsOpen}
             onComments={threadPostId ? onOpenComments : undefined}

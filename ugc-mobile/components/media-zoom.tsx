@@ -1557,6 +1557,7 @@ export interface MediaZoomStageValue {
  */
 export function useMediaZoomStage({
   screen,
+  besidePanel = false,
   initialItemId,
   activeItemId,
   aspectRatio,
@@ -1571,6 +1572,15 @@ export function useMediaZoomStage({
   onExit,
 }: {
   screen: ZoomSize;
+  /**
+   * The reel stands beside the details panel of an expanded window
+   * (lib/reel-panel-layout.ts), the viewer's own answer: `screen` is then the
+   * pane left of it. Without it every close is judged on `screen` alone, as on
+   * a phone; the flight layer's measured size is not asked, since on Android 14
+   * and older it takes in the navigation bar and a cutout that the window
+   * leaves out (review of #1011).
+   */
+  besidePanel?: boolean;
   /** The post the reel was opened on, which is what a hand-off is keyed to. */
   initialItemId: string;
   /**
@@ -1684,6 +1694,8 @@ export function useMediaZoomStage({
   activeItemRef.current = activeItemId ?? initialItemId;
   const screenRef = useRef(screen);
   screenRef.current = screen;
+  const besidePanelRef = useRef(besidePanel);
+  besidePanelRef.current = besidePanel;
   const aspectRef = useRef(aspectRatio);
   aspectRef.current = aspectRatio;
   const pictureRef = useRef(activePicture);
@@ -2332,15 +2344,23 @@ export function useMediaZoomStage({
       }
       const alone = pictureOnly && !beforeHandoff;
       const live = !beforeHandoff && !alone;
-      // Where the close can fly. A picture flown by the layer (alone, or before
-      // the hand-off) crosses the whole window, so a tile beside the details
-      // panel of an expanded window is in reach. The reel shrinking itself (a
-      // clip, a post swiped to) does so inside its stage, which is the pane
-      // beside the panel (lib/reel-panel-layout.ts): its tile must lie in the
-      // pane, or the window slid under the panel and was cut at the pane's edge
-      // (review of #1011), and such a close is the plain fade instead.
-      const reach = live ? screenRef.current : layerScreen.width > 0 ? layerScreen : screenRef.current;
-      if (!isReturnableRect(rect, reach) || (live && crossesIntoPanel(rect, screenRef.current, layerScreen))) {
+      // Where the close can fly. With no panel, the reel's screen, as ever.
+      // Beside the details panel (lib/reel-panel-layout.ts) a picture flown by
+      // the layer (alone, or before the hand-off) crosses the whole layer, so a
+      // tile on the panel's side is in reach. The reel shrinking itself (a clip,
+      // a post swiped to) does so inside its stage, the pane: a tile reaching
+      // into the panel would have it slide under the panel and be cut at the
+      // pane's edge, so that close is the plain fade (review of #1011).
+      const panelBeside = besidePanelRef.current;
+      const reach = panelBeside && !live && layerScreen.width > 0 ? layerScreen : screenRef.current;
+      const intoPanel = panelBeside && live && rect !== null && crossesIntoPanel(rect, screenRef.current);
+      if (!isReturnableRect(rect, reach) || intoPanel) {
+        // That tile is on screen, beside the pane: shown again under the
+        // fade, not an empty cell until the reel has gone.
+        if (intoPanel) {
+          clearHiddenZoomSources();
+          hiddenItemRef.current = null;
+        }
         cannotFly();
         return;
       }

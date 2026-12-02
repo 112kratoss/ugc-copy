@@ -117,7 +117,8 @@ function renderHook(options: HookOptions) {
     tree = renderer.create(element(options));
   });
   const update = (next: HookOptions) => renderer.act(() => tree.update(element(next)));
-  return { invalidate, state, update };
+  const unmount = () => renderer.act(() => tree.unmount());
+  return { invalidate, state, unmount, update };
 }
 
 // React Query tells observers on a zero timeout, so a settled mutation reaches
@@ -521,6 +522,36 @@ describe('a price that moved under the buyer (S3)', () => {
     expect(authState.api.unlockBundleWithCredits).toHaveBeenLastCalledWith('post-1', 1200);
     expect(onUnlocked).toHaveBeenCalledTimes(1);
     expect(state.current!.error).toBeNull();
+  });
+
+  it('asks nothing again once the host has gone, as the details panel goes with a swipe', async () => {
+    authState.api.unlockBundleWithCredits.mockRejectedValueOnce(priceChangedError(1200));
+    const { state, unmount } = renderHook({ target: paid });
+
+    renderer.act(() => state.current!.request());
+    renderer.act(() => (showActionSheet.mock.calls[0]?.[0] as SheetRequest).actions[0]!.onPress());
+    unmount();
+    await settle();
+
+    // Refused, nothing charged, and no confirm over whatever is on screen now.
+    expect(authState.api.unlockBundleWithCredits).toHaveBeenCalledTimes(1);
+    expect(showActionSheet).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks nothing again once the host shows another recipe', async () => {
+    authState.api.unlockBundleWithCredits.mockRejectedValueOnce(priceChangedError(1200));
+    const other: BundleUnlockTarget = { postId: 'post-2', resourceId: 'asset-2', accessMode: 'paid', priceUsdCents: 500 };
+    const { state, update } = renderHook({ target: paid });
+
+    renderer.act(() => state.current!.request());
+    renderer.act(() => (showActionSheet.mock.calls[0]?.[0] as SheetRequest).actions[0]!.onPress());
+    update({ target: other });
+    await settle();
+
+    expect(authState.api.unlockBundleWithCredits).toHaveBeenCalledTimes(1);
+    expect(showActionSheet).toHaveBeenCalledTimes(1);
+    // The recipe on screen keeps its own price.
+    expect(state.current!.priceLabel).toBe('500 credits');
   });
 
   it('asks again through the dialog for a host drawn in a Modal', async () => {
