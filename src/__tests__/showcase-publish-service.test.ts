@@ -489,6 +489,27 @@ describe('publishGenerationToShowcaseForRoute', () => {
       } satisfies Partial<ShowcasePublishServiceDependencies>;
     }
 
+    it('reads a creation shared by link as it reads a public one', async () => {
+      const adminClient = createAdminClientMock(madeAsGuest, null, { linkedGuestIds: ['guest-1'] });
+      const checkPostContent = vi.fn(async () => ({ sexual: true, minors: false, checked: true, configured: true }));
+      const dependencies = { ...publishDependencies(), checkPostContent };
+
+      const result = await publishGenerationToShowcaseForRoute({
+        adminSupabase: adminClient.client,
+        body: { generationId: 'gen-guest', visibility: 'unlisted', isNsfw: false },
+        userId: 'user-1',
+        dependencies,
+      });
+
+      expect(result).toMatchObject({ ok: true });
+      expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
+        media: [expect.objectContaining({ storagePath: madeAsGuest.output_url })],
+      }));
+      expect(dependencies.publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        post: expect.objectContaining({ is_nsfw: true, visibility: 'unlisted' }),
+      }));
+    });
+
     it('publishes a creation OpenAI rates sexual as mature, whatever was asked', async () => {
       const adminClient = createAdminClientMock(madeAsGuest, null, { linkedGuestIds: ['guest-1'] });
       const checkPostContent = vi.fn(async () => ({ sexual: true, minors: false, checked: true, configured: true }));

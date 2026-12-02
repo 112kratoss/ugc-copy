@@ -852,6 +852,17 @@ describe('updateOwnerPostForRoute', () => {
       expect((await save({ visibility: 'private', isNsfw: false }, true, { ...textPost, visibility: 'private' })).checkPostContent)
         .not.toHaveBeenCalled();
     });
+
+    it('reads a private post in full when it is shared by link, as when it goes public', async () => {
+      const kept = { ...textPost, visibility: 'private', is_nsfw: false };
+      const shared = await save({ visibility: 'unlisted' }, true, kept);
+      expect(shared.result, JSON.stringify(shared.result)).toMatchObject({ ok: true });
+      expect(shared.checkPostContent).toHaveBeenCalledTimes(1);
+      expect(shared.checkPostContent).toHaveBeenCalledWith(expect.not.objectContaining({ minorsOnly: true }));
+      expect(shared.updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        patch: expect.objectContaining({ visibility: 'unlisted', is_nsfw: true }),
+      }));
+    });
   });
 
   // Found in review (2026-11-17): every edit wrote the post's visibility and
