@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  loadRazorpayCheckout,
   pollBundleUntilUnlocked,
   pollCreditBalanceAfterPayment,
   readCheckoutAccessToken,
@@ -306,5 +307,27 @@ describe('pollCreditBalanceAfterPayment', () => {
     } finally {
       reads.stop();
     }
+  });
+});
+
+describe('loadRazorpayCheckout', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('gives up at once on a script that fails, leaving no timer behind', async () => {
+    vi.useFakeTimers();
+    const load = loadRazorpayCheckout('razorpay-checkout-fails');
+    const script = document.getElementById('razorpay-checkout-fails');
+    // setup.ts fails every script under this address still loading when a file ends, so that the
+    // 20 s timer that gives up on it is cleared before the file's window is torn down.
+    expect(script?.getAttribute('src')).toMatch(/^https:\/\/checkout\.razorpay\.com\//);
+    expect(vi.getTimerCount()).toBe(1);
+
+    script!.dispatchEvent(new Event('error'));
+
+    await expect(load).rejects.toThrow('Razorpay checkout could not load.');
+    expect(vi.getTimerCount()).toBe(0);
+    expect(document.getElementById('razorpay-checkout-fails')).toBeNull();
   });
 });
