@@ -61,6 +61,10 @@ vi.mock('react-native', () => ({
       ...props,
       style: resolvePressableStyle(style),
     }, children),
+  // The side rail's column (`components/magic-side-rail.tsx`).
+  ScrollView: ({ children, ...props }: MockProps) =>
+    React.createElement('scroll-view', props, children),
+  StyleSheet: { hairlineWidth: 0.5 },
   Text: ({ children, ...props }: MockProps) =>
     React.createElement('text', props, children),
   View: ({ children, ...props }: MockProps) =>
@@ -100,6 +104,8 @@ vi.mock('lucide-react-native', () => ({
   Users: (props: Record<string, unknown>) => React.createElement('users-icon', props),
   FilePlus2: (props: Record<string, unknown>) => React.createElement('file-plus-icon', props),
   Home: (props: Record<string, unknown>) => React.createElement('home-icon', props),
+  Menu: (props: Record<string, unknown>) => React.createElement('menu-icon', props),
+  PanelLeft: (props: Record<string, unknown>) => React.createElement('panel-left-icon', props),
   Plus: (props: Record<string, unknown>) => React.createElement('plus-icon', props),
   Sparkles: (props: Record<string, unknown>) => React.createElement('sparkles-icon', props),
   User: (props: Record<string, unknown>) => React.createElement('user-icon', props),

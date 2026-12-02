@@ -1,4 +1,3 @@
-import { Menu } from 'lucide-react-native';
 import type React from 'react';
 import { createContext, useContext, useMemo, useRef } from 'react';
 import { type GestureResponderEvent, useWindowDimensions, View } from 'react-native';
@@ -15,16 +14,7 @@ import {
 
 export const DEFAULT_WORKSPACE_SIDE_MENU_EDGE_WIDTH = EDGE_SWIPE_START_WIDTH;
 
-/**
- * The one glyph and the one label for "open the workspace menu", so the screens
- * that offer it cannot drift apart. Sidebars: "Avoid hiding the sidebar by
- * default to ensure that it remains discoverable"; Gestures: "Use shortcut
- * gestures to supplement standard gestures, not replace them ... people also
- * need simple, familiar ways to navigate and perform actions, even if it means
- * an extra tap or two."
- */
-export const WorkspaceSideMenuGlyph = Menu;
-export const WORKSPACE_SIDE_MENU_LABEL = 'Open menu';
+export { WorkspaceSideMenuGlyph, WORKSPACE_SIDE_MENU_LABEL } from '@/components/workspace-side-menu-glyph';
 
 const WorkspaceSideMenuContext = createContext<{ open: () => void } | null>(null);
 

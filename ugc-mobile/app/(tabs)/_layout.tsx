@@ -6,13 +6,12 @@ import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanima
 import { screenErrorLayout } from '@/components/app-error-boundary';
 import { MagicTabBar } from '@/components/magic-tab-bar';
 import { useReducedMotion } from '@/lib/motion';
-import { AppShellProvider } from '@/lib/use-content-frame';
+import { AppShellProvider } from '@/lib/app-shell-provider';
 import { useAppTheme } from '@/lib/theme-context';
+import { useAppShell } from '@/lib/use-content-frame';
 import { zoomUnderlayHidden } from '@/lib/zoom-underlay';
 
 export default function TabLayout() {
-  const theme = useAppTheme();
-  const reducedMotion = useReducedMotion();
   const navigation = useNavigation();
   // Not drawn while a settled reel covers it (see zoom-underlay), but only the
   // tabs the reel is covering. Tabs opened on top of a reel — a
@@ -29,6 +28,7 @@ export default function TabLayout() {
   }, [covered, navigation]);
   // Opacity and nothing else: taken out of layout as well (`display`), a list
   // on these tabs came back from the reel at another offset (zoom-underlay).
+  // The rail and the sidebar are inside it, as the dock is.
   const underlayStyle = useAnimatedStyle(() => ({
     opacity: 1 - zoomUnderlayHidden.value * covered.value,
   }));
@@ -38,67 +38,88 @@ export default function TabLayout() {
       {/* The room the navigation leaves the tab screens (`lib/app-shell-layout.ts`):
           each one reads it with `useContentFrame()`, never the window. */}
       <AppShellProvider>
-        <Tabs
-          screenLayout={screenErrorLayout}
-          backBehavior="history"
-          tabBar={(props) => (
-            // Keep one stable tab-bar tree across route fades; MagicTabBar owns
-            // invisibility and inertness while the focused creator workspace is up.
-            <MagicTabBar
-              {...props}
-              hidden={props.state.routes[props.state.index]?.name === 'creator'}
-            />
-          )}
-          screenOptions={{
-            // Android changes content immediately; the custom dock provides the
-            // transition feedback without making the page wait for a fade.
-            animation: reducedMotion ? 'none' : Platform.OS === 'android' ? 'none' : 'fade',
-            headerShown: false,
-            headerStyle: { backgroundColor: theme.colors.background },
-            headerTintColor: theme.colors.text,
-            sceneStyle: { backgroundColor: theme.colors.background },
-          }}>
-          <Tabs.Screen
-            name="index"
-            options={{
-              title: 'Home',
-            }}
-          />
-          <Tabs.Screen
-            name="creator"
-            options={{
-              title: 'Create',
-            }}
-          />
-          <Tabs.Screen
-            name="studio"
-            options={{
-              title: 'Alerts',
-            }}
-          />
-          <Tabs.Screen
-            name="showcase"
-            options={{
-              title: 'Explore',
-              href: null,
-            }}
-          />
-          <Tabs.Screen
-            name="pricing"
-            options={{
-              title: 'Credits',
-              href: null,
-            }}
-          />
-          <Tabs.Screen
-            name="profile"
-            options={{
-              title: 'Profile',
-            }}
-          />
-        </Tabs>
+        <ShellTabs />
       </AppShellProvider>
     </Animated.View>
+  );
+}
+
+/**
+ * The tabs inside the shell. Apart from `TabLayout` so it reads the shell the
+ * provider around it gives: each tab screen stands beside the rail or the
+ * sidebar, and Create over them.
+ */
+function ShellTabs() {
+  const theme = useAppTheme();
+  const reducedMotion = useReducedMotion();
+  const shell = useAppShell();
+
+  return (
+    <Tabs
+      screenLayout={screenErrorLayout}
+      backBehavior="history"
+      tabBar={(props) => (
+        // Keep one stable tab-bar tree across route fades; MagicTabBar owns
+        // invisibility and inertness while the focused creator workspace is up.
+        <MagicTabBar
+          {...props}
+          hidden={props.state.routes[props.state.index]?.name === 'creator'}
+        />
+      )}
+      screenOptions={({ route }) => ({
+        // Android changes content immediately; the custom dock provides the
+        // transition feedback without making the page wait for a fade.
+        animation: reducedMotion ? 'none' : Platform.OS === 'android' ? 'none' : 'fade',
+        headerShown: false,
+        headerStyle: { backgroundColor: theme.colors.background },
+        headerTintColor: theme.colors.text,
+        // A tab screen beside the rail or the sidebar starts where they end, laid
+        // out once for its frame at a fold, a turn or a fold of the sidebar.
+        // Create covers the navigation (`CoversNavigation`) and keeps the
+        // window, and the dock takes nothing from the side.
+        sceneStyle: shell.navigationWidth > 0 && route.name !== 'creator'
+          ? { backgroundColor: theme.colors.background, marginLeft: shell.navigationWidth }
+          : { backgroundColor: theme.colors.background },
+      })}>
+      <Tabs.Screen
+        name="index"
+        options={{
+          title: 'Home',
+        }}
+      />
+      <Tabs.Screen
+        name="creator"
+        options={{
+          title: 'Create',
+        }}
+      />
+      <Tabs.Screen
+        name="studio"
+        options={{
+          title: 'Alerts',
+        }}
+      />
+      <Tabs.Screen
+        name="showcase"
+        options={{
+          title: 'Explore',
+          href: null,
+        }}
+      />
+      <Tabs.Screen
+        name="pricing"
+        options={{
+          title: 'Credits',
+          href: null,
+        }}
+      />
+      <Tabs.Screen
+        name="profile"
+        options={{
+          title: 'Profile',
+        }}
+      />
+    </Tabs>
   );
 }
 

@@ -419,16 +419,23 @@ describe('HIG sidebars — the workspace menu', () => {
   });
 
   it('opens the menu with one glyph and one label everywhere', () => {
-    // Two screens now offer the same menu; a hamburger on one and something
-    // else on the other is the Familiarity problem in miniature.
+    // Two screens and the side rail's foot offer the same menu; a hamburger on
+    // one and something else on another is the Familiarity problem in
+    // miniature. The glyph module defines them and the gesture layer passes
+    // them on.
+    const definitions = [
+      'components/workspace-side-menu-gesture-layer.tsx',
+      'components/workspace-side-menu-glyph.ts',
+    ];
     const openers = files
-      .filter((file) => relative(file) !== 'components/workspace-side-menu-gesture-layer.tsx')
+      .filter((file) => !definitions.includes(relative(file)))
       .filter((file) => readFileSync(file, 'utf8').includes('WORKSPACE_SIDE_MENU_LABEL'))
       .map(relative);
 
     expect(openers.sort()).toEqual([
       'app/(tabs)/showcase.tsx',
       'components/home-dashboard.tsx',
+      'components/magic-side-rail.tsx',
     ]);
 
     const rogue = openers.filter((name) => (

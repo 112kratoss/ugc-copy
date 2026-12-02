@@ -478,5 +478,16 @@ describe('tab screens read the content frame', () => {
     const layout = read(`${TAB_DIR}/_layout.tsx`);
     expect(layout).toMatch(/<AppShellProvider>/);
     expect(layout).toMatch(/<\/AppShellProvider>/);
+    expect(layout).toMatch(/import \{ AppShellProvider \} from '@\/lib\/app-shell-provider';/);
+  });
+
+  it('keeps what every tab screen imports to read its frame free of the stores the shell is built from', () => {
+    // `useContentFrame` is imported by nearly every tab screen and what they
+    // draw: it reads the shell, it does not build it. The safe-area insets and
+    // the stored sidebar choice belong to the provider alone, so a screen (and
+    // a suite that draws one) loads no more than it did before the rail.
+    const hook = withoutComments(read('lib/use-content-frame.tsx'));
+    const imported = [...hook.matchAll(/from '([^']+)'/g)].map((match) => match[1]).sort();
+    expect(imported).toEqual(['./app-shell-context', './app-shell-context', './app-shell-layout', 'react', 'react-native']);
   });
 });

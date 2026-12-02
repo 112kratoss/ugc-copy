@@ -62,9 +62,9 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
 }));
 
 import { Screen } from '../components/ui';
+import { AppShellProvider } from '../lib/app-shell-provider';
 import {
   AppShellContext,
-  AppShellProvider,
   CoversNavigation,
   useAppShell,
   useContentFrame,

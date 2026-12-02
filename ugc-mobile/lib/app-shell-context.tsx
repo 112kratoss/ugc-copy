@@ -6,7 +6,7 @@ import type { AppShellLayout } from './app-shell-layout';
  * The tabs' shell (`lib/app-shell-layout.ts`), from the tabs layout down to
  * every tab screen. Null outside the tabs and under `CoversNavigation`.
  * Exported for tests, which give a screen a frame narrower than its window; the
- * app sets it only through `AppShellProvider` (`lib/use-content-frame.tsx`).
+ * app sets it only through `AppShellProvider` (`lib/app-shell-provider.tsx`).
  *
  * Kept apart from the hooks that read it, with nothing but React, so a route
  * that only says it covers the navigation (Create's) imports no more than that.
