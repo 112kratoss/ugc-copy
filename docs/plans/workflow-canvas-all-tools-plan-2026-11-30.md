@@ -1,10 +1,10 @@
 # Workflow canvas: every tool the app offers (audit and plan, 2026-11-30)
 
-Status: steps 1, 2, 3 and 7 shipped 2026-12-01 (#987, #989, #993, #994). The owner answered §5 on 2026-12-02 ("Yes, build them": the three proposals stand, recorded there). Step 4 (take a frame, trim; `src/lib/media-edit.ts`) is its own PR off main (2026-12-02); step 5 (join, add an audio track) is a PR on step 4's; step 6 (split at the cut) a PR on step 5's; step 8 waits.
+Status: steps 1–7 shipped. Steps 1, 2, 3 and 7 shipped on 2026-12-01 (#987, #989, #993, #994). Steps 4, 5 and 6 shipped on 2026-12-02 (#1002: take a frame, trim; #1004: join, add an audio track; #1009: split at the cut), built on the owner's §5 answers of that day ("Yes, build them": the three proposals stand, recorded there). #1015 (2026-12-02) fixed a race that could leave a card's points unusable right after a canvas loaded. Step 8 (a canvas output into Creations) waits until the owner asks.
 
 Owner's goal (2026-11-30): "the canvas should be available for many things, like all the tools that's possible should also be included in it". Two tracks were split that day: the canvas becomes the power tool (this plan), and one-tap templates are built as code presets on the generation path by a sibling session ("Templates as code-based presets"). The canvas stays the lab where a preset's recipe is tried first. Nothing here touches the presets' tables, screens or the `/templates` pages.
 
-PR #985 (`fix/canvas-video-reference-points`, open, awaiting the owner's merge word) is the base of everything below: it draws IMAGES, VIDEOS and AUDIO points on the video step where the connection rules take them, refuses image references in multi-shot, counts clips as references on every model and uses each model's own clip limit.
+PR #985 (merged 2026-11-30 as `8447c027f`) is the base of everything below: it draws IMAGES, VIDEOS and AUDIO points on the video step where the connection rules take them, refuses image references in multi-shot, counts clips as references on every model and uses each model's own clip limit.
 
 ## 1. What the app offers
 
