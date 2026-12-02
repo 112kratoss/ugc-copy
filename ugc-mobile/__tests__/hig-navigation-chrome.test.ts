@@ -487,3 +487,51 @@ describe('HIG motion — the shell', () => {
     expect(unguarded).toEqual([]);
   });
 });
+
+/**
+ * W1 — the side rail and the sidebar (`components/magic-side-rail.tsx`), which
+ * stand in for the tab bar in a window 600pt wide or more. They are the tab
+ * bar's places drawn at the side, so the tab bar's rules above hold for them
+ * as well as the Sidebars page's.
+ */
+describe('HIG tab bars and sidebars — the side rail', () => {
+  const rail = readFileSync(path.join(mobileRoot, 'components/magic-side-rail.tsx'), 'utf8');
+
+  it('draws the tab bar\'s own places, never a list of its own', () => {
+    // One list for both forms, so the names, single words, count and order
+    // checked for the tab bar are the rail's too.
+    expect(tabBar).toContain('places={VISIBLE_TABS}');
+    expect(rail).not.toMatch(/\blabel: '/);
+    expect(rail).not.toMatch(/\broute: '/);
+  });
+
+  it('announces each place as a tab with its selected state, and the sidebar button\'s state', () => {
+    expect(rail).toContain('accessibilityRole={role}');
+    expect(rail).toContain("accessibilityState={role === 'tab' ? { selected: active } : undefined}");
+    // Sidebars: the button that hides it says which way it goes and whether
+    // the sidebar is open.
+    expect(rail).toContain("folded ? 'Show sidebar' : 'Hide sidebar'");
+    expect(rail).toContain('accessibilityState={{ expanded: !folded }}');
+  });
+
+  /** Tab bars: "Don't disable or hide tab bar buttons." */
+  it('never disables a place', () => {
+    expect(rail).not.toMatch(/\bdisabled\b/);
+  });
+
+  it('badges Alerts alone, in the platform red with white text', () => {
+    const badged = [...rail.matchAll(/badge=\{([^}]+)\}/g)]
+      .map((match) => match[1].trim())
+      .filter((value) => value !== 'null');
+    expect(badged).toEqual(["place.route === 'studio' ? alertsBadge : null"]);
+    expect(rail).toContain('backgroundColor: theme.colors.badge');
+    expect(rail).toContain('color: theme.colors.onBadge');
+  });
+
+  /** Motion: "Make motion optional." The fold is a cut under Reduce Motion. */
+  it('folds and opens the sidebar through the Reduce Motion preference', () => {
+    expect([...rail.matchAll(/withTiming\(/g)]).toHaveLength(1);
+    expect(rail.replace(/\s+/g, ' ')).toMatch(/form\.set\(reducedMotion \? target : withTiming\(/);
+    expect(rail).not.toMatch(/withSpring\(|withDecay\(/);
+  });
+});
