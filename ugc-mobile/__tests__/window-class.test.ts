@@ -6,9 +6,13 @@ import {
   MEDIUM_WINDOW_MIN_WIDTH,
   READABLE_COLUMN_MAX_WIDTH,
   readableColumnMaxWidth,
+  TWO_PANE_MIN_HEIGHT,
   windowClassFor,
+  windowHoldsTwoPanes,
   type AdaptiveGrid,
 } from '../lib/window-class';
+import { reelPanelLayout } from '../lib/reel-panel-layout';
+import { createPanes } from '../lib/create-pane-layout';
 
 describe('windowClassFor', () => {
   it("reads Material's breakpoints off the window's width", () => {
@@ -69,6 +73,47 @@ describe('adaptiveGridColumns', () => {
       const columns = adaptiveGridColumns(width, grid);
       expect(columns).toBeGreaterThanOrEqual(last);
       last = columns;
+    }
+  });
+});
+
+describe('windowHoldsTwoPanes', () => {
+  it('keeps one pane on every phone and every medium window, whatever their height', () => {
+    for (let width = 0; width < EXPANDED_WINDOW_MIN_WIDTH; width += 1) {
+      for (const height of [0, 411, 640, 841, 923, 1280, 2560]) {
+        expect(windowHoldsTwoPanes({ width, height })).toBe(false);
+      }
+    }
+    expect(windowHoldsTwoPanes({ width: 701, height: 841 })).toBe(false); // unfolded foldable
+    expect(windowHoldsTwoPanes({ width: 800, height: 1280 })).toBe(false); // tablet upright
+  });
+
+  it("keeps one pane on a short wide window: a phone turned sideways (Material's compact height)", () => {
+    expect(TWO_PANE_MIN_HEIGHT).toBe(480);
+    expect(windowHoldsTwoPanes({ width: 923, height: 411 })).toBe(false);
+    expect(windowHoldsTwoPanes({ width: 932, height: 430 })).toBe(false);
+    expect(windowHoldsTwoPanes({ width: 1280, height: TWO_PANE_MIN_HEIGHT - 1 })).toBe(false);
+  });
+
+  it('gives two panes to an expanded window tall enough for them', () => {
+    expect(windowHoldsTwoPanes({ width: EXPANDED_WINDOW_MIN_WIDTH, height: TWO_PANE_MIN_HEIGHT })).toBe(true);
+    expect(windowHoldsTwoPanes({ width: 841, height: 701 })).toBe(true); // unfolded foldable turned sideways
+    expect(windowHoldsTwoPanes({ width: 1280, height: 800 })).toBe(true); // tablet held sideways
+  });
+
+  it('answers a window not yet measured as one pane', () => {
+    expect(windowHoldsTwoPanes({ width: 0, height: 0 })).toBe(false);
+    expect(windowHoldsTwoPanes({ width: Number.NaN, height: 800 })).toBe(false);
+    expect(windowHoldsTwoPanes({ width: 1280, height: Number.NaN })).toBe(false);
+  });
+
+  it('is the one rule the reel and Create split by, so they split at the same windows', () => {
+    for (let width = 0; width <= 2000; width += 7) {
+      for (let height = 0; height <= 1400; height += 13) {
+        const twoPanes = windowHoldsTwoPanes({ width, height });
+        expect(reelPanelLayout({ width, height }) !== null, `reel ${width}x${height}`).toBe(twoPanes);
+        expect(createPanes({ width, height }) !== null, `create ${width}x${height}`).toBe(twoPanes);
+      }
     }
   });
 });

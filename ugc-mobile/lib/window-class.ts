@@ -25,6 +25,28 @@ export function windowClassFor(windowWidth: number): WindowClass {
 }
 
 /**
+ * Below this height a wide window keeps one pane: Material's compact height. A
+ * phone turned sideways (923 × 411) is expanded by its width, but a pane 411pt
+ * tall beside another would scroll everything it holds behind a keyboard.
+ */
+export const TWO_PANE_MIN_HEIGHT = 480;
+
+/**
+ * Whether a window shows two panes side by side where a screen has a second one
+ * to give (foldables and tablets plan, Phase 3: the reel's details beside its
+ * media, Create's result beside its inputs): an expanded window, 840pt and
+ * wider, at least 480pt tall. A phone, a medium window (an unfolded foldable, a
+ * tablet held upright) and a short wide one (a phone turned sideways) keep the
+ * one pane they have always had. Every two-pane screen asks this one question,
+ * so they all split at the same windows.
+ */
+export function windowHoldsTwoPanes(window: { width: number; height: number }): boolean {
+  const { width, height } = window;
+  if (!(width > 0) || !(height > 0)) return false;
+  return windowClassFor(width) === 'expanded' && height >= TWO_PANE_MIN_HEIGHT;
+}
+
+/**
  * The widest a bottom sheet is drawn in a medium or expanded window, centred
  * over the page with the scrim still across the whole window. A sheet that
  * spanned a tablet held sideways drew its rows and its text field 1200pt

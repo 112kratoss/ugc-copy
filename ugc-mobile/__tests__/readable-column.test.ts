@@ -193,10 +193,15 @@ describe('screens in the readable column', () => {
 
   it("keeps Create's page, its Generate bar and the run's result in the column", () => {
     const create = source('components/media-creation-screen.tsx');
+    // The page's layout comes from Create's own rule, which on one pane is the readable column
+    // (`createLayout`, held to it for every compact and medium window in create-pane-layout.test).
+    expect(create).toContain('const layout = createLayout({ width, height });');
     // Both creators' pages (video and motion, and image).
-    expect(create.match(/paddingHorizontal: \(isCompact \? 16 : 20\) \+ column\.inset,/g)).toHaveLength(2);
-    expect(create.match(/columnInset=\{column\.inset\}/g)).toHaveLength(2);
-    expect(create).toContain("left: 14 + columnInset, right: 14 + columnInset");
+    expect(create.match(/paddingHorizontal: \(isCompact \? 16 : 20\) \+ layout\.inputsInset,/g)).toHaveLength(2);
+    expect(create.match(/sides=\{inputsSides\}/g)).toHaveLength(2);
+    expect(create).toContain('const inputsSides = { left: layout.inputsInset, right: layout.inputsInset + (layout.panes?.resultWidth ?? 0) };');
+    expect(create).toContain('left: 14 + sides.left, right: 14 + sides.right');
+    // The run over the page (one pane) keeps to the column too.
     expect(create).toContain('paddingHorizontal: 18 + column.inset, paddingBottom: safeAreaInsets.bottom + 18');
   });
 });
