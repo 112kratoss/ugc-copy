@@ -96,11 +96,16 @@ export function buildShowcaseMasonry(items: ShowcaseFeedItem[]) {
     });
 }
 
-export function getShowcaseGridLayout(windowWidth: number): ShowcaseGridLayout {
-  const compactPhone = windowWidth < 380;
+/**
+ * Explore's grid at this width: the width it is laid out in, Explore's content
+ * frame (`lib/use-content-frame.tsx`), which until a rail takes room at the
+ * side (the foldables and tablets plan's W1) is the window's.
+ */
+export function getShowcaseGridLayout(width: number): ShowcaseGridLayout {
+  const compactPhone = width < 380;
 
   return {
-    columns: adaptiveGridColumns(windowWidth, SHOWCASE_GRID),
+    columns: adaptiveGridColumns(width, SHOWCASE_GRID),
     columnGap: compactPhone ? 7 : 8,
     pinGap: compactPhone ? 14 : 16,
     mediaRadius: appTheme.radii.md,
@@ -116,12 +121,12 @@ export function getShowcaseGridLayout(windowWidth: number): ShowcaseGridLayout {
  * in (owner, S24, 2026-11-07).
  */
 export function showcaseCardWidth(
-  windowWidth: number,
+  width: number,
   horizontalPadding: number,
   columnGap: number,
   columns = SHOWCASE_GRID.compact,
 ) {
-  return (windowWidth - horizontalPadding * 2) / columns - columnGap;
+  return (width - horizontalPadding * 2) / columns - columnGap;
 }
 
 /**

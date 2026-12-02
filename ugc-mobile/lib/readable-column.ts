@@ -72,14 +72,16 @@ export interface HomeFeedColumn {
 }
 
 /**
- * Home's column in a window this wide. A compact window keeps it where it has
- * always been, against the window's left edge (`inset` 0): a phone is never
+ * Home's column in a frame this wide: Home's content frame, the room the
+ * navigation leaves the tab (`lib/use-content-frame.tsx`), which until a rail
+ * takes room at the side is the window. A compact one keeps the column where
+ * it has always been, against the left edge (`inset` 0): a phone is never
  * wider than the column, and the hard rule is that a phone draws as today.
  */
-export function homeFeedColumn(windowWidth: number): HomeFeedColumn {
-  const width = Math.min(windowWidth, HOME_FEED_COLUMN_MAX_WIDTH);
-  if (windowClassFor(windowWidth) === 'compact') return { width, inset: 0 };
-  return { width, inset: (windowWidth - width) / 2 };
+export function homeFeedColumn(frameWidth: number): HomeFeedColumn {
+  const width = Math.min(frameWidth, HOME_FEED_COLUMN_MAX_WIDTH);
+  if (windowClassFor(frameWidth) === 'compact') return { width, inset: 0 };
+  return { width, inset: (frameWidth - width) / 2 };
 }
 
 /** How much of the window's height a feed picture may take on a wide window. */
@@ -92,11 +94,12 @@ export const WIDE_WINDOW_MEDIA_HEIGHT_SHARE = 0.8;
  * sideways is a wide window 411dp tall, where Home drew pictures 490dp tall.
  * In Home's 430 column it binds only on such short wide windows; a tablet or a
  * foldable never reaches it (see `HOME_FEED_COLUMN_MAX_WIDTH` for what it does
- * to a phone's turn).
+ * to a phone's turn). Given Home's content frame (`lib/use-content-frame.tsx`),
+ * as tall as the window beside every form of the navigation.
  */
-export function feedMediaMaxHeight(windowWidth: number, windowHeight: number): number | null {
-  if (windowClassFor(windowWidth) === 'compact') return null;
-  return Math.round(windowHeight * WIDE_WINDOW_MEDIA_HEIGHT_SHARE);
+export function feedMediaMaxHeight(frameWidth: number, frameHeight: number): number | null {
+  if (windowClassFor(frameWidth) === 'compact') return null;
+  return Math.round(frameHeight * WIDE_WINDOW_MEDIA_HEIGHT_SHARE);
 }
 
 export interface MediaFrame {

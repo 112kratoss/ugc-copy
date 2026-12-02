@@ -4,7 +4,7 @@ import { useIsFocused, useScrollToTop } from '@react-navigation/native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Crown, Plus, Search } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Dimensions, Linking, Platform, Pressable, Share, Text, useWindowDimensions, View, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Dimensions, Linking, Platform, Pressable, Share, Text, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CommentsSheet } from '@/components/comments-sheet';
@@ -124,7 +124,7 @@ import { formatCreditBalance } from '@/lib/pricing';
 import { reportStartupMilestone } from '@/lib/startup-interactive';
 import { useTabBarAmbientFeed } from '@/lib/tab-bar-ambient';
 import { useAskAgainAfterCooldown } from '@/lib/use-next-feed-page-request';
-import { getMagicTabBarMetrics } from '@/lib/tab-bar-layout';
+import { tabContentBottomRoom } from '@/lib/app-shell-layout';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import type {
@@ -140,6 +140,7 @@ import { useActiveGenerationCount } from '@/lib/use-active-generations';
 import { newPostsProbeCategory, newestFeedPostIn, useNewPostsProbe } from '@/lib/use-new-posts-probe';
 import { homeLaneSwapRestoreOffset, homeLaneSwapScrollOffset } from '@/lib/home-lane-swap-scroll';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
+import { useAppShell } from '@/lib/use-content-frame';
 import { useWelcomePromise } from '@/lib/welcome-promise';
 
 const LOAD_MORE_COOLDOWN_MS = 800;
@@ -174,20 +175,23 @@ export function HomeDashboard() {
   const queryClient = useQueryClient();
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
-  const { width, height: windowHeight } = useWindowDimensions();
+  // Laid out in the room the navigation leaves the tab, not the window
+  // (`lib/use-content-frame.tsx`).
+  const shell = useAppShell();
+  const { width, height: frameHeight } = shell.frame;
   const topInset = resolvedTopInset(insets.top);
   // Under the top bar's row: where the "New posts" pill floats, and where
   // Android's refresh circle and the refresh book come to rest.
   const newPostsPillTop = topInset + HOME_TOP_BAR_BOTTOM + appTheme.spacing.compact;
   const bottomInset = resolvedBottomInset(insets.bottom);
-  const tabBarMetrics = getMagicTabBarMetrics(width, bottomInset);
+  const tabBarRoom = tabContentBottomRoom(shell, bottomInset);
   // Home's column (`lib/readable-column.ts`): a phone's page as it has always
   // been drawn, and on a foldable or a tablet that same page centred in the
-  // window, its pictures no taller than most of the window's height.
+  // frame, its pictures no taller than most of the frame's height.
   const column = homeFeedColumn(width);
   const pageWidth = column.width;
   const isCompact = pageWidth < 390;
-  const mediaMaxHeight = feedMediaMaxHeight(width, windowHeight);
+  const mediaMaxHeight = feedMediaMaxHeight(width, frameHeight);
   const feedRef = useRef<FlashListRef<HomeFeedCard>>(null);
   useScrollToTop(feedRef);
   // A block or hide made from a screen pushed over Home takes posts out of its
@@ -1349,7 +1353,7 @@ export function HomeDashboard() {
         // Home cards end in real controls and resource banners. Reserve the
         // raised Create button as well as the pill so the last card can always
         // scroll completely above the navigation hit area.
-        contentContainerStyle={{ paddingTop: topInset, paddingBottom: tabBarMetrics.contentBottomPadding + 24 }}
+        contentContainerStyle={{ paddingTop: topInset, paddingBottom: tabBarRoom.contentBottomPadding + 24 }}
         ListHeaderComponent={(
           <View style={{ gap: 18, paddingTop: 10, paddingBottom: 6 }}>
             <View style={{ paddingHorizontal: columnPadding, gap: 12 }}>
@@ -1423,7 +1427,7 @@ export function HomeDashboard() {
           // can still hold the offset the swap put the list at: without it the
           // content collapses to the header, the list clamps to the top, and
           // the filter row the reader just pressed slides away from them.
-          <View style={{ paddingHorizontal: columnPadding, minHeight: windowHeight }}>
+          <View style={{ paddingHorizontal: columnPadding, minHeight: frameHeight }}>
             <HomeFeedSkeleton width={contentWidth} />
           </View>
         ) : (
@@ -1486,7 +1490,7 @@ export function HomeDashboard() {
       <FeedUndoNotice
         notice={undoNotice}
         onDismiss={dismissUndoNotice}
-        bottomOffset={tabBarMetrics.contentBottomPadding}
+        bottomOffset={tabBarRoom.contentBottomPadding}
       />
 
 
