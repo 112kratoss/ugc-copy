@@ -18,21 +18,19 @@ import { RAIL_WIDTH, SIDEBAR_WIDTH, type AppShellLayout } from '@/lib/app-shell-
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { haptic } from '@/lib/haptics';
 import { MotionView, usePressMotion, useReducedMotion, useSpringState } from '@/lib/motion';
-import { resolvedBottomInset } from '@/lib/safe-area';
+import { reportedBottomInset, resolvedTopInset } from '@/lib/safe-area';
 import { useSideMenuHost } from '@/lib/side-menu-host';
 import {
   SIDE_RAIL_CREATE_SIZE,
   SIDE_RAIL_CREATE_SLOT,
   SIDE_RAIL_EDGE,
-  SIDE_RAIL_END_SPACE,
   SIDE_RAIL_HEAD_SIZE,
   SIDE_RAIL_HEAD_SLOT,
   SIDE_RAIL_ICON_CENTRE,
   SIDE_RAIL_PILL,
   SIDEBAR_LABEL_LEFT,
   SIDEBAR_ROW_WIDTH,
-  sideRailPitch,
-  sideRailSlots,
+  sideRailColumn,
   type SideRailSlots,
 } from '@/lib/side-rail-layout';
 import { setSidebarFolded } from '@/lib/sidebar-preference';
@@ -60,6 +58,12 @@ import { useAppTheme } from '@/lib/theme-context';
  * content as it narrows; opening, it slides out over the plain background the
  * content left. A plain surface, the screens' own background: there is nothing
  * behind it to tint (`lib/tab-bar-ambient.ts` is the dock's).
+ *
+ * The column is spaced to fit the window between the status bar and the
+ * system's bar at the foot (`sideRailColumn`): a tablet's places stand apart
+ * with their labels under the icons, and a phone held sideways closes them up
+ * to 44pt controls, without the labels under the icons, so its menu is on
+ * screen with no scroll.
  */
 
 export type SideRailIcon = typeof PanelLeft;
@@ -134,8 +138,17 @@ export function MagicSideRail({
   const sideMenu = useSideMenuHost();
   const sidebar = shell.navigation === 'sidebar';
   const inset = shell.navigationInset;
-  const pitch = sideRailPitch(shell.window.height);
-  const slots = sideRailSlots(pitch);
+  // The top the screens beside the rail start under, and the system's own bar
+  // at the foot: the rail is opaque and nothing floats over it, so it keeps
+  // clear of the bar alone, not of the dock's Android floor.
+  const topInset = resolvedTopInset(insets.top);
+  const bottomInset = reportedBottomInset(insets.bottom);
+  const column = sideRailColumn({
+    windowHeight: shell.window.height,
+    holdsSidebar: shell.holdsSidebar,
+    topInset,
+    bottomInset,
+  });
   const railWidth = RAIL_WIDTH + inset;
   const sidebarWidth = SIDEBAR_WIDTH + inset;
 
@@ -172,8 +185,8 @@ export function MagicSideRail({
       ]}
     >
       <ScrollView
-        // Never scrolls where the column fits (every window the shell gives it,
-        // `__tests__/side-rail-layout.test.ts`); a window shorter still, or
+        // Never scrolls where the column fits, a phone held sideways included
+        // (`__tests__/side-rail-layout.test.ts`); a window shorter still, or
         // larger insets, can reach the menu at its foot.
         bounces={false}
         overScrollMode="never"
@@ -183,8 +196,8 @@ export function MagicSideRail({
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           flexGrow: 1,
-          paddingTop: insets.top + SIDE_RAIL_END_SPACE,
-          paddingBottom: resolvedBottomInset(insets.bottom) + SIDE_RAIL_END_SPACE,
+          paddingTop: topInset + column.endSpace,
+          paddingBottom: bottomInset + column.endSpace,
           paddingLeft: inset,
         }}
       >
@@ -209,8 +222,9 @@ export function MagicSideRail({
             badge={place.route === 'studio' ? alertsBadge : null}
             sidebar={sidebar}
             form={form}
-            pitch={pitch}
-            slots={slots}
+            pitch={column.pitch}
+            slots={column.slots}
+            labelsBelow={column.labelsBelow}
             onPress={() => onNavigate(place.route)}
           />
         ))}
@@ -225,8 +239,9 @@ export function MagicSideRail({
             badge={null}
             sidebar={sidebar}
             form={form}
-            pitch={pitch}
-            slots={slots}
+            pitch={column.pitch}
+            slots={column.slots}
+            labelsBelow={column.labelsBelow}
             onPress={sideMenu.open}
           />
         ) : null}
@@ -386,9 +401,10 @@ function SideRailCreate({
 /**
  * One place in the column (or the side menu's button at its foot). The icon
  * stands at the rail's centre in both forms. The rail marks the place it is on
- * with Material's pill around the icon and names it under the pill; the sidebar
- * marks it as the web's sidebar does (the soft coral row, its edge and a coral
- * bar at its start) and names it beside the icon.
+ * with Material's pill around the icon and names it under the pill where the
+ * window has room (`labelsBelow`); the sidebar marks it as the web's sidebar
+ * does (the soft coral row, its edge and a coral bar at its start) and names
+ * it beside the icon.
  */
 function SideRailControl({
   role,
@@ -401,6 +417,7 @@ function SideRailControl({
   form,
   pitch,
   slots,
+  labelsBelow,
   onPress,
 }: {
   role: 'tab' | 'button';
@@ -413,6 +430,7 @@ function SideRailControl({
   form: SharedValue<number>;
   pitch: number;
   slots: SideRailSlots;
+  labelsBelow: boolean;
   onPress: () => void;
 }) {
   const theme = useAppTheme();
@@ -503,26 +521,28 @@ function SideRailControl({
           <Icon size={ICON_SIZE} color={iconColor} fill={active ? theme.colors.navigationIconFill : 'none'} fillOpacity={0.45} />
         </MotionView>
         {badge ? <SideRailBadge value={badge} left={iconLeft + ICON_SIZE - 8} top={iconTop - 5} /> : null}
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            {
-              position: 'absolute',
-              left: SIDE_RAIL_ICON_CENTRE - SIDE_RAIL_EDGE - RAIL_WIDTH / 2,
-              width: RAIL_WIDTH,
-              top: slots.labelBelowTop,
-            },
-            railForm,
-          ]}
-        >
-          <Text
-            numberOfLines={1}
-            maxFontSizeMultiplier={1.3}
-            style={{ textAlign: 'center', color: labelColor, fontSize: 11, lineHeight: slots.labelBelowLine, fontWeight: active ? '700' : '600' }}
+        {labelsBelow ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              {
+                position: 'absolute',
+                left: SIDE_RAIL_ICON_CENTRE - SIDE_RAIL_EDGE - RAIL_WIDTH / 2,
+                width: RAIL_WIDTH,
+                top: slots.labelBelowTop,
+              },
+              railForm,
+            ]}
           >
-            {label}
-          </Text>
-        </Animated.View>
+            <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.3}
+              style={{ textAlign: 'center', color: labelColor, fontSize: 11, lineHeight: slots.labelBelowLine, fontWeight: active ? '700' : '600' }}
+            >
+              {label}
+            </Text>
+          </Animated.View>
+        ) : null}
         <Animated.View
           pointerEvents="none"
           style={[

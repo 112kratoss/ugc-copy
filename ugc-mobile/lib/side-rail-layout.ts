@@ -1,4 +1,5 @@
 import { RAIL_WIDTH, SIDEBAR_WIDTH } from './app-shell-layout';
+import { MIN_HIT_TARGET_PT } from './hit-target';
 
 /**
  * Where the icon rail and the labelled sidebar put their controls (foldables
@@ -34,23 +35,42 @@ export const SIDE_RAIL_CREATE_SLOT = 64;
 export const SIDE_RAIL_HEAD_SIZE = 48;
 /** The head's slot: the button and the space under it. */
 export const SIDE_RAIL_HEAD_SLOT = 56;
-/** Space above the column's first control and below its last, inside the safe area. */
+/** Space above the column's first control and below its last, inside the safe area, where the window has room for it. */
 export const SIDE_RAIL_END_SPACE = 8;
-/** The space between one place's control and the next. */
+/** The space a place leaves between its control and the next one, where the window has room for it: never at a 44pt control's cost. */
 export const SIDE_RAIL_GAP = 8;
-/** From this window height the places are spaced at the roomy pitch. */
-export const SIDE_RAIL_ROOMY_MIN_HEIGHT = 600;
 /** Places in the column: the four destinations and the side menu's button. */
 const SIDE_RAIL_PLACE_SLOTS = 5;
 
-/**
- * The space from one place's top to the next one's. A tall window gets the
- * roomy pitch; a short one (a phone held sideways, 411pt) the close pitch,
- * where all five places and the menu still fit without scrolling.
- */
-export function sideRailPitch(windowHeight: number): number {
-  return windowHeight >= SIDE_RAIL_ROOMY_MIN_HEIGHT ? 64 : 56;
+/** How the column is spaced. */
+export interface SideRailForm {
+  name: 'roomy' | 'close' | 'icons' | 'tight';
+  /** The space from one place's top to the next one's. */
+  pitch: number;
+  /** Above the first control and below the last, inside the safe area. */
+  endSpace: number;
+  /**
+   * Whether the rail names each place under its icon. Without them, a place
+   * is its icon in a 44pt control, named to a screen reader by its label as
+   * always, and the sidebar's labels beside the icons are unchanged.
+   */
+  labelsBelow: boolean;
 }
+
+/**
+ * The column's spacings, roomiest first: the column is drawn in the first one
+ * that fits between the window's insets (`sideRailColumn`). A tablet gets the
+ * roomy one; a phone held sideways closes the places up to 44pt controls, the
+ * labels under the icons given up first, then the space at each end
+ * (PR #1021's review, finding 2: at 780 × 360, a Galaxy S24 turned, the menu
+ * at the foot was off screen).
+ */
+export const SIDE_RAIL_FORMS: readonly SideRailForm[] = [
+  { name: 'roomy', pitch: 64, endSpace: SIDE_RAIL_END_SPACE, labelsBelow: true },
+  { name: 'close', pitch: 56, endSpace: SIDE_RAIL_END_SPACE, labelsBelow: true },
+  { name: 'icons', pitch: 48, endSpace: SIDE_RAIL_END_SPACE, labelsBelow: false },
+  { name: 'tight', pitch: MIN_HIT_TARGET_PT, endSpace: 0, labelsBelow: false },
+];
 
 export interface SideRailSlots {
   /** A place's pressable height: the sidebar's row, the rail's hit region. */
@@ -65,9 +85,9 @@ export interface SideRailSlots {
   labelBelowLine: number;
 }
 
-/** Where a place's parts stand at a pitch. */
+/** Where a place's parts stand at a pitch: the gap after the control closes before the control goes under 44pt. */
 export function sideRailSlots(pitch: number): SideRailSlots {
-  const control = pitch - SIDE_RAIL_GAP;
+  const control = Math.max(MIN_HIT_TARGET_PT, pitch - SIDE_RAIL_GAP);
   const iconCentre = control / 2;
   const pillTop = iconCentre - SIDE_RAIL_PILL.height / 2;
   return {
@@ -79,13 +99,44 @@ export function sideRailSlots(pitch: number): SideRailSlots {
   };
 }
 
-/** The column's height from its first control to its last, the safe-area insets aside. */
-export function sideRailStackHeight({ holdsSidebar, pitch }: { holdsSidebar: boolean; pitch: number }): number {
+/** The column's height in a form, its space at each end included and the safe-area insets aside. */
+export function sideRailStackHeight(form: SideRailForm, { holdsSidebar }: { holdsSidebar: boolean }): number {
   return (
-    SIDE_RAIL_END_SPACE
+    form.endSpace
     + (holdsSidebar ? SIDE_RAIL_HEAD_SLOT : 0)
     + SIDE_RAIL_CREATE_SLOT
-    + SIDE_RAIL_PLACE_SLOTS * pitch
-    + SIDE_RAIL_END_SPACE
+    + SIDE_RAIL_PLACE_SLOTS * form.pitch
+    + form.endSpace
   );
+}
+
+export interface SideRailColumn extends SideRailForm {
+  slots: SideRailSlots;
+  /** Whether the column fits between the insets. Where not even the tight form does, it scrolls to the menu at its foot. */
+  fits: boolean;
+}
+
+/**
+ * The column for a window: the roomiest form that fits between its top and
+ * bottom insets, so every control, the side menu's button at the foot
+ * included, is on screen with no scroll. The insets are the ones the column is
+ * drawn with: `topInset` the resolved top the screens beside it start under
+ * (`resolvedTopInset`), `bottomInset` the system's own bar as reported
+ * (`reportedBottomInset`), since nothing floats over the rail's foot.
+ */
+export function sideRailColumn({
+  windowHeight,
+  holdsSidebar,
+  topInset,
+  bottomInset,
+}: {
+  windowHeight: number;
+  holdsSidebar: boolean;
+  topInset: number;
+  bottomInset: number;
+}): SideRailColumn {
+  const room = windowHeight - topInset - bottomInset;
+  const fitting = SIDE_RAIL_FORMS.find((form) => sideRailStackHeight(form, { holdsSidebar }) <= room);
+  const form = fitting ?? SIDE_RAIL_FORMS[SIDE_RAIL_FORMS.length - 1];
+  return { ...form, slots: sideRailSlots(form.pitch), fits: fitting !== undefined };
 }

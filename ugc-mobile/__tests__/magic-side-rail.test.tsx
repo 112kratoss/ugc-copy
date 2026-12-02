@@ -6,11 +6,14 @@ type MockProps = { children?: React.ReactNode; style?: unknown } & Record<string
 
 const platform = vi.hoisted(() => ({ OS: 'android' as 'android' | 'ios' }));
 const insets = vi.hoisted(() => ({ top: 24, bottom: 24, left: 0, right: 0 }));
+/** Android's status bar as React Native reads it at launch (`StatusBar.currentHeight`), which `resolvedTopInset` floors the top at. */
+const statusBar = vi.hoisted(() => ({ currentHeight: 24 }));
 const haptics = vi.hoisted(() => ({ select: vi.fn(), medium: vi.fn() }));
 const storage = vi.hoisted(() => new Map<string, string>());
 
 vi.mock('react-native', () => ({
   Platform: { get OS() { return platform.OS; } },
+  StatusBar: { get currentHeight() { return statusBar.currentHeight; } },
   Pressable: ({ children, style, ...props }: MockProps) =>
     React.createElement('pressable', {
       ...props,
@@ -42,10 +45,6 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
 
 vi.mock('@/lib/haptics', () => ({ haptic: haptics }));
 
-vi.mock('@/lib/safe-area', () => ({
-  resolvedBottomInset: (value: number) => value,
-}));
-
 vi.mock('lucide-react-native', () => {
   const icon = (name: string) => (props: Record<string, unknown>) => React.createElement(`${name}-icon`, props);
   return {
@@ -64,7 +63,6 @@ import { Bell, Compass, Home, User } from 'lucide-react-native';
 import { MagicSideRail, type MagicSideRailProps } from '../components/magic-side-rail';
 import { appShellFor, SIDEBAR_WIDTH, RAIL_WIDTH } from '../lib/app-shell-layout';
 import { createSideMenuStore, SideMenuHostContext, type SideMenuStore } from '../lib/side-menu-host';
-import { sideRailPitch } from '../lib/side-rail-layout';
 import { isSidebarFolded, resetSidebarPreferenceForTests, SIDEBAR_PREFERENCE_STORAGE_KEY } from '../lib/sidebar-preference';
 import { themes } from '../lib/theme';
 
@@ -139,6 +137,44 @@ function control(root: ReactTestInstance, label: string) {
   return found;
 }
 
+/** The nearest host element above a node, whatever its type. */
+function hostParent(node: ReactTestInstance) {
+  let current = node.parent;
+  while (current && typeof current.type !== 'string') current = current.parent;
+  return current;
+}
+
+/**
+ * The column's height as drawn: the scroll view's padding (the insets and the
+ * space at each end) and every slot it stacks. Where the window holds it,
+ * nothing scrolls and every control, the menu at the foot included, is on screen.
+ */
+function columnHeight(root: ReactTestInstance) {
+  const scroll = root.find((node) => String(node.type) === 'scroll-view');
+  const padding = flatStyle(scroll.props.contentContainerStyle);
+  const slots = scroll.findAll((node) => String(node.type) === 'view' && hostParent(node) === scroll);
+  return (padding.paddingTop as number)
+    + (padding.paddingBottom as number)
+    + slots.reduce((sum, slot) => sum + ((flatStyle(slot.props.style).height as number | undefined) ?? 0), 0);
+}
+
+/**
+ * Phones held sideways, with the insets Android reported on the Pixel 9a
+ * emulator (2026-12-03, `dumpsys window`, gesture navigation): a 52dp status
+ * bar as tall as the camera cutout at the left, and the gesture bar's 24 below.
+ * The second is a Galaxy S24's 1080 × 2340 at its 480dpi, turned.
+ */
+const PHONES_SIDEWAYS = [
+  { name: 'Pixel 9a', window: { width: 923, height: 411 }, leftInset: 52, pitch: 48 },
+  { name: 'Galaxy S24', window: { width: 780, height: 360 }, leftInset: 46, pitch: 44 },
+] as const;
+
+function holdPhoneSideways() {
+  insets.top = 52;
+  insets.bottom = 24;
+  statusBar.currentHeight = 52;
+}
+
 /** A text's opacity, read from the nearest ancestor that sets one (the form's fade). */
 function textOpacity(root: ReactTestInstance, text: string, nth = 0) {
   const nodes = root.findAll((node) => String(node.type) === 'text' && node.props.children === text);
@@ -154,7 +190,10 @@ function textOpacity(root: ReactTestInstance, text: string, nth = 0) {
 describe('MagicSideRail', () => {
   beforeEach(() => {
     platform.OS = 'android';
+    insets.top = 24;
+    insets.bottom = 24;
     insets.left = 0;
+    statusBar.currentHeight = 24;
     storage.clear();
     haptics.select.mockClear();
     resetSidebarPreferenceForTests();
@@ -297,11 +336,51 @@ describe('MagicSideRail', () => {
     expect(flatStyle(scroll.props.contentContainerStyle).paddingLeft).toBe(24);
   });
 
-  it('spaces the places closer on a phone held sideways, where all five and the menu fit', () => {
-    const { root } = renderRail({ window: { width: 923, height: 411 } });
-    expect(flatStyle(panel(root).props.style).width).toBe(RAIL_WIDTH);
-    const homeSlot = hostView(control(root, 'Home').node);
-    expect(flatStyle(homeSlot.props.style).height).toBe(sideRailPitch(411));
+  for (const phone of PHONES_SIDEWAYS) {
+    it(`fits every control, the menu at its foot included, with no scroll on a ${phone.name} held sideways (${phone.window.width} × ${phone.window.height})`, () => {
+      holdPhoneSideways();
+      const { root } = renderRail({ window: phone.window, leftInset: phone.leftInset });
+      expect(flatStyle(panel(root).props.style).width).toBe(RAIL_WIDTH + phone.leftInset);
+      expect(controls(root).map((entry) => entry.label)).toEqual([
+        'Open create menu', 'Home', 'Explore', 'Alerts', 'Profile', 'Open menu',
+      ]);
+      expect(columnHeight(root)).toBeLessThanOrEqual(phone.window.height);
+      // The places close up to a 44pt control each, and keep it.
+      expect(flatStyle(hostView(control(root, 'Home').node).props.style).height).toBe(phone.pitch);
+      for (const { label, node } of controls(root)) {
+        expect(flatStyle(node.props.style).height, label).toBeGreaterThanOrEqual(44);
+      }
+    });
+  }
+
+  it('draws no labels under the icons where the column has no room for them, and still names each place', () => {
+    holdPhoneSideways();
+    const { root } = renderRail({ window: { width: 923, height: 411 }, leftInset: 52 });
+    // The one "Explore" left is the sidebar's, beside the icon, hidden in the rail.
+    const labels = root.findAll((node) => String(node.type) === 'text' && node.props.children === 'Explore');
+    expect(labels).toHaveLength(1);
+    expect(textOpacity(root, 'Explore')).toBe(0);
+    expect(control(root, 'Explore').role).toBe('tab');
+    // A tablet keeps them.
+    expect(renderRail({ window: { width: 701, height: 841 } }).root
+      .findAll((node) => String(node.type) === 'text' && node.props.children === 'Explore')).toHaveLength(2);
+  });
+
+  it('clears only the system\'s own bar at its foot, not the dock\'s Android floor', () => {
+    holdPhoneSideways();
+    const scroll = renderRail({ window: { width: 780, height: 360 }, leftInset: 46 }).root
+      .find((node) => String(node.type) === 'scroll-view');
+    // The gesture bar's 24, as reported, and no space after the menu in the
+    // tightest spacing; the dock floors the inset at 48 to float clear of it.
+    expect(flatStyle(scroll.props.contentContainerStyle).paddingBottom).toBe(24);
+  });
+
+  it('starts under the status bar the screens beside it start under, where Android reports no top inset', () => {
+    insets.top = 0;
+    statusBar.currentHeight = 24;
+    const scroll = renderRail().root.find((node) => String(node.type) === 'scroll-view');
+    // `resolvedTopInset(0)`: the status bar's 24 from React Native, and the column's 8 under it.
+    expect(flatStyle(scroll.props.contentContainerStyle).paddingTop).toBe(24 + 8);
   });
 
   it('draws each platform\'s own Create disc', () => {
@@ -313,7 +392,7 @@ describe('MagicSideRail', () => {
 
   it('meets 44pt with every control in both forms', () => {
     for (const folded of [false, true]) {
-      for (const window of [{ width: 1280, height: 800 }, { width: 923, height: 411 }]) {
+      for (const window of [{ width: 1280, height: 800 }, { width: 923, height: 411 }, { width: 780, height: 360 }]) {
         const { root } = renderRail({ folded, window });
         for (const { label, node } of controls(root)) {
           const style = flatStyle(node.props.style);

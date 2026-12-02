@@ -132,6 +132,9 @@ vi.mock('@/lib/create-menu-view-model', async () =>
 
 vi.mock('@/lib/safe-area', () => ({
   resolvedBottomInset: (value: number) => value,
+  // The side rail's (`magic-side-rail.test.tsx` draws it with the real ones).
+  resolvedTopInset: (value: number) => value,
+  reportedBottomInset: (value: number) => value,
 }));
 
 vi.mock('@/lib/tab-bar-layout', async () =>
