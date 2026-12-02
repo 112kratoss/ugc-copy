@@ -646,6 +646,7 @@ const STEP_START_SERVICES: Record<WorkflowNodeKind, StepStartService | null> = {
   'video-trim': null,
   'video-join': null,
   'video-audio': null,
+  'video-split': null,
 };
 
 /** One node of the kind as the canvas makes it, with the inputs it needs to start. */
@@ -1887,6 +1888,53 @@ describe('workflow-runner recovery', () => {
       await advanceWorkflowRunOnce({ supabase: createSupabaseMock(fresh) as never, canvasId: fresh.run.canvas_id, runId: fresh.run.id });
       expect(executeWorkflowUtilityNodeMock).toHaveBeenCalledTimes(3);
       expect(fresh.steps.find((step) => step.id === 'step-frame-z')).toMatchObject({ status: 'succeeded' });
+    });
+
+    it('hands a split’s AFTER part to the step on that point, in the same advance', async () => {
+      const state = createFrameChainState();
+      const clip = state.graph.nodes.find((node) => node.type === 'video-input')!;
+      const split = createWorkflowNode('video-split', { x: 160, y: 40 });
+      // The frame now takes its clip from the split's AFTER point.
+      state.graph = normalizeWorkflowGraph({
+        ...state.graph,
+        nodes: [...state.graph.nodes, { ...split, id: 'video-split-1' }],
+        edges: [
+          ...state.graph.edges.filter((edge) => edge.target !== state.frameNodeId),
+          createCanvasEdge(clip.id, 'video', 'video-split-1', 'video'),
+          createCanvasEdge('video-split-1', 'video-after', state.frameNodeId, 'video'),
+        ],
+      });
+      state.run.graph_snapshot = normalizeWorkflowGraph(state.graph);
+      state.run.start_node_id = 'video-split-1';
+      state.steps.unshift({ id: 'step-split', node_id: 'video-split-1', status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null });
+      executeWorkflowUtilityNodeMock
+        .mockResolvedValueOnce({
+          status: 'succeeded',
+          input_snapshot: { cutAt: 'scene' },
+          output_snapshot: {
+            outputUrl: 'generated_videos/user-1/workflow-output-run-1-video-split-1.mp4',
+            outputKind: 'video',
+            outputs: { 'video-after': 'generated_videos/user-1/workflow-output-run-1-video-split-1-after.mp4' },
+          },
+        })
+        .mockResolvedValueOnce({
+          status: 'succeeded',
+          input_snapshot: { position: 'last' },
+          output_snapshot: { outputUrl: FRAME_OUTPUT, outputKind: 'image' },
+        });
+
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      await advanceWorkflowRunOnce({ supabase: createSupabaseMock(state) as never, canvasId: state.run.canvas_id, runId: state.run.id });
+
+      expect(executeWorkflowUtilityNodeMock).toHaveBeenCalledTimes(2);
+      const [frameCall] = executeWorkflowUtilityNodeMock.mock.calls[1] as [{ node: { id: string }; graph: WorkflowCanvasGraph }];
+      expect(frameCall.node.id).toBe(state.frameNodeId);
+      const splitNode = frameCall.graph.nodes.find((node) => node.id === 'video-split-1')!;
+      expect(splitNode.data.runState.outputs).toEqual({ 'video-after': 'generated_videos/user-1/workflow-output-run-1-video-split-1-after.mp4' });
+      expect(state.steps.find((step) => step.id === 'step-split')).toMatchObject({
+        status: 'succeeded',
+        output_snapshot: { outputs: { 'video-after': 'generated_videos/user-1/workflow-output-run-1-video-split-1-after.mp4' } },
+      });
     });
 
     it('says it held a cut back for time, so the run is passed over again while a gate awaits approval', async () => {
