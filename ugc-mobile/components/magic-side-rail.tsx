@@ -240,7 +240,8 @@ export function MagicSideRail({
  * rail and opens it again (the web's "Hide sidebar"), in the same place either
  * way. No name beside it: the product draws its name in one component
  * (`BrandLockup`, hig-onboarding), which at its smallest is wider than the
- * 132pt the sidebar leaves beside the button, and Home's header carries it.
+ * 132pt the sidebar leaves beside the button. The side menu, opened from the
+ * foot of this column, carries it.
  */
 function SideRailHead({ folded }: { folded: boolean }) {
   const theme = useAppTheme();
