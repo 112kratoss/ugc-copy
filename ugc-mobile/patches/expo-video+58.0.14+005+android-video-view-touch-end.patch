@@ -1,8 +1,8 @@
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoView.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoView.kt
-index 043ce01..e10b959 100644
+index 13d5386..e261372 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoView.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/VideoView.kt
-@@ -409,6 +409,14 @@ open class VideoView(context: Context, appContext: AppContext, useTextureView: B
+@@ -426,6 +426,14 @@ open class VideoView(context: Context, appContext: AppContext, useTextureView: B
      return false
    }
  

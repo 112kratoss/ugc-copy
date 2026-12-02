@@ -83,7 +83,7 @@ it('takes back a request to play when the app is left on Android, and stops a cl
 // A clip that runs out of data and waits goes on by itself when the data comes,
 // however long it waited, on the page and in fullscreen alike. Leaving the app
 // from Android's fullscreen player, which JS cannot hear, stops a waiting clip
-// natively in every build from 0.1.9 (patches/expo-video+55.0.21+006); until
+// natively in every build from 0.1.9 (patches/expo-video+58.0.14+006); until
 // then the hook held such a clip for a press after a two-second wait.
 type Waiting = { status: string; playing: boolean };
 const runOutOfData = (player: Waiting, stopped: () => void) => { player.status = 'loading'; player.playing = false; stopped(); };

@@ -22,7 +22,7 @@ import { afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest';
 //                           fullscreen (VideoManager.onAppBackgrounded).
 //   Home in fullscreen      FullscreenPlayerActivity.onPause stops a clip that
 //                           means to play, playing or waiting for data
-//                           (`playWhenReady`, patches/expo-video+55.0.21+006,
+//                           (`playWhenReady`, patches/expo-video+58.0.14+006,
 //                           in every build from 0.1.9). The app's activity was
 //                           paused already, so AppState says nothing.
 //   BACK in fullscreen      the app's activity resumes (`active`), and only

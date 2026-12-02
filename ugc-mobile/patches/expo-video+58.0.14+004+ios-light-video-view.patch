@@ -1,38 +1,37 @@
 diff --git a/node_modules/expo-video/build/NativeVideoView.js b/node_modules/expo-video/build/NativeVideoView.js
-index 56bd5b9..e3100d1 100644
+index b7f2494..8b2c903 100644
 --- a/node_modules/expo-video/build/NativeVideoView.js
 +++ b/node_modules/expo-video/build/NativeVideoView.js
-@@ -9,4 +9,6 @@ export const NativeTextureVideoView = Platform.OS === 'android' ? requireNativeV
- export const NativeLightTextureVideoView = Platform.OS === "android" && NativeVideoModule.supportsLightweightViews
-   ? requireNativeViewManager("ExpoVideo", "LightTextureVideoView") : null;
- export const NativeLightSurfaceVideoView = Platform.OS === "android" && NativeVideoModule.supportsLightweightViews
--  ? requireNativeViewManager("ExpoVideo", "LightSurfaceVideoView") : null;
-\ No newline at end of file
-+  ? requireNativeViewManager("ExpoVideo", "LightSurfaceVideoView") : null;
-+export const NativeLightVideoViewIOS = Platform.OS === "ios" && NativeVideoModule.supportsLightweightViews
-+  ? requireNativeViewManager("ExpoVideo", "LightVideoView") : null;
-\ No newline at end of file
+@@ -12,4 +12,7 @@ export const NativeLightTextureVideoView = Platform.OS === 'android' && NativeVi
+ export const NativeLightSurfaceVideoView = Platform.OS === 'android' && NativeVideoModule.supportsLightweightViews
+     ? requireNativeView('ExpoVideo', 'LightSurfaceVideoView')
+     : null;
++export const NativeLightVideoViewIOS = Platform.OS === 'ios' && NativeVideoModule.supportsLightweightViews
++    ? requireNativeView('ExpoVideo', 'LightVideoView')
++    : null;
+ //# sourceMappingURL=NativeVideoView.js.map
 diff --git a/node_modules/expo-video/build/VideoView.js b/node_modules/expo-video/build/VideoView.js
-index 90566f8..3fbd7a2 100644
+index cab39a1..408c7c3 100644
 --- a/node_modules/expo-video/build/VideoView.js
 +++ b/node_modules/expo-video/build/VideoView.js
-@@ -1,6 +1,6 @@
+@@ -1,7 +1,7 @@
+ import { jsx as _jsx } from "react/jsx-runtime";
  import { PureComponent, createRef } from 'react';
- import NativeVideoModule from './NativeVideoModule';
+ import NativeVideoModule from './ExpoVideo';
 -import NativeVideoView, { NativeTextureVideoView, NativeLightTextureVideoView, NativeLightSurfaceVideoView } from './NativeVideoView';
 +import NativeVideoView, { NativeTextureVideoView, NativeLightTextureVideoView, NativeLightSurfaceVideoView, NativeLightVideoViewIOS } from './NativeVideoView';
  /**
   * Returns whether the current device supports Picture in Picture (PiP) mode.
   *
-@@ -58,7 +58,7 @@ export class VideoView extends PureComponent {
+@@ -74,7 +74,7 @@ export class VideoView extends PureComponent {
          const playerId = player ? getPlayerId(player) : null;
          // Native controls can change at runtime. Switching host type remounts the
-     // presentation view while preserving the VideoPlayer and playback position.
--    const LightView = this.props.surfaceType === 'textureView' ? NativeLightTextureVideoView : NativeLightSurfaceVideoView;
-+    const LightView = NativeLightVideoViewIOS ?? (this.props.surfaceType === 'textureView' ? NativeLightTextureVideoView : NativeLightSurfaceVideoView);
-     if (LightView && this.props.nativeControls === false) {
-       return <LightView {...props} player={playerId} ref={this.nativeRef} />;
-     }
+         // presentation view while preserving the VideoPlayer and playback position.
+-        const LightView = this.props.surfaceType === 'textureView' ? NativeLightTextureVideoView : NativeLightSurfaceVideoView;
++        const LightView = NativeLightVideoViewIOS ?? (this.props.surfaceType === 'textureView' ? NativeLightTextureVideoView : NativeLightSurfaceVideoView);
+         if (LightView && this.props.nativeControls === false) {
+             return /*#__PURE__*/ _jsx(LightView, {
+                 ...props,
 diff --git a/node_modules/expo-video/ios/LightVideoView.swift b/node_modules/expo-video/ios/LightVideoView.swift
 new file mode 100644
 index 0000000..f6408fd
@@ -128,18 +127,18 @@ index 0000000..f6408fd
 +  }
 +}
 diff --git a/node_modules/expo-video/ios/VideoManager.swift b/node_modules/expo-video/ios/VideoManager.swift
-index 0b82a77..a8472d8 100644
+index f60b131..3e4c61c 100644
 --- a/node_modules/expo-video/ios/VideoManager.swift
 +++ b/node_modules/expo-video/ios/VideoManager.swift
-@@ -12,6 +12,7 @@ class VideoManager {
- 
+@@ -13,6 +13,7 @@ class VideoManager {
    private static var managerQueue = DispatchQueue(label: "com.expo.video.manager.managerQueue")
+   private var mediaServicesResetObserver: NSObjectProtocol?
    private var videoViews = NSHashTable<VideoView>.weakObjects()
 +  private var lightVideoViews = NSHashTable<LightVideoView>.weakObjects()
-   private var videoPlayers = NSHashTable<VideoPlayer>.weakObjects()
+   private let videoPlayers = SynchronizedHashTable<VideoPlayer>(weakObjects: true)
  
    var hasRegisteredPlayers: Bool {
-@@ -44,6 +45,14 @@ class VideoManager {
+@@ -54,6 +55,14 @@ class VideoManager {
      videoViews.remove(videoView)
    }
  
@@ -151,10 +150,10 @@ index 0b82a77..a8472d8 100644
 +    lightVideoViews.remove(lightVideoView)
 +  }
 +
-   func onAppForegrounded() {}
- 
-   func onAppBackgrounded() {
-@@ -58,6 +67,17 @@ class VideoManager {
+   func onAppForegrounded() {
+     // While the app is backgrounded iOS can release the decode pipeline, leaving items in a
+     // `.failed` state once we come back.
+@@ -93,6 +102,17 @@ class VideoManager {
          player.ref.pause()
        }
      }
@@ -173,7 +172,7 @@ index 0b82a77..a8472d8 100644
  
    // MARK: - Audio Session Management
 diff --git a/node_modules/expo-video/ios/VideoModule.swift b/node_modules/expo-video/ios/VideoModule.swift
-index e78607a..97cf219 100644
+index a34afc4..67bd86a 100644
 --- a/node_modules/expo-video/ios/VideoModule.swift
 +++ b/node_modules/expo-video/ios/VideoModule.swift
 @@ -6,6 +6,9 @@ import AVKit
@@ -184,9 +183,9 @@ index e78607a..97cf219 100644
 +    // `nativeControls={false}` only on binaries that report this.
 +    Constant("supportsLightweightViews") { true }
  
-     Function("isPictureInPictureSupported") { () -> Bool in
-       return AVPictureInPictureController.isPictureInPictureSupported()
-@@ -123,6 +126,22 @@ public final class VideoModule: Module {
+     OnCreate {
+       VideoAssetTransportRegistry.registerDefaultProviders()
+@@ -125,6 +128,22 @@ public final class VideoModule: Module {
        }
      }
  
@@ -210,34 +209,37 @@ index e78607a..97cf219 100644
        Events(
          "onBeginPresentingRoutes",
 diff --git a/node_modules/expo-video/src/NativeVideoView.ts b/node_modules/expo-video/src/NativeVideoView.ts
-index a398bde..8a32d85 100644
+index 148a207..f514459 100644
 --- a/node_modules/expo-video/src/NativeVideoView.ts
 +++ b/node_modules/expo-video/src/NativeVideoView.ts
-@@ -13,3 +13,5 @@ export const NativeLightTextureVideoView = Platform.OS === "android" && NativeVi
-   ? requireNativeViewManager("ExpoVideo", "LightTextureVideoView") : null;
- export const NativeLightSurfaceVideoView = Platform.OS === "android" && NativeVideoModule.supportsLightweightViews
-   ? requireNativeViewManager("ExpoVideo", "LightSurfaceVideoView") : null;
-+export const NativeLightVideoViewIOS = Platform.OS === "ios" && NativeVideoModule.supportsLightweightViews
-+  ? requireNativeViewManager("ExpoVideo", "LightVideoView") : null;
+@@ -18,3 +18,7 @@ export const NativeLightSurfaceVideoView =
+   Platform.OS === 'android' && NativeVideoModule.supportsLightweightViews
+     ? requireNativeView('ExpoVideo', 'LightSurfaceVideoView')
+     : null;
++export const NativeLightVideoViewIOS =
++  Platform.OS === 'ios' && NativeVideoModule.supportsLightweightViews
++    ? requireNativeView('ExpoVideo', 'LightVideoView')
++    : null;
 diff --git a/node_modules/expo-video/src/VideoView.tsx b/node_modules/expo-video/src/VideoView.tsx
-index ab4205c..1ae4975 100644
+index 49d5bb3..7633039 100644
 --- a/node_modules/expo-video/src/VideoView.tsx
 +++ b/node_modules/expo-video/src/VideoView.tsx
-@@ -1,7 +1,7 @@
- import { ReactNode, PureComponent, createRef } from 'react';
- 
- import NativeVideoModule from './NativeVideoModule';
--import NativeVideoView, { NativeTextureVideoView, NativeLightTextureVideoView, NativeLightSurfaceVideoView } from './NativeVideoView';
-+import NativeVideoView, { NativeTextureVideoView, NativeLightTextureVideoView, NativeLightSurfaceVideoView, NativeLightVideoViewIOS } from './NativeVideoView';
+@@ -6,6 +6,7 @@ import NativeVideoView, {
+   NativeTextureVideoView,
+   NativeLightTextureVideoView,
+   NativeLightSurfaceVideoView,
++  NativeLightVideoViewIOS,
+ } from './NativeVideoView';
  import type { VideoPlayer } from './VideoPlayer.types';
  import type { VideoViewProps } from './VideoView.types';
- 
-@@ -69,7 +69,7 @@ export class VideoView extends PureComponent<VideoViewProps> {
+@@ -95,7 +96,9 @@ export class VideoView extends PureComponent<VideoViewProps> {
  
      // Native controls can change at runtime. Switching host type remounts the
      // presentation view while preserving the VideoPlayer and playback position.
 -    const LightView = this.props.surfaceType === 'textureView' ? NativeLightTextureVideoView : NativeLightSurfaceVideoView;
-+    const LightView = NativeLightVideoViewIOS ?? (this.props.surfaceType === 'textureView' ? NativeLightTextureVideoView : NativeLightSurfaceVideoView);
++    const LightView =
++      NativeLightVideoViewIOS ??
++      (this.props.surfaceType === 'textureView' ? NativeLightTextureVideoView : NativeLightSurfaceVideoView);
      if (LightView && this.props.nativeControls === false) {
        return <LightView {...props} player={playerId} ref={this.nativeRef} />;
      }

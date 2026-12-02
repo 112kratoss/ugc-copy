@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-video/ios/Cache/CachedResource.swift b/node_modules/expo-video/ios/Cache/CachedResource.swift
-index 8992dfe..a5c41d8 100644
+index f8a48b6..5b7314f 100644
 --- a/node_modules/expo-video/ios/Cache/CachedResource.swift
 +++ b/node_modules/expo-video/ios/Cache/CachedResource.swift
 @@ -43,12 +43,13 @@ class CachedResource {
@@ -21,7 +21,7 @@ index 8992dfe..a5c41d8 100644
 @@ -156,7 +157,9 @@ class CachedResource {
    private func urlResponseSupportsByteRangeAcces(_ urlResponse: HTTPURLResponse) -> Bool {
      // The first option is the standard-correct one, but we can check for some more in case someone
-     // didn't follow the documention fully when implementing the server
+     // didn't follow the documentation fully when implementing the server
 -    return urlResponse.allHeaderFields["Accept-Ranges"] as? String == "bytes" ||
 +    // A 206 is itself proof that the server served a range.
 +    return urlResponse.statusCode == 206 ||
@@ -74,10 +74,10 @@ index c9a30c5..1df63ff 100644
    guard let mimeType else {
      return nil
 diff --git a/node_modules/expo-video/ios/Cache/ResourceLoaderDelegate.swift b/node_modules/expo-video/ios/Cache/ResourceLoaderDelegate.swift
-index aec0f9f..b569d22 100644
+index 2ee8c2f..61dfc9c 100644
 --- a/node_modules/expo-video/ios/Cache/ResourceLoaderDelegate.swift
 +++ b/node_modules/expo-video/ios/Cache/ResourceLoaderDelegate.swift
-@@ -203,7 +203,7 @@ final class ResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelegate, URL
+@@ -279,7 +279,7 @@ final class ResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelegate, URL
        return
      }
  
@@ -86,7 +86,7 @@ index aec0f9f..b569d22 100644
      request?.loadingRequest.contentInformationRequest?.isByteRangeAccessSupported = true
  
      if let mimeType = response.mimeType, isSupported(mimeType: mimeType) {
-@@ -265,7 +265,17 @@ final class ResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelegate, URL
+@@ -341,7 +341,17 @@ final class ResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelegate, URL
    // The loading resource might want only a part of the video
    // https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Range
    private func addRangeHeaderFields(loadingRequest: AVAssetResourceLoadingRequest, urlRequest: inout URLRequest) {

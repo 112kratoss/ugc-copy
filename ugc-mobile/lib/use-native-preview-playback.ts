@@ -51,7 +51,7 @@ export function useNativePreviewPlayback(player: VideoPlayer, isFocused: boolean
     // Android: nothing tells JS that the app was left while the fullscreen
     // player was in front, because its own activity was paused already. The
     // fullscreen activity itself stops a clip that means to play then, waiting
-    // for data or playing (`playWhenReady`, patches/expo-video+55.0.21+006, in
+    // for data or playing (`playWhenReady`, patches/expo-video+58.0.14+006, in
     // every build from 0.1.9), so a clip that has waited for data goes on by
     // itself when the data comes, in fullscreen as on the page.
     const playing = player.addListener('playingChange', event => {
