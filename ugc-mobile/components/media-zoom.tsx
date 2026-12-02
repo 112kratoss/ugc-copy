@@ -1777,12 +1777,16 @@ export function useMediaZoomStage({
     onCloseStartRef.current?.();
   }, []);
 
+  // Under UIKit's zoom: what the pop asked for below hands to the tile first
+  // (`handBackForNativeClose`, set further down).
+  const handBackOnLeaveRef = useRef<(() => void) | null>(null);
   const leave = useCallback(() => {
     if (leftRef.current) return;
     leftRef.current = true;
     closeSetsOff();
     clearHiddenZoomSources();
     setZoomUnderlayHidden(false);
+    handBackOnLeaveRef.current?.();
     onExitRef.current();
   }, [closeSetsOff]);
 
@@ -1842,8 +1846,8 @@ export function useMediaZoomStage({
 
   // A reel that goes without closing — replaced after its post is deleted, a
   // deep link, a reset of the stack — must not leave the screen beneath it
-  // hidden: that screen is drawn again before the reel starts to come off it,
-  // and in any case once the reel has gone.
+  // hidden: that screen is drawn again in the commit that removes the reel
+  // (`lib/route-removal.ts`), and in any case once the reel has gone.
   useEffect(() => listenForRouteRemoval(navigation, () => setZoomUnderlayHidden(false)), [navigation]);
   useEffect(() => () => setZoomUnderlayHidden(false), []);
 
@@ -1914,15 +1918,26 @@ export function useMediaZoomStage({
     const video = returnableVideo();
     if (video && handBackVideoPlayer(video.player, video.tileKey, video.url, still)) handedBackRef.current = video.player;
   }, [returnableVideo]);
+  // Back: the pop the reel asks for (`leave`) takes it out of React before the
+  // pop runs, and react-native-screens pops a picture of it in its place. The
+  // reel is one frame from then on, so the player goes to the tile as the pop
+  // is asked for, standing still, and the tile holds that frame until UIKit
+  // has crossfaded to it (`VIDEO_RETURN_STILL_MS`). React Navigation said a
+  // removal was coming (`beforeRemove`); Expo Router 58 says so only once it
+  // is committed (`lib/route-removal.ts`), and runs `router.back()` from a
+  // queue, a render later. Handed over here, the player is the tile's before
+  // the reel's removal is rendered; the reel no longer answers to it
+  // (`isVideoPlayerHandedBack` in app/viewer.tsx), so it draws nothing new.
+  handBackOnLeaveRef.current = nativeZoom ? () => handBackForNativeClose(true) : null;
+  // The reel taken away some other way (a replace, a reset, a deep link) hands
+  // the player over as that removal is reported. On React Native that is before
+  // the slides let their players go (their `useEffect` cleanups); were it after
+  // them, nothing would be handed over, and the tile would start from its
+  // poster as it did before hand-backs. A Back or a gesture has handed it over
+  // already, and this hands nothing.
   useEffect(() => {
     if (!nativeZoom) return;
-    return listenForRouteRemoval(navigation, () => {
-      // Back: the reel is one frame from here on, a picture of it that
-      // react-native-screens pops in its place, so the tile holds that frame
-      // until UIKit has crossfaded to it (`VIDEO_RETURN_STILL_MS`). A gesture
-      // handed the player over as it began, playing, and this hands nothing.
-      handBackForNativeClose(true);
-    });
+    return listenForRouteRemoval(navigation, () => handBackForNativeClose(true));
   }, [handBackForNativeClose, nativeZoom, navigation]);
   // A dismissal the reader begins with a gesture — the edge swipe, a drag, a
   // pinch — removes the reel only once its transition is over, which UIKit
@@ -1935,8 +1950,8 @@ export function useMediaZoomStage({
   // UIKit crossfades to it. It comes back to the reel should the gesture be let
   // go of. The same `transitionStart` announces a screen pushed on top, when
   // this reel is no longer the focused route; that one keeps its player. Back
-  // hands the player over before its transition starts (`beforeRemove`), and
-  // is left alone here.
+  // hands the player over as it asks for its pop (`leave`), and is left alone
+  // here.
   const [reclaimed, setReclaimed] = useState(0);
   useEffect(() => {
     if (!nativeZoom) return;

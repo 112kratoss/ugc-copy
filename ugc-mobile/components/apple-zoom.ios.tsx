@@ -213,9 +213,9 @@ export function useAppleZoomRetarget(
   // way out takes the reel away with no zoom, and the tile is given its picture
   // back at once rather than standing hidden until a pop that never comes.
   const poppedRef = useRef(false);
-  // Expo Router 58 reports a removal only once it is committed, after this
-  // screen's cleanups (`lib/route-removal.ts`), so the cleanup below reads this
-  // a microtask late. Needs the simulator check of the reel's close.
+  // Heard only once the removal is committed, which Expo Router documents as
+  // after this screen's effect cleanups (`lib/route-removal.ts`): the cleanup
+  // that needs it waits a microtask for it.
   useEffect(() => listenForRouteRemoval(navigation, (action) => {
     poppedRef.current = action !== null && POP_ACTIONS.has(action.type);
   }), [navigation]);
@@ -265,11 +265,18 @@ export function useAppleZoomRetarget(
     if (!surfaceId || !activeItemId || !landed || !pictureReturns) return undefined;
     holdAppleZoomReturnPicture(surfaceId, activeItemId);
     return () => {
-      // Going with the reel still on screen: the app asked for the pop, which
-      // has yet to begin, and the picture stays until it is over.
-      const unmounting = unmountingRef.current;
+      if (!unmountingRef.current || leavingRef.current) {
+        // Moved on, or going after UIKit's own pop, which is over by now.
+        releaseAppleZoomReturnPicture(surfaceId, activeItemId, false);
+        return;
+      }
+      // Going with the reel still on screen: if the app asked for a pop, it
+      // has yet to begin, and the picture stays until it is over. Whether it
+      // did is heard a moment after this cleanup.
       queueMicrotask(() => {
-        releaseAppleZoomReturnPicture(surfaceId, activeItemId, unmounting && !leavingRef.current && poppedRef.current);
+        // React ran the effects again, as it does in development: held again.
+        if (!unmountingRef.current) return;
+        releaseAppleZoomReturnPicture(surfaceId, activeItemId, poppedRef.current);
       });
     };
   }, [activeItemId, landed, pictureReturns, surfaceId]);

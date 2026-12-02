@@ -28,8 +28,8 @@ const navigation = {
   },
 };
 const emit = (name: string, closing: boolean) => listeners.get(name)?.forEach((listener) => listener({ data: { closing } }));
-/** What React Navigation sends a screen about to be removed by `action`. */
-const emitRemove = (type: string) => listeners.get('beforeRemove')?.forEach((listener) => listener({ data: { action: { type } } }));
+/** What Expo Router 58 tells a screen once its removal by `action` is committed (lib/route-removal.ts). */
+const emitRemoved = (type: string) => listeners.get('removed')?.forEach((listener) => listener({ data: { action: { type } } }));
 
 vi.mock('react-native', () => ({
   View: ({ children }: { children?: React.ReactNode }) => children,
@@ -50,6 +50,36 @@ import { isAppleZoomReturnPictureHeld, noteAppleZoomPopEnded, resetAppleZoomRetu
 function Reel({ activeItemId, pictureReturns }: { activeItemId: string; pictureReturns?: boolean }) {
   useAppleZoomRetarget(activeItemId, pictureReturns);
   return null;
+}
+
+/**
+ * When the navigator tells the reel of its removal: after the reel's effect
+ * cleanups, as Expo Router documents it, or from a layout effect between the
+ * reel's layout and passive cleanups, as it does on React Native
+ * (route-removal-order.test.tsx).
+ */
+const REMOVAL_ORDERS = ['documented', 'react-native'] as const;
+type RemovalOrder = (typeof REMOVAL_ORDERS)[number];
+let reportFromLayout: string | null = null;
+
+/** The reel's navigator. */
+function Navigator({ children }: { children?: React.ReactNode }) {
+  React.useLayoutEffect(() => {
+    if (!reportFromLayout) return;
+    const type = reportFromLayout;
+    reportFromLayout = null;
+    emitRemoved(type);
+  });
+  return children;
+}
+
+/** Takes the reel out of its navigator by `action` (null: no report, as when the navigator itself goes). */
+async function removeReel(tree: renderer.ReactTestRenderer, action: string | null, order: RemovalOrder) {
+  if (action && order === 'react-native') reportFromLayout = action;
+  renderer.act(() => tree.update(<Navigator />));
+  if (action && order === 'documented') emitRemoved(action);
+  // What the reel's cleanups left for a microtask (lib/route-removal.ts).
+  await Promise.resolve();
 }
 
 describe('a reel grown out of its tile\'s page-shaped view', () => {
@@ -141,13 +171,18 @@ describe('a reel grown out of its tile\'s page-shaped view', () => {
 describe('the picture a reel\'s close lands on', () => {
   const held = (itemId: string) => isAppleZoomReturnPictureHeld(':r1:', itemId);
 
+  const reel = (activeItemId: string, pictureReturns: boolean) => (
+    <Navigator><Reel activeItemId={activeItemId} pictureReturns={pictureReturns} /></Navigator>
+  );
+
   function mountLanded(pictureReturns: boolean) {
     params = { [APPLE_ZOOM_SOURCE_PARAM]: appleZoomOpenSourceId(appleZoomSourceId(':r1:', 'post-1')) };
     listeners.clear();
     resetAppleZoomReturnPictures();
+    reportFromLayout = null;
     let tree!: renderer.ReactTestRenderer;
     renderer.act(() => {
-      tree = renderer.create(<Reel activeItemId="post-1" pictureReturns={pictureReturns} />);
+      tree = renderer.create(reel('post-1', pictureReturns));
     });
     return tree;
   }
@@ -160,12 +195,12 @@ describe('the picture a reel\'s close lands on', () => {
     renderer.act(() => emit('transitionEnd', false));
     expect(held('post-1')).toBe(true);
 
-    renderer.act(() => tree.update(<Reel activeItemId="post-2" pictureReturns />));
+    renderer.act(() => tree.update(reel('post-2', true)));
     expect(held('post-1')).toBe(false);
     expect(held('post-2')).toBe(true);
 
     // On to a clip, or a later picture of the post: its tile holds nothing.
-    renderer.act(() => tree.update(<Reel activeItemId="post-2" pictureReturns={false} />));
+    renderer.act(() => tree.update(reel('post-2', false)));
     expect(held('post-2')).toBe(false);
     renderer.act(() => tree.unmount());
   });
@@ -188,26 +223,24 @@ describe('the picture a reel\'s close lands on', () => {
     expect(held('post-1')).toBe(false);
   });
 
-  it('stays through a pop the app asks for, which begins after the reel has left React', () => {
+  it.each(REMOVAL_ORDERS)('stays through a pop the app asks for, which begins after the reel has left React (removal told as %s)', async (order) => {
     const tree = mountLanded(true);
     renderer.act(() => emit('transitionEnd', false));
     // `router.back()`.
-    renderer.act(() => emitRemove('GO_BACK'));
-    renderer.act(() => tree.unmount());
+    await removeReel(tree, 'GO_BACK', order);
     // UIKit has yet to ask what to shrink the reel into.
     expect(held('post-1')).toBe(true);
     noteAppleZoomPopEnded();
     expect(held('post-1')).toBe(false);
   });
 
-  it('stays through a pop the app asks for after a close the reader let go of', () => {
+  it.each(REMOVAL_ORDERS)('stays through a pop the app asks for after a close the reader let go of (removal told as %s)', async (order) => {
     const tree = mountLanded(true);
     renderer.act(() => emit('transitionEnd', false));
     // A drag begun and let go: the reel is back.
     renderer.act(() => emit('transitionStart', true));
     renderer.act(() => emit('gestureCancel', false));
-    renderer.act(() => emitRemove('POP'));
-    renderer.act(() => tree.unmount());
+    await removeReel(tree, 'POP', order);
     expect(held('post-1')).toBe(true);
     noteAppleZoomPopEnded();
     expect(held('post-1')).toBe(false);
@@ -215,20 +248,19 @@ describe('the picture a reel\'s close lands on', () => {
 
   // A replace, a reset, or the reel's navigator going: no zoom carries the
   // reel into the tile, and the tile stood hidden until the 1.5 s deadline.
-  it('is let go at once when the reel goes by anything but a pop', () => {
+  it.each(REMOVAL_ORDERS)('is let go at once when the reel goes by anything but a pop (removal told as %s)', async (order) => {
     const replaced = mountLanded(true);
     renderer.act(() => emit('transitionEnd', false));
-    renderer.act(() => emitRemove('REPLACE'));
-    renderer.act(() => replaced.unmount());
+    await removeReel(replaced, 'REPLACE', order);
     expect(held('post-1')).toBe(false);
 
     const unmounted = mountLanded(true);
     renderer.act(() => emit('transitionEnd', false));
-    renderer.act(() => unmounted.unmount());
+    await removeReel(unmounted, null, order);
     expect(held('post-1')).toBe(false);
   });
 
-  it('survives React running the reel\'s effects twice, as it does in development', () => {
+  it('survives React running the reel\'s effects twice, as it does in development', async () => {
     params = { [APPLE_ZOOM_SOURCE_PARAM]: appleZoomSourceId(':r1:', 'post-1') };
     listeners.clear();
     resetAppleZoomReturnPictures();
@@ -237,11 +269,15 @@ describe('the picture a reel\'s close lands on', () => {
       tree = renderer.create(<React.StrictMode><Reel activeItemId="post-1" pictureReturns /></React.StrictMode>);
     });
     expect(held('post-1')).toBe(true);
+    // Still held once the first run's cleanup has had its microtask.
+    await Promise.resolve();
+    expect(held('post-1')).toBe(true);
     // Moving on lets the old tile go at once: nothing is waiting on a pop.
     renderer.act(() => tree.update(<React.StrictMode><Reel activeItemId="post-2" pictureReturns /></React.StrictMode>));
     expect(held('post-1')).toBe(false);
     expect(held('post-2')).toBe(true);
     renderer.act(() => tree.unmount());
+    await Promise.resolve();
     noteAppleZoomPopEnded();
   });
 });

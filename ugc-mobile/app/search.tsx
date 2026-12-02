@@ -5,6 +5,7 @@ import { useWindowDimensions } from 'react-native';
 import { ExploreSearchOverlay } from '@/components/explore-search-overlay';
 import { useAuth } from '@/lib/auth';
 import { searchScreenOpener } from '@/lib/open-search-screen';
+import { listenForRouteRemoval } from '@/lib/route-removal';
 import { usableSearchEntranceOrigin } from '@/lib/search-entrance';
 import { searchScreenParams } from '@/lib/search-screen-route';
 
@@ -38,10 +39,11 @@ export default function SearchRoute() {
   // And none once the screen is leaving another way: Close pops 110 ms after
   // the press (lib/search-entrance.ts), and Android's back key or the back
   // swipe in that window would otherwise be followed by a second pop
-  // (review of #812, 1).
+  // (review of #812, 1). Heard once that removal is committed
+  // (`lib/route-removal.ts`), which is before Close's pop can come.
   const closing = useRef(false);
   const navigation = useNavigation();
-  useEffect(() => navigation.addListener('beforeRemove' as never, () => {
+  useEffect(() => listenForRouteRemoval(navigation, () => {
     closing.current = true;
   }), [navigation]);
   return (
