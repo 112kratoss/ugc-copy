@@ -34,4 +34,16 @@ describe('navigation imports', () => {
     };
     expect(Object.keys(dependencies).filter((name) => name.startsWith('@react-navigation/'))).toEqual([]);
   });
+
+  // expo-observe requires `@react-navigation/native` inside a try (an optional peer), and Metro
+  // bundles any such require it can resolve. npm keeps an optional peer the lockfile already
+  // holds, so SDK 55's 7.3.14 stayed through the upgrade: a second React Navigation in every
+  // bundle, with query-string and decode-uri-component 0.2.2 under it, that also let a stray
+  // import typecheck.
+  it('keeps React Navigation out of the lockfile', () => {
+    const { packages } = JSON.parse(readFileSync(join(projectRoot, 'package-lock.json'), 'utf8')) as {
+      packages: Record<string, unknown>;
+    };
+    expect(Object.keys(packages).filter((location) => /(^|\/)node_modules\/@react-navigation\//.test(location))).toEqual([]);
+  });
 });

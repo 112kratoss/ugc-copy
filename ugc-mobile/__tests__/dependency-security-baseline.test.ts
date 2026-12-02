@@ -23,6 +23,11 @@ const FLOORS: Record<string, Record<string, string>> = {
   // GHSA-2883-xcg3-v3hh covers 3.0.0 to 3.15.1 and 4.0.0 to 4.3.1. Expo SDK
   // 55's tooling held a 3.15.1 at the top level; SDK 58 installs none of line 3.
   'js-yaml': { 3: '3.15.2', 4: '4.3.2' },
+  // GHSA-qr28-fpjm-wq7f covers 0.5.0 and below. No 0.2 release is fixed, and
+  // 0.5.1 is ESM-only, which query-string 7's require cannot load, so an
+  // override is no remedy. It came in under React Navigation's query-string;
+  // SDK 58 installs none (navigation-imports.test.ts).
+  'decode-uri-component': { 0: '0.5.1' },
 };
 
 /** Every copy of a package the lockfile installs, nested ones included. */
