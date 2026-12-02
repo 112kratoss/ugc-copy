@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
-import { ActivityIndicator, AppState, Keyboard, Modal, Pressable, ScrollView, Switch, Text, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
+import { ActivityIndicator, AppState, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
@@ -183,6 +183,10 @@ import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { accentColor, appTheme, mediaColors, type ToolAccent } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useReadableColumn } from '@/lib/use-readable-column';
+import { createLayout, createResultMediaHeight } from '@/lib/create-pane-layout';
+import { creatorBarAction, creatorBarMessage, generationRunView, type CreatorBarAction, type GenerationRunView } from '@/lib/generation-run-view';
+import { announceQueued } from '@/lib/accessibility-announcement';
 import type { CreatorToolId, GenerationStartResponse, GenerationStatusResponse, PromptEnhancementLevel, PromptEnhancementRequest, PromptEnhancementResponse, PromptEnhancementWarning, SeedanceAssetResponse } from '@/lib/types';
 import { SUBJECT_IMAGES_PER_NAME, SUBJECT_IMAGES_SLOT_KEY, subjectsPerRun, type ModelCatalogSummary, GENERATION_PROMPT_MAX_LENGTH, MOTION_PROMPT_MAX_LENGTH, PROMPT_ENHANCEMENT_COST_CREDITS } from '@/lib/model-catalog/protocol';
 import { createSeedanceAssetMetadata, isSeedance2VideoModelId, type SeedanceAssetKind, type SeedanceAssetMetadata } from '@/lib/model-catalog/seedance-assets';
@@ -1076,7 +1080,11 @@ function IdentityCreationScreen({
   onDirtyChange,
 }: MediaCreationScreenProps) {
   const theme = useAppTheme();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  // On one pane the page and its Generate bar sit in the readable column on a foldable or a
+  // tablet, and a phone's padding is unchanged. An expanded window puts them in a pane on the
+  // left and the run's result in one on the right (lib/create-pane-layout.ts).
+  const layout = createLayout({ width, height });
   const insets = useSafeAreaInsets();
   // Generating and enhancing key off `identityUserId` so a guest can spend the
   // credits they just bought. So does the remix restore: the server serves a
@@ -1140,6 +1148,15 @@ function IdentityCreationScreen({
   // An answer that came back after its words were rewritten: kept beside the words it found (`kept`), never over them.
   const [enhanceOffer, setEnhanceOffer] = useState<{ tool: CreatorToolId; enhanced: string; kept: string; warnings: PromptEnhancementWarning[]; shotId?: string } | null>(null);
   const [status, setStatus] = useState<GenerationStatusResponse | null>(null);
+  // What the result pane beside the page (an expanded window) says the run went wrong in: the
+  // failure, refusal or stopped check that ended it, kept with the run until the next one starts
+  // or the run is put away. On one pane the full-screen view reads `message`, which carries the
+  // same words; but the message is the page's to reuse (an upload, a limit, a tool switch), and
+  // beside the page both are in view at once, so the pane keeps its own copy.
+  const [runFailure, setRunFailure] = useState<string | null>(null);
+  // The settings line of the run in view, read from the draft as it started: beside the page the
+  // draft can change under a result still on screen (`runLine.startedAt` names the run).
+  const [runLine, setRunLine] = useState<{ startedAt: number; line: string } | null>(null);
   const [lastGenerationId, setLastGenerationId] = useState<string | null>(null);
   const [lastPredictionId, setLastPredictionId] = useState<string | null>(null);
   const [generationTool, setGenerationTool] = useState<CreatorToolId | null>(null);
@@ -1752,7 +1769,8 @@ function IdentityCreationScreen({
   // The page scrolls on under the bar, so its end clears the bar's whole stack: padded for the bar
   // alone, a two-line blocker over it covered the last row (redundant-UI audit, 2026-10-21).
   const contentBottom = persistentBarBottom + persistentBarRoom + PERSISTENT_BAR_CLEARANCE;
-  const isCompact = width < 380;
+  // The inputs' own width: the window on one pane, their pane beside the result.
+  const isCompact = layout.inputsWidth < 380;
   const meta = TOOL_META[activeTool];
   // Both branches must clear the status bar: the tab navigator does not apply a
   // top inset for us, so a flat pad here renders the header under the system
@@ -1760,6 +1778,21 @@ function IdentityCreationScreen({
   // beneath the opaque status-bar scrim below, which is what keeps that band
   // readable.
   const contentTopPadding = topInset + (insideTab ? 10 : 8);
+  // Where the inputs stand in from each side of the window: the readable column's margin on one
+  // pane (none on a phone); beside the result, the window's left edge and the result pane's.
+  const inputsSides = { left: layout.inputsInset, right: layout.inputsInset + (layout.panes?.resultWidth ?? 0) };
+  // The result pane beside the page, its heading level with the page's.
+  const resultPane = layout.panes ? {
+    width: layout.panes.resultWidth,
+    topPadding: contentTopPadding,
+    bottomInset,
+    height: height - contentTopPadding - bottomInset,
+  } : null;
+  // Beside the result pane the run is always in view, so once it is over nothing stays open over
+  // the page: a later narrowing (a turn, a fold, split screen) shows the page and its bar, not a
+  // finished run sliding up over work begun beside it. A run still on its way stays open, as on a
+  // phone after Generate, and comes up over the page if the window narrows while it goes.
+  if (layout.panes && workspaceVisible && !isGenerating && !pollingInterrupted) setWorkspaceVisible(false);
   // A model still loading its details (a pick from the What's new strip, which leaves Generate in view)
   // is not in the draft yet: a run started now would go to the model before it.
   const modelPickLoading = Boolean(modelPick && !modelPick.error);
@@ -2944,7 +2977,9 @@ function IdentityCreationScreen({
     // this run's end is known now.
     invalidateActiveGenerations(queryClient, identityUserId);
     if (finalStatus.status === 'failed') {
-      setMessage(finalStatus.error?.trim() || 'Generation failed. Your inputs are still here, so you can adjust them and retry.');
+      const failure = finalStatus.error?.trim() || 'Generation failed. Your inputs are still here, so you can adjust them and retry.';
+      setMessage(failure);
+      setRunFailure(failure);
       // A failed run's settlement returns what its start held; the balance on screen predates it.
       void refreshProfile().catch(() => undefined);
       const cost = runCostRef.current;
@@ -2956,6 +2991,7 @@ function IdentityCreationScreen({
     }
 
     setMessage(null);
+    setRunFailure(null);
     haptic.success();
     // A guest's creation exists only on its identity: the ticket kept from now on carries it
     // onto the account at the next sign-in, even if this guest session ends first (02-7).
@@ -2981,6 +3017,7 @@ function IdentityCreationScreen({
     setWorkspaceVisible(true);
     setPollingInterrupted(false);
     setMessage(null);
+    setRunFailure(null);
     setIsGenerating(true);
     try {
       const finalStatus = await pollGenerationForTool(run.tool, run.predictionId, pollController);
@@ -2988,7 +3025,9 @@ function IdentityCreationScreen({
     } catch (error) {
       if (pollController.signal.aborted) return;
       setPollingInterrupted(true);
-      setMessage(error instanceof Error ? error.message : 'Could not refresh generation progress.');
+      const stopped = error instanceof Error ? error.message : 'Could not refresh generation progress.';
+      setMessage(stopped);
+      setRunFailure(stopped);
     } finally {
       if (generationPollControllerRef.current === pollController) generationPollControllerRef.current = null;
       if (activeGenerationRequestKeyRef.current === requestKey) activeGenerationRequestKeyRef.current = null;
@@ -3073,17 +3112,22 @@ function IdentityCreationScreen({
       const details = error && typeof error === 'object' && 'details' in error
         ? (error as { details?: { code?: string } }).details
         : null;
+      // Said on the page, and kept as the run's own words for the result pane beside it.
+      const say = (words: string) => {
+        setMessage(words);
+        setRunFailure(words);
+      };
       if (!attemptSaved) {
         // Keep the same attempt available for retry, but never send without
         // a durable key that survives a lost response and an app restart.
-        setMessage('Could not save your generation attempt. Free up device storage if needed, then check again. No request was sent.');
+        say('Could not save your generation attempt. Free up device storage if needed, then check again. No request was sent.');
       } else if (startedPredictionId) {
         setPollingInterrupted(true);
-        setMessage(error instanceof Error ? error.message : 'Could not refresh generation progress.');
+        say(error instanceof Error ? error.message : 'Could not refresh generation progress.');
       } else if (isAmbiguousGenerationStartFailure(error)) {
         // The server may have started this run. The attempt stays, and checking
         // it replays this request under this key, which cannot start another.
-        setMessage(GENERATION_ATTEMPT_UNCONFIRMED_MESSAGE);
+        say(GENERATION_ATTEMPT_UNCONFIRMED_MESSAGE);
       } else {
         void forgetPendingAttempt(attempt.identityUserId);
         const refusal = generationStartRefusalCode(error) ?? details?.code ?? null;
@@ -3102,16 +3146,16 @@ function IdentityCreationScreen({
         if (refusal === 'invalid_input_media') void verifyStagedReferences([attempt.tool], { onlyExpired: false });
         if (details?.code === 'CATALOG_CHANGED' || details?.code === 'MODEL_UNAVAILABLE') {
           void refetchCatalog();
-          setMessage('The model catalog changed before generation started. Review the refreshed options and generate again.');
+          say('The model catalog changed before generation started. Review the refreshed options and generate again.');
         } else if (details?.code === REFERENCE_DURATION_CHANGED_CODE) {
           // Nothing was charged. Taking the measured lengths refreshes the quote to
           // the price the server will charge, and the viewer confirms it.
           if (request) {
             replaceDraft(applyVerifiedInputDurations(draft, request, readVerifiedInputDurations(details)));
           }
-          setMessage('We measured your reference media, and it changes the cost. Check the new price, then generate again.');
+          say('We measured your reference media, and it changes the cost. Check the new price, then generate again.');
         } else {
-          setMessage(error instanceof Error ? error.message : 'Generation failed.');
+          say(error instanceof Error ? error.message : 'Generation failed.');
         }
       }
       haptic.error();
@@ -3181,6 +3225,7 @@ function IdentityCreationScreen({
     // refusal leaves the draft exactly as it was.
     if (!(await ensureAiDataConsent())) return;
     setMessage(null);
+    setRunFailure(null);
     setPromptMessage(null);
     setStatus(null);
     setLastGenerationId(null);
@@ -3212,6 +3257,7 @@ function IdentityCreationScreen({
     // The replay sends the saved request again, and permission may have been withdrawn since.
     if (!(await ensureAiDataConsent())) return;
     setMessage(null);
+    setRunFailure(null);
     setPromptMessage(null);
     setStatus(null);
     setLastGenerationId(null);
@@ -3248,6 +3294,7 @@ function IdentityCreationScreen({
     setGenerationTool(record.tool);
     setStatus(null);
     setMessage(null);
+    setRunFailure(null);
     setStartRefusal(null);
     setRefundNotice(null);
     setLastPredictionId(record.predictionId);
@@ -3412,6 +3459,7 @@ function IdentityCreationScreen({
     setGenerationTool(null);
     setStartRefusal(null);
     setRefundNotice(null);
+    setRunFailure(null);
     if (refusal === 'insufficient_credits') {
       setMessage(null);
       router.push('/(tabs)/pricing' as never);
@@ -3513,6 +3561,43 @@ function IdentityCreationScreen({
     ? <SlimCreatorBanner label={REMIX_INPUT_SLOTS_NOTICE_LABEL} body={remixSlotsNotice} onDismiss={dismissRemixSlots} />
     : null;
 
+  /**
+   * This tool's run as the Generate bar and the result pane read it (lib/generation-run-view.ts):
+   * `toolStatus` and `toolOutput` are this tool's own, and `pageError` the words the full-screen
+   * view over the page says the run went wrong in. On one pane every answer is what it was before
+   * there were panes. Beside the page the pane draws a run only while there is one to show (on
+   * its way, a check that stopped, a start not confirmed, an answer from the server, or the words
+   * it ended in) and says what went wrong in the run's own words (`runFailure`).
+   */
+  const toolRunReading = (toolStatus: GenerationStatusResponse | null, toolOutput: string | null, pageError: string | null | undefined) => {
+    const ownRun = generationTool === activeTool;
+    const attemptUnconfirmed = Boolean(pendingAttempt) && !isGenerating && pendingAttempt?.tool === activeTool;
+    const persistentAction = creatorBarAction({
+      twoPanes: Boolean(layout.panes),
+      hasOutput: Boolean(toolOutput),
+      inFlight: isGenerating,
+      hasRun: isGenerating || Boolean(toolStatus) || (pollingInterrupted && ownRun),
+    });
+    const paneHasRun = ownRun && (isGenerating || pollingInterrupted || attemptUnconfirmed || Boolean(toolStatus) || Boolean(runFailure));
+    const paneError = refusalOutOfDate ? APP_OUT_OF_DATE_MESSAGE : toolStatus?.status === 'failed' ? toolStatus.error?.trim() || runFailure : runFailure;
+    const paneView = layout.panes && paneHasRun ? generationRunView({
+      hasOutput: Boolean(toolOutput),
+      statusFailed: toolStatus?.status === 'failed',
+      isGenerating,
+      hasError: Boolean(paneError),
+      pollingInterrupted,
+      attemptUnconfirmed,
+    }) : null;
+    return {
+      attemptUnconfirmed,
+      persistentAction,
+      paneHasRun,
+      // The page's message as the bar says it: beside the pane, not the words the pane is saying.
+      barMessage: creatorBarMessage({ message, paneView, runError: paneError }),
+      error: layout.panes ? paneError : pageError,
+    };
+  };
+
   if (activeTool !== 'image') {
     const creatorModels = catalog ? getCatalogModels(catalog, activeTool) : [];
     const selectedCreatorModel = currentCatalogModel?.kind === activeTool
@@ -3532,9 +3617,11 @@ function IdentityCreationScreen({
     const visibleValidationError = isRestoringRemix ? undefined : validation.errors.find((error) => (
       !isReferenceMentionActive || !error.startsWith('Unknown element mention:')
     ));
-    const blocker = ((appOutOfDate ? APP_OUT_OF_DATE_MESSAGE : null)
+    // What stops a run, first things first, with `said` for the screen's message: the bar leaves
+    // the run's own error to the result pane while the pane says it (creatorBarMessage).
+    const blockerSaying = (said: string | null) => ((appOutOfDate ? APP_OUT_OF_DATE_MESSAGE : null)
       ?? promptMessage
-      ?? message
+      ?? said
       ?? (catalogUnavailable ? catalogQuery.error?.message : null)
       ?? (activeQuote.status === 'error' ? activeQuote.error : null)
       ?? (motionInputsMissing && !unavailableReference
@@ -3545,15 +3632,19 @@ function IdentityCreationScreen({
       // Generate restated it as an instruction ("Add a prompt before
       // generating."), so one requirement had two voices.
       ?? (visibleValidationError ? promptValidationMessage(visibleValidationError) ?? visibleValidationError : null)) ?? null;
-    const persistentAction: 'generate' | 'progress' | 'result' = activeOutputUrl
-      ? 'result'
-      : isGenerating || activeGenerationStatus || (pollingInterrupted && generationTool === activeTool)
-        ? 'progress'
-        : 'generate';
+    const blocker = blockerSaying(message);
+    // The words the full-screen view over the page says the run went wrong in.
+    const runError = refusalOutOfDate ? APP_OUT_OF_DATE_MESSAGE : activeGenerationStatus?.status === 'failed' ? activeGenerationStatus.error?.trim() || message : message;
+    const run = toolRunReading(activeGenerationStatus, activeOutputUrl, runError);
+    const persistentAction = run.persistentAction;
+    const settingsSummary = `${selectedCreatorModel?.displayName ?? meta.title} · ${parameterSummary}`;
+    if (generationTool === activeTool && generationStartedAt !== null && runLine?.startedAt !== generationStartedAt) {
+      setRunLine({ startedAt: generationStartedAt, line: settingsSummary });
+    }
 
     return withReferenceLinkRenewal(
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-        <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
+        <KeyboardAvoidingArea iosScrollViewAdjustsInsets style={layout.panes ? { marginRight: layout.panes.resultWidth } : undefined}>
         <ScrollView
           ref={scrollRef}
           contentInsetAdjustmentBehavior="never"
@@ -3563,7 +3654,7 @@ function IdentityCreationScreen({
           style={{ flex: 1 }}
           contentContainerStyle={{
             paddingTop: contentTopPadding,
-            paddingHorizontal: isCompact ? 16 : 20,
+            paddingHorizontal: (isCompact ? 16 : 20) + layout.inputsInset,
             paddingBottom: contentBottom,
             gap: 14,
           }}
@@ -3688,15 +3779,16 @@ function IdentityCreationScreen({
 
         <CreatorPersistentBar
           bottom={persistentBarBottom}
+          sides={inputsSides}
           onHeightChange={growPersistentBarRoom}
           summary={parameterSummary}
-          blocker={persistentAction === 'generate' ? blocker : null}
+          blocker={persistentAction === 'generate' ? blockerSaying(run.barMessage) : persistentAction === 'running' ? run.barMessage : null}
           quoteStatus={creatorQuoteStatus}
           awaitingInputs={motionInputsMissing}
           cost={activeQuote.cost}
           retryLabel={creatorRetryLabel}
           action={persistentAction}
-          disabled={persistentAction === 'generate' && generateDisabled}
+          disabled={persistentAction === 'running' || (persistentAction === 'generate' && generateDisabled)}
           onOpenParameters={() => setParametersVisible(true)}
           onRetryQuote={retryCreatorQuote}
           onAction={() => {
@@ -3744,22 +3836,24 @@ function IdentityCreationScreen({
 
         <GenerationWorkspace
           visible={workspaceVisible && generationTool === activeTool}
+          pane={resultPane}
+          hasRun={run.paneHasRun}
           tool={activeTool}
           status={activeGenerationStatus}
           isGenerating={isGenerating && generationTool === activeTool}
           outputUrl={activeOutputUrl}
           outputUrls={generationTool === activeTool ? outputUrls : []}
           generationId={generationTool === activeTool ? lastGenerationId : null}
-          settingsSummary={`${selectedCreatorModel?.displayName ?? meta.title} · ${parameterSummary}`}
+          settingsSummary={layout.panes && run.paneHasRun && runLine?.startedAt === generationStartedAt ? runLine.line : settingsSummary}
           startedAt={generationStartedAt}
           retryCost={activeQuote.status === 'ready' ? activeQuote.cost : null}
           retryHeld={appOutOfDate}
           refusalAction={refusalAction}
           notice={refusalOutOfDate ? APP_OUT_OF_DATE_DRAFT_NOTE : refundNotice}
-          error={refusalOutOfDate ? APP_OUT_OF_DATE_MESSAGE : activeGenerationStatus?.status === 'failed' ? activeGenerationStatus.error?.trim() || message : message}
+          error={run.error}
           pollingInterrupted={pollingInterrupted && generationTool === activeTool}
           onResumePolling={() => void resumeGenerationPolling()}
-          attemptUnconfirmed={Boolean(pendingAttempt) && !isGenerating && pendingAttempt?.tool === activeTool}
+          attemptUnconfirmed={run.attemptUnconfirmed}
           onCheckAttempt={() => void checkPendingAttempt()}
           onStartNewRun={() => void startNewRun()}
           onMinimize={() => setWorkspaceVisible(false)}
@@ -3775,6 +3869,7 @@ function IdentityCreationScreen({
             setPollingInterrupted(false);
             setGenerationTool(null);
             setMessage(null);
+            setRunFailure(null);
             setStartRefusal(null);
             setRefundNotice(null);
           }}
@@ -3789,6 +3884,7 @@ function IdentityCreationScreen({
             setPollingInterrupted(false);
             setGenerationTool(null);
             setMessage(null);
+            setRunFailure(null);
             setPromptMessage(null);
             setStartRefusal(null);
             setRefundNotice(null);
@@ -3811,9 +3907,11 @@ function IdentityCreationScreen({
     const visibleValidationError = isRestoringRemix ? undefined : validation.errors.find((error) => (
       !isReferenceMentionActive || !error.startsWith('Unknown element mention:')
     ));
-    const blocker = ((appOutOfDate ? APP_OUT_OF_DATE_MESSAGE : null)
+    // What stops a run, first things first, with `said` for the screen's message: the bar leaves
+    // the run's own error to the result pane while the pane says it (creatorBarMessage).
+    const blockerSaying = (said: string | null) => ((appOutOfDate ? APP_OUT_OF_DATE_MESSAGE : null)
       ?? promptMessage
-      ?? message
+      ?? said
       ?? (catalogUnavailable ? catalogQuery.error?.message : null)
       ?? (activeQuote.status === 'error' ? activeQuote.error : null)
       // Through the same mapper the Generate press uses: before this, the
@@ -3821,16 +3919,20 @@ function IdentityCreationScreen({
       // Generate restated it as an instruction ("Add a prompt before
       // generating."), so one requirement had two voices.
       ?? (visibleValidationError ? promptValidationMessage(visibleValidationError) ?? visibleValidationError : null)) ?? null;
-    const persistentAction: 'generate' | 'progress' | 'result' = activeOutputUrl
-      ? 'result'
-      : isGenerating || activeGenerationStatus || (pollingInterrupted && generationTool === 'image')
-        ? 'progress'
-        : 'generate';
+    const blocker = blockerSaying(message);
+    // The words the full-screen view over the page says the run went wrong in.
+    const runError = refusalOutOfDate ? APP_OUT_OF_DATE_MESSAGE : status?.status === 'failed' ? status.error?.trim() || message : message;
+    const run = toolRunReading(activeGenerationStatus, activeOutputUrl, runError);
+    const persistentAction = run.persistentAction;
+    const settingsSummary = `${selectedImageModel?.displayName ?? 'Image'} · ${parameterSummary || 'Default settings'}`;
+    if (generationTool === 'image' && generationStartedAt !== null && runLine?.startedAt !== generationStartedAt) {
+      setRunLine({ startedAt: generationStartedAt, line: settingsSummary });
+    }
     const maxImageReferences = imageReferenceLimitOf(selectedImageModel, imageDraft);
 
     return withReferenceLinkRenewal(
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-        <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
+        <KeyboardAvoidingArea iosScrollViewAdjustsInsets style={layout.panes ? { marginRight: layout.panes.resultWidth } : undefined}>
         <ScrollView
           ref={scrollRef}
           contentInsetAdjustmentBehavior="never"
@@ -3840,7 +3942,7 @@ function IdentityCreationScreen({
           style={{ flex: 1 }}
           contentContainerStyle={{
             paddingTop: contentTopPadding,
-            paddingHorizontal: isCompact ? 16 : 20,
+            paddingHorizontal: (isCompact ? 16 : 20) + layout.inputsInset,
             paddingBottom: contentBottom,
             gap: 14,
           }}
@@ -3960,14 +4062,15 @@ function IdentityCreationScreen({
 
         <CreatorPersistentBar
           bottom={persistentBarBottom}
+          sides={inputsSides}
           onHeightChange={growPersistentBarRoom}
           summary={parameterSummary || 'Settings'}
-          blocker={persistentAction === 'generate' ? blocker : null}
+          blocker={persistentAction === 'generate' ? blockerSaying(run.barMessage) : persistentAction === 'running' ? run.barMessage : null}
           quoteStatus={creatorQuoteStatus}
           cost={activeQuote.cost}
           retryLabel={creatorRetryLabel}
           action={persistentAction}
-          disabled={persistentAction === 'generate' && generateDisabled}
+          disabled={persistentAction === 'running' || (persistentAction === 'generate' && generateDisabled)}
           onOpenParameters={() => setParametersVisible(true)}
           onRetryQuote={retryCreatorQuote}
           onAction={() => {
@@ -4012,22 +4115,24 @@ function IdentityCreationScreen({
 
         <GenerationWorkspace
           visible={workspaceVisible && generationTool === 'image'}
+          pane={resultPane}
+          hasRun={run.paneHasRun}
           tool="image"
           status={activeGenerationStatus}
           isGenerating={isGenerating && generationTool === 'image'}
           outputUrl={activeOutputUrl}
           outputUrls={generationTool === 'image' ? outputUrls : []}
           generationId={generationTool === 'image' ? lastGenerationId : null}
-          settingsSummary={`${selectedImageModel?.displayName ?? 'Image'} · ${parameterSummary || 'Default settings'}`}
+          settingsSummary={layout.panes && run.paneHasRun && runLine?.startedAt === generationStartedAt ? runLine.line : settingsSummary}
           startedAt={generationStartedAt}
           retryCost={activeQuote.status === 'ready' ? activeQuote.cost : null}
           retryHeld={appOutOfDate}
           refusalAction={refusalAction}
           notice={refusalOutOfDate ? APP_OUT_OF_DATE_DRAFT_NOTE : refundNotice}
-          error={refusalOutOfDate ? APP_OUT_OF_DATE_MESSAGE : status?.status === 'failed' ? status.error?.trim() || message : message}
+          error={run.error}
           pollingInterrupted={pollingInterrupted && generationTool === 'image'}
           onResumePolling={() => void resumeGenerationPolling()}
-          attemptUnconfirmed={Boolean(pendingAttempt) && !isGenerating && pendingAttempt?.tool === 'image'}
+          attemptUnconfirmed={run.attemptUnconfirmed}
           onCheckAttempt={() => void checkPendingAttempt()}
           onStartNewRun={() => void startNewRun()}
           onMinimize={() => setWorkspaceVisible(false)}
@@ -4043,6 +4148,7 @@ function IdentityCreationScreen({
             setPollingInterrupted(false);
             setGenerationTool(null);
             setMessage(null);
+            setRunFailure(null);
             setStartRefusal(null);
             setRefundNotice(null);
           }}
@@ -4057,6 +4163,7 @@ function IdentityCreationScreen({
             setPollingInterrupted(false);
             setGenerationTool(null);
             setMessage(null);
+            setRunFailure(null);
             setPromptMessage(null);
             setStartRefusal(null);
             setRefundNotice(null);
@@ -6424,6 +6531,7 @@ const PERSISTENT_BAR_CLEARANCE = 28;
 
 function CreatorPersistentBar({
   bottom,
+  sides,
   onHeightChange,
   summary,
   blocker,
@@ -6438,6 +6546,12 @@ function CreatorPersistentBar({
   onAction,
 }: {
   bottom: number;
+  /**
+   * How far the bar stands in from each side of the window, past its own 14: the readable column's
+   * margin on a foldable or a tablet held upright (0 on a phone), or beside the result pane the
+   * window's left edge and the pane's (`createLayout`).
+   */
+  sides: { left: number; right: number };
   /** The height of everything the bar stacks, a blocker over it included, each time it is laid out. */
   onHeightChange: (height: number) => void;
   summary: string;
@@ -6447,28 +6561,30 @@ function CreatorPersistentBar({
   awaitingInputs?: boolean;
   cost: number | null;
   retryLabel?: string;
-  action: 'generate' | 'progress' | 'result';
+  action: CreatorBarAction;
   disabled: boolean;
   onOpenParameters: () => void;
   onRetryQuote: () => void;
   onAction: () => void;
 }) {
   const theme = useAppTheme();
+  const generateLabel = quoteStatus === 'pending' || quoteStatus === 'idle'
+    ? awaitingInputs ? 'Generate' : 'Calculating…'
+    : quoteStatus === 'ready'
+      // Shared with the workspace's Try again / Generate again, so the same
+      // spend is never announced two different ways — and so "1 credits"
+      // cannot come back.
+      ? withCreditCost('Generate', cost ?? 0)
+      : retryLabel;
   const actionLabel = action === 'result'
     ? 'View result'
     : action === 'progress'
       ? 'View progress'
-      : quoteStatus === 'pending' || quoteStatus === 'idle'
-        ? awaitingInputs ? 'Generate' : 'Calculating…'
-        : quoteStatus === 'ready'
-          // Shared with the workspace's Try again / Generate again, so the same
-          // spend is never announced two different ways — and so "1 credits"
-          // cannot come back.
-          ? withCreditCost('Generate', cost ?? 0)
-          : retryLabel;
+      // Beside the result pane, which shows the run: the button waits, saying what it is doing.
+      : action === 'running' ? 'Generating…' : generateLabel;
   const actionDisabled = disabled && !(action === 'generate' && quoteStatus === 'error');
   return (
-    <View testID="creator-persistent-bar" pointerEvents="box-none" onLayout={(event) => onHeightChange(Math.ceil(event.nativeEvent.layout.height))} style={{ position: 'absolute', left: 14, right: 14, bottom, zIndex: 8, gap: 7 }}>
+    <View testID="creator-persistent-bar" pointerEvents="box-none" onLayout={(event) => onHeightChange(Math.ceil(event.nativeEvent.layout.height))} style={{ position: 'absolute', left: 14 + sides.left, right: 14 + sides.right, bottom, zIndex: 8, gap: 7 }}>
       {blocker ? (
         <View testID="creator-contextual-blocker" accessibilityRole="alert" style={{ minHeight: 40, borderRadius: appTheme.radii.lg, borderCurve: 'continuous', borderWidth: 1, borderColor: hexWithAlpha(theme.colors.amber, 0.28), backgroundColor: theme.colors.panelSoft, paddingHorizontal: 12, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <View style={{ width: 7, height: 7, borderRadius: appTheme.radii.pill, backgroundColor: theme.colors.amber }} />
@@ -6808,8 +6924,36 @@ function useGenerationElapsedSeconds(startedAt: number | null) {
   return elapsed;
 }
 
+/** Where a run is drawn beside the page on an expanded window (`createLayout`), rather than over it. */
+interface GenerationResultPane {
+  /** The pane's width, against the window's right edge. */
+  width: number;
+  /** Where the page's content starts under the status bar: the pane's heading stands level with the page's. */
+  topPadding: number;
+  bottomInset: number;
+  /** The pane's height inside the safe area, from its top padding down: the result is drawn as tall as it allows (`createResultMediaHeight`). */
+  height: number;
+}
+
+/**
+ * A run of the creator, while it goes and once it has ended.
+ *
+ * On one pane (a phone, a medium window) it is drawn over the page, full screen: Generate opens
+ * it, and its ✕ puts it away until the bar's View progress or View result opens it again. On an
+ * expanded window it is drawn in a pane of its own beside the page (`pane`), always in view, in
+ * the same views chosen in the same order (`generationRunView`). There it has nothing to put
+ * away and no page to go back to, so it drops the ✕ and the buttons that only hide the run or
+ * clear it, and what it shows stays until the next run, which the Generate bar beside it starts.
+ * Before this tool has run, the pane says where the result will land.
+ *
+ * The component stays mounted at its place in the page through a fold, an unfold or a turn, so
+ * the output on screen and the wait's clock carry over between the two. A run open over the page
+ * moves into the pane when the window widens, and comes back over the page when it narrows.
+ */
 function GenerationWorkspace({
   visible,
+  pane = null,
+  hasRun = false,
   tool,
   status,
   isGenerating,
@@ -6837,7 +6981,12 @@ function GenerationWorkspace({
   onReport,
   onCreateAnother,
 }: {
+  /** The run is open over the page (one pane). */
   visible: boolean;
+  /** Beside the page, on an expanded window: the run is drawn here and never over the page, whatever `visible` says. */
+  pane?: GenerationResultPane | null;
+  /** This tool has a run to show. Read with a pane only: without a run it says where the result will land. */
+  hasRun?: boolean;
   tool: CreatorToolId;
   status: GenerationStatusResponse | null;
   isGenerating: boolean;
@@ -6881,6 +7030,9 @@ function GenerationWorkspace({
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
   const safeAreaInsets = useSafeAreaInsets();
+  // The run's page sits in the readable column on a foldable or a tablet, the
+  // result's frame with it; its header bar keeps the window's width.
+  const column = useReadableColumn();
   const succeeded = Boolean(outputUrl);
   const outputs = outputUrls.length > 0 ? outputUrls : outputUrl ? [outputUrl] : [];
   // Which output is on screen, kept for this run's outputs only: the next run opens on its primary.
@@ -6889,13 +7041,36 @@ function GenerationWorkspace({
   const shownIndex = shownOutput.outputsKey === outputsKey ? Math.min(shownOutput.index, Math.max(0, outputs.length - 1)) : 0;
   const shownUrl = outputs[shownIndex] ?? outputUrl;
   const showOutput = (index: number) => setShownOutput({ outputsKey, index });
-  const failed = status?.status === 'failed' || (!isGenerating && !succeeded && Boolean(error) && !pollingInterrupted);
+  const view = generationRunView({
+    hasOutput: succeeded,
+    statusFailed: status?.status === 'failed',
+    isGenerating,
+    hasError: Boolean(error),
+    pollingInterrupted,
+    attemptUnconfirmed,
+  });
   const medium = tool === 'image' ? 'image' : tool === 'video' ? 'video' : 'motion video';
   const previewKind = tool === 'image' ? 'image' : 'video';
+  // On screen: open over the page, or in the pane with a run to show.
+  const shown = pane ? hasRun : visible;
   // A start that could not be confirmed is not a live run, whether or not its
   // message is still showing, so the clock stops for it too.
-  const waiting = visible && !succeeded && !failed && !pollingInterrupted && !attemptUnconfirmed;
+  const waiting = shown && view === 'waiting';
   const elapsedSeconds = useGenerationElapsedSeconds(waiting ? startedAt : null);
+  // In the pane the views fill what it has; over the page they stand at least a phone's screen tall.
+  const inPane = pane !== null;
+  // A run that ends beside the page is said: the creator may be at work in the page, and the pane
+  // takes no focus. Only the end of a wait is said, not a run the pane takes over when the window
+  // widens, and nothing is said over the page, where the person is watching the run.
+  const lastPaneView = useRef<GenerationRunView | null>(null);
+  const paneRunView = inPane && hasRun ? view : null;
+  useEffect(() => {
+    const before = lastPaneView.current;
+    lastPaneView.current = paneRunView;
+    if (before !== 'waiting') return;
+    if (paneRunView === 'result') announceQueued(`Your ${medium} is ready.`);
+    else if (paneRunView === 'failed') announceQueued(`We couldn’t create this ${medium}.`);
+  }, [paneRunView, medium]);
   const waitPhase = generationWaitPhase(status?.status, status?.queued);
   const waitTitle = generationWaitTitle(waitPhase, medium, generationQueueAhead(status?.queuePosition));
   const waitDetail = generationWaitDetail(waitPhase, elapsedSeconds);
@@ -6905,170 +7080,222 @@ function GenerationWorkspace({
   const waitTiming = readGenerationWaitTiming(status?.timing);
   const waitCountdown = generationWaitCountdownLabel(waitTiming, waitNowMs);
   const waitPercent = generationWaitProgressPercent(waitTiming, waitNowMs);
-  return (
-    <Modal visible={visible} animationType={reducedMotion ? 'none' : 'slide'} presentationStyle="fullScreen" onRequestClose={onMinimize}>
-      <View testID="generation-workspace" accessibilityViewIsModal style={{ flex: 1, backgroundColor: theme.colors.background }}>
-        <View style={{ minHeight: safeAreaInsets.top + 60, paddingTop: safeAreaInsets.top, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={{ color: theme.colors.text, fontSize: 20, fontWeight: '800' }}>
-              {succeeded ? `Your ${medium}` : pollingInterrupted ? 'Generation is still running' : attemptUnconfirmed ? 'Generation not confirmed' : failed ? 'Generation failed' : `Creating ${medium}`}
-            </Text>
-            <Text numberOfLines={1} style={{ color: theme.colors.muted, fontSize: 11 }}>{settingsSummary}</Text>
-          </View>
-          {/* Named by the panel under it, in the order the panels are chosen. Over a finished or failed
-              run the ✕ only hides the outcome, which the panel's "Back to creator" clears, so it is
-              Close there, not a second "Back to creator" (A3, 2026-10-21); over a start it could not
-              confirm, both only hide the view, and share the name. */}
-          <IconButton
-            icon={CloseGlyph}
-            label={succeeded ? 'Close' : pollingInterrupted ? 'Minimize generation' : attemptUnconfirmed ? 'Back to creator' : failed ? 'Close' : 'Minimize generation'}
-            onPress={onMinimize}
+  const title = view === 'result'
+    ? `Your ${medium}`
+    : view === 'interrupted'
+      ? 'Generation is still running'
+      : view === 'unconfirmed' ? 'Generation not confirmed' : view === 'failed' ? 'Generation failed' : `Creating ${medium}`;
+  const runView = view === 'result' && outputUrl ? (
+    <>
+      {/* The whole result, whatever its shape: cropping it to fill
+          would hide part of what was just made. */}
+      <MediaPreview url={shownUrl ?? outputUrl} kind={previewKind} height={pane ? createResultMediaHeight(pane.height, outputs.length > 1) : 480} radius={appTheme.radii.xl} nativeControls={previewKind === 'video'} letterbox />
+      {outputs.length > 1 ? (
+        // A run can return several options (Grok Imagine); each is kept, and Post to feed
+        // publishes the first, as the web creator says.
+        <View testID="result-output-pager" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+          {/* Words rather than chevrons: a left chevron is the app's Back glyph. */}
+          <SecondaryButton
+            label="Previous"
+            accessibilityLabel="Previous output"
+            disabled={shownIndex === 0}
+            onPress={() => showOutput(shownIndex - 1)}
+          />
+          <Text accessibilityLiveRegion="polite" style={{ minWidth: 64, textAlign: 'center', color: theme.colors.textSecondary, fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] }}>
+            {`${shownIndex + 1} of ${outputs.length}`}
+          </Text>
+          <SecondaryButton
+            label="Next"
+            accessibilityLabel="Next output"
+            disabled={shownIndex >= outputs.length - 1}
+            onPress={() => showOutput(shownIndex + 1)}
           />
         </View>
-
-        <ScrollView keyboardShouldPersistTaps="never" contentContainerStyle={{ flexGrow: 1, padding: 18, paddingBottom: safeAreaInsets.bottom + 18, gap: 18 }}>
-          {succeeded && outputUrl ? (
-            <>
-              {/* The whole result, whatever its shape: cropping it to fill
-                  would hide part of what was just made. */}
-              <MediaPreview url={shownUrl ?? outputUrl} kind={previewKind} height={480} radius={appTheme.radii.xl} nativeControls={previewKind === 'video'} letterbox />
-              {outputs.length > 1 ? (
-                // A run can return several options (Grok Imagine); each is kept, and Post to feed
-                // publishes the first, as the web creator says.
-                <View testID="result-output-pager" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-                  {/* Words rather than chevrons: a left chevron is the app's Back glyph. */}
-                  <SecondaryButton
-                    label="Previous"
-                    accessibilityLabel="Previous output"
-                    disabled={shownIndex === 0}
-                    onPress={() => showOutput(shownIndex - 1)}
-                  />
-                  <Text accessibilityLiveRegion="polite" style={{ minWidth: 64, textAlign: 'center', color: theme.colors.textSecondary, fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] }}>
-                    {`${shownIndex + 1} of ${outputs.length}`}
-                  </Text>
-                  <SecondaryButton
-                    label="Next"
-                    accessibilityLabel="Next output"
-                    disabled={shownIndex >= outputs.length - 1}
-                    onPress={() => showOutput(shownIndex + 1)}
-                  />
-                </View>
-              ) : null}
-              <View style={{ gap: 10 }}>
-                {generationId ? <PrimaryButton label="Post to feed" onPress={onPost} /> : null}
-                {generationId ? <SecondaryButton label="Share" onPress={onShare} /> : null}
-                {/* Generative AI asks for controls like Edit, Undo, Retry or
-                    Adjust *near* generated content — the result had none, so
-                    running the same draft again meant leaving this view first.
-                    Priced, because it spends the same credits Generate does. */}
-                <SecondaryButton label={withCreditCost('Generate again', retryCost)} onPress={onRetry} />
-                <SecondaryButton label="Back to creator" onPress={onCreateAnother} />
-                <SecondaryButton label="Open Alerts" onPress={onOpenAlerts} />
-                {/* Reporting an offensive result without leaving it: before this
-                    it lived only in the library reel, which a guest could not
-                    open, so a guest who generated had no way to flag one (02-2). */}
-                {generationId ? (
-                  <SecondaryButton
-                    label="Report AI output"
-                    accessibilityHint="Sends this result to the safety team"
-                    onPress={onReport}
-                  />
-                ) : null}
-              </View>
-            </>
-          ) : pollingInterrupted ? (
-            <View style={{ flex: 1, minHeight: 560, justifyContent: 'center', gap: 18 }}>
-              <View style={{ height: 310, borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: hexWithAlpha(theme.colors.amber, 0.24), backgroundColor: theme.colors.panel, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 28 }}>
-                <View style={{ width: 64, height: 64, borderRadius: appTheme.radii.pill, backgroundColor: hexWithAlpha(theme.colors.amber, 0.12), alignItems: 'center', justifyContent: 'center' }}>
-                  <Sparkles size={28} color={theme.colors.amber} />
-                </View>
-                <Text style={{ color: theme.colors.text, fontSize: 20, fontWeight: '800', textAlign: 'center' }}>Progress check interrupted</Text>
-                <Text accessibilityRole="alert" selectable style={{ color: theme.colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>
-                  {error || 'The generation may still be running. Check its existing job instead of starting another one.'}
-                </Text>
-              </View>
-              <PrimaryButton label="Retry status check" onPress={onResumePolling} />
-              <SecondaryButton label="Back to creator" onPress={onMinimize} />
-            </View>
-          ) : attemptUnconfirmed ? (
-            <View style={{ flex: 1, minHeight: 560, justifyContent: 'center', gap: 18 }}>
-              <View style={{ height: 310, borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.panel, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 28 }}>
-                <View style={{ width: 64, height: 64, borderRadius: appTheme.radii.pill, backgroundColor: theme.colors.surfaceStrong, alignItems: 'center', justifyContent: 'center' }}>
-                  <Sparkles size={28} color={theme.colors.amber} />
-                </View>
-                <Text style={{ color: theme.colors.text, fontSize: 20, fontWeight: '800', textAlign: 'center' }}>We couldn’t confirm this {medium} started</Text>
-                <Text accessibilityRole="alert" selectable style={{ color: theme.colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>
-                  {error || GENERATION_ATTEMPT_UNCONFIRMED_MESSAGE}
-                </Text>
-              </View>
-              {/* Checking replays the same request under the same key, so it can
-                  only find the run or start it once. A new run is priced, because
-                  it may be a second charge. */}
-              <PrimaryButton label="Check again" onPress={onCheckAttempt} />
-              <SecondaryButton label={withCreditCost('Start a new run', retryCost)} onPress={onStartNewRun} />
-              <SecondaryButton label="Back to creator" onPress={onMinimize} />
-            </View>
-          ) : failed ? (
-            <View style={{ flex: 1, minHeight: 560, justifyContent: 'center', gap: 18 }}>
-              <View style={{ height: 310, borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: hexWithAlpha(theme.colors.danger, 0.24), backgroundColor: theme.colors.panel, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 28 }}>
-                <View style={{ width: 64, height: 64, borderRadius: appTheme.radii.pill, backgroundColor: hexWithAlpha(theme.colors.danger, 0.12), alignItems: 'center', justifyContent: 'center' }}>
-                  <X size={28} color={theme.colors.danger} />
-                </View>
-                <Text style={{ color: theme.colors.text, fontSize: 20, fontWeight: '800', textAlign: 'center' }}>We couldn’t create this {medium}</Text>
-                <Text accessibilityRole="alert" selectable style={{ color: theme.colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>{error || 'Your inputs are preserved. Try again when you’re ready.'}</Text>
-                {notice ? <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.textSecondary, fontSize: 13, fontWeight: '700', textAlign: 'center' }}>{notice}</Text> : null}
-              </View>
-              {refusalAction ? <PrimaryButton label={refusalAction.label} onPress={refusalAction.onPress} /> : null}
-              {/* "Retry" ran a full new paid generation behind a bare verb,
-                  where every other route to that spend states the price. */}
-              {retryHeld ? null : refusalAction
-                ? <SecondaryButton label={withCreditCost('Try again', retryCost)} onPress={onRetry} />
-                : <PrimaryButton label={withCreditCost('Try again', retryCost)} onPress={onRetry} />}
-              <SecondaryButton label="Back to creator" onPress={onBack} />
-            </View>
-          ) : (
-            <View style={{ flex: 1, minHeight: 620, gap: 18 }}>
-              <View accessibilityRole="progressbar" accessibilityLabel={`${TOOL_META[tool].title} generation in progress`} accessibilityValue={{ text: waitDetail }} style={{ flex: 1, minHeight: 430, borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.panel, alignItems: 'center', justifyContent: 'center', gap: 18 }}>
-                <View style={{ width: 82, height: 82, borderRadius: appTheme.radii.pill, backgroundColor: hexWithAlpha(theme.colors.primary, 0.12), alignItems: 'center', justifyContent: 'center' }}>
-                  <Sparkles size={38} color={theme.colors.primary} />
-                </View>
-                <Text style={{ color: theme.colors.text, fontSize: 21, fontWeight: '800' }}>{waitTitle}</Text>
-                {waitCountdown !== null && waitPercent !== null ? (
-                  // Progress indicators: switch from indeterminate to determinate
-                  // once the duration can be told. The server's estimate for this
-                  // model and these settings is that duration; a run without one
-                  // keeps the spinner.
-                  <View testID="generation-wait-estimate" style={{ alignSelf: 'stretch', paddingHorizontal: 40, gap: 10 }}>
-                    <View style={{ height: 6, borderRadius: appTheme.radii.pill, overflow: 'hidden', backgroundColor: theme.colors.borderStrong }}>
-                      <View testID="generation-wait-bar" style={{ width: `${waitPercent}%`, height: '100%', borderRadius: appTheme.radii.pill, backgroundColor: theme.colors.primary }} />
-                    </View>
-                    <Text style={{ color: theme.colors.text, fontSize: 15, fontWeight: '800', textAlign: 'center', fontVariant: ['tabular-nums'] }}>{waitCountdown}</Text>
-                  </View>
-                ) : (
-                  <ActivityIndicator color={theme.colors.primary} size="large" />
-                )}
-                {/* Under the spinner or the bar alike: how long it has run is
-                    true whatever an estimate says. Progress indicators: a vague
-                    status "seldom adds value", and knowing how long it has run
-                    is what lets someone decide whether to keep waiting when the
-                    provider reports no progress. */}
-                <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.muted, fontSize: 12, textAlign: 'center', paddingHorizontal: 40, lineHeight: 18 }}>{waitDetail}</Text>
-                <Text style={{ color: theme.colors.faint, fontSize: 12, textAlign: 'center', paddingHorizontal: 40 }}>You can minimize this view. Generation will continue in the background.</Text>
-              </View>
-              {/* Offered while the wait is happening, the one moment a
-                  notification plainly helps: most creations take about a
-                  minute. Keyed by the run, so a minimized and reopened
-                  workspace shows the same offer rather than a new one. */}
-              {startedAt !== null ? (
-                <PushOfferCard key={`creation:${startedAt}`} moment="creation" occasion={`creation:${startedAt}`} />
-              ) : null}
-              {/* The header's ✕ minimizes, as the line under the wait says. */}
-              <SecondaryButton label="Open Alerts" onPress={onOpenAlerts} />
-            </View>
-          )}
-        </ScrollView>
+      ) : null}
+      <View style={{ gap: 10 }}>
+        {generationId ? <PrimaryButton label="Post to feed" onPress={onPost} /> : null}
+        {generationId ? <SecondaryButton label="Share" onPress={onShare} /> : null}
+        {/* Generative AI asks for controls like Edit, Undo, Retry or
+            Adjust *near* generated content — the result had none, so
+            running the same draft again meant leaving this view first.
+            Priced, because it spends the same credits Generate does. */}
+        <SecondaryButton label={withCreditCost('Generate again', retryCost)} onPress={onRetry} />
+        {/* Beside the page there is no creator to go back to: the result stays until the next run. */}
+        {inPane ? null : <SecondaryButton label="Back to creator" onPress={onCreateAnother} />}
+        <SecondaryButton label="Open Alerts" onPress={onOpenAlerts} />
+        {/* Reporting an offensive result without leaving it: before this
+            it lived only in the library reel, which a guest could not
+            open, so a guest who generated had no way to flag one (02-2). */}
+        {generationId ? (
+          <SecondaryButton
+            label="Report AI output"
+            accessibilityHint="Sends this result to the safety team"
+            onPress={onReport}
+          />
+        ) : null}
       </View>
-    </Modal>
+    </>
+  ) : view === 'interrupted' ? (
+    <View style={inPane ? { flex: 1, justifyContent: 'center', gap: 18 } : { flex: 1, minHeight: 560, justifyContent: 'center', gap: 18 }}>
+      <View style={{ height: 310, borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: hexWithAlpha(theme.colors.amber, 0.24), backgroundColor: theme.colors.panel, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 28 }}>
+        <View style={{ width: 64, height: 64, borderRadius: appTheme.radii.pill, backgroundColor: hexWithAlpha(theme.colors.amber, 0.12), alignItems: 'center', justifyContent: 'center' }}>
+          <Sparkles size={28} color={theme.colors.amber} />
+        </View>
+        <Text style={{ color: theme.colors.text, fontSize: 20, fontWeight: '800', textAlign: 'center' }}>Progress check interrupted</Text>
+        <Text accessibilityRole="alert" selectable style={{ color: theme.colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>
+          {error || 'The generation may still be running. Check its existing job instead of starting another one.'}
+        </Text>
+      </View>
+      <PrimaryButton label="Retry status check" onPress={onResumePolling} />
+      {inPane ? null : <SecondaryButton label="Back to creator" onPress={onMinimize} />}
+    </View>
+  ) : view === 'unconfirmed' ? (
+    <View style={inPane ? { flex: 1, justifyContent: 'center', gap: 18 } : { flex: 1, minHeight: 560, justifyContent: 'center', gap: 18 }}>
+      <View style={{ height: 310, borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.panel, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 28 }}>
+        <View style={{ width: 64, height: 64, borderRadius: appTheme.radii.pill, backgroundColor: theme.colors.surfaceStrong, alignItems: 'center', justifyContent: 'center' }}>
+          <Sparkles size={28} color={theme.colors.amber} />
+        </View>
+        <Text style={{ color: theme.colors.text, fontSize: 20, fontWeight: '800', textAlign: 'center' }}>We couldn’t confirm this {medium} started</Text>
+        <Text accessibilityRole="alert" selectable style={{ color: theme.colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>
+          {error || GENERATION_ATTEMPT_UNCONFIRMED_MESSAGE}
+        </Text>
+      </View>
+      {/* Checking replays the same request under the same key, so it can
+          only find the run or start it once. A new run is priced, because
+          it may be a second charge. */}
+      <PrimaryButton label="Check again" onPress={onCheckAttempt} />
+      <SecondaryButton label={withCreditCost('Start a new run', retryCost)} onPress={onStartNewRun} />
+      {inPane ? null : <SecondaryButton label="Back to creator" onPress={onMinimize} />}
+    </View>
+  ) : view === 'failed' ? (
+    <View style={inPane ? { flex: 1, justifyContent: 'center', gap: 18 } : { flex: 1, minHeight: 560, justifyContent: 'center', gap: 18 }}>
+      <View style={{ height: 310, borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: hexWithAlpha(theme.colors.danger, 0.24), backgroundColor: theme.colors.panel, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 28 }}>
+        <View style={{ width: 64, height: 64, borderRadius: appTheme.radii.pill, backgroundColor: hexWithAlpha(theme.colors.danger, 0.12), alignItems: 'center', justifyContent: 'center' }}>
+          <X size={28} color={theme.colors.danger} />
+        </View>
+        <Text style={{ color: theme.colors.text, fontSize: 20, fontWeight: '800', textAlign: 'center' }}>We couldn’t create this {medium}</Text>
+        <Text accessibilityRole="alert" selectable style={{ color: theme.colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>{error || 'Your inputs are preserved. Try again when you’re ready.'}</Text>
+        {notice ? <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.textSecondary, fontSize: 13, fontWeight: '700', textAlign: 'center' }}>{notice}</Text> : null}
+      </View>
+      {refusalAction ? <PrimaryButton label={refusalAction.label} onPress={refusalAction.onPress} /> : null}
+      {/* "Retry" ran a full new paid generation behind a bare verb,
+          where every other route to that spend states the price. */}
+      {retryHeld ? null : refusalAction
+        ? <SecondaryButton label={withCreditCost('Try again', retryCost)} onPress={onRetry} />
+        : <PrimaryButton label={withCreditCost('Try again', retryCost)} onPress={onRetry} />}
+      {inPane ? null : <SecondaryButton label="Back to creator" onPress={onBack} />}
+    </View>
+  ) : (
+    <View style={inPane ? { flex: 1, gap: 18 } : { flex: 1, minHeight: 620, gap: 18 }}>
+      <View accessibilityRole="progressbar" accessibilityLabel={`${TOOL_META[tool].title} generation in progress`} accessibilityValue={{ text: waitDetail }} style={{ flex: 1, minHeight: inPane ? 300 : 430, borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.panel, alignItems: 'center', justifyContent: 'center', gap: 18 }}>
+        <View style={{ width: 82, height: 82, borderRadius: appTheme.radii.pill, backgroundColor: hexWithAlpha(theme.colors.primary, 0.12), alignItems: 'center', justifyContent: 'center' }}>
+          <Sparkles size={38} color={theme.colors.primary} />
+        </View>
+        <Text style={{ color: theme.colors.text, fontSize: 21, fontWeight: '800' }}>{waitTitle}</Text>
+        {waitCountdown !== null && waitPercent !== null ? (
+          // Progress indicators: switch from indeterminate to determinate
+          // once the duration can be told. The server's estimate for this
+          // model and these settings is that duration; a run without one
+          // keeps the spinner.
+          <View testID="generation-wait-estimate" style={{ alignSelf: 'stretch', paddingHorizontal: 40, gap: 10 }}>
+            <View style={{ height: 6, borderRadius: appTheme.radii.pill, overflow: 'hidden', backgroundColor: theme.colors.borderStrong }}>
+              <View testID="generation-wait-bar" style={{ width: `${waitPercent}%`, height: '100%', borderRadius: appTheme.radii.pill, backgroundColor: theme.colors.primary }} />
+            </View>
+            <Text style={{ color: theme.colors.text, fontSize: 15, fontWeight: '800', textAlign: 'center', fontVariant: ['tabular-nums'] }}>{waitCountdown}</Text>
+          </View>
+        ) : (
+          <ActivityIndicator color={theme.colors.primary} size="large" />
+        )}
+        {/* Under the spinner or the bar alike: how long it has run is
+            true whatever an estimate says. Progress indicators: a vague
+            status "seldom adds value", and knowing how long it has run
+            is what lets someone decide whether to keep waiting when the
+            provider reports no progress. */}
+        <Text accessibilityLiveRegion={inPane ? 'none' : 'polite'} style={{ color: theme.colors.muted, fontSize: 12, textAlign: 'center', paddingHorizontal: 40, lineHeight: 18 }}>{waitDetail}</Text>
+        <Text style={{ color: theme.colors.faint, fontSize: 12, textAlign: 'center', paddingHorizontal: 40 }}>{inPane ? 'You can leave this screen. Generation will continue in the background.' : 'You can minimize this view. Generation will continue in the background.'}</Text>
+      </View>
+      {/* Offered while the wait is happening, the one moment a
+          notification plainly helps: most creations take about a
+          minute. Keyed by the run, so a minimized and reopened
+          workspace shows the same offer rather than a new one. */}
+      {startedAt !== null ? (
+        <PushOfferCard key={`creation:${startedAt}`} moment="creation" occasion={`creation:${startedAt}`} />
+      ) : null}
+      {/* Over the page the header's ✕ minimizes, as the line under the wait says. */}
+      <SecondaryButton label="Open Alerts" onPress={onOpenAlerts} />
+    </View>
+  );
+  const besidePage = pane ? (
+    <View
+      testID="create-result-pane"
+      style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: pane.width, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.colors.border, backgroundColor: theme.colors.background }}
+    >
+      <View style={{ minHeight: pane.topPadding + 48, paddingTop: pane.topPadding, paddingHorizontal: 18, justifyContent: 'center', gap: 2 }}>
+        <Text accessibilityRole="header" style={{ color: theme.colors.text, fontSize: 20, fontWeight: '800' }}>
+          {hasRun ? title : `Your ${medium}`}
+        </Text>
+        <Text numberOfLines={1} style={{ color: theme.colors.muted, fontSize: 11 }}>{settingsSummary}</Text>
+      </View>
+      {/* The keyboard is the page's prompt's, so the pane gives way to it too, its actions kept in
+          reach, and a press here acts at once rather than only putting the keyboard away. */}
+      <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
+        <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, padding: 18, paddingBottom: pane.bottomInset + 18, gap: 18 }}>
+          {hasRun ? runView : <ResultPaneEmpty tool={tool} />}
+        </ScrollView>
+      </KeyboardAvoidingArea>
+    </View>
+  ) : null;
+  return (
+    <>
+      {besidePage}
+      <Modal visible={visible && !pane} animationType={reducedMotion ? 'none' : 'slide'} presentationStyle="fullScreen" onRequestClose={onMinimize}>
+        <View testID="generation-workspace" accessibilityViewIsModal style={{ flex: 1, backgroundColor: theme.colors.background }}>
+          <View style={{ minHeight: safeAreaInsets.top + 60, paddingTop: safeAreaInsets.top, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: theme.colors.text, fontSize: 20, fontWeight: '800' }}>
+                {title}
+              </Text>
+              <Text numberOfLines={1} style={{ color: theme.colors.muted, fontSize: 11 }}>{settingsSummary}</Text>
+            </View>
+            {/* Named by the panel under it, in the order the panels are chosen. Over a finished or failed
+                run the ✕ only hides the outcome, which the panel's "Back to creator" clears, so it is
+                Close there, not a second "Back to creator" (A3, 2026-10-21); over a start it could not
+                confirm, both only hide the view, and share the name. */}
+            <IconButton
+              icon={CloseGlyph}
+              label={view === 'result' || view === 'failed' ? 'Close' : view === 'unconfirmed' ? 'Back to creator' : 'Minimize generation'}
+              onPress={onMinimize}
+            />
+          </View>
+
+          <ScrollView keyboardShouldPersistTaps="never" contentContainerStyle={{ flexGrow: 1, padding: 18, paddingHorizontal: 18 + column.inset, paddingBottom: safeAreaInsets.bottom + 18, gap: 18 }}>
+            {runView}
+          </ScrollView>
+        </View>
+      </Modal>
+    </>
+  );
+}
+
+/**
+ * The result pane before this tool has run (an expanded window): where the result will land,
+ * and what makes one. The Generate bar beside it is the action.
+ */
+function ResultPaneEmpty({ tool }: { tool: CreatorToolId }) {
+  const theme = useAppTheme();
+  const accent = accentColor(TOOL_META[tool].accent, theme.colors);
+  const Glyph = tool === 'image' ? ImageIcon : Video;
+  return (
+    <View testID="create-result-empty" style={{ flex: 1, minHeight: 300, borderRadius: appTheme.radii.xl, borderCurve: 'continuous', borderWidth: 1, borderColor: theme.colors.borderStrong, backgroundColor: theme.colors.panel, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 28 }}>
+      <View style={{ width: 64, height: 64, borderRadius: appTheme.radii.pill, backgroundColor: hexWithAlpha(accent, 0.12), alignItems: 'center', justifyContent: 'center' }}>
+        <Glyph size={appTheme.icon.hero} color={accent} />
+      </View>
+      <Text style={{ color: theme.colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>
+        {tool === 'motion'
+          ? 'Add a character and a motion clip, then press Generate to see it here.'
+          : 'Describe it in the prompt, then press Generate to see it here.'}
+      </Text>
+    </View>
   );
 }
 

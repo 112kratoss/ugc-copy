@@ -1,0 +1,10 @@
+{
+  "$comment": "The app.json edits that make Magic Booklet a native iPad app (experiments/ios-ipad-native/README.md). Applied at an iOS store build, never before: they move the iOS runtime fingerprint.",
+  "expo.ios.supportsTablet": true,
+  "expo.ios.infoPlist.UISupportedInterfaceOrientations~ipad": [
+    "UIInterfaceOrientationPortrait",
+    "UIInterfaceOrientationPortraitUpsideDown",
+    "UIInterfaceOrientationLandscapeLeft",
+    "UIInterfaceOrientationLandscapeRight"
+  ]
+}

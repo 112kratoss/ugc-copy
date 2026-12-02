@@ -30,7 +30,6 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
@@ -131,6 +130,7 @@ import {
 } from '@/lib/support-photo-file';
 import { appTheme, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useReadableColumn } from '@/lib/use-readable-column';
 
 /** The mail "Email us instead" opens, read at the press so its build and session lines are current. */
 function supportMailWithDetails() {
@@ -255,6 +255,8 @@ export default function SupportScreen() {
   const [prefill, setPrefill] = useState<SupportChatPrefill | null>(null);
   // The dot on Updates: asked while another tab is in front (Updates itself marks them seen).
   const unseenUpdates = useSupportUpdatesUnseen({ api, enabled: tab !== 'updates' });
+  // The tabs and each tab's page sit in the readable column on a foldable or a tablet.
+  const column = useReadableColumn();
 
   // A link that names another tab while the screen is up moves to it.
   const [followedTab, setFollowedTab] = useState(linkedTab);
@@ -281,7 +283,7 @@ export default function SupportScreen() {
       {tab === 'chat' && user ? null : <Stack.Screen options={HUB_HEADER_OPTIONS} />}
       <View
         style={{
-          paddingHorizontal: appTheme.spacing.screen,
+          paddingHorizontal: appTheme.spacing.screen + column.inset,
           paddingTop: appTheme.spacing.compact,
           paddingBottom: appTheme.spacing.compact,
         }}
@@ -378,7 +380,9 @@ function SupportChat({ active, prefill }: { active: boolean; prefill: SupportCha
   const [newCount, setNewCount] = useState(0);
   const [photoDraft, setPhotoDraft] = useState<PickedSupportPhoto | null>(null);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
-  const { width: windowWidth } = useWindowDimensions();
+  // The thread and its composer sit in the readable column on a foldable or a
+  // tablet: a bubble's widest is a share of the column, the window on a phone.
+  const column = useReadableColumn();
   const listRef = useRef<FlatList<SupportThreadRow>>(null);
   // Photos of messages on their way or not sent, and where each was staged, by client id, for a retry.
   const photosRef = useRef(new Map<string, PickedSupportPhoto>());
@@ -885,7 +889,9 @@ function SupportChat({ active, prefill }: { active: boolean; prefill: SupportCha
   const length = supportMessageLength(draft);
   const resolved = data.conversation?.status === 'resolved';
   // A bubble is at most 84% of the thread's width; a photo fills it, less its frame.
-  const photoMaxWidth = Math.round((windowWidth - 2 * (appTheme.spacing.compact + 4)) * 0.84) - 8;
+  const photoMaxWidth = Math.round((column.width - 2 * (appTheme.spacing.compact + 4)) * 0.84) - 8;
+  // The thread's sides and the composer's, from the window's edge.
+  const threadPadding = appTheme.spacing.compact + 4 + column.inset;
 
   /** Saves an edit, keeping its text in the composer until the server has it: a refusal leaves it there. */
   const saveEdit = async (target: SupportMessage, body: string) => {
@@ -950,7 +956,7 @@ function SupportChat({ active, prefill }: { active: boolean; prefill: SupportCha
       {header}
       <View style={{ flex: 1 }}>
         {rows.length === 0 ? (
-          <View style={{ flex: 1, padding: appTheme.spacing.screen, gap: appTheme.spacing.section }}>
+          <View style={{ flex: 1, padding: appTheme.spacing.screen, paddingHorizontal: appTheme.spacing.screen + column.inset, gap: appTheme.spacing.section }}>
             {privacyNote}
             <View style={{ flex: 1, justifyContent: 'center', gap: 8 }}>
               <AppText variant="cardTitle" style={{ textAlign: 'center' }}>{SUPPORT_WORDS.emptyTitle}</AppText>
@@ -972,7 +978,7 @@ function SupportChat({ active, prefill }: { active: boolean; prefill: SupportCha
             onScrollToIndexFailed={({ index, averageItemLength }) => {
               listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: true });
             }}
-            contentContainerStyle={{ paddingHorizontal: appTheme.spacing.compact + 4, paddingVertical: appTheme.spacing.compact }}
+            contentContainerStyle={{ paddingHorizontal: threadPadding, paddingVertical: appTheme.spacing.compact }}
             // Upside down: the footer is the top of the thread, the header its end.
             ListFooterComponent={privacyNote}
             ListHeaderComponent={resolved ? (
@@ -1003,7 +1009,7 @@ function SupportChat({ active, prefill }: { active: boolean; prefill: SupportCha
             onPress={jumpToLatest}
             style={{
               position: 'absolute',
-              right: appTheme.spacing.screen,
+              right: appTheme.spacing.screen + column.inset,
               bottom: appTheme.spacing.compact,
               width: JUMP_BUTTON_SIZE,
               height: JUMP_BUTTON_SIZE,
@@ -1050,7 +1056,7 @@ function SupportChat({ active, prefill }: { active: boolean; prefill: SupportCha
         style={{
           borderTopWidth: 1,
           borderTopColor: theme.colors.borderSubtle,
-          paddingHorizontal: appTheme.spacing.compact + 4,
+          paddingHorizontal: threadPadding,
           paddingTop: appTheme.spacing.compact,
           paddingBottom: appTheme.spacing.compact + insets.bottom,
           gap: 6,

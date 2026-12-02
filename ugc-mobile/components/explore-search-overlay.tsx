@@ -748,8 +748,9 @@ export function ExploreSearchOverlay({
   // The field has (nearly) arrived: taps are taken and the focus given from then.
   const entranceLanded = entrance.touchable;
   const exitEntrance = entrance.exit;
-  // Two posts across, one at the accessibility text sizes (search-post-grid.ts).
-  const postColumns = searchPostGridColumns(fontScale);
+  // Two posts across on a phone, one at the accessibility text sizes; more
+  // across a wider window (search-post-grid.ts).
+  const postColumns = searchPostGridColumns(fontScale, windowWidth);
   // Opened on a search (a link's `q`): its results from the first render, when
   // the tab it names searches a text that long; a shorter one opens as any
   // opening does, its text in the field and the keyboard up (review of #795).

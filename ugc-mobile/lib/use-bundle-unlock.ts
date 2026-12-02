@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { showActionSheet } from '@/lib/action-sheet';
 import { useAuth } from '@/lib/auth';
@@ -196,6 +196,24 @@ export function useBundleUnlock({
   const queryClient = useQueryClient();
   const [priceChange, setPriceChange] = useState<PriceChange | null>(null);
 
+  // The bundle the host shows now, and whether the host is still up. The ask
+  // again after a price moved is made only over that same bundle: its confirm
+  // names no recipe, and a host gone by then (the reel's details panel of an
+  // expanded window follows the post on screen, so a swipe takes its page
+  // away mid-request) or showing another bundle would have a yes spend on a
+  // post no longer on screen (review of #1011).
+  const hostRef = useRef<{ up: boolean; target: BundleUnlockTarget | null }>({ up: true, target });
+  useEffect(() => {
+    hostRef.current.target = target;
+  });
+  useEffect(() => {
+    const host = hostRef.current;
+    host.up = true;
+    return () => {
+      host.up = false;
+    };
+  }, []);
+
   // The price the server last answered with stands in for the host's until the
   // host reads the bundle again; after that the host's own read wins.
   const changedPrice = target && priceChange
@@ -271,9 +289,12 @@ export function useBundleUnlock({
       }
       const repriced: BundleUnlockTarget = { ...unlock, priceUsdCents: moved.priceCredits };
       const spendable = getUnlockSpendableCredits(credits, marketplaceSpendableCredits);
-      // Asked again only where the buyer can still pay: past the balance, the
-      // shortfall and the way to credits say so instead.
-      if (moved.priceCredits > 0 && getBundleUnlockShortfall(repriced, spendable) === 0) {
+      const host = hostRef.current;
+      const stillShown = host.up && host.target?.postId === unlock.postId && host.target?.resourceId === unlock.resourceId;
+      // Asked again only where the buyer can still pay, over the recipe they
+      // asked for: past the balance, the shortfall and the way to credits say
+      // so instead, and a host that has moved on asks nothing.
+      if (moved.priceCredits > 0 && stillShown && getBundleUnlockShortfall(repriced, spendable) === 0) {
         ask(repriced, { priceChanged: true });
       }
     },

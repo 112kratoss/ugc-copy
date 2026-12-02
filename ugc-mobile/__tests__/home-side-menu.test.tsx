@@ -7,11 +7,14 @@ import path from 'node:path';
 
 import React from 'react';
 import renderer from 'react-test-renderer';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 type MockProps = { children?: React.ReactNode; style?: unknown } & Record<string, unknown>;
 
 const routerState = vi.hoisted(() => ({ push: vi.fn() }));
+
+/** The window the drawer is drawn in: a phone's unless a test says otherwise. */
+const windowState = vi.hoisted(() => ({ size: { width: 390, height: 844, scale: 3, fontScale: 1 } }));
 
 /**
  * The navigation container as the drawer's hand-off reads it
@@ -56,7 +59,7 @@ vi.mock('react-native', () => ({
   ScrollView: ({ children, ...props }: MockProps) => React.createElement('scroll-view', props, children),
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
-  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
+  useWindowDimensions: () => windowState.size,
 }));
 
 vi.mock('react-native-safe-area-context', () => ({
@@ -366,6 +369,77 @@ describe('HomeSideMenu unread updates dot', () => {
     const tree = renderMenu(1250, { supportUpdatesUnseen: true });
     renderer.act(() => helpRow(tree).props.onPress());
     expect(routerState.push).toHaveBeenCalledWith('/support?openedFrom=menu');
+  });
+});
+
+describe('HomeSideMenu on a wide window', () => {
+  const phone = { width: 390, height: 844, scale: 3, fontScale: 1 };
+  // Each render here prints react-test-renderer's deprecation notice and nothing
+  // else of use; held back, so this block adds no console traffic to the file
+  // (vitest reported "Closing rpc while onUserConsoleLog was pending" for it
+  // under the whole suite). Anything else still prints.
+  let consoleError: MockInstance<typeof console.error>;
+
+  beforeEach(() => {
+    resetRootScreenArrivals();
+    windowState.size = phone;
+    const print = console.error.bind(console);
+    consoleError = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      if (typeof args[0] === 'string' && args[0].startsWith('react-test-renderer is deprecated')) return;
+      print(...args);
+    });
+  });
+
+  afterEach(() => {
+    consoleError.mockRestore();
+    windowState.size = phone;
+  });
+
+  /** The account button and what holds it: inside the drawer's scroll, or after it. */
+  function accountButtonPlace(tree: renderer.ReactTestRenderer, label: 'Sign in' | 'Sign out') {
+    const button = tree.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === label);
+    const scroll = tree.root.find((node) => String(node.type) === 'scroll-view');
+    const inScroll = scroll.findAll((node) => node === button).length > 0;
+    return { button, scroll, inScroll };
+  }
+
+  it('keeps a phone\'s drawer as it was: one scroll, the account button at its end, the status bar in its padding', () => {
+    const tree = renderMenu(null);
+    const { inScroll, scroll } = accountButtonPlace(tree, 'Sign out');
+    expect(inScroll).toBe(true);
+    // The spacer that pushes the button to the foot of a tall window is still there.
+    expect(scroll.findAll((node) => String(node.type) === 'view' && (node.props.style as { flex?: number })?.flex === 1)).not.toHaveLength(0);
+    expect(scroll.props.contentContainerStyle).toMatchObject({ paddingTop: 24 + 12, paddingBottom: 24 + 16 });
+    expect(scroll.props).toMatchObject({ showsVerticalScrollIndicator: false, persistentScrollbar: false });
+    renderer.act(() => tree.unmount());
+  });
+
+  it('pins the account button under the rows on a tablet held sideways, and scrolls the rows below the status bar', () => {
+    // Phase 0 (`android-20`): 800dp tall, the button half off the screen at rest.
+    windowState.size = { width: 1280, height: 800, scale: 2, fontScale: 1 };
+    const tree = renderMenu(null, { signedIn: false });
+    const { inScroll, scroll } = accountButtonPlace(tree, 'Sign in');
+    expect(inScroll).toBe(false);
+    expect(scroll.props.contentContainerStyle).toMatchObject({ paddingTop: 12, paddingBottom: 16 });
+    // The drawer itself clears the status bar, so nothing scrolls under the clock.
+    const drawer = tree.root.find((node) => String(node.type) === 'view' && node.props.accessibilityViewIsModal === true);
+    expect(drawer.props.style).toMatchObject({ paddingTop: 24 });
+    // The footer clears the bottom inset, where the scroll used to, under a hairline.
+    const footer = drawer.findAll((node) => String(node.type) === 'view' && (node.props.style as { paddingBottom?: number })?.paddingBottom === 24 + 16);
+    expect(footer).toHaveLength(1);
+    expect(footer[0].props.style).toMatchObject({ paddingTop: 12, borderTopWidth: 1 });
+    // A row can end exactly at the hairline, so the scrollbar says the rows scroll.
+    expect(scroll.props).toMatchObject({ showsVerticalScrollIndicator: true, persistentScrollbar: true });
+    renderer.act(() => tree.unmount());
+  });
+
+  it('pins it from the first medium width and never below', () => {
+    for (const [width, pinned] of [[599, false], [600, true]] as const) {
+      windowState.size = { ...phone, width };
+      const tree = renderMenu(null);
+      expect(accountButtonPlace(tree, 'Sign out').inScroll).toBe(!pinned);
+      renderer.act(() => tree.unmount());
+    }
   });
 });
 

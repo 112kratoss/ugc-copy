@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Node's Blob and fetch, which an output is uploaded through: jsdom's Blob has no stream().
 import { spawnSync } from 'node:child_process';
-import { closeSync, mkdtempSync, openSync, rmSync, statSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -524,6 +524,23 @@ describe('media-edit joins and tracks', () => {
     }
   });
 
+  /**
+   * The clip with its video track's display matrix set to a quarter turn, as a phone writes a
+   * portrait clip. The matrix is the track header's (`tkhd`) nine words after its times and sizes;
+   * the source is written with its index first (`+faststart`), so the first `tkhd` found is that
+   * header and never bytes of the picture.
+   */
+  function writeQuarterTurned(source: string, target: string) {
+    const bytes = readFileSync(source);
+    const at = bytes.indexOf(Buffer.from('tkhd'));
+    const version = bytes[at + 4];
+    // The box's own size before its type: 92 bytes in version 0, 104 in version 1.
+    expect(bytes.readUInt32BE(at - 4)).toBe(version === 1 ? 104 : 92);
+    const matrix = at + 4 + 4 + (version === 1 ? 32 : 20) + 8 + 8;
+    [0, 0x10000, 0, -0x10000, 0, 0, 0, 0, 0x40000000].forEach((word, index) => bytes.writeInt32BE(word, matrix + index * 4));
+    writeFileSync(target, bytes);
+  }
+
   /** The mean loudness of a file's sound from `start` for `seconds`, in dB (about -91 for silence). */
   async function meanVolume(file: string, start: number, seconds: number): Promise<number> {
     const result = spawnSync(getFfmpegPath(), [
@@ -567,12 +584,14 @@ describe('media-edit joins and tracks', () => {
   });
 
   it('reads a phone clip stored on its side at the size it is shown, and joins it upright', async () => {
-    // A wide clip turned a quarter, as a phone stores a portrait one.
+    // A wide clip turned a quarter, as a phone stores a portrait one. The turn is written into its
+    // track header directly, so the clip is the same whichever ffmpeg build runs the test: one made
+    // with `-display_rotation` and a stream copy was read unturned on CI's Linux build (6.1.1) and
+    // turned on this Mac's (6.0).
     const turned = path.join(directory, 'turned.mp4');
     const wide = path.join(directory, 'turned-source.mp4');
-    encode(wide, ['-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=10:d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p']);
-    const result = spawnSync(getFfmpegPath(), ['-hide_banner', '-loglevel', 'error', '-display_rotation', '90', '-i', wide, '-c', 'copy', '-y', turned], { encoding: 'utf8' });
-    expect(result.status, result.stderr).toBe(0);
+    encode(wide, ['-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=10:d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart']);
+    writeQuarterTurned(wide, turned);
     const first = await staged(turned);
     const second = await staged(tallBlue);
     try {
@@ -595,6 +614,11 @@ describe('media-edit joins and tracks', () => {
     expect(parseMediaEditProbe(described('    Metadata:\n      handler_name    : displaymatrix: rotation of 90.00 degrees'))).toMatchObject({ width: 160, height: 90 });
     expect(parseMediaEditProbe(described('    Side data:\n      displaymatrix: rotation of -90.00 degrees'))).toMatchObject({ width: 90, height: 160 });
     expect(parseMediaEditProbe(described('    Side data:\n      displaymatrix: rotation of 180.00 degrees'))).toMatchObject({ width: 160, height: 90 });
+    // The `rotate` tag older builds print in the stream's metadata turns it too, but only its own.
+    expect(parseMediaEditProbe(described('    Metadata:\n      rotate          : 90'))).toMatchObject({ width: 90, height: 160 });
+    expect(parseMediaEditProbe(described('    Metadata:\n      comment         : rotate          : 90'))).toMatchObject({ width: 160, height: 90 });
+    // Where a clip has both, its display matrix is what ffmpeg turns it by.
+    expect(parseMediaEditProbe(described('    Metadata:\n      rotate          : 90\n    Side data:\n      displaymatrix: rotation of 180.00 degrees'))).toMatchObject({ width: 160, height: 90 });
   });
 
   it('crops a clip of another shape to fill the frame when asked, with no bars', async () => {

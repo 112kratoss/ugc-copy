@@ -37,6 +37,7 @@ import { getMagicTabBarMetrics } from '@/lib/tab-bar-layout';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { appTheme, type ThemeColorName } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useReadableColumn } from '@/lib/use-readable-column';
 import type {
   MobileNotification,
   MobileNotificationCategory,
@@ -129,6 +130,8 @@ export default function StudioScreen() {
   const pageWidth = Math.min(width, 430);
   const isCompact = pageWidth < 390;
   const horizontalPadding = isCompact ? 16 : 18;
+  // In the readable column on a foldable or a tablet; a phone's padding as before.
+  const column = useReadableColumn();
   const queryKey = alertsListQueryKey(user?.id);
   const preferencesQueryKey = ['mobile-notification-preferences', user?.id] as const;
   // Whether this tab is the one on screen, as the focus effect below records
@@ -304,7 +307,7 @@ export default function StudioScreen() {
         style={{ flex: 1, backgroundColor: theme.colors.background }}
         contentContainerStyle={{
           paddingTop: topInset + 18,
-          paddingHorizontal: horizontalPadding,
+          paddingHorizontal: horizontalPadding + column.inset,
           // Every row here is a tap target, so the list clears the raised
           // Create button rather than ending under it — the overlap variant
           // only accounts for the bar, and the button sits proud of it.

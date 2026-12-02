@@ -6,7 +6,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  useWindowDimensions,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -48,6 +47,7 @@ import {
 import { CREDIT_BALANCE_LOADING_LABEL, MOBILE_PRICING_PLANS, formatCreditAmount, type MobilePricingPlan, type PricingPlanId } from '@/lib/pricing';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useReadableColumn } from '@/lib/use-readable-column';
 
 function packageProductId(item: PurchasesPackage) {
   return item.product.identifier;
@@ -151,9 +151,11 @@ export default function PricingScreen() {
   const [notice, setNotice] = useState<PricingNotice | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<PricingPlanId>(DEFAULT_MOBILE_PRICING_PLAN_ID);
   const carouselRef = useRef<ScrollView>(null);
-  const { width: screenWidth } = useWindowDimensions();
+  // The page sits in the readable column on a foldable or a tablet (`Screen`),
+  // so the packs are sized from the column, which is the window on a phone.
+  const { width: columnWidth } = useReadableColumn();
   const os = Platform.OS;
-  const carouselViewportWidth = Math.max(280, screenWidth - appTheme.spacing.screen * 2);
+  const carouselViewportWidth = Math.max(280, columnWidth - appTheme.spacing.screen * 2);
   const carouselPeek = appTheme.spacing.panel + appTheme.spacing.unit;
   const carouselCardWidth = Math.max(240, carouselViewportWidth - carouselPeek * 2);
   const carouselGap = appTheme.spacing.gap;

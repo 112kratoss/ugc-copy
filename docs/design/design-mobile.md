@@ -86,7 +86,7 @@ Use the shared layers before writing anything local:
 - **Primitives:** `components/ui.tsx`.
 - **Motion:** `lib/motion.ts` (`MotionView`, `usePressMotion`, `useReducedMotion`, `useOverlayPresence`).
 - **Haptics:** `lib/haptics.ts`.
-- **Geometry:** `lib/hit-target.ts` for touch reach, `lib/safe-area.ts` for insets, `lib/tab-bar-layout.ts` for the dock's metrics.
+- **Geometry:** `lib/hit-target.ts` for touch reach, `lib/safe-area.ts` for insets, `lib/tab-bar-layout.ts` for the dock's metrics, `lib/window-class.ts` for the window's class and the one two-pane rule (`windowHoldsTwoPanes`).
 - **Chrome:** `components/magic-tab-bar.tsx` (the dock), `magic-create-menu.tsx`, `home-side-menu.tsx`, `top-scrim.tsx`.
 - **Overlays:** `components/overlay-host.tsx`, `action-sheet.tsx`, `dialog.tsx`, `sheet-chrome.tsx`, `native-menu.tsx` (the ••• menus; Android's is drawn by `anchored-menu.tsx`).
 - **Feeds and media:**
@@ -353,6 +353,8 @@ Keep generating and publishing visibly different.
 
 Home's menu button opens a drawer (`components/home-side-menu.tsx`) with Invite & Earn, Recipe Sales, Unlocked recipes, Settings, and Help & Support. Templates left it, and the creators' toolbar, on 2026-11-28: no template is published, so it only ever opened "No templates yet"; its screens stay for links into them. Secondary destinations belong there or behind Profile, not in the dock.
 
+On a phone the drawer is one scroll with Sign in or Sign out at its end. On a foldable or a tablet that button is a footer pinned under the rows, below a hairline, and the rows scroll between it and the status bar: held sideways a tablet is too short for the whole drawer, which cut the button in half at rest and scrolled the brand under the clock (Phase 0, 2026-12-01). There the last row runs under the footer (on a tablet held sideways, 800dp, Help & Support; on an unfolded foldable held sideways, 701dp, Settings too), so the drawer keeps the platform's scrollbar in view (`persistentScrollbar` on Android) to say the rows scroll: a row can end exactly at the hairline, with nothing cut to show there is more.
+
 ### Stack screens
 
 These screens push over the tabs:
@@ -366,6 +368,8 @@ These screens push over the tabs:
 `auth`, `onboarding` and `update-required` sit outside the tab flow. The last two turn the back gesture off.
 
 Every pushed screen has a real way back, including its loading and error states. Forms and settings should not feel like feed pages.
+
+**A creator's page** (`components/creator-profile-screen.tsx`) is drawn on a phone's page, 430pt at most and centred, in two columns. A wider window gets the whole width and as many columns as keep a tile about a phone's (`CREATOR_GRID` in `lib/profile-grid-layout.ts`): three unfolded, four on a tablet held upright, six held sideways. The header, the sticky tabs, the tools rows and the empty and blocked states sit in the readable column (640pt, centred), and the loading skeleton takes the page's columns. A change of columns keeps the first tile on screen where it was, as on Profile (rule 5 of `lib/keyed-masonry-layouts.ts`).
 
 ## Overlays
 
@@ -388,6 +392,8 @@ Every pushed screen has a real way back, including its loading and error states.
   - The grabber really drags.
   - A swipe down or a tap on the backdrop dismisses the sheet.
   - Its top corners are `radii.xl`.
+  - On a wider window it is held to 560pt and centred, with its scrim still across the whole window (`SheetPanel`, `sheetMaxWidth` in `lib/window-class.ts`; foldables and tablets plan, 2026-12-02). A compact window's sheets span it as before. An Android phone held sideways is a wide window (phones are not locked to portrait yet, decision 1 of the plan) and gets the cap, as it gets Explore's wider columns.
+  - A sheet that draws its own panel appends `useSheetPanelFrame()`. The comments sheet still spans the window until the reel's large-screen work gives its sheet presentation the frame (its panel also draws the post page's inline comments, which keep their width) or a side panel. `__tests__/sheet-panel-width.test.tsx` counts each file's grabbers against its panels and frames, so a new sheet held by neither fails.
 
   Drawing a grabber without the drag is worse than drawing none.
 - Keep sheet action lists short, put destructive or final actions last, and never use a sheet for ordinary page navigation.
@@ -398,7 +404,7 @@ New or migrated UI uses these primitives from `components/ui.tsx`. A missing one
 
 | Primitive | Use |
 | --- | --- |
-| `Screen` | The standard shell: scroll, safe areas, `screen` padding, `section` gaps. `insideTab` reserves the dock; `keyboardAware` suits input screens |
+| `Screen` | The standard shell: scroll, safe areas, `screen` padding, `section` gaps, and the readable column on a foldable or a tablet (Screen patterns, below). `insideTab` reserves the dock; `keyboardAware` suits input screens |
 | `AppText` | All text: a variant and a theme colour, with header semantics and scale caps built in |
 | `BrandLockup` | The product name: `compact` in chrome, `hero` on the welcome screen |
 | `Kicker` | A one-to-three-word eyebrow in caps |
@@ -471,6 +477,12 @@ Button copy uses verbs ("Generate image", "Publish post", "Save", "Remix"). A ba
 
 These describe the app as of 0.1.6; each screen's `hig-*` test pins the details.
 
+**The readable column** (foldables and tablets plan, 2026-12-02; `useReadableColumn` in `lib/use-readable-column.ts`, the rules in `lib/readable-column.ts`). On a foldable or a tablet a screen of rows and fields sits in one centred column at most 640pt wide (`READABLE_COLUMN_MAX_WIDTH`), so a label stays near its chevron and a field near its button. A phone's window is the column, so a phone draws every screen as it always has.
+- A scroll view is never made narrower for it: the screen adds the hook's `inset` to its content's side padding, so the scroll view still spans the window (a drag in the margin scrolls it, as beside UIKit's readable content guide, which React Native does not expose), and nothing remounts when a fold or a turn changes the window's class. A block inside the content that would otherwise span the window is held to the column by a margin or a maximum width (Home's shelf, Profile's header over its full-width grid).
+- `Screen` takes it, so Settings, Invite and every page built on `Screen` follow. Credits, Alerts, Help & Support (its tabs, the chat and its composer, Updates and Roadmap), Edit profile, the post composer and the Create workspace add it themselves.
+- Bars keep the window's width, as navigation bars and toolbars do: the native headers, Edit profile's and the composer's header bars, a footer's border and fill. The buttons in a footer sit in the column (the composer's Next and Publish, Create's Generate bar, the composer's Undo offer), so no button stretches across a tablet.
+- Anything a screen sizes from the window takes the column's `width` instead: Credits' pack cards, a support photo's widest.
+
 ### Home
 
 `components/home-dashboard.tsx`. Job: the community feed, with the next thing to make one tap away.
@@ -493,6 +505,12 @@ Rules:
 
 - The For You first page is kept on the device, so a cold start draws the last posts while the feed refreshes.
 - The list header's height must not change with load state, because FlashList anchors on it.
+- **On a foldable or a tablet the feed is one centred column** (`homeFeedColumn` in `lib/readable-column.ts`; foldables and tablets plan, 2026-12-02). A phone draws Home as it always has: its page is the window, 430pt at most, from the left edge.
+  - A wider window centres that same 430pt page: the top bar, the shelf, the lanes, the cards, the skeleton and the empty and error states share its edges, so a card's byline, ⋮ and actions stay over its picture.
+  - The shelf keeps to the column, as the web's does from 40rem: a phone's row, two cards and a sliver, scrolling within the column rather than out to the window's edges.
+  - The column stays 430 and does not widen with the window: a picture is as wide as the column, so a wider one would change every card's height at each fold and unfold, and Home's ranked lanes do not keep the reader's post through that (`maintainVisibleContentPosition` is off there). At 430 a turn between two tablet or foldable windows changes no card, and a fold changes them by the 5% it always did. This is the owner's "cap and centre" (2026-11-07, the web's Post Library: images symmetrical, never cropped to a sliver).
+  - A picture is no taller than 80% of a wide window's height (`feedMediaMaxHeight`): past that its frame keeps its shape, narrower, centred under the byline (`capMediaFrame`), never cropped further. It binds only on short wide windows; a tablet or an unfolded foldable never reaches it at 430.
+  - **Known limit:** a phone held sideways is such a window (411dp tall), so turning one shortens its tall pictures (a 4:5 one from 466 to 329) and, with nothing re-anchoring the list, a reader ten posts down lands two or three posts further on; turning it upright puts them back. It ends when phones stay upright (the plan's decision 1, its lock parked in `experiments/android-large-screen-activity/`); keeping the place through the turn would need a re-anchor like Explore's rule 4.
 
 ### Explore
 
@@ -507,6 +525,13 @@ Rules:
 
 - A post whose preview is still rendering keeps its place in the grid.
 - A tile opens the reel with a zoom from the tile itself.
+- **Columns follow the window, not the device** (`lib/window-class.ts`, foldables and tablets plan, 2026-12-01).
+  - A phone keeps two columns.
+  - A wider window gets as many as keep a pin about a phone's size (`SHOWCASE_GRID`): three on an unfolded foldable, four on a tablet held upright, five or six held sideways.
+  - A pin's picture is capped at the phone's tallest shape (320 over the 189.7-wide pin), not at a fixed 320. A fixed cap cut tall pictures into wide strips on two stretched columns.
+  - A fold, an unfold or a turn keeps the reader on the post they were looking at, drawn in the same frame (rule 4 in `lib/keyed-masonry-layouts.ts`, followed by `useKeyedMasonryPlace`).
+  - In a wide grid the first page (12 posts) fills less than a screen, so Explore reads its second page as it opens (`lib/feed-pagination.ts`).
+- **Search's posts follow the window too** (`lib/search-post-grid.ts`). A phone keeps two across, and one at the accessibility text sizes. A wider window draws Explore's columns (`SHOWCASE_GRID`) at the standard sizes; at the accessibility sizes it keeps each card wide (277 to 420pt, `SEARCH_POST_GRID_LARGE_TEXT`), two unfolded and on a tablet held upright, four held sideways, rather than stretch one card across a tablet. Pictures keep the phone's tallest shape there, as Explore's pins do (`searchPostMaxMediaHeight`); a phone keeps its 320. The posts are a view in the search's scroll view, not a list, so a change of columns redraws them in place and keeps the screen's offset, not the post.
 
 ### The reel
 
@@ -521,6 +546,20 @@ Rules:
   - Own posts add Publish and a visibility control.
   - Paid posts add Unlock.
   - Remix follows the same rule as Home's cards: a free unlock is taken by the tap, a paid one opens the unlock sheet first.
+- **On wide windows** (`lib/reel-chrome-layout.ts`, foldables and tablets plan, 2026-12-02). A phone (any window under 600pt) keeps the places above: the rail 14pt in from the right edge, the caption from 18pt to 88pt in.
+  - Wider, the chrome follows the media's frame, not the screen's edges: on a tablet held sideways the caption sat at the far left and the rail at the far right, 200–400pt from the picture (Phase 0).
+  - The frame is the picture's own rectangle, widened to at least 360pt about its centre. A post is framed by its first picture for all its pages, so the rail never moves while paging through it; a written or audio post, and a picture of unknown size, is framed at 9:16.
+  - The rail stands 6pt outside the frame's right edge, on the black, when the band there holds it at its buttons' usual 64pt, as reels on large screens draw their actions. Beside a picture narrower than 360pt that is the widened frame's edge, about 70pt from the picture on a phone turned sideways. Kept on the screen at its widest buttons (76pt: a long label at a large text size), it may move into the frame's corner, never past the counter. With no room (a picture as wide as the window), it stays inside the frame's right edge, as on a phone. Either way it stands on the caption's bottom line, not the phone's 96pt above the inset.
+  - The caption starts 18pt inside the frame, keeps 10pt clear of the rail at its widest, and is between 200pt and 480pt wide: a frame too narrow for a 200pt caption beside a rail inside it is widened until it holds both. The counter and the progress bar keep to the frame, and so does the plate of a written, audio or status slide. A notes slide's card is at most 520pt wide, centred.
+  - **Short windows** (a phone turned sideways, 360 to 430pt tall): the rail closes its gaps from 12pt to 4pt, then splits into up to three columns, the first nearest the picture. Outside the frame it rises no higher than the badge row; inside it, no higher than under the counter. Every count is counted as drawn, so a save or a comment never changes the fit under the finger. At the default text size every rail that ships fits every phone held sideways (a guest's six slots, an owner's linked creation with four labelled buttons), and a guest's at 1.3 too; larger text can lift a rail a few points past its limit on the shortest (640 × 360), until phones are held to portrait (Phase 2).
+  - The reel, the window a post grows in out of its tile and the reel's loading shell draw the same layout from the same post, so the zoom's hand-off moves nothing.
+- **Side by side on expanded windows** (`lib/reel-panel-layout.ts`, `components/reel-details-panel.tsx`, Phase 3, owner 2026-12-02). From 840pt wide and 480pt tall (`windowHoldsTwoPanes` in `lib/window-class.ts`, the rule Create's result pane follows too), a post's details stand in a panel at the right of the reel instead of the page a swipe left reaches.
+  - The panel is about a third of the window, between 360pt and 440pt. The reel's media is laid out, flown into and closed out of what is left (`reelScreenFor`). A picture the close flies alone still lands in a tile anywhere on the window; a close the reel shrinks itself (a clip, a post swiped to) stays in its pane, and fades instead where its tile lies under the panel (`crossesIntoPanel`), the tile shown again under the fade. Without a panel every close is judged on the reel's screen, as on a phone.
+  - It holds what the details page holds: how the post was made, its references, the recipe and its unlock (unchanged: free is one tap, paid asks first), and the way into comments. It is dark, as the details page is.
+  - The rail drops Details. Comment, and the details' Comments button, open the thread in the panel in place of the details, under the details' header with Back to the details (Android's back key too, before it closes the reel). The thread is read only when opened, and the video keeps playing beside it. A swipe to another post closes it: the thread belongs to the post it was opened on. Beside the reel's closing slide the panel stands empty.
+  - It fades in, sliding 12pt, as the reel lands, and out as its close sets off, so it never pops in beside a reel still growing out of its tile. While a first load runs its place is held, so the reel does not move over when the post arrives.
+  - A post lands in it with its facts alone; the rest of the page is added a part at a time while the reel rests on the post, at the steps and on the rest the swipe-left pages are built on (`lib/reel-slide-build.ts`), and its reads (the recipe, the settings) start with the second part. A reader swiping on builds and reads nothing more. A post opened on one of its sections (a recipe link leads with the recipe) is drawn whole at once, so its lead card does not push the page down.
+  - A phone, a medium window (an unfolded foldable, a tablet held upright) and a short wide one (a phone turned sideways) keep the swipe-left page. A turn between the two keeps the post: a details page open on the swipe comes back to its media beside the panel, and as Details again without it; an open thread stays open, in the sheet or the panel. A slide keeps the shape a phone draws it in through the turn, so a clip keeps its place rather than starting over.
 - **Chrome:**
   - The creator and caption sit on a shade at the bottom.
   - Pictures and videos that don't fill the screen sit on plain black bands (`mediaColors.mediaGround`), as in a video player. The same black fills any contained picture or video elsewhere, such as reference tiles and creator-profile videos. Nothing is blurred: `media-blur-guard.test.ts` allows no `blurRadius`.
@@ -540,10 +579,11 @@ Rules:
 - Written posts read as a page, not a reel. Page 0 is the post, and a swipe left reaches the same details page media posts have: how it was made, references, and the recipe with its unlock.
 - Under the line that says what it was made with, a post made from a creation shows its settings in the web post page's words, "9:16 · 1K · JPG" (owner, 2026-11-03: a standard detail, no unlock; `lib/generation-setup/`, shared with the web), in `bodySm` and `muted` like the line above it, and VoiceOver hears each value named. Every card carries them, from the feed, a profile, Saved or the read by id; a card without them (Home's first page kept from an earlier launch) has its details page read the post for them once it is on screen (`lib/use-post-generation-setup.ts`, once, by `lib/one-time-post-read.ts`), with the line's place held meanwhile so nothing under it moves. Each setting shows only where the run's model offered a choice for it (no sound on a model with no sound switch, no "JPG" on a model with one format). None for an upload, a written post, a template's result or a post under its NSFW cover; iOS's reveal draws the revealed post's line, and Android never reveals.
 - Every state keeps a way back: loaded, loading, or gone.
+- **Expanded windows** (840pt and wider, 480pt and taller, `lib/reel-panel-layout.ts` on `windowHoldsTwoPanes`): a written post's page is two panes, the post and its thread on the left and its details on the right, with no page to swipe to. A media post is the reel's (this route sends it there), and the reel's details panel is its two-pane view.
 
 ### Comments
 
-`components/comments-sheet.tsx`. Threaded comments in a sheet:
+`components/comments-sheet.tsx`. Threaded comments in a sheet, or in the reel's details panel on an expanded window (`presentation="panel"`: the header over the list, as in the sheet, drawn in place):
 
 - replies sit under their parent, and the thread pages as you scroll;
 - report, remove and delete appear where allowed;
@@ -604,6 +644,7 @@ Rules:
 - Removing something offers Undo just above the footer, where it stays in reach.
 - A saved draft reopens on the step it was left on. Without one, the Recipe action (in the reel's rail and on the profile's creations; spoken "Manage recipe" or "Add a recipe") and the seller dashboard's Edit listing open step 2 (`focus=resources`). Either way, step 2 opens only when the details are complete; otherwise step 1 opens with the missing fields marked.
 - After publishing, Profile opens on Posts with the new post in view; a saved edit returns to the screen that opened it. The share sheet comes first only when the composer was opened from Share on something not yet public (`shareAfterPublish=1`, which opens an edit on Public) and the post ended up public.
+- On a foldable or a tablet the form, the Undo offer and the footer's buttons sit in the readable column (above); the header bar and the footer's bar keep the window's width.
 
 ### Create workspace
 
@@ -611,7 +652,7 @@ Rules:
 
 Create is a prompt-first single page for Image, Video and Motion, not a wizard.
 
-- **Structure:** the tool switcher, the prompt, the model and its common settings, and references. Advanced settings are collapsed by default. Readiness and the generate action close the page.
+- **Structure:** the tool switcher, the prompt, the model and its common settings, and references. Advanced settings are collapsed by default. Readiness and the generate action close the page. On an unfolded foldable or a tablet held upright the page and its floating Generate bar sit in the readable column (above); an expanded window puts them in a pane beside the result (below).
 - **Cost:** it is visible before generating and matches the credits pill.
 - **Inputs:**
   - The first-time path is prompt, then generate.
@@ -625,7 +666,15 @@ Create is a prompt-first single page for Image, Video and Motion, not a wizard.
     - **The banner:** "Remix source", over the page with the restore banner: "The creator kept 2 inputs to themselves. Add your own in the empty boxes.", counting the boxes the model draws. Its close puts it away for the rest of the remix session, a resume included; the boxes stay.
     - **The held Generate:** a mention of an empty box holds the run, in the prompt's message: "Add your own for @product in its box, or take @product out of the prompt." A box the chosen model has no place for (none of its kind, a story's pictures, or a clip the prompt names on a model whose clips take no handle) is drawn nowhere until a switch back, and its mention says "Seedance 2 has no place for @dance. Switch back, or take @dance out of the prompt." Enhance is told of every box its words mention, so a rewrite keeps the mention. A remix whose kept-back inputs could not be read is a failed restore (the banner's Retry restore), and the session keeps it (`inputSlotsUnread`), so every later visit reads the source again until a read names its boxes and brings back its copies; never boxes for good.
 - **Models:** pickers explain each model's benefit in plain words. Prompt enhancement never looks like the primary action.
-- **After generating:** the screen offers Post to feed (once there is a generation), Open Alerts, and Back to creator. It may also ask to turn on notifications. Progress survives leaving the screen and can be found in Alerts. The result is shown whole, across the column and centred on black bands (`letterbox` again), so a picture or clip of any shape is seen complete before it is posted.
+- **After generating:** the screen offers Post to feed (once there is a generation), Open Alerts, and Back to creator. It may also ask to turn on notifications. Progress survives leaving the screen and can be found in Alerts. The result is shown whole, across the column and centred on black bands (`letterbox` again), so a picture or clip of any shape is seen complete before it is posted. On an unfolded foldable or a tablet held upright that page sits in the readable column too, so the result's frame is the column's width, not the window's.
+- **Beside the result on expanded windows** (`lib/create-pane-layout.ts`, `lib/generation-run-view.ts`; foldables and tablets plan, Phase 3, owner 2026-12-02). From 840pt wide and 480pt tall (`windowHoldsTwoPanes`, the reel's details panel's rule too) the image, video and motion creators are two panes, as the web's creators are from 1120px:
+  - The inputs, their Generate bar with them, are a pane on the left: 42% of the window, between 400pt (a large phone) and 520pt. The run is a pane on the right, the rest of the window, behind a hairline, its heading level with the page's title.
+  - The pane draws the run in the views the full-screen page draws, chosen in the same order (`generationRunView`): the wait, the result, a failure, a check that stopped, a start not confirmed. It draws one only while there is one to show (on its way, a check that stopped, a start not confirmed, the server's answer, or the words the run ended in), never a refused start as a run still going. It says what went wrong in the run's own words, kept apart from the page's message, which an upload or a limit reuses. It never opens over the page, and it drops the ✕ and the buttons that only hide the run or clear it (Back to creator): a result or a failure stays in it until the next run, under the settings the run was started with, not the draft edited since. The result is as tall as the pane can show it with Post to feed under it, the pager allowed for when a run made several (`createResultMediaHeight`), whole on black bands. The pane gives way to the keyboard as the page does, so its actions stay in reach while the prompt is typed in.
+  - A run that ends beside the page is announced ("Your image is ready.", "We couldn’t create this image.", `announceQueued`, both platforms); the wait's clock is not read out each second there, as the person may be typing beside it.
+  - Before the tool has run, the pane says where the result will land: "Your image", the run's settings, and "Describe it in the prompt, then press Generate to see it here." (Motion: "Add a character and a motion clip, then press Generate to see it here.")
+  - The Generate bar stays Generate, priced, over a result or a failure, since both are in view; while a start or a check is on its way it waits as "Generating…", with the page's own message over it (an upload that failed, why the tool cannot change yet). It does not say a failure the pane is saying (`creatorBarMessage`), as the web's bar does not beside its result; anything else it still says.
+  - A turn keeps the draft and the run. The pane is drawn beside the page, never around it, so nothing on the page remounts. A run still on its way is open over the page again if the window narrows; once a run beside the page is over, nothing is left open over the page, so a later narrowing (a turn, a fold, split screen) shows the page and its bar ("View result"), never a finished run sliding up over work begun beside it.
+  - A phone, a medium window and a short wide one (a phone turned sideways) are as before: the readable column, and the run over the page. `createLayout` answers every such window with the window's width and the column's margin, and the tests hold each to it (`create-pane-layout.test.ts`, and the screen's render at 360, 390, 701, 800 and 923pt wide).
 - **Templates** (`components/media-template-screens.tsx`): a template's demo clip or its poster, an uploaded input, each step's output and the final result use that same frame. An uploaded clip is drawn without player controls, because its slot is one button that opens the picker.
 - **Preview frames:** a `MediaPreview` given a height is as wide as its column at that height; with no height it is a 4:5 card of the column's width, as on the marketplace and unlock screens. A picture is cropped to fill the frame unless it is given `letterbox`. A clip is never cropped: the player shows it whole, so a clip of another shape than its frame always sits on black bands, in both schemes and with or without `letterbox`. What the player draws over that black (its loading sparkles, its failure notice) takes the dark palette in both schemes, as in the lightbox.
 
@@ -637,6 +686,11 @@ Create is a prompt-first single page for Image, Video and Motion, not a wizard.
 - Each segment's empty state says what will appear there.
 - Creations and Posts each have independent Active / Archived filters, counted with the server's totals (the profile's `stats`, the rules the lists apply) and with the loaded items only where a server sends none. Creations adds Failed between them while a run failed, and keeps it while it is chosen, so clearing the last failure leaves its empty state in place; its rows are the failed runs, paged on their own (`status=failed`) so a large library is not read to find them, each opening the run's status page, and the Rendering strip stays above them. Archived creations are paged on their own too (`archived=only`), and open their scoped management feed for restoring, which reads the same pages. The filter reuses the existing accessible Pressable radio controls and theme tokens on both platforms, and its row wraps at larger text sizes; no new native module or gesture is needed.
 
+- **On a wider window** (foldables and tablets plan, 2026-12-02; `lib/profile-grid-layout.ts`):
+  - The grid follows the window, not the device (`lib/window-class.ts`). A phone keeps its three columns, drawn exactly as before. A wider window gets as many as keep a tile about a phone's (`PROFILE_GRID`): four unfolded, five on a tablet held upright, eight held sideways, evenly spaced to the same 18pt edges.
+  - The title, the header and its cards, the segmented control, the filter chips and an empty state sit in the readable column (640pt, centred, `readableColumnMaxWidth`), above a grid that spans the window. On a phone they run edge to edge as before.
+  - A fold, an unfold or a turn keeps the tile at the top of the screen in place, drawn as the list lands: FlashList's own `maintainVisibleContentPosition` (on for this list) follows it by key, and rule 5 of `lib/keyed-masonry-layouts.ts` moves FlashList's offset in the same pass so it finds the tile however far down the grid (`__tests__/flash-list-grid-resize.test.ts`). The tile moves only by as much as the header above it grew or shrank: Profile's header reflows into the 640pt column on a fold or an unfold, and nothing scrolls the list for that (a creator page's header is a list item, so its tiles do not move).
+
 ### Alerts
 
 `app/(tabs)/studio.tsx`. Titled "Alerts".
@@ -644,6 +698,7 @@ Create is a prompt-first single page for Image, Video and Motion, not a wizard.
 - Generation progress and history come first. Preferences follow, grouped as Generation updates, Creator activity, and Unlocks & credits, with the device's push state.
 - Failures say what still works ("In-app history still works") and how to retry.
 - Completed generations open their output.
+- On a foldable or a tablet the list sits in the readable column (above).
 
 ### Credits
 
@@ -653,9 +708,9 @@ Create is a prompt-first single page for Image, Video and Motion, not a wizard.
 - a clear state for each reason a purchase can't happen, such as purchases unavailable in this build, turned off on the device, or packs unavailable;
 - a guest can buy first and create an account later.
 
-Buying and restoring show loading, success and error states.
+Buying and restoring show loading, success and error states. On a foldable or a tablet the page sits in the readable column (above), and the pack carousel's cards are sized from the column, as they are from the window on a phone.
 
-**Credit History** (`app/credit-history.tsx`, from the balance card's Credit history row and from Profile's Credits card) lists every credit in and out, newest first, for a guest and an account alike: signed amounts, rows that are not buttons, load more, pull to refresh, and the words of the web's `/credits`.
+**Credit History** (`app/credit-history.tsx`, from the balance card's Credit history row and from Profile's Credits card) lists every credit in and out, newest first, for a guest and an account alike: signed amounts, rows that are not buttons, load more, pull to refresh, and the words of the web's `/credits`. On a foldable or a tablet its list sits in the readable column, as Credits does.
 
 ### Settings
 
@@ -663,6 +718,7 @@ Buying and restoring show loading, success and error states.
 
 - Appearance is a segmented control with radio semantics (System, Light, Dark), and the change lands in the same frame.
 - Below it come the account rows (profile, credits, invite, alerts), help, the legal pages, and account deletion.
+- On a foldable or a tablet its rows sit in the readable column through `Screen` (above): they stretched 1250pt across a tablet held sideways, each chevron far from its label (Phase 0).
 - A guest gets **Delete guest data** in the account deletion row's place: red, with no chevron because it acts in place, and a confirmation first that says the guest's creations, uploads and credits go for good and that creating an account first keeps them. The phone then starts again as a fresh guest on Home. An account's deletion stays on `app/delete-account.tsx`, which tells a guest who reaches it by link that no account is signed in and points here.
 - **Blocked users** (`app/blocked-users.tsx`, under Privacy, for a signed-in account): whom you have blocked, newest first, each with Unblock. It is the one way to take a block back, because a blocked creator is left out of every feed, search and profile that would show them. Unblock asks first (`showConfirmDialog`), and the row leaves at the answer, not at the server's reply: a button that waits on the network reads as a tap that did not land. Rows being unblocked are left out of the list, not taken off it, so a refusal draws the row again in its place whatever else is on its way; on success the feeds a block emptied are read afresh, and a list cut at its limit is read again for the blocks before the ones shown. A list that cannot be read says so and never reads as empty. Its words live in `lib/blocked-users-view-model.ts`; the web has the same list at `/profile/blocked`.
 

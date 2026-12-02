@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
+import { Dimensions, Platform } from 'react-native';
 
 import type { PlaybackNetwork } from '@/lib/playback-metrics';
 
@@ -25,6 +25,21 @@ export function readPlaybackDevice(): { platform: 'ios' | 'android'; os: string;
     os: String(Platform.Version).slice(0, 16),
     model,
   };
+}
+
+/**
+ * The app window's width as React Native reports it, the one
+ * `useWindowDimensions` and the grids read. An iPad running the iPhone app
+ * (`supportsTablet: false`) has an iPhone's window.
+ */
+export function readPlaybackWindowWidth(): number {
+  return Dimensions.get('window').width;
+}
+
+/** Calls back with the window's width each time it changes: a fold, a turn, a resize. */
+export function subscribeToPlaybackWindow(onWidth: (width: number) => void): () => void {
+  const subscription = Dimensions.addEventListener('change', ({ window }) => onWidth(window.width));
+  return () => subscription.remove();
 }
 
 let networkModule: NativeNetworkModule | null | undefined;

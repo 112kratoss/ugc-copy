@@ -137,7 +137,13 @@ type PostCommentsProps = {
   commentCount: number;
   visible?: boolean;
   enabled?: boolean;
-  presentation: 'sheet' | 'inline';
+  /**
+   * `sheet` over the page (the reel, a feed card); `inline` at the foot of a
+   * page that heads its list (the text post page); `panel` filling a panel
+   * beside the reel's media on an expanded window (`ReelDetailsPanel`), its
+   * header over the list as in the sheet; its host answers Android's back key.
+   */
+  presentation: 'sheet' | 'inline' | 'panel';
   contentHeader?: React.ReactNode;
   onClose?: () => void;
   onCommentCountChange?: (commentCount: number) => void;
@@ -234,6 +240,8 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
   // A visible Modal used to consume the back key before any listener ran. The
   // sheet is an ordinary view now, so it has to claim the key itself — gated on
   // being open so the screen underneath keeps it the rest of the time.
+  // A sheet only: the panel's thread is the reel's to close, gated on the
+  // reel's focus (`app/viewer.tsx`), so a profile pushed from it keeps its key.
   useHardwareBack(shown && presentation === 'sheet', onClose);
 
   // The Modal this replaced animated itself with `animationType="slide"`. An
@@ -485,7 +493,7 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
     // In the sheet the control sits above the list, which may be scrolled
     // far down the old order; the new one is read from its start. On the
     // post page the control is in the list's own header, already in view.
-    if (presentation === 'sheet') {
+    if (presentation !== 'inline') {
       commentsListRef.current?.scrollToOffset({ offset: 0, animated: false });
     }
   }, [postId, presentation]);
@@ -1274,6 +1282,10 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
         backgroundColor: theme.colors.app,
       }}
     >
+      {presentation === 'panel' ? (
+        // Over the list, as in the sheet: the panel above it draws the way back.
+        <View style={{ borderBottomWidth: 1, borderBottomColor: theme.colors.border }}>{commentsHeader}</View>
+      ) : null}
       {presentation === 'sheet' ? (
         // The pull-to-dismiss covers the grabber and the title. Not the list,
         // which keeps its own scrolling, and not the composer, whose field
@@ -1313,7 +1325,7 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
     </KeyboardAvoidingArea>
   );
 
-  if (presentation === 'inline') return keyboardSurface;
+  if (presentation !== 'sheet') return keyboardSurface;
 
   return <Overlay visible={presented}>{keyboardSurface}</Overlay>;
 });

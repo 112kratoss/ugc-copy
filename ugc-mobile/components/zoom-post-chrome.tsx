@@ -1,7 +1,7 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Volume2, VolumeX } from 'lucide-react-native';
 import { useEffect } from 'react';
-import { View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { setZoomPostPreparer } from '@/components/media-zoom';
@@ -12,6 +12,7 @@ import { setCreatorProfilePreparer } from '@/lib/creator-profile-opening';
 import { hasImmersiveAudibleMedia, type ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { BackGlyph } from '@/lib/platform-glyphs';
 import { drawsPreparedFollowPill, getReelFollowTarget } from '@/lib/reel-overlay-view-model';
+import { reelPanelLayout, reelScreenFor } from '@/lib/reel-panel-layout';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
 import { appTheme } from '@/lib/theme';
 import { creatorFollowStateQueryKey, prefetchCreatorFollowState } from '@/lib/use-creator-follow';
@@ -75,6 +76,13 @@ export function ZoomPostChrome({ post, controls = true }: {
   controls?: boolean;
 }) {
   const insets = useSafeAreaInsets();
+  // The reel's slides are the window's size, or the window less the details
+  // panel on an expanded window (lib/reel-panel-layout.ts), and so is the page
+  // this draws on; beside the panel the rail draws no Details.
+  const window = useWindowDimensions();
+  const { width, height } = reelScreenFor(window);
+  const { fontScale } = window;
+  const detailsPage = !reelPanelLayout(window);
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
   const { user } = useAuth();
@@ -99,6 +107,10 @@ export function ZoomPostChrome({ post, controls = true }: {
     <>
       <ReelSlideChrome
         item={post}
+        width={width}
+        height={height}
+        fontScale={fontScale}
+        detailsPage={detailsPage}
         topInset={topInset}
         bottomInset={bottomInset}
         pageIndex={0}

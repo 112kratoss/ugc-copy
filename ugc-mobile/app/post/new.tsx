@@ -210,6 +210,7 @@ import { hexWithAlpha } from '@/lib/eased-fade';
 import { formatCreditAmount } from '@/lib/pricing';
 import { appTheme, fieldTypeStyle, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useReadableColumn } from '@/lib/use-readable-column';
 import { isUploadCancelledError, runWeightedUploadQueue } from '@/lib/upload-file';
 import { useHardwareBack } from '@/lib/use-hardware-back';
 import type { CreatePostResponse, GenerationListItem, OwnerPostsResponse, PostResourceAttachment, PostResourceItemType, SourceToolOption } from '@/lib/types';
@@ -1387,10 +1388,13 @@ function ResourceTypeIcon({ type, color, size = appTheme.icon.default }: { type:
  */
 function ComposerUndoBar({
   entry,
+  columnInset,
   onUndo,
   onDismiss,
 }: {
   entry: ComposerUndoEntry<PostComposerRemoval> | null;
+  /** What centres the offer in the readable column (`useReadableColumn`); 0 on a phone. */
+  columnInset: number;
   onUndo: () => void;
   onDismiss: () => void;
 }) {
@@ -1403,7 +1407,7 @@ function ComposerUndoBar({
         flexDirection: 'row',
         alignItems: 'center',
         gap: appTheme.spacing.gap,
-        marginHorizontal: appTheme.spacing.screen,
+        marginHorizontal: appTheme.spacing.screen + columnInset,
         marginBottom: appTheme.spacing.compact,
         paddingLeft: appTheme.spacing.card,
         paddingRight: appTheme.spacing.compact,
@@ -1455,6 +1459,7 @@ function ComposerUndoBar({
 function PostComposerFooter({
   step,
   bottomInset,
+  columnInset,
   visibility,
   isEditMode,
   loading,
@@ -1465,6 +1470,8 @@ function PostComposerFooter({
 }: {
   step: 'details' | 'resources';
   bottomInset: number;
+  /** What keeps the buttons in the readable column (`useReadableColumn`); 0 on a phone. */
+  columnInset: number;
   visibility: PostComposerDraft['visibility'];
   isEditMode: boolean;
   loading: boolean;
@@ -1479,7 +1486,7 @@ function PostComposerFooter({
   return (
     <View
       style={{
-        paddingHorizontal: 16,
+        paddingHorizontal: 16 + columnInset,
         paddingTop: 10,
         paddingBottom: bottomInset + 10,
         borderTopWidth: 1,
@@ -2331,6 +2338,10 @@ function NewPostComposer() {
   const { width } = useWindowDimensions();
   const bottomInset = resolvedBottomInset(insets.bottom);
   const horizontalPadding = Math.min(width, 430) < 390 ? 16 : 18;
+  // The form, the undo offer and the footer's buttons sit in the readable
+  // column on a foldable or a tablet; the header and footer bars keep the
+  // window's width, as navigation bars and toolbars do.
+  const column = useReadableColumn();
   const [draft, setDraft] = useState<PostComposerDraft>(() => ({
     ...getDefaultPostComposerDraft(),
     mode: 'upload',
@@ -3208,7 +3219,7 @@ function NewPostComposer() {
 
   if (isEditMode && (postQuery.isError || (postQuery.isSuccess && !postQuery.data?.post))) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.background, justifyContent: 'center', gap: 12, padding: 24 }}>
+      <View style={{ flex: 1, backgroundColor: theme.colors.background, justifyContent: 'center', gap: 12, padding: 24, paddingHorizontal: 24 + column.inset }}>
         <StatusBlock tone="danger" title="Could not load this post" body="Nothing has been changed. Check your connection, then try again." />
         <SecondaryButton label="Retry post" onPress={() => void postQuery.refetch()} />
         <SecondaryButton label="Back to profile" onPress={() => router.replace('/(tabs)/profile?tab=posts' as never)} />
@@ -3227,7 +3238,7 @@ function NewPostComposer() {
 
   if (generationId && (generationsQuery.isError || (generationsQuery.isSuccess && !explicitGeneration))) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.background, justifyContent: 'center', gap: 12, padding: 24 }}>
+      <View style={{ flex: 1, backgroundColor: theme.colors.background, justifyContent: 'center', gap: 12, padding: 24, paddingHorizontal: 24 + column.inset }}>
         <StatusBlock tone="danger" title="Could not load this creation" body="Open the creation from your library and try publishing it again." />
         <SecondaryButton label="Retry creation" onPress={() => void generationsQuery.refetch()} />
         <SecondaryButton label="Back to creations" onPress={() => router.replace('/(tabs)/profile?tab=creations' as never)} />
@@ -4224,7 +4235,7 @@ function NewPostComposer() {
         onScroll={(event) => { scrollYRef.current = event.nativeEvent.contentOffset.y; }}
         style={{ flex: 1, backgroundColor: theme.colors.background }}
         contentContainerStyle={{
-          paddingHorizontal: horizontalPadding,
+          paddingHorizontal: horizontalPadding + column.inset,
           paddingTop: COMPOSER_TOP_PADDING,
           paddingBottom: bottomInset + 112,
           gap: 14,
@@ -4361,11 +4372,12 @@ function NewPostComposer() {
         )}
       </ScrollView>
 
-      <ComposerUndoBar entry={shownUndoEntry} onUndo={applyUndo} onDismiss={dismissUndo} />
+      <ComposerUndoBar entry={shownUndoEntry} columnInset={column.inset} onUndo={applyUndo} onDismiss={dismissUndo} />
 
       <PostComposerFooter
         step={composerStep}
         bottomInset={bottomInset}
+        columnInset={column.inset}
         visibility={draft.visibility}
         isEditMode={isEditMode}
         loading={publishMutation.isPending || isSavingIdentity}

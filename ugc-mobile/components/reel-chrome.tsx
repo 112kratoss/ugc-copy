@@ -10,6 +10,7 @@ import { formatCompactCount } from '@/lib/home-view-model';
 import { getLockedRemixRailLabel, hasImmersiveDetailsPage, type ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
 import { ShareGlyph } from '@/lib/platform-glyphs';
+import { REEL_RAIL_COLUMN_GAP, reelChromeLayoutFor, splitReelRail } from '@/lib/reel-chrome-layout';
 import { buildReelCaption, getRailCountLabel } from '@/lib/reel-overlay-view-model';
 import { REEL_CREATOR_ROW_HEIGHT, REEL_FOLLOW_PILL_HIT_SLOP, reelCaptionBottom } from '@/lib/reel-progress-view-model';
 import { appTheme, mediaColors, type AppTheme } from '@/lib/theme';
@@ -66,6 +67,20 @@ export const REEL_TEXT_SHADOW = {
 
 export interface ReelSlideChromeProps {
   item: ImmersivePreviewItem;
+  /**
+   * The slide's size. A phone's places the chrome as it always has; a wider
+   * window places it by the media's frame (`lib/reel-chrome-layout.ts`).
+   */
+  width: number;
+  height: number;
+  /** The system text size, which grows the rail's labels (`useWindowDimensions().fontScale`). */
+  fontScale?: number;
+  /**
+   * Whether the post's details are a page a swipe left reaches (and the
+   * rail's Details turns to): false beside the details panel of an expanded
+   * window (lib/reel-panel-layout.ts), where they stand beside the media.
+   */
+  detailsPage?: boolean;
   topInset: number;
   bottomInset: number;
   /** The media page under the finger, for the counter. */
@@ -98,6 +113,10 @@ export interface ReelSlideChromeProps {
 
 export function ReelSlideChrome({
   item,
+  width,
+  height,
+  fontScale = 1,
+  detailsPage = true,
   topInset,
   bottomInset,
   pageIndex,
@@ -131,6 +150,12 @@ export function ReelSlideChrome({
   const mediaCount = item.mediaItems?.length ?? 0;
   const isTextPost = item.previewKind === 'text';
   const canOpenCreator = Boolean(item.creatorUsername);
+  // Where the rail, caption and counter go: a phone's places, or the media's
+  // frame on a wider window, with the rail in columns in a short one.
+  const layout = useMemo(
+    () => reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }, { detailsPage }),
+    [bottomInset, detailsPage, fontScale, height, item, topInset, width],
+  );
 
   // Just above the inset; lifted on a phone with none, so the reel's progress
   // bar fits under the caption's touch areas (`reelCaptionBottom`).
@@ -138,6 +163,135 @@ export function ReelSlideChrome({
   // Only the text needs a scrim. It runs from just above the caption block
   // to the bottom edge and no further — the picture above it is the point.
   const scrimHeight = Math.max(220, captionBlockHeight + captionBottom + 96);
+
+  // The rail's buttons in order, the ••• last: only what the post offers,
+  // so an absent slot closes the rail up.
+  const railButtons = railSlots.map((slot) => {
+    if (slot.id === 'save') {
+      const saveCountLabel = getRailCountLabel(item.saveCount, formatCompactCount);
+      return (
+        <RailActionButton
+          key={slot.id}
+          accessibilityLabel={item.isSaved
+            ? 'Saved'
+            : saveCountLabel
+              ? `Save, ${item.saveCount} ${item.saveCount === 1 ? 'save' : 'saves'}`
+              : 'Save'}
+          disabled={!item.canSave}
+          icon={<Heart size={30} {...getSaveHeartIconProps({ isSaved: item.isSaved, enabled: item.canSave })} />}
+          label={saveCountLabel}
+          loading={saveLoading}
+          onPress={() => onSave(item)}
+          preserveIconWhileLoading
+          showDisabledAsActive={item.isSaved && !item.canSave}
+          tapAnimationSpec={getSaveHeartTapAnimationSpec({ willSave: !item.isSaved, enabled: item.canSave })}
+          externalPopTrigger={saveHeartPopTrigger}
+          variant="bare"
+        />
+      );
+    }
+    if (slot.id === 'comment') {
+      return onComments ? (
+        <RailActionButton
+          key={slot.id}
+          accessibilityLabel={item.commentCount > 0
+            ? `${item.commentCount} ${item.commentCount === 1 ? 'comment' : 'comments'}`
+            : 'Comment'}
+          icon={<MessageCircle size={30} color="#ffffff" fill="transparent" />}
+          label={getRailCountLabel(item.commentCount, formatCompactCount)}
+          onPress={onComments}
+          variant="bare"
+        />
+      ) : null;
+    }
+    if (slot.id === 'share') {
+      return (
+        <RailActionButton
+          key={slot.id}
+          accessibilityLabel="Share"
+          icon={<ShareGlyph size={28} color="#ffffff" />}
+          label={null}
+          onPress={() => void onShare(item)}
+          variant="bare"
+        />
+      );
+    }
+    if (slot.id === 'details') {
+      return detailsPage && hasImmersiveDetailsPage(item) ? (
+        <RailActionButton
+          key={slot.id}
+          icon={<FileText size={26} color="#ffffff" />}
+          label={slot.label}
+          onPress={onOpenDetails}
+        />
+      ) : null;
+    }
+    if (slot.id === 'create') {
+      // Behind a paid recipe the lock and the price, as the Home card's
+      // pill draws them (B-F15): the tap opens the unlock, not the editor.
+      const locked = slot.action === 'unlock-remix' ? getLockedRemixRailLabel(item) : null;
+      const CreateIcon = locked ? Lock : Repeat2;
+      return (
+        <RailActionButton
+          key={slot.id}
+          primary
+          // Never back to undefined: Android keeps a label that is (hig-accessibility-label-states).
+          accessibilityLabel={locked?.accessibilityLabel ?? slot.label}
+          icon={<CreateIcon size={26} color="#050505" />}
+          label={locked?.label ?? slot.label}
+          loading={slot.action === 'unlock-remix' ? false : remixLoading}
+          onPress={slot.action === 'unlock-remix' ? () => onUnlockRemix(item) : () => void onRecreate(item)}
+        />
+      );
+    }
+
+    // Ownership slots — publish, visibility, unlock — all delegate to the
+    // same action ids the More sheet uses, so there is one code path per action.
+    const ownerIcon = slot.id === 'publish'
+      ? <Globe size={26} color="#050505" />
+      : slot.id === 'unlock'
+        ? <Wand2 size={26} color={theme.colors.success} />
+        : (item.visibility ?? item.linkedPostVisibility) === 'private' || (item.visibility ?? item.linkedPostVisibility) === 'unlisted'
+          ? <LockKeyhole size={26} color={theme.colors.warning} />
+          : <Globe size={26} color="#ffffff" />;
+
+    return (
+      <RailActionButton
+        key={slot.id}
+        accessibilityLabel={slot.a11yLabel ?? slot.label}
+        icon={ownerIcon}
+        label={slot.label}
+        loading={ownerActionPending === slot.action}
+        primary={slot.tone === 'primary'}
+        onPress={() => slot.action && onOwnerAction?.(slot.action)}
+      />
+    );
+  }).filter((button): button is ReactElement => button !== null);
+  railButtons.push(
+    <ViewerActionsMenu
+      key="more"
+      item={item}
+      enabled={deferredActionsMenuEnabled}
+      accessibilityLabel="More options"
+      trigger={{
+        width: 64,
+        height: 48,
+        iconSize: 28,
+        iconColor: mediaColors.onMedia,
+        shadowColor: mediaColors.mediaScrimStrong,
+      }}
+      onFallbackPress={onActionsOpen}
+      renderButton={(onPress) => (
+        <RailActionButton
+          accessibilityLabel="More options"
+          icon={<MoreHorizontal size={28} color="#ffffff" />}
+          label={null}
+          onPress={onPress}
+          variant="bare"
+        />
+      )}
+    />
+  );
 
   return (
     <>
@@ -155,7 +309,8 @@ export function ReelSlideChrome({
           pointerEvents="none"
           style={{
             position: 'absolute',
-            right: 18,
+            // 18pt in from the right edge of the media's frame: the slide's, on a phone.
+            right: layout.counterRight,
             top: viewerTopBadgeTop(topInset),
             flexDirection: 'row',
             alignItems: 'center',
@@ -180,144 +335,37 @@ export function ReelSlideChrome({
 
       {/* Right rail. The universal actions are bare icons with a count for a
           label, the way every reel app draws them; only what is ours — Remix,
-          Details, the owner's publish controls — keeps a button and a word. */}
+          Details, the owner's publish controls — keeps a button and a word.
+          On a phone one column 14pt in from the right edge, 96pt over the
+          inset, 12pt apart (12 rather than 14: with the views gone to the
+          details page the rail is short enough that the extra air no longer
+          earns its place); beside the picture on a wider window, and in
+          columns in a short one (`lib/reel-chrome-layout.ts`). */}
       <View
         pointerEvents="box-none"
         style={{
           position: 'absolute',
-          right: 14,
-          bottom: bottomInset + 96,
-          alignItems: 'center',
-          // 12 rather than 14: with the views gone (they are on the details
-          // page now) the rail is short enough that the extra air no longer
-          // earns its place, and the two points a slot save it the rest of the
-          // way down the screen.
-          gap: 12,
+          ...(layout.rail.left !== null ? { left: layout.rail.left } : { right: layout.rail.right ?? 0 }),
+          bottom: layout.rail.bottom,
+          ...(layout.rail.columns > 1
+            ? {
+              // The first column nearest the picture: its right edge inside
+              // the frame, its left edge outside it.
+              flexDirection: layout.rail.placement === 'outside' ? 'row' : 'row-reverse',
+              alignItems: 'flex-end',
+              gap: REEL_RAIL_COLUMN_GAP,
+            }
+            : { alignItems: 'center', gap: layout.rail.gap }),
         }}
       >
-        {railSlots.map((slot) => {
-          if (slot.id === 'save') {
-            const saveCountLabel = getRailCountLabel(item.saveCount, formatCompactCount);
-            return (
-              <RailActionButton
-                key={slot.id}
-                accessibilityLabel={item.isSaved
-                  ? 'Saved'
-                  : saveCountLabel
-                    ? `Save, ${item.saveCount} ${item.saveCount === 1 ? 'save' : 'saves'}`
-                    : 'Save'}
-                disabled={!item.canSave}
-                icon={<Heart size={30} {...getSaveHeartIconProps({ isSaved: item.isSaved, enabled: item.canSave })} />}
-                label={saveCountLabel}
-                loading={saveLoading}
-                onPress={() => onSave(item)}
-                preserveIconWhileLoading
-                showDisabledAsActive={item.isSaved && !item.canSave}
-                tapAnimationSpec={getSaveHeartTapAnimationSpec({ willSave: !item.isSaved, enabled: item.canSave })}
-                externalPopTrigger={saveHeartPopTrigger}
-                variant="bare"
-              />
-            );
-          }
-          if (slot.id === 'comment') {
-            return onComments ? (
-              <RailActionButton
-                key={slot.id}
-                accessibilityLabel={item.commentCount > 0
-                  ? `${item.commentCount} ${item.commentCount === 1 ? 'comment' : 'comments'}`
-                  : 'Comment'}
-                icon={<MessageCircle size={30} color="#ffffff" fill="transparent" />}
-                label={getRailCountLabel(item.commentCount, formatCompactCount)}
-                onPress={onComments}
-                variant="bare"
-              />
-            ) : null;
-          }
-          if (slot.id === 'share') {
-            return (
-              <RailActionButton
-                key={slot.id}
-                accessibilityLabel="Share"
-                icon={<ShareGlyph size={28} color="#ffffff" />}
-                label={null}
-                onPress={() => void onShare(item)}
-                variant="bare"
-              />
-            );
-          }
-          if (slot.id === 'details') {
-            return hasImmersiveDetailsPage(item) ? (
-              <RailActionButton
-                key={slot.id}
-                icon={<FileText size={26} color="#ffffff" />}
-                label={slot.label}
-                onPress={onOpenDetails}
-              />
-            ) : null;
-          }
-          if (slot.id === 'create') {
-            // Behind a paid recipe the lock and the price, as the Home card's
-            // pill draws them (B-F15): the tap opens the unlock, not the editor.
-            const locked = slot.action === 'unlock-remix' ? getLockedRemixRailLabel(item) : null;
-            const CreateIcon = locked ? Lock : Repeat2;
-            return (
-              <RailActionButton
-                key={slot.id}
-                primary
-                // Never back to undefined: Android keeps a label that is (hig-accessibility-label-states).
-                accessibilityLabel={locked?.accessibilityLabel ?? slot.label}
-                icon={<CreateIcon size={26} color="#050505" />}
-                label={locked?.label ?? slot.label}
-                loading={slot.action === 'unlock-remix' ? false : remixLoading}
-                onPress={slot.action === 'unlock-remix' ? () => onUnlockRemix(item) : () => void onRecreate(item)}
-              />
-            );
-          }
-
-          // Ownership slots — publish, visibility, unlock — all delegate to the
-          // same action ids the More sheet uses, so there is one code path per action.
-          const ownerIcon = slot.id === 'publish'
-            ? <Globe size={26} color="#050505" />
-            : slot.id === 'unlock'
-              ? <Wand2 size={26} color={theme.colors.success} />
-              : (item.visibility ?? item.linkedPostVisibility) === 'private' || (item.visibility ?? item.linkedPostVisibility) === 'unlisted'
-                ? <LockKeyhole size={26} color={theme.colors.warning} />
-                : <Globe size={26} color="#ffffff" />;
-
-          return (
-            <RailActionButton
-              key={slot.id}
-              accessibilityLabel={slot.a11yLabel ?? slot.label}
-              icon={ownerIcon}
-              label={slot.label}
-              loading={ownerActionPending === slot.action}
-              primary={slot.tone === 'primary'}
-              onPress={() => slot.action && onOwnerAction?.(slot.action)}
-            />
-          );
-        })}
-        <ViewerActionsMenu
-          item={item}
-          enabled={deferredActionsMenuEnabled}
-          accessibilityLabel="More options"
-          trigger={{
-            width: 64,
-            height: 48,
-            iconSize: 28,
-            iconColor: mediaColors.onMedia,
-            shadowColor: mediaColors.mediaScrimStrong,
-          }}
-          onFallbackPress={onActionsOpen}
-          renderButton={(onPress) => (
-            <RailActionButton
-              accessibilityLabel="More options"
-              icon={<MoreHorizontal size={28} color="#ffffff" />}
-              label={null}
-              onPress={onPress}
-              variant="bare"
-            />
-          )}
-        />
+        {layout.rail.columns > 1
+          ? splitReelRail(railButtons, layout.rail.columns).map((column, index) => (
+            // A column is its place in the rail, so its index is its key.
+            <View key={index} pointerEvents="box-none" style={{ alignItems: 'center', gap: layout.rail.gap }}>
+              {column}
+            </View>
+          ))
+          : railButtons}
       </View>
 
       {/* Bottom text: who, then what — identity beside the caption, the way a
@@ -328,8 +376,8 @@ export function ReelSlideChrome({
         onLayout={(event) => setCaptionBlockHeight(event.nativeEvent.layout.height)}
         style={{
           position: 'absolute',
-          left: 18,
-          right: 88,
+          left: layout.caption.left,
+          right: layout.caption.right,
           bottom: captionBottom,
           gap: 8,
         }}

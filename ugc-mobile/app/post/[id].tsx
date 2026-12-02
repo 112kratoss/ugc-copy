@@ -12,6 +12,7 @@ import {
   Platform,
   Pressable,
   Share,
+  StyleSheet,
   Text,
   useWindowDimensions,
   View,
@@ -41,6 +42,7 @@ import { getCommentCountLabel } from '@/lib/comments-view-model';
 import { creatorProfilePress } from '@/lib/creator-profile-opening';
 import { canRevealNsfwInApp } from '@/lib/nsfw-reveal-policy';
 import { readPostDetailsSection } from '@/lib/post-details-view-model';
+import { reelPanelLayout } from '@/lib/reel-panel-layout';
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
 import { isPostLookOnScreen, viewReportPostId } from '@/lib/post-view-look';
 import { getProfileHandle } from '@/lib/profile-view-model';
@@ -103,17 +105,24 @@ export default function PostScreen() {
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
   const isFocused = useIsFocused();
-  const { width, height } = useWindowDimensions();
+  const { width: windowWidth, height } = useWindowDimensions();
+  // On an expanded window the details stand beside the post, as beside the
+  // reel (lib/reel-panel-layout.ts): the post and its thread take the rest of
+  // the window, and there is no page to swipe to. A post with no details keeps
+  // the whole window (`width`, below).
+  const detailsPanel = reelPanelLayout({ width: windowWidth, height });
   const pagerRef = useRef<FlatList<'post' | 'details'>>(null);
   // The arrow belongs to the post page: on the way to Details it leaves with
   // that page, under the finger, instead of standing over the Details header,
   // and comes back with it. Followed on the native side, as the reel's is.
   const [pagerScrollX] = useState(() => new Animated.Value(0, { useNativeDriver: true }));
+  // The pager pages only where the details are a page of their own, a page as
+  // wide as the window.
   const backShift = useMemo(() => pagerScrollX.interpolate({
-    inputRange: [0, width],
-    outputRange: [0, -width],
+    inputRange: [0, windowWidth],
+    outputRange: [0, -windowWidth],
     extrapolate: 'clamp',
-  }), [pagerScrollX, width]);
+  }), [pagerScrollX, windowWidth]);
   const onPagerScroll = useMemo(() => Animated.event(
     [{ nativeEvent: { contentOffset: { x: pagerScrollX } } }],
     { useNativeDriver: true },
@@ -296,9 +305,12 @@ export default function PostScreen() {
   // A covered NSFW post has no details page: everything one would show is
   // what the cover leaves out. Once revealed it has the original's (D4).
   const detailsItem = item && isCoveredNsfwPost(item) ? revealedItem : item;
+  const hasDetails = Boolean(detailsItem && hasImmersiveDetailsPage(detailsItem));
+  const detailsBeside = Boolean(detailsPanel) && hasDetails;
+  const width = detailsBeside && detailsPanel ? detailsPanel.reelWidth : windowWidth;
   const pages = useMemo<Array<'post' | 'details'>>(
-    () => (detailsItem && hasImmersiveDetailsPage(detailsItem) ? ['post', 'details'] : ['post']),
-    [detailsItem]
+    () => (hasDetails && !detailsBeside ? ['post', 'details'] : ['post']),
+    [detailsBeside, hasDetails]
   );
 
   const goToPage = useCallback((index: number, { animated = true }: { animated?: boolean } = {}) => {
@@ -471,12 +483,47 @@ export default function PostScreen() {
   const actionCallbacks = {
     authReturnTo,
     onComments: openComments,
-    onDetails: () => goToPage(1),
+    onDetails: () => { if (!detailsBeside) goToPage(1); },
     onRecreate: () => undefined,
     onShare: () => void shareItem(),
     onSourceRefresh: () => void refetchPost(),
     onDeleted: leavePost,
   };
+
+  // The post's details: the page a swipe left reaches, or the panel beside the
+  // post on an expanded window, which has no page to go back from.
+  const renderDetails = ({ active, onBack, width: detailsWidth }: { active: boolean; onBack?: () => void; width: number }) => (
+    <PostDetailsPage
+      active={active}
+      authReturnTo={authReturnTo}
+      bottomInset={bottomInset}
+      height={height}
+      hostRendersPostText
+      initialSection={detailsSection}
+      item={nsfwCovered && revealedItem ? revealedItem : resolvedItem}
+      onActionsOpen={() => setActionsVisible(true)}
+      onBack={onBack}
+      onComments={openComments}
+      onCreatorOpen={() => {
+        if (resolvedItem.creatorUsername) {
+          router.push(`/creators/${encodeURIComponent(resolvedItem.creatorUsername)}` as never);
+        }
+      }}
+      onRecreate={() => undefined}
+      onSave={() => {
+        if (!resolvedItem.showcasePostId) return;
+        toggleSave({
+          postId: resolvedItem.showcasePostId,
+          isSaved: resolvedItem.isSaved,
+          saveCount: resolvedItem.details?.saveCount ?? 0,
+        });
+      }}
+      onShare={() => void shareItem()}
+      saveLoading={isSaving}
+      topInset={topInset}
+      width={detailsWidth}
+    />
+  );
 
   return (
     <ViewerActionsMenuProvider callbacksFor={() => actionCallbacks}>
@@ -489,8 +536,10 @@ export default function PostScreen() {
       <Stack.Screen options={{ gestureEnabled: !onDetailsPage, fullScreenGestureEnabled: false }} />
       <BackControl topInset={topInset} shift={backShift} hidden={onDetailsPage} />
 
+      <View style={{ flex: 1, flexDirection: 'row' }}>
       <Animated.FlatList
         ref={pagerRef}
+        style={{ width, flexGrow: 0 }}
         data={pages}
         keyExtractor={(page) => page}
         horizontal
@@ -571,39 +620,16 @@ export default function PostScreen() {
               />
             </View>
           ) : (
-            <PostDetailsPage
-              active={pageIndex === 1}
-              authReturnTo={authReturnTo}
-              bottomInset={bottomInset}
-              height={height}
-              hostRendersPostText
-              initialSection={detailsSection}
-              item={nsfwCovered && revealedItem ? revealedItem : resolvedItem}
-              onActionsOpen={() => setActionsVisible(true)}
-              onBack={showPost}
-              onComments={openComments}
-              onCreatorOpen={() => {
-                if (resolvedItem.creatorUsername) {
-                  router.push(`/creators/${encodeURIComponent(resolvedItem.creatorUsername)}` as never);
-                }
-              }}
-              onRecreate={() => undefined}
-              onSave={() => {
-                if (!resolvedItem.showcasePostId) return;
-                toggleSave({
-                  postId: resolvedItem.showcasePostId,
-                  isSaved: resolvedItem.isSaved,
-                  saveCount: resolvedItem.details?.saveCount ?? 0,
-                });
-              }}
-              onShare={() => void shareItem()}
-              saveLoading={isSaving}
-              topInset={topInset}
-              width={width}
-            />
+            renderDetails({ active: pageIndex === 1, onBack: showPost, width })
           )
         )}
       />
+      {detailsBeside && detailsPanel ? (
+        <View style={{ width: detailsPanel.panelWidth, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.colors.border }}>
+          {renderDetails({ active: true, width: detailsPanel.panelWidth })}
+        </View>
+      ) : null}
+      </View>
 
       <ViewerActionSheet
         item={resolvedItem}

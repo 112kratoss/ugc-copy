@@ -26,6 +26,8 @@ const SURFACES = new Set(['feed', 'viewer']);
 const START_KINDS = new Set(['cold', 'warm']);
 const PLATFORMS = new Set(['ios', 'android']);
 const NETWORKS = new Set(['wifi', 'cellular', 'none', 'other', 'unknown']);
+/** `lib/window-class.ts` in the app; `windowClasses` in the operations contract. */
+const WINDOW_CLASSES = new Set(['compact', 'medium', 'expanded']);
 const SESSION_PATTERN = /^[A-Za-z0-9-]{8,40}$/;
 const APP_FIELD_PATTERN = /^[A-Za-z0-9._-]{1,32}$/;
 const OS_PATTERN = /^[A-Za-z0-9._ -]{1,16}$/;
@@ -62,12 +64,30 @@ function boundedInteger(value: unknown, max: number): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max ? value : undefined;
 }
 
+type SessionWindow = { window_class: string | null; window_changed: boolean | null };
+
+/**
+ * The window class the session started in and whether it has left it since.
+ * A build from before the two fields sends neither, stored as null. One sent
+ * without the other, or a class outside the three, is refused, as the table's
+ * checks would refuse it.
+ */
+function parseSessionWindow(windowClass: unknown, windowChanged: unknown): SessionWindow | undefined {
+  const absent = (value: unknown) => value === undefined || value === null;
+  if (absent(windowClass) && absent(windowChanged)) return { window_class: null, window_changed: null };
+  if (typeof windowClass !== 'string' || !WINDOW_CLASSES.has(windowClass)) return undefined;
+  if (typeof windowChanged !== 'boolean') return undefined;
+  return { window_class: windowClass, window_changed: windowChanged };
+}
+
 export type PlaybackMetricsRow = {
   session_id: string;
   platform: string;
   os_version: string;
   device_model: string | null;
   network: string;
+  window_class: string | null;
+  window_changed: boolean | null;
   app_version: string | null;
   app_build: string | null;
   app_update: string | null;
@@ -85,14 +105,14 @@ export type PlaybackMetricsRow = {
 
 /**
  * Accepts only the shape `lib/playback-metrics` produces: enumerated surfaces,
- * kinds, platforms and networks, bounded integers, at most four buckets of at
- * most 32 samples. There is nowhere in it for an address, a token, a user or a
- * medium to ride along, so a report cannot carry one even from a modified
- * client. Returns the rows to store, or null for anything else.
+ * kinds, platforms, networks and window classes, bounded integers, at most four
+ * buckets of at most 32 samples. There is nowhere in it for an address, a
+ * token, a user or a medium to ride along, so a report cannot carry one even
+ * from a modified client. Returns the rows to store, or null for anything else.
  */
 export function parsePlaybackMetricsReport(value: unknown): PlaybackMetricsRow[] | null {
   if (!isRecord(value)) return null;
-  const { sessionId, app, device, spanMs, buckets } = value;
+  const { sessionId, app, device, windowClass, windowChanged, spanMs, buckets } = value;
   if (typeof sessionId !== 'string' || !SESSION_PATTERN.test(sessionId)) return null;
   if (!isRecord(device)) return null;
   if (typeof device.platform !== 'string' || !PLATFORMS.has(device.platform)) return null;
@@ -100,6 +120,8 @@ export function parsePlaybackMetricsReport(value: unknown): PlaybackMetricsRow[]
   if (typeof device.network !== 'string' || !NETWORKS.has(device.network)) return null;
   const model = optionalField(device.model, MODEL_PATTERN);
   if (model === undefined) return null;
+  const sessionWindow = parseSessionWindow(windowClass, windowChanged);
+  if (sessionWindow === undefined) return null;
   const span = boundedInteger(spanMs, MAX_TOTAL_MS);
   if (span === undefined) return null;
 
@@ -141,6 +163,8 @@ export function parsePlaybackMetricsReport(value: unknown): PlaybackMetricsRow[]
       os_version: device.os,
       device_model: model,
       network: device.network,
+      window_class: sessionWindow.window_class,
+      window_changed: sessionWindow.window_changed,
       app_version: version,
       app_build: build,
       app_update: update,
