@@ -29,6 +29,7 @@ import { MIN_HIT_TARGET_PT } from '@/lib/hit-target';
 import { getAvatarInitial } from '@/lib/profile-view-model';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
 import { getMagicTabBarMetrics } from '@/lib/tab-bar-layout';
+import { useReadableColumn } from '@/lib/use-readable-column';
 import { haptic } from '@/lib/haptics';
 import { useAnimatedState, usePressMotion } from '@/lib/motion';
 import { appTheme, type ThemeColorName, type ThemeColors, type ToolAccent, accentColor, accentFill, fieldTypeStyle, onAccentFill } from '@/lib/theme';
@@ -127,6 +128,10 @@ export function Screen({
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  // On a foldable or a tablet every standard page sits in the readable column
+  // (`lib/use-readable-column.ts`); a phone's padding is unchanged.
+  const column = useReadableColumn();
+  const sidePadding = appTheme.spacing.screen + column.inset;
   const topPadding = appTheme.spacing.screen + (insideTab || safeTop ? resolvedTopInset(insets.top) : 0);
   // `contentBottomPadding` clears the raised centre button as well as the bar;
   // the overlap variant only clears the bar, which leaves the last control
@@ -143,7 +148,7 @@ export function Screen({
         style={{
           flex: 1,
           backgroundColor: theme.colors.background,
-          paddingHorizontal: appTheme.spacing.screen,
+          paddingHorizontal: sidePadding,
           paddingTop: topPadding,
           paddingBottom: bottomPadding,
         }}
@@ -161,7 +166,7 @@ export function Screen({
       showsVerticalScrollIndicator={false}
       style={{ flex: 1, backgroundColor: theme.colors.background }}
       contentContainerStyle={{
-        paddingHorizontal: appTheme.spacing.screen,
+        paddingHorizontal: sidePadding,
         paddingTop: topPadding,
         gap: appTheme.spacing.section,
         paddingBottom: bottomPadding,

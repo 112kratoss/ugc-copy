@@ -36,6 +36,7 @@ import { CREDIT_BALANCE_LOADING_LABEL, formatCreditAmount } from '@/lib/pricing'
 import { truncateInfiniteDataToFirstPage } from '@/lib/profile-media-query';
 import { appTheme, type ThemeColorName } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useReadableColumn } from '@/lib/use-readable-column';
 import type { CreditHistoryEntry, CreditHistoryEntryKind, CreditHistoryResponse } from '@/lib/types';
 
 /**
@@ -58,6 +59,7 @@ function readNewestAgain(queryClient: QueryClient, key: ReturnType<typeof credit
  */
 export default function CreditHistoryScreen() {
   const theme = useAppTheme();
+  const column = useReadableColumn();
   // `identityUserId`, not `user`: a guest holds credits on its own identity,
   // and the server lists a guest's history as it lists an account's (C4).
   const { identityUserId, api, credits, refreshProfile } = useAuth();
@@ -230,7 +232,8 @@ export default function CreditHistoryScreen() {
         contentInsetAdjustmentBehavior="automatic"
         style={{ flex: 1, backgroundColor: theme.colors.background }}
         contentContainerStyle={{
-          paddingHorizontal: appTheme.spacing.screen,
+          // In the readable column on a foldable or a tablet, as Credits is.
+          paddingHorizontal: appTheme.spacing.screen + column.inset,
           paddingTop: appTheme.spacing.screen,
           paddingBottom: 36,
         }}

@@ -27,12 +27,17 @@ import type { NativeMenuModel } from '@/lib/native-menu';
 import { readRemixCredit } from '@/lib/remix-credit/remix-credit';
 import { getShowcasePreviewMediaItems } from '@/lib/showcase-media';
 import type { ShowcaseMediaItem } from '@/lib/types';
+import { capMediaFrame } from '@/lib/readable-column';
 import { accentColor, appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+
+/** A capped picture, narrower than its row, sits in the middle of it. */
+const CAPPED_MEDIA_PLACE = { alignSelf: 'center' } as const;
 
 export const HomeFeedCardView = memo(function HomeFeedCardView({
   card,
   contentWidth,
+  mediaMaxHeight = null,
   onOpen,
   onReadMore,
   onFeedbackOpen,
@@ -49,6 +54,11 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
 }: {
   card: HomeFeedCard;
   contentWidth: number;
+  /**
+   * The tallest the card's picture may be drawn, `null` for no cap: a phone's
+   * window has none, a wider one 80% of its height (`feedMediaMaxHeight`).
+   */
+  mediaMaxHeight?: number | null;
   /** Opens the post, carrying the zoom the tile hands the push on iOS 18 (lib/apple-zoom.ts). */
   onOpen: (zoom: AppleZoomOpen | null) => void;
   onReadMore: () => void;
@@ -75,7 +85,13 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
   const remixCredit = readRemixCredit(card.item.remixCredit);
   // The inset media and measured zoom source keep exactly the same width.
   const mediaWidth = feedCardMediaWidth(contentWidth);
-  const mediaHeight = hasMedia ? getHomeFeedMediaHeight(card, mediaWidth) : 0;
+  // Cap and centre (`lib/readable-column.ts`): past the cap the frame keeps
+  // its shape, narrower, centred under the byline. Never on a phone.
+  const mediaFrame = capMediaFrame(
+    { width: mediaWidth, height: hasMedia ? getHomeFeedMediaHeight(card, mediaWidth) : 0 },
+    mediaMaxHeight,
+  );
+  const mediaCapped = mediaFrame.width < mediaWidth;
   const bodyWidth = mediaWidth;
   // Subscribed per card, so an election re-renders this card and no other,
   // and the list never re-renders for playback (lib/feed-video-activation.ts).
@@ -143,12 +159,12 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
         ? <PostReadMore onPress={onReadMore} />
         : null}
       media={hasMedia ? (
-        <MediaZoomSourceView source={zoomSource}>
+        <MediaZoomSourceView source={zoomSource} style={mediaCapped ? CAPPED_MEDIA_PLACE : undefined}>
           <ShowcaseMediaPreview
             accent={accent}
             mediaItems={mediaItems}
-            width={mediaWidth}
-            height={mediaHeight}
+            width={mediaFrame.width}
+            height={mediaFrame.height}
             radius={FEED_CARD_MEDIA_RADIUS}
             recyclingKey={`home-feed:${card.id}`}
             videoActivation={videoActivation}

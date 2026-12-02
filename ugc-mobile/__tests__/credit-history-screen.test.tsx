@@ -66,6 +66,8 @@ vi.mock('react-native', () => ({
   ),
   RefreshControl: (props: MockProps) => React.createElement('refresh-control', props),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
+  // A phone's window: the list reads it for the readable column (`lib/use-readable-column.ts`).
+  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
 }));
 
 vi.mock('lucide-react-native', () => {

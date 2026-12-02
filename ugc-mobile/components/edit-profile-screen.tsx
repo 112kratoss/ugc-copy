@@ -47,6 +47,7 @@ import { CloseGlyph } from '@/lib/platform-glyphs';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { appTheme, mediaColors, themes } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useReadableColumn } from '@/lib/use-readable-column';
 import type { ProfileResponse } from '@/lib/types';
 import { haptic } from '@/lib/haptics';
 import { useHandleAvailability } from '@/lib/use-handle-availability';
@@ -717,6 +718,9 @@ function EditProfileShell({
   horizontalPadding: number;
 }) {
   const theme = useAppTheme();
+  // The form sits in the readable column on a foldable or a tablet; the header
+  // bar keeps the window's width, as a navigation bar does.
+  const column = useReadableColumn();
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
       {header}
@@ -733,7 +737,7 @@ function EditProfileShell({
         style={{ flex: 1 }}
         contentContainerStyle={{
           paddingTop: FORM_TOP_PADDING,
-          paddingHorizontal: horizontalPadding,
+          paddingHorizontal: horizontalPadding + column.inset,
           paddingBottom: scrollBottomPadding,
           gap: 18,
         }}

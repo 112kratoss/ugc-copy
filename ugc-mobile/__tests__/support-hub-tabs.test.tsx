@@ -98,6 +98,8 @@ vi.mock('react-native', () => ({
   ),
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
+  // A phone's window: the tabs read it for the readable column (`lib/use-readable-column.ts`).
+  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
 }));
 vi.mock('@/components/ui', () => ({
   AppText: ({ children, ...props }: MockProps) => React.createElement('app-text', props, children),
