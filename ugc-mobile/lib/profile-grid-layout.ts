@@ -1,4 +1,4 @@
-import { adaptiveGridColumns, windowClassFor, type AdaptiveGrid } from './window-class';
+import { adaptiveGridColumns, windowClassFor, type AdaptiveGrid, type WindowClass } from './window-class';
 
 /**
  * The geometry of the two profile grids, Profile's own (`components/profile-dashboard.tsx`)
@@ -61,8 +61,14 @@ export interface ProfileGridLayout {
   slotWidth: number;
 }
 
-export function profileGridLayout(width: number): ProfileGridLayout {
-  if (windowClassFor(width) === 'compact') {
+/**
+ * Profile's grid in a frame this wide. `windowClass` is the window's class,
+ * which a width given alone is read as: beside the rail a frame under 600 is a
+ * medium window's, and gets the wider grid fitted to it (#1018's review,
+ * finding 4).
+ */
+export function profileGridLayout(width: number, windowClass: WindowClass = windowClassFor(width)): ProfileGridLayout {
+  if (windowClass === 'compact') {
     const pageWidth = Math.min(width, PROFILE_PHONE_PAGE_MAX_WIDTH);
     const padding = pageWidth < 390 ? 16 : 18;
     const columns = PROFILE_GRID.compact;
@@ -77,7 +83,7 @@ export function profileGridLayout(width: number): ProfileGridLayout {
       slotWidth: pageWidth / columns,
     };
   }
-  const columns = adaptiveGridColumns(width, PROFILE_GRID);
+  const columns = adaptiveGridColumns(width, PROFILE_GRID, windowClass);
   const listPadding = PROFILE_WIDE_PADDING - PROFILE_GALLERY_GAP / 2;
   // FlashList's cell: the list's width inside its padding, shared between the
   // columns. A tile fills it but for half a gap on each side.
@@ -132,7 +138,10 @@ export interface CreatorGridLayout {
 }
 
 export function creatorGridLayout(windowWidth: number): CreatorGridLayout {
-  if (windowClassFor(windowWidth) === 'compact') {
+  // A creator's page is pushed over the tabs and covers the navigation: its
+  // width is the window's, and so is its class.
+  const windowClass = windowClassFor(windowWidth);
+  if (windowClass === 'compact') {
     const pageWidth = Math.min(windowWidth, CREATOR_PHONE_PAGE_MAX_WIDTH);
     const padding = pageWidth < 390 ? 14 : 16;
     return {
@@ -142,7 +151,7 @@ export function creatorGridLayout(windowWidth: number): CreatorGridLayout {
       listMaxWidth: CREATOR_PHONE_PAGE_MAX_WIDTH,
     };
   }
-  const columns = adaptiveGridColumns(windowWidth, CREATOR_GRID);
+  const columns = adaptiveGridColumns(windowWidth, CREATOR_GRID, windowClass);
   return {
     columns,
     listPadding: CREATOR_WIDE_PADDING,

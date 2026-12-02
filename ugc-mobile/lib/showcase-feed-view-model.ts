@@ -6,7 +6,7 @@ import { FREE_RECIPE_LABEL, formatUnlockCreditPrice } from './pricing';
 import { isTextOnlyShowcasePost } from './showcase-display';
 import { getShowcaseRemixAccess } from './showcase-remix-access';
 import { appTheme } from './theme';
-import { adaptiveGridColumns, type AdaptiveGrid } from './window-class';
+import { adaptiveGridColumns, windowClassFor, type AdaptiveGrid, type WindowClass } from './window-class';
 
 export interface ShowcaseMasonryCard {
   id: string;
@@ -98,14 +98,19 @@ export function buildShowcaseMasonry(items: ShowcaseFeedItem[]) {
 
 /**
  * Explore's grid at this width: the width it is laid out in, Explore's content
- * frame (`lib/use-content-frame.tsx`), which until a rail takes room at the
- * side (the foldables and tablets plan's W1) is the window's.
+ * frame (`lib/use-content-frame.tsx`), the room the navigation leaves it.
+ * `windowClass` is the window's class, which a width given alone is read as:
+ * beside the rail a frame under 600 is a medium window's, and gets the wider
+ * grid fitted to it (#1018's review, finding 4).
  */
-export function getShowcaseGridLayout(width: number): ShowcaseGridLayout {
+export function getShowcaseGridLayout(
+  width: number,
+  windowClass: WindowClass = windowClassFor(width),
+): ShowcaseGridLayout {
   const compactPhone = width < 380;
 
   return {
-    columns: adaptiveGridColumns(width, SHOWCASE_GRID),
+    columns: adaptiveGridColumns(width, SHOWCASE_GRID, windowClass),
     columnGap: compactPhone ? 7 : 8,
     pinGap: compactPhone ? 14 : 16,
     mediaRadius: appTheme.radii.md,

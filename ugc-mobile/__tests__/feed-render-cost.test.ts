@@ -87,7 +87,8 @@ describe('feed render cost on iOS', () => {
 describe('work a scrolling Home feed does not pay for', () => {
   it('subscribes the dock to the sampled colour only where it paints it', () => {
     const bar = source('components/magic-tab-bar.tsx');
-    expect(bar).toContain("useTabBarAmbientColor(surfaceMode === 'adaptive', theme.scheme)");
+    // Beside the side rail or the sidebar the dock is not drawn at all.
+    expect(bar).toContain("useTabBarAmbientColor(surfaceMode === 'adaptive' && !beside, theme.scheme)");
     expect(bar).not.toContain('useTabBarAmbientColor()');
   });
 

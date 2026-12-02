@@ -24,3 +24,15 @@ export function resolvedBottomInset(inset: number) {
 
   return clampInset(Math.max(inset, ANDROID_NAV_BAR_FALLBACK), MAX_BOTTOM_SAFE_AREA);
 }
+
+/**
+ * The bottom inset as the system reports it, clamped, without Android's 48pt
+ * floor. For a surface whose foot keeps clear of the system's own bar and of
+ * nothing else: the side rail (`components/magic-side-rail.tsx`) is opaque and
+ * stands beside the content, where the floor, kept for the dock that floats
+ * over it, would push the rail's menu off a phone held sideways (Android
+ * reports the gesture bar's 24 there).
+ */
+export function reportedBottomInset(inset: number) {
+  return clampInset(inset, MAX_BOTTOM_SAFE_AREA);
+}

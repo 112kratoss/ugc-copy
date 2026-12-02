@@ -36,7 +36,8 @@ export function shouldTrackWorkspaceSideMenuTouchStart({
     return false;
   }
 
-  return start.x <= edgeWidth;
+  // The screen's own points: left of 0 is the navigation beside it.
+  return start.x >= 0 && start.x <= edgeWidth;
 }
 
 export function shouldOpenWorkspaceSideMenu({
