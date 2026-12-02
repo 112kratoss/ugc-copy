@@ -1870,35 +1870,6 @@ describe('generation services', () => {
     expect(ordinary.args.p_prompt).toBe('Put the person from the photo into the clip, in the clip\'s costume.');
   });
 
-  it('records a website start\'s surface on its settings, for the results check on its render', async () => {
-    const { startVideoGeneration } = await import('@/lib/generation-services');
-    const { withGenerationSafetySurface } = await import('@/lib/generation-safety-surface');
-    vi.mocked(fetch).mockImplementation(async () => ({
-      ok: true,
-      json: async () => ({ code: 200, data: { taskId: 'task-surface-1' } }),
-    }) as Response);
-    const { supabase, rpcCalls } = createSupabaseMock();
-    const start = (surface: 'app' | 'web', key: string) => withGenerationSafetySurface(surface, () => startVideoGeneration({
-      supabase,
-      creditSupabase: supabase,
-      userId: 'user-1',
-      clientRequestKeyHash: key.repeat(64),
-      prompt: 'A lighthouse at dawn.',
-      model: 'kling-3.0-video',
-      duration: 5,
-      mode: 'std',
-      aspectRatio: '9:16',
-    }));
-
-    await start('web', 'w');
-    await start('app', 'a');
-
-    const [web, app] = rpcCalls.filter((call) => call.fn === 'start_generation');
-    expect(web!.args.p_workflow_settings).toMatchObject({ model: 'kling-3.0-video', safetySurface: 'web' });
-    expect(app!.args.p_workflow_settings).toMatchObject({ model: 'kling-3.0-video' });
-    expect(app!.args.p_workflow_settings).not.toHaveProperty('safetySurface');
-  });
-
   it('refuses a template step run inside a preset\'s scope rather than record either', async () => {
     const { startVideoGeneration } = await import('@/lib/generation-services');
     const { withGenerationPresetVersion } = await import('@/lib/generation-preset-scope');

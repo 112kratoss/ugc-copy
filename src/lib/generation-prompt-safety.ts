@@ -457,8 +457,10 @@ const RULES: ReadonlyArray<SafetyRule> = [
   // A see-through garment: "a transparent white silk blouse", "a see-through
   // crop top", "a sheer nightgown", "a mesh bodysuit", "a cellophane dress".
   // Read clause by clause from here on, so a word on one tag never reaches the
-  // next tag's garment. Each rule needs a garment named as one, or a top worn:
-  // the results check (`generation-output-check`) judges what wording misses.
+  // next tag's garment. Each rule needs a garment named as one, or a top worn.
+  // What wording misses (a see-through top with no wearer, a lone tag) is left
+  // to the start's moderation check: nothing reads the render itself since the
+  // results check was removed (owner, 2026-12-02).
   { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b${SEE_THROUGH_DEGREE}${SEE_THROUGH_WORD}${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}${SEE_THROUGH_GARMENT}\\b(?!\\s+${GARMENT_DETAIL}\\b)${LAYERED_OVER}`) },
   { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\bsheer${AND_DESCRIBED}\\s+${DESCRIBING_WORDS}${SHEER_GARMENT}\\b(?!\\s+${GARMENT_DETAIL}\\b)${LAYERED_OVER}`) },
   { view: 'clauses', category: 'see_through_clothing', pattern: new RegExp(`\\b(?:mesh|fishnet)\\s+${DESCRIBING_WORDS}${MESH_GARMENT}\\b(?!\\s+${GARMENT_DETAIL}\\b)`) },
