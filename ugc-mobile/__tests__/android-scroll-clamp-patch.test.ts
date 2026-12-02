@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const projectRoot = join(__dirname, '..');
-const patch = readFileSync(join(projectRoot, 'patches/react-native+0.83.10.patch'), 'utf8');
+const patch = readFileSync(join(projectRoot, 'patches/react-native+0.88.1.patch'), 'utf8');
 
 /** The lines a patch adds to one file, without the `+` marks. */
 function addedTo(file: string): string {
@@ -21,7 +21,7 @@ function addedTo(file: string): string {
 const scrollDir = 'ReactAndroid/src/main/java/com/facebook/react/views/scroll';
 
 /**
- * React Native 0.83's Android `ReactScrollView` pulls its offset back inside
+ * React Native's Android `ReactScrollView` (0.83, and the Kotlin one of 0.88) pulls its offset back inside
  * shrunken content only from `onLayoutChange`, and only `if (isShown())`. A
  * Profile grid or card feed whose query was cut to its first page while a
  * screen sat over it (a publish, a block, an edit) came back scrolled past its
@@ -33,33 +33,33 @@ const scrollDir = 'ReactAndroid/src/main/java/com/facebook/react/views/scroll';
  * become visible again (`onVisibilityAggregated`, which also runs as a view is
  * attached), and the horizontal one also as its content shrinks. React Native
  * is compiled from source on Android (`plugins/withAndroidReleaseSafety.js`),
- * which is what lets a Java patch take effect. The JS guard
+ * which is what lets a Kotlin patch take effect. The JS guard
  * `lib/use-scroll-within-content.ts` stays for binaries before 0.1.9.
  */
 describe('Android scroll views pull back inside their content', () => {
   it('clamps the vertical view when it becomes visible again', () => {
-    const added = addedTo(`${scrollDir}/ReactScrollView.java`);
-    expect(added).toContain('public void onVisibilityAggregated(boolean isVisible) {');
-    expect(added).toContain('super.onVisibilityAggregated(isVisible);');
-    expect(added).toContain('clampScrollYToContent();');
-    expect(added).toMatch(/if \(getScrollY\(\) > maxScrollY\) \{\s+scrollTo\(getScrollX\(\), maxScrollY\);/);
+    const added = addedTo(`${scrollDir}/ReactScrollView.kt`);
+    expect(added).toContain('override fun onVisibilityAggregated(isVisible: Boolean) {');
+    expect(added).toContain('super.onVisibilityAggregated(isVisible)');
+    expect(added).toContain('clampScrollYToContent()');
+    expect(added).toMatch(/if \(scrollY > maxScrollY\) \{\s+scrollTo\(scrollX, maxScrollY\)/);
   });
 
   it('keeps the shown-only clamp on a layout change', () => {
-    const added = addedTo(`${scrollDir}/ReactScrollView.java`);
-    expect(added).toMatch(/if \(isShown\(\)\) \{\s+clampScrollYToContent\(\);/);
+    const added = addedTo(`${scrollDir}/ReactScrollView.kt`);
+    expect(added).toMatch(/if \(isShown\) \{\s+clampScrollYToContent\(\)/);
   });
 
   it('gives the horizontal view a clamp, left to right only', () => {
-    const added = addedTo(`${scrollDir}/ReactHorizontalScrollView.java`);
-    expect(added).toContain('public void onVisibilityAggregated(boolean isVisible) {');
-    expect(added).toContain('getLayoutDirection() == LAYOUT_DIRECTION_RTL');
+    const added = addedTo(`${scrollDir}/ReactHorizontalScrollView.kt`);
+    expect(added).toContain('override fun onVisibilityAggregated(isVisible: Boolean) {');
+    expect(added).toContain('layoutDirection == LAYOUT_DIRECTION_RTL');
     // From the content's width: computeHorizontalScrollRange() adds the overscroll while the
     // offset is past the end, so a limit read from it equals the offset and never clamps a row
     // that shrank but is still wider than the screen (review of #763).
-    expect(added).toContain('int maxScrollX = Math.max(0, getContentView().getWidth() - viewportWidth);');
+    expect(added).toContain('val maxScrollX = maxOf(0, content.width - viewportWidth)');
     expect(added).not.toMatch(/maxScrollX = [^;]*computeHorizontalScrollRange/);
-    expect(added).toMatch(/if \(isShown\(\)\) \{\s+clampScrollXToContent\(\);/);
+    expect(added).toMatch(/else if \(isShown\) \{\s+clampScrollXToContent\(\)/);
   });
 
   it('is in the shipped React Native patch, which the Android build compiles from source', () => {

@@ -18,8 +18,8 @@ export function useIapLaunchConfiguration(identityUserId: string | null, shellRe
 
   useEffect(() => {
     if (!shellReady || due) return;
-    // React Native 0.87 removed InteractionManager; an idle callback is its replacement and runs
-    // once the work queued behind the launch has gone through.
+    // An idle callback (React Native 0.87 dropped its interaction queue for it) runs once the work
+    // queued behind the launch has gone through.
     let idle: number | null = null;
     const timer = setTimeout(() => {
       const whenIdle = globalThis.requestIdleCallback;

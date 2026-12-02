@@ -4,7 +4,7 @@ export type RemovalAction = { type: string } | null;
 type RemovalNavigation = {
   addListener: (
     type: 'removed',
-    listener: (event: { data?: { action?: { type: string } } }) => void,
+    listener: (event: { data?: { action?: { type: string } } } | undefined) => void,
   ) => () => void;
 };
 
@@ -27,7 +27,7 @@ export function listenForRouteRemoval(
   listener: (action: RemovalAction) => void,
 ): () => void {
   const unsubscribe = (navigation as RemovalNavigation).addListener('removed', (event) => {
-    listener(event.data?.action ?? null);
+    listener(event?.data?.action ?? null);
   });
   return () => {
     queueMicrotask(unsubscribe);

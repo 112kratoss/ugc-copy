@@ -37,6 +37,6 @@ describe('light mode native configuration', () => {
   });
 
   it('carries the module that lets Android navigation bar icons follow a switch', () => {
-    expect(packageJson.dependencies['expo-navigation-bar']).toMatch(/^~55\./);
+    expect(packageJson.dependencies['expo-navigation-bar']).toMatch(/^~58\./);
   });
 });

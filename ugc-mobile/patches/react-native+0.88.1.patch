@@ -1,0 +1,208 @@
+diff --git a/node_modules/react-native/ReactAndroid/build.gradle.kts b/node_modules/react-native/ReactAndroid/build.gradle.kts
+index 8942123..cbb5ea5 100644
+--- a/node_modules/react-native/ReactAndroid/build.gradle.kts
++++ b/node_modules/react-native/ReactAndroid/build.gradle.kts
+@@ -630,9 +630,6 @@ android {
+       )
+   tasks.getByName("generateCodegenSchemaFromJavaScript").dependsOn(buildCodegenCLI)
+   prepareKotlinBuildScriptModel.dependsOn("preBuild")
+-  prepareKotlinBuildScriptModel.dependsOn(
+-      ":packages:react-native:ReactAndroid:hermes-engine:preBuild",
+-  )
+ 
+   sourceSets {
+     named("main") {
+@@ -738,7 +735,10 @@ dependencies {
+ 
+   // It's up to the consumer to decide if hermes or other engines should be included or not.
+   // Therefore hermes-engine is a compileOnly dependencies.
+-  compileOnly(project(":packages:react-native:ReactAndroid:hermes-engine"))
++  // Compile the patched React Android sources while consuming the matching published Hermes
++  // artifact (sdks/hermes-engine/version.properties). Building Hermes itself from source is
++  // unnecessary for these Java/Kotlin changes.
++  compileOnly("com.facebook.hermes:hermes-android:260318099.0.5")
+ 
+   implementation(libs.androidx.collection)
+ 
+diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/views/scroll/ReactHorizontalScrollView.kt b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/views/scroll/ReactHorizontalScrollView.kt
+index 289cd05..52dc542 100644
+--- a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/views/scroll/ReactHorizontalScrollView.kt
++++ b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/views/scroll/ReactHorizontalScrollView.kt
+@@ -1546,10 +1546,38 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
+     // does not work in RTL.
+     if (v.layoutDirection == LAYOUT_DIRECTION_RTL) {
+       adjustPositionForContentChangeRTL(left, right, oldLeft, oldRight)
++    } else if (isShown) {
++      clampScrollXToContent()
+     }
+     ReactScrollViewHelper.emitLayoutChangeEvent(this)
+   }
+ 
++  /**
++   * Magicbooklet patch: the horizontal view never pulled its offset back when its content shrank,
++   * so a row whose items were taken away (a blocked creator's posts) could sit scrolled past its
++   * end, drawing nothing. Left to right only: right-to-left keeps its offset from the right edge
++   * in adjustPositionForContentChangeRTL.
++   */
++  private fun clampScrollXToContent() {
++    val content = contentView ?: return
++    if (!isContentReady() || layoutDirection == LAYOUT_DIRECTION_RTL) return
++    // From the content's own width, as getMaxScrollY does: computeHorizontalScrollRange() grows
++    // by the overscroll while the offset is past the end, which would hide exactly this case.
++    val viewportWidth = width - paddingLeft - paddingRight
++    val maxScrollX = maxOf(0, content.width - viewportWidth)
++    if (scrollX > maxScrollX) {
++      scrollTo(maxScrollX, scrollY)
++    }
++  }
++
++  override fun onVisibilityAggregated(isVisible: Boolean) {
++    super.onVisibilityAggregated(isVisible)
++    // Runs when this view or a parent becomes visible again and as it is attached to a window.
++    if (isVisible) {
++      clampScrollXToContent()
++    }
++  }
++
+   /**
+    * If we are in the middle of a fling animation from the user removing their finger (OverScroller
+    * is in `FLING_MODE`), recreate the existing fling animation since it was calculated against
+diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/views/scroll/ReactScrollView.kt b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/views/scroll/ReactScrollView.kt
+index b553f6a..c5ecfba 100644
+--- a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/views/scroll/ReactScrollView.kt
++++ b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/views/scroll/ReactScrollView.kt
+@@ -1203,17 +1203,35 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
+   ) {
+     if (contentView == null) return
+ 
+-    if (isShown && isContentReady()) {
+-      val currentScrollY = scrollY
+-      val maxScrollY = getMaxScrollY()
+-      if (currentScrollY > maxScrollY) {
+-        scrollTo(scrollX, maxScrollY)
+-      }
++    if (isShown) {
++      clampScrollYToContent()
+     }
+ 
+     ReactScrollViewHelper.emitLayoutChangeEvent(this)
+   }
+ 
++  /**
++   * Magicbooklet patch: pulls the offset back inside the content. onLayoutChange clamps only while
++   * the view is shown, so content that shrank while this view sat under another screen (a
++   * native-stack push, or a display:none parent) left it scrolled past its end, drawing nothing,
++   * once it came back: its own frame had not changed, so nothing laid it out again.
++   */
++  private fun clampScrollYToContent() {
++    if (!isContentReady()) return
++    val maxScrollY = getMaxScrollY()
++    if (scrollY > maxScrollY) {
++      scrollTo(scrollX, maxScrollY)
++    }
++  }
++
++  override fun onVisibilityAggregated(isVisible: Boolean) {
++    super.onVisibilityAggregated(isVisible)
++    // Runs when this view or a parent becomes visible again and as it is attached to a window.
++    if (isVisible) {
++      clampScrollYToContent()
++    }
++  }
++
+   override fun setBackgroundColor(color: Int) {
+     BackgroundStyleApplicator.setBackgroundColor(this, color)
+   }
+diff --git a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/views/view/WindowUtil.kt b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/views/view/WindowUtil.kt
+index b6fd707..83c70d8 100644
+--- a/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/views/view/WindowUtil.kt
++++ b/node_modules/react-native/ReactAndroid/src/main/java/com/facebook/react/views/view/WindowUtil.kt
+@@ -133,9 +133,6 @@ private fun Window.statusBarHide() {
+     }
+   } else {
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+-      // Ensure the content extends into the cutout area
+-      attributes.layoutInDisplayCutoutMode =
+-          WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+       setDecorFitsSystemWindows(false)
+     }
+     addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+@@ -153,8 +150,6 @@ private fun Window.statusBarShow() {
+     }
+   } else {
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+-      attributes.layoutInDisplayCutoutMode =
+-          WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+       setDecorFitsSystemWindows(true)
+     }
+     addFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN)
+@@ -169,11 +164,7 @@ internal fun Window.enableEdgeToEdge() {
+   val insetsController = WindowInsetsControllerCompat(this, decorView)
+   val isDarkMode = UiModeUtils.isDarkMode(context)
+ 
+-  statusBarColor = Color.TRANSPARENT
+-
+   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+-    navigationBarColor = Color.TRANSPARENT
+-
+     val attributes = intArrayOf(android.R.attr.enforceNavigationBarContrast)
+     val typedArray = context.theme.obtainStyledAttributes(attributes)
+ 
+@@ -194,18 +185,12 @@ internal fun Window.enableEdgeToEdge() {
+     val isAppearanceLightNavigationBars =
+         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isDarkMode
+ 
+-    navigationBarColor =
+-        if (isAppearanceLightNavigationBars) LightNavigationBarColor else DarkNavigationBarColor
+     insetsController.isAppearanceLightNavigationBars = isAppearanceLightNavigationBars
+   }
+ 
+-  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+     attributes.layoutInDisplayCutoutMode =
+-        when {
+-          Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+-              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+-          else -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+-        }
++        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+   }
+ }
+ 
+diff --git a/node_modules/react-native/scripts/cocoapods/new_architecture.rb b/node_modules/react-native/scripts/cocoapods/new_architecture.rb
+index 98f9c74..72c742f 100644
+--- a/node_modules/react-native/scripts/cocoapods/new_architecture.rb
++++ b/node_modules/react-native/scripts/cocoapods/new_architecture.rb
+@@ -4,6 +4,7 @@
+ # LICENSE file in the root directory of this source tree.
+ 
+ require 'json'
++require 'shellwords'
+ 
+ require_relative "./utils.rb"
+ require_relative "./helpers.rb"
+@@ -176,7 +177,7 @@ class NewArchitectureHelper
+         excluded_info_plist = ["/Pods", "Tests", "metainternal", ".bundle", "build/", "DerivedData/", ".xcframework", ".framework", "watchkitapp", "today-extention"]
+         projectPaths.each do |projectPath|
+             projectFolderPath = File.dirname(projectPath)
+-            infoPlistFiles = `find #{projectFolderPath} -name "Info.plist"`
++            infoPlistFiles = `find #{Shellwords.escape(projectFolderPath)} -name "Info.plist"`
+             infoPlistFiles = infoPlistFiles.split("\n").map { |f| f.strip }
+ 
+             infoPlistFiles.each do |infoPlistFile|
+diff --git a/node_modules/react-native/settings.gradle.kts b/node_modules/react-native/settings.gradle.kts
+index 15a03c3..631d257 100644
+--- a/node_modules/react-native/settings.gradle.kts
++++ b/node_modules/react-native/settings.gradle.kts
+@@ -25,11 +25,6 @@ include(":packages:react-native:ReactAndroid")
+ 
+ project(":packages:react-native:ReactAndroid").projectDir = file("ReactAndroid/")
+ 
+-include(":packages:react-native:ReactAndroid:hermes-engine")
+-
+-project(":packages:react-native:ReactAndroid:hermes-engine").projectDir =
+-    file("ReactAndroid/hermes-engine/")
+-
+ // Since Gradle 9.0, all the projects in the path must have an existing folder.
+ // As we build :packages:react-native:ReactAndroid, we need to declare the folders
+ // for :packages and :packages:react-native as well as otherwise the build from

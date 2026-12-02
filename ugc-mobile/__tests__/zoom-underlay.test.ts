@@ -73,8 +73,9 @@ describe('the screen under an open reel', () => {
     const leave = zoom.slice(zoom.indexOf('const leave = useCallback'), zoom.indexOf('const returnableVideo = useCallback'));
     expect(leave).toContain('setZoomUnderlayHidden(false)');
     expect(leave).toContain('useEffect(() => () => setZoomUnderlayHidden(false), [])');
-    // A reel replaced or popped by any other navigation brings the screen back before it goes.
-    expect(leave).toContain("navigation.addListener('beforeRemove', () => setZoomUnderlayHidden(false))");
+    // A reel replaced or popped by any other navigation brings the screen back. Since Expo Router 58
+    // that is heard once the removal is committed (`lib/route-removal.ts`), not before it.
+    expect(leave).toContain('listenForRouteRemoval(navigation, () => setZoomUnderlayHidden(false))');
     // With the flight's own values, so the screen beneath is drawn in the close's first moving frame.
     const flight = zoom.slice(zoom.indexOf('function startZoomFlight('), zoom.indexOf('function takeOffZoomFlight('));
     expect(flight).toContain("if (spec.direction === 'close') setZoomUnderlayHidden(false);");

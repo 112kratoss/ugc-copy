@@ -5,6 +5,11 @@ import React from 'react';
 import renderer from 'react-test-renderer';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// expo 58's own entry no longer loads under vitest (its lazy-require setup reads __DEV__, and its
+// winter runtime imports a file without its extension); the composer reaches it only for
+// `requireOptionalNativeModule`, through the media helpers.
+vi.mock('expo', () => ({ requireOptionalNativeModule: () => null, reloadAppAsync: vi.fn() }));
 import type { SourceToolOption } from '../lib/types';
 
 type MockProps = { children?: React.ReactNode; style?: unknown; visible?: boolean } & Record<string, unknown>;

@@ -298,9 +298,9 @@ end
     const productionPodfile = setIosBuildProfileAutolinking(podfile);
 
     expect(packageJson.dependencies['expo-dev-client']).toBeUndefined();
-    expect(packageJson.devDependencies['expo-dev-client']).toBe('~55.0.41');
+    expect(packageJson.devDependencies['expo-dev-client']).toBe('~58.0.22');
     expect(packageJson.scripts.postinstall).toBe('patch-package');
-    expect(packageJson.dependencies.expo).toMatch(/^[~^]55\./);
+    expect(packageJson.dependencies.expo).toMatch(/^[~^]58\./);
     expect(appJson.expo.plugins).toContain('./plugins/withBuildProfileAutolinking');
     expect(easJson.build.development.env.MAGICBOOKLET_INCLUDE_DEV_CLIENT).toBe('true');
     expect(easJson.build.preview.env.MAGICBOOKLET_INCLUDE_DEV_CLIENT).toBe('false');
@@ -345,13 +345,15 @@ end
   });
 
   it('keeps Expo Constants builds safe when the workspace path contains spaces', () => {
-    const constantsPatch = readFileSync(
-      join(projectRoot, 'patches/expo-constants+55.0.17.patch'),
-      'utf8'
-    );
+    // Our expo-constants 55 patch quoted these; expo-constants 58 quotes them itself, so the patch
+    // is gone and this reads the package.
+    const podspec = readFileSync(join(projectRoot, 'node_modules/expo-constants/ios/EXConstants.podspec'), 'utf8');
+    const script = readFileSync(join(projectRoot, 'node_modules/expo-constants/scripts/get-app-config-ios.sh'), 'utf8');
 
-    expect(constantsPatch).toContain('basename \"$PROJECT_DIR\"');
-    expect(constantsPatch).toContain('bash -l \\\"$PODS_TARGET_SRCROOT/../scripts/get-app-config-ios.sh\\\"');
+    expect(script).toContain('basename "$PROJECT_DIR"');
+    // Quoted, with escaped quotes that survive `bash -l -c` parsing the command a second time.
+    expect(podspec).toMatch(/PROJECT_ROOT=\\+"#\{ENV\['PROJECT_ROOT'\]\}\\+"/);
+    expect(podspec).toMatch(/\\+"\$PODS_TARGET_SRCROOT\/\.\.\/scripts\/get-app-config-ios\.sh\\+"/);
   });
 
   it('quotes the resolved React Native iOS bundle script path', () => {

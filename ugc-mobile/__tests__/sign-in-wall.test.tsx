@@ -22,7 +22,7 @@ const linking = vi.hoisted(() => ({
   openURL: vi.fn(async (_url: string) => undefined),
 }));
 
-/** The screen's exits (Close, a swipe down, Android's back) arrive as beforeRemove. */
+/** The screen's exits (Close, a swipe down, Android's back) arrive as `removed` (lib/route-removal.ts). */
 const navigationState = vi.hoisted(() => {
   const state = {
     listeners: [] as Array<() => void>,
