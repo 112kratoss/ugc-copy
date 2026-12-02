@@ -1,5 +1,5 @@
 import { FlashList, type FlashListRef, type ViewToken } from '@shopify/flash-list';
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused } from '@/lib/navigation-hooks';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { RefreshCw } from 'lucide-react-native';

@@ -72,7 +72,7 @@ function overlay(props: React.ComponentProps<typeof ExploreSearchOverlay>) {
   return React.createElement(QueryClientProvider, { client: queryClient }, React.createElement(ExploreSearchOverlay, props));
 }
 
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   useIsFocused: () => mocks.focused.value,
 }));
 

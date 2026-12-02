@@ -1,7 +1,7 @@
 import { NsfwPostNotice } from '@/components/nsfw-post-notice';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Redirect, router, Stack, useLocalSearchParams } from 'expo-router';
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused } from '@/lib/navigation-hooks';
 import { FileText, Heart, MessageCircle, MoreVertical, Repeat2 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {

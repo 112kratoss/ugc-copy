@@ -92,7 +92,7 @@ vi.mock('@/lib/auth', () => ({
 
 vi.mock('@/lib/motion', () => ({ useReducedMotion: () => true }));
 // The first run is drawn dark and raises its own light status bar while it is in front.
-vi.mock('@react-navigation/native', () => ({ useIsFocused: () => harness.focused, useRoute: () => ({ params: harness.routeParams }) }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => harness.focused, useRoute: () => ({ params: harness.routeParams }) }));
 vi.mock('expo-status-bar', () => ({ StatusBar: () => null }));
 
 vi.mock('@/lib/onboarding', async () => {

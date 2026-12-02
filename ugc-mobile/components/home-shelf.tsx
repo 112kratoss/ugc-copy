@@ -1,4 +1,4 @@
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused } from '@/lib/navigation-hooks';
 import { router } from 'expo-router';
 import { Coins, Gift, ImageIcon, Play, Rocket, Send, Video, type LucideIcon } from 'lucide-react-native';
 import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';

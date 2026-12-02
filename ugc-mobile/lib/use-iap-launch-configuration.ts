@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { InteractionManager, Platform } from 'react-native';
+import { Platform } from 'react-native';
 
 import { configureIapForUser } from './iap';
 import { IAP_LAUNCH_CONFIGURE_DELAY_MS, createIapLaunchConfigurator } from './iap-launch-configuration';
@@ -18,13 +18,25 @@ export function useIapLaunchConfiguration(identityUserId: string | null, shellRe
 
   useEffect(() => {
     if (!shellReady || due) return;
-    let interaction: { cancel: () => void } | null = null;
+    // React Native 0.87 removed InteractionManager; an idle callback is its replacement and runs
+    // once the work queued behind the launch has gone through.
+    let idle: number | null = null;
     const timer = setTimeout(() => {
-      interaction = InteractionManager.runAfterInteractions(() => setDue(true));
+      const whenIdle = globalThis.requestIdleCallback;
+      if (typeof whenIdle !== 'function') {
+        setDue(true);
+        return;
+      }
+      try {
+        idle = whenIdle(() => setDue(true));
+      } catch {
+        // The legacy runtime scheduler has no idle tasks.
+        setDue(true);
+      }
     }, IAP_LAUNCH_CONFIGURE_DELAY_MS);
     return () => {
       clearTimeout(timer);
-      interaction?.cancel();
+      if (idle !== null) globalThis.cancelIdleCallback?.(idle);
     };
   }, [due, shellReady]);
 

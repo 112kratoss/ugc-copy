@@ -23,7 +23,7 @@ const state = vi.hoisted(() => ({
   }>,
 }));
 vi.mock('@/lib/use-native-preview-playback', () => ({ useNativePreviewPlayback: () => ({ viewRef: { current: null }, onLayout: () => {}, onFullscreenEnter: () => {}, onFullscreenExit: () => {} }) }));
-vi.mock('@react-navigation/native', () => ({ useIsFocused: () => state.focused }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => state.focused }));
 vi.mock('@/lib/use-media-source', () => ({ useMediaSource: (url: string) => ({ source: { uri: state.sourceVersion ? `${url}?version=${state.sourceVersion}` : url } }) }));
 vi.mock('@/components/ui', () => ({ SecondaryButton: (props: object) => React.createElement('retry-button', props) }));
 // The loading sparkle as a plain element: `loading` while the clip is awaited,

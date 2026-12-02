@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
-import { useNavigation, usePreventRemove } from '@react-navigation/native';
+import { useNavigation, usePreventRemove } from '@/lib/navigation-hooks';
 import { Redirect, router, Stack, useLocalSearchParams } from 'expo-router';
 import { Image } from 'expo-image';
 import type { ImagePickerAsset } from 'expo-image-picker';

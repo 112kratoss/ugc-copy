@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { useNavigation, usePreventRemove, useRoute } from '@react-navigation/native';
+import { useNavigation, usePreventRemove, useRoute } from '@/lib/navigation-hooks';
 import { router, Stack } from 'expo-router';
 
 import { AiDataConsentOnOpen } from '@/components/ai-data-consent-on-open';

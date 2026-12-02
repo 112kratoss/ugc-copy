@@ -1,4 +1,5 @@
-import { Tabs, useNavigation } from 'expo-router';
+import { useNavigation } from 'expo-router';
+import { Tabs } from 'expo-router/js-tabs';
 import { useEffect } from 'react';
 import { Platform, StyleSheet } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';

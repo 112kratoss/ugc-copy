@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -121,6 +122,7 @@ import { LetterboxBands } from '@/components/letterbox-bands';
 import { crossesIntoPanel, reelScreenFor } from '@/lib/reel-panel-layout';
 import { TopScrim } from '@/components/top-scrim';
 import { resolvedTopInset } from '@/lib/safe-area';
+import { listenForRouteRemoval } from '@/lib/route-removal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 /**
@@ -896,7 +898,12 @@ const MediaZoomSurfaceContext = createContext<string | null>(null);
 export function useMediaZoomSurfaceId() {
   return useContext(MediaZoomSurfaceContext);
 }
-const MediaZoomChromeContext = createContext<StyleProp<ViewStyle>>(null);
+/**
+ * A style an Animated view takes. Since Reanimated 4.7 `useAnimatedStyle` answers a handle that
+ * only Animated components accept, which `StyleProp<ViewStyle>` no longer describes.
+ */
+export type AnimatedViewStyle = ComponentProps<typeof Animated.View>['style'];
+const MediaZoomChromeContext = createContext<AnimatedViewStyle>(null);
 const MediaZoomPaintContext = createContext<(() => void) | null>(null);
 const MediaZoomOpenedContext = createContext(true);
 const MediaZoomLandedContext = createContext(true);
@@ -989,7 +996,7 @@ export interface MediaZoomCarried {
   itemId: string;
   preview: ZoomPreview;
   /** Its fade as the slide's own picture takes over (`CARRIED_FADE_MS`). */
-  style: StyleProp<ViewStyle>;
+  style: AnimatedViewStyle;
   /** It has been drawn: the reel's window is on screen. */
   reportDrawn: () => void;
   /**
@@ -1080,7 +1087,7 @@ function TileOpenTouchShield({ surfaceId }: { surfaceId: string }) {
 
 export interface MediaZoomSource {
   ref: RefObject<View | null>;
-  hiddenStyle: StyleProp<ViewStyle>;
+  hiddenStyle: AnimatedViewStyle;
   /** For the finger going down: gets the picture the flight will carry drawn. */
   prepare: () => void;
   /**
@@ -1527,11 +1534,11 @@ export interface MediaZoomStageValue {
    */
   stageProps: Partial<{ pointerEvents: 'box-none' | 'auto' }>;
   clipProps: Partial<{ pointerEvents: 'box-none' | 'none' }>;
-  stageStyle: StyleProp<ViewStyle>;
-  groundStyle: StyleProp<ViewStyle>;
-  clipStyle: StyleProp<ViewStyle>;
-  pageStyle: StyleProp<ViewStyle>;
-  chromeStyle: StyleProp<ViewStyle>;
+  stageStyle: AnimatedViewStyle;
+  groundStyle: AnimatedViewStyle;
+  clipStyle: AnimatedViewStyle;
+  pageStyle: AnimatedViewStyle;
+  chromeStyle: AnimatedViewStyle;
   /**
    * The tile's picture, for the slide of the post the reel opened on to draw
    * over its own media until that has painted (`MediaZoomCarriedPicture`).
@@ -1837,7 +1844,7 @@ export function useMediaZoomStage({
   // deep link, a reset of the stack — must not leave the screen beneath it
   // hidden: that screen is drawn again before the reel starts to come off it,
   // and in any case once the reel has gone.
-  useEffect(() => navigation.addListener('beforeRemove', () => setZoomUnderlayHidden(false)), [navigation]);
+  useEffect(() => listenForRouteRemoval(navigation, () => setZoomUnderlayHidden(false)), [navigation]);
   useEffect(() => () => setZoomUnderlayHidden(false), []);
 
   /**
@@ -1909,7 +1916,7 @@ export function useMediaZoomStage({
   }, [returnableVideo]);
   useEffect(() => {
     if (!nativeZoom) return;
-    return navigation.addListener('beforeRemove', () => {
+    return listenForRouteRemoval(navigation, () => {
       // Back: the reel is one frame from here on, a picture of it that
       // react-native-screens pops in its place, so the tile holds that frame
       // until UIKit has crossfaded to it (`VIDEO_RETURN_STILL_MS`). A gesture

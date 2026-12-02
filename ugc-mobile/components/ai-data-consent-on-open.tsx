@@ -1,4 +1,4 @@
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect } from '@/lib/navigation-hooks';
 import { useCallback } from 'react';
 
 import { askAiDataConsentOnOpen } from '@/lib/ai-data-consent';

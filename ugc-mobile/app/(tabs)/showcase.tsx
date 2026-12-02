@@ -2,7 +2,7 @@ import { FlashList, type FlashListRef, type ListRenderItem, type ViewToken } fro
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { router, useLocalSearchParams } from 'expo-router';
 import { MoreVertical, RefreshCw, Search, X } from 'lucide-react-native';
-import { useIsFocused, useScrollToTop } from '@react-navigation/native';
+import { useIsFocused, useScrollToTop } from '@/lib/navigation-hooks';
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,

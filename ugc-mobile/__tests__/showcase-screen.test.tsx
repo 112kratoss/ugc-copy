@@ -105,7 +105,7 @@ vi.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ filter: queryState.filter, tool: queryState.tool }),
 }));
 
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   useIsFocused: () => navigation.isFocused,
   useScrollToTop: vi.fn(),
 }));

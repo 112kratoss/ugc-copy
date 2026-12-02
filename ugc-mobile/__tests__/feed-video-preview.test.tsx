@@ -43,7 +43,7 @@ const appState = vi.hoisted(() => ({
   listeners: [] as Array<(state: string) => void>,
 }));
 const platform = vi.hoisted(() => ({ OS: 'ios' as string }));
-vi.mock('@react-navigation/native', () => ({ useIsFocused: () => focusState.focused }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => focusState.focused }));
 
 vi.mock('@/components/recoverable-video-preview', () => ({
   RecoverableVideoPreview: (props: Record<string, unknown>) => React.createElement('video-preview', props),

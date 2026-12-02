@@ -57,7 +57,7 @@ vi.mock('@/components/ai-data-consent-on-open', () => ({
   },
 }));
 
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   useNavigation: () => ({ dispatch: navigationState.dispatch }),
   usePreventRemove: navigationState.prevent,
   useRoute: () => ({ key: 'create-1', name: 'create/[tool]', params: routeState.params }),

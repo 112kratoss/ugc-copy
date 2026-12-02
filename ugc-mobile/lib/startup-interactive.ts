@@ -1,6 +1,6 @@
 import { AppMetrics } from 'expo-observe';
 
-// Time to interactive, for EAS Observe. AppMetricsRoot (app/_layout.tsx) marks
+// Time to interactive, for EAS Observe. ObserveRoot (app/_layout.tsx) marks
 // first render when the root layout mounts — before auth and onboarding are
 // restored, and before any content — so without this module nothing measures
 // the moment a person can actually use the app, and startup work that happens

@@ -10,6 +10,7 @@ import {
 } from '@/lib/apple-zoom-surface';
 import type { ReelTouches } from '@/lib/reel-touches';
 import { listenForScreenLeaving } from '@/lib/use-screen-leaving';
+import { listenForRouteRemoval } from '@/lib/route-removal';
 
 /**
  * The share of the push after which the reel's top controls come in. The
@@ -72,7 +73,7 @@ export function AppleZoomTopControlsCue({ onShownChange }: { onShownChange: (sho
     let gestureClose = false;
     const unsubscribers = [
       // Back, and anything else that removes the reel from JS.
-      navigation.addListener('beforeRemove', () => setClosing('removed')),
+      listenForRouteRemoval(navigation, () => setClosing('removed')),
       // A close the reader starts with a gesture, until it is let go of, when
       // the reel is back and up. The same event announces a screen pushed over
       // the reel, when the reel is no longer the focused route; that one keeps

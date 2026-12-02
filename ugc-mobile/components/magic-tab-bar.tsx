@@ -1,4 +1,4 @@
-import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
@@ -141,9 +141,10 @@ function useTabBarSurfaceMode(): TabBarSurfaceMode {
 
 export function MagicTabBar({
   state,
-  navigation,
+  emitter,
+  navigateToTab,
   hidden = false,
-}: BottomTabBarProps & { hidden?: boolean }) {
+}: Pick<BottomTabBarProps, 'state' | 'emitter' | 'navigateToTab'> & { hidden?: boolean }) {
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -189,36 +190,25 @@ export function MagicTabBar({
       ? (theme.scheme === 'light' ? ADAPTIVE_INACTIVE_LIGHT_COLOR : ADAPTIVE_INACTIVE_COLOR)
       : theme.colors.muted;
 
-  const navigateTo = (routeName: string) => {
-    const event = navigation.emit({
-      type: 'tabPress',
-      target: state.routes.find((route) => route.name === routeName)?.key,
-      canPreventDefault: true,
-    });
+  // Since SDK 58 Expo Router's tabs hand the bar an event emitter and `navigateToTab` instead of a
+  // navigation object. A press is announced as `tabPress` first, as React Navigation's own bar does,
+  // so a focused tab's listeners (scroll to top) still hear it; moving to the tab it is already on
+  // does nothing, as `navigate` to it did before.
+  const pressTab = (routeName: string) => {
+    const route = state.routes.find((candidate) => candidate.name === routeName);
+    if (!route) return false;
+    const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+    if (event.defaultPrevented) return false;
+    if (state.routes[state.index]?.key !== route.key) navigateToTab(route.key);
+    return true;
+  };
 
-    if (!event.defaultPrevented) {
-      navigation.navigate(routeName);
-    }
+  const navigateTo = (routeName: string) => {
+    pressTab(routeName);
   };
 
   /** False when a listener prevented the press and nothing moved. */
-  const navigateToCreateTab = () => {
-    const createRoute = state.routes.find((route) => route.name === 'creator');
-    const event = navigation.emit({
-      type: 'tabPress',
-      target: createRoute?.key,
-      canPreventDefault: true,
-    });
-
-    if (event.defaultPrevented) return false;
-    const tabNavigation = navigation as typeof navigation & { jumpTo?: (name: string) => void };
-    if (typeof tabNavigation.jumpTo === 'function') {
-      tabNavigation.jumpTo('creator');
-    } else {
-      navigation.navigate('creator');
-    }
-    return true;
-  };
+  const navigateToCreateTab = () => pressTab('creator');
 
   // Generate jumps to the creator tab, which changes the route at the tap: the
   // menu leaves in the render that draws the creator. Post pushes the composer,

@@ -128,7 +128,7 @@ vi.mock('expo-router', () => ({
   useLocalSearchParams: () => paramsState.params,
 }));
 
-vi.mock('@react-navigation/native', async () => {
+vi.mock('@/lib/navigation-hooks', async () => {
   const { createContext } = await import('react');
   return {
     useNavigation: () => navigationState,

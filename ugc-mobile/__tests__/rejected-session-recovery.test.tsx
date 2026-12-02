@@ -45,7 +45,7 @@ vi.mock('expo-router', () => {
   };
 });
 
-vi.mock('@react-navigation/native', () => ({ useRoute: () => state.screenRoute }));
+vi.mock('@/lib/navigation-hooks', () => ({ useRoute: () => state.screenRoute }));
 
 vi.mock('react-native', () => ({
   AppState: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },

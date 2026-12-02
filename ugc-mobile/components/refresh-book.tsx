@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Platform, RefreshControl, StyleSheet, View, type RefreshControlProps } from 'react-native';
-import { Gesture, GestureDetector, type PanGesture } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -78,7 +78,7 @@ export type BookPull = {
   /** Android: set at a release that refreshes, until the screen says it is refreshing. */
   released: SharedValue<boolean>;
   /** Android: the pull's pan, for `BookPullArea`. */
-  gesture: PanGesture | null;
+  gesture: ReturnType<typeof Gesture.Pan> | null;
   /**
    * The list's `refreshControl`. iOS: the platform's pull, while the pull is
    * on. Android: the platform's control, always there, for a drag that runs

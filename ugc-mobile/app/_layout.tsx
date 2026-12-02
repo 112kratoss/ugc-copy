@@ -2,11 +2,11 @@
 // bundle requires ships inside the app binary.
 import { BricolageGrotesque_700Bold } from '@expo-google-fonts/bricolage-grotesque/700Bold';
 import { BricolageGrotesque_800ExtraBold } from '@expo-google-fonts/bricolage-grotesque/800ExtraBold';
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, ThemeProvider } from '@/lib/navigation-hooks';
 import { QueryClient, QueryClientProvider, focusManager, useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { useFonts } from 'expo-font';
-import { AppMetricsRoot } from 'expo-observe';
+import { ObserveRoot } from 'expo-observe';
 import { Stack, router, usePathname, type ErrorBoundaryProps } from 'expo-router';
 import { LucideProvider } from 'lucide-react-native';
 import * as SplashScreen from 'expo-splash-screen';
@@ -270,7 +270,7 @@ function RootLayout() {
   return <RootLayoutNav />;
 }
 
-export default AppMetricsRoot.wrap(RootLayout);
+export default ObserveRoot.wrap(RootLayout);
 
 function RootLayoutNav() {
   const reducedMotion = useReducedMotion();

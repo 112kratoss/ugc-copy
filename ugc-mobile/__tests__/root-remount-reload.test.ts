@@ -293,7 +293,7 @@ describe('the root layout', () => {
 
   it('counts its mounts from the outermost layout component', () => {
     expect(code).toMatch(/import \{ useRootRemountReload \} from '@\/lib\/root-remount-reload-native';/);
-    const root = code.slice(code.indexOf('function RootLayout()'), code.indexOf('export default AppMetricsRoot.wrap(RootLayout)'));
+    const root = code.slice(code.indexOf('function RootLayout()'), code.indexOf('export default ObserveRoot.wrap(RootLayout)'));
     expect(root).toContain('useRootRemountReload();');
     expect(code.match(/useRootRemountReload\(\)/g)).toHaveLength(1);
   });

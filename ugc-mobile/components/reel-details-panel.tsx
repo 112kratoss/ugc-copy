@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import Reanimated from 'react-native-reanimated';
+import type { AnimatedViewStyle } from '@/components/media-zoom';
 
 import { PostComments } from '@/components/comments-sheet';
 import { PostDetailsPage } from '@/components/post-details-page';
@@ -85,8 +86,8 @@ export function ReelDetailsPanel({
    * out of its tile, and clears with it as it shrinks back, so the screen
    * beneath never shows beside a landed picture. The details then fade in.
    */
-  groundStyle?: StyleProp<ViewStyle>;
-  stageStyle?: StyleProp<ViewStyle>;
+  groundStyle?: AnimatedViewStyle;
+  stageStyle?: AnimatedViewStyle;
   /** The thread, in place of the details. */
   commentsOpen: boolean;
   onOpenComments: () => void;
@@ -220,8 +221,8 @@ export function ReelDetailsPanelGround({
   stageStyle,
 }: {
   width: number;
-  groundStyle?: StyleProp<ViewStyle>;
-  stageStyle?: StyleProp<ViewStyle>;
+  groundStyle?: AnimatedViewStyle;
+  stageStyle?: AnimatedViewStyle;
 }) {
   return (
     <View style={{ width }}>
@@ -231,7 +232,7 @@ export function ReelDetailsPanelGround({
 }
 
 /** The panel's dark ground and its edge, drawn with the reel's ground as the zoom runs. */
-function PanelGround({ groundStyle, stageStyle }: { groundStyle?: StyleProp<ViewStyle>; stageStyle?: StyleProp<ViewStyle> }) {
+function PanelGround({ groundStyle, stageStyle }: { groundStyle?: AnimatedViewStyle; stageStyle?: AnimatedViewStyle }) {
   const theme = useAppTheme();
   return (
     <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, stageStyle]}>

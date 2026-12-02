@@ -10,7 +10,7 @@
 // under the pressed button's spinner (`lib/creator-setup-answers.ts`): an account already set up
 // goes straight back, and a new one opens onboarding on its name step, never on a loading card.
 import { useQueryClient } from '@tanstack/react-query';
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused } from '@/lib/navigation-hooks';
 import { router, useNavigation } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -41,6 +41,7 @@ import { useHardwareBack } from '@/lib/use-hardware-back';
 import { primeWelcomeCredits } from '@/lib/use-onboarding-destination';
 import { markWelcomeReturn } from '@/lib/welcome-popup';
 import { useWelcomePromise } from '@/lib/welcome-promise';
+import { listenForRouteRemoval } from '@/lib/route-removal';
 
 const SIDE = 20;
 /**
@@ -186,7 +187,9 @@ function SignInWallBody({
 
   // Left without finishing (Close, Android's back, or anything else that removes the page):
   // a sign-in landing after that goes nowhere, since the person is on the screen they went to.
-  useEffect(() => navigation.addListener('beforeRemove', () => {
+  // Heard once the page is out of the stack (`lib/route-removal.ts`): Expo Router 58 has no event
+  // before a removal.
+  useEffect(() => listenForRouteRemoval(navigation, () => {
     left.current = true;
     if (completed.current || canceled.current) return;
     canceled.current = true;

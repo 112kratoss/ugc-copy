@@ -73,7 +73,7 @@ vi.mock('expo-router', () => ({
 }));
 
 // The screen reads its params from the route itself (auth-screen-return-to.test.tsx says why).
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   useIsFocused: () => true,
   useRoute: () => ({ key: 'auth-1', name: 'auth', params: paramsState.params }),
 }));

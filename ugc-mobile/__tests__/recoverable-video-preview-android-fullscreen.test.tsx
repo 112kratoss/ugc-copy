@@ -53,7 +53,7 @@ const state = vi.hoisted(() => ({
   players: [] as unknown[],
 }));
 
-vi.mock('@react-navigation/native', () => ({ useIsFocused: () => state.focused }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => state.focused }));
 vi.mock('@/lib/use-media-source', () => ({ useMediaSource: (url: string) => ({ source: { uri: url }, requestKey: '' }) }));
 vi.mock('@/components/ui', () => ({ SecondaryButton: (props: MockProps) => React.createElement('retry-button', props) }));
 vi.mock('react-native', () => ({

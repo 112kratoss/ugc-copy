@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { StatusBar } from 'expo-status-bar';
-import { useIsFocused, useRoute } from '@react-navigation/native';
+import { useIsFocused, useRoute } from '@/lib/navigation-hooks';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Stack, router } from 'expo-router';
 import {

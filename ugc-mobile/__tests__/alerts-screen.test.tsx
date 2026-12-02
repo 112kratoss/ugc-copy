@@ -62,7 +62,7 @@ vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   // The tab coming into view: on mount, and again when a test brings it back.
   useFocusEffect: (callback: () => void | (() => void)) => {
     mocks.focus.callback = callback;

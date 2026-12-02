@@ -31,6 +31,7 @@ import {
 } from '@/lib/apple-zoom-surface';
 import { appleZoomAlignmentRect, type ZoomPreview, type ZoomRect, type ZoomSize } from '@/lib/media-zoom-transition';
 import { listenForScreenLeaving, listenToTransition } from '@/lib/use-screen-leaving';
+import { listenForRouteRemoval } from '@/lib/route-removal';
 
 /**
  * Tiles kept from UIKit's zoom for one close (`withholdAppleZoomSource`).
@@ -212,8 +213,11 @@ export function useAppleZoomRetarget(
   // way out takes the reel away with no zoom, and the tile is given its picture
   // back at once rather than standing hidden until a pop that never comes.
   const poppedRef = useRef(false);
-  useEffect(() => navigation.addListener('beforeRemove', (event) => {
-    poppedRef.current = POP_ACTIONS.has(event.data.action.type);
+  // Expo Router 58 reports a removal only once it is committed, after this
+  // screen's cleanups (`lib/route-removal.ts`), so the cleanup below reads this
+  // a microtask late. Needs the simulator check of the reel's close.
+  useEffect(() => listenForRouteRemoval(navigation, (action) => {
+    poppedRef.current = action !== null && POP_ACTIONS.has(action.type);
   }), [navigation]);
   // Declared before the effect that holds the picture, so that it has run by
   // the time that one lets go. Reset on mount: React runs an effect, its
@@ -263,7 +267,10 @@ export function useAppleZoomRetarget(
     return () => {
       // Going with the reel still on screen: the app asked for the pop, which
       // has yet to begin, and the picture stays until it is over.
-      releaseAppleZoomReturnPicture(surfaceId, activeItemId, unmountingRef.current && !leavingRef.current && poppedRef.current);
+      const unmounting = unmountingRef.current;
+      queueMicrotask(() => {
+        releaseAppleZoomReturnPicture(surfaceId, activeItemId, unmounting && !leavingRef.current && poppedRef.current);
+      });
     };
   }, [activeItemId, landed, pictureReturns, surfaceId]);
 }

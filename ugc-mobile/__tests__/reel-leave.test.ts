@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import { transformSync } from '@babel/core';
-import { StackRouter, type ParamListBase, type StackNavigationState } from '@react-navigation/routers';
+import { StackRouter, type ParamListBase, type StackNavigationState } from 'expo-router/build/react-navigation/routers/index.js';
 import { describe, expect, it } from 'vitest';
 
 import { reelLeaveFor } from '@/lib/reel-leave';

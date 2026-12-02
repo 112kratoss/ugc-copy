@@ -2,7 +2,7 @@ import React from 'react';
 import renderer from 'react-test-renderer';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { StackRouter, type ParamListBase, type StackNavigationState } from '@react-navigation/routers';
+import { StackRouter, type ParamListBase, type StackNavigationState } from 'expo-router/build/react-navigation/routers/index.js';
 // expo-router's own code for both ends of a push: `resolveHref` writes the caller's
 // `{ pathname, params }` as a path, and `parseQueryParams` is how `getStateFromPath`
 // reads that path's query into the params React Navigation gives the route.
@@ -47,7 +47,7 @@ const authState = vi.hoisted(() => ({
 
 vi.mock('expo-status-bar', () => ({ StatusBar: () => null }));
 vi.mock('@/components/media-wall', () => ({ MediaWall: () => null }));
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   useIsFocused: () => true,
   // The email form, behind the sign-in page's "Sign in with email".
   useRoute: () => ({ key: 'auth-1', name: 'auth', params: { email: '1', ...routeState.params } }),

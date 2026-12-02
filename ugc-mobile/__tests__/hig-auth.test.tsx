@@ -39,7 +39,7 @@ vi.mock('expo-router', () => ({
   Link: (props: MockProps) => React.createElement('link', props),
 }));
 
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   useIsFocused: () => true,
   // The email form, behind the sign-in page's "Sign in with email".
   useRoute: () => ({ key: 'auth-1', name: 'auth', params: { email: '1' } }),

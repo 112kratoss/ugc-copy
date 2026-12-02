@@ -28,7 +28,7 @@ const state = vi.hoisted(() => ({
   players: [] as unknown[],
 }));
 
-vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => true }));
 vi.mock('expo-status-bar', () => ({ StatusBar: () => null }));
 vi.mock('@/lib/use-media-source', () => ({ useMediaSource: (url: string) => ({ source: { uri: url }, requestKey: '' }) }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 40, bottom: 20, left: 0, right: 0 }) }));

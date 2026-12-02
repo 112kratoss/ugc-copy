@@ -134,7 +134,7 @@ vi.mock('expo-glass-effect', () => ({ isLiquidGlassAvailable: () => glassState.a
 // The reel's own route, whose key its forced sign-in return is given under.
 const reelRoute = vi.hoisted(() => ({ key: 'viewer-route', name: 'viewer' }));
 
-vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true, useRoute: () => reelRoute }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => true, useRoute: () => reelRoute }));
 
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 24, bottom: 24, left: 0, right: 0 }),
