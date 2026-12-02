@@ -1,7 +1,9 @@
 # Link-only sharing: "Anyone with the link" can view and remix
 
-Status 2026-12-02: plan only, nothing is built. The owner accepted D1 to D8 as recommended ("Accept all eight",
-2026-12-02). D9 is open. The build has not been asked for.
+Status 2026-12-02: built on branch `link-only-sharing` (seven commits off `origin/main` `4718aa60d`), not pushed,
+no PR. The owner accepted D1 to D8 as recommended ("Accept all eight") and then said "Start building"; D9 was built
+as yes, as said before the start. D5 is not built (section 6). What was built, what differs from this plan and what
+is left is section 6; sections 1 to 5 are the plan as it was written.
 
 ## 1. What this is
 
@@ -133,3 +135,57 @@ D1 to D8: accepted by the owner as recommended, 2026-12-02.
 - **Link previews work and the page is not indexed.** `generateMetadata` in `src/app/showcase/[id]/page.tsx` sets
   `noIndex` through `isShowcaseDetailIndexable` and still resolves the Open Graph image, so a pasted link shows its
   picture. Step 3's `noindex` item is a test, not a build.
+
+## 6. Build log (2026-12-02)
+
+Branch `link-only-sharing`, worktree `.claude/worktrees/link-only-sharing`. Nothing pushed, merged or published.
+
+### Built
+
+| Commit | What |
+|---|---|
+| `b99579780` | Migration `20261202162302_link_only_posts.sql`: the store-as-private trigger is dropped, the remix credit and the remix ledger take a link-only source (D9: counted, creator told). The four normalisers store `unlisted` as asked. pgTAP `link_only_posts.test.sql` replaces `unlisted_posts_stored_private.test.sql`. |
+| `452053f52` | The remix gate (`resolveRemixAccess`): a signed-in link holder may remix a link-only post named by its post id; a creation id alone answers not found. `source-generation.ts` and `generation-input-media-import.ts` ask the same gate. |
+| `b3fd5c81b` | `link-only-posts-stay-out-of-lists.test.ts`: every read that names `unlisted` names the post by its id. Content-check tests per service. |
+| `d4c29a06d` | Web: the visibility menu's third choice, Studio's "Share link", the "Link only" badge and filter, Remix on a link-only post page, the paid-terms rule on the page. |
+| `63d9636d2` | E2E `tests/e2e/link-only-sharing.spec.ts` (four tests). `useAnchoredMenu` now opens above its trigger where it would run off the window's bottom. |
+| `a4ea91e63` | App: three choices in the menu, the picker, the composer sheet and the lifecycle copy; "Share link" under Creation to post (`lib/creation-share-link.ts`), which publishes link-only and opens the share sheet; a link mark on the rail and the profile card. |
+| `4b084e8fa` | `publishGeneration.sharedByLink` in `contracts/mobile-api-v1.json`, read by both suites; the contract rule file. |
+
+### Where the build differs from the plan
+
+- **D5 is not built.** `sync_post_resource_bundle_exposure` publishes a recipe only while its post is public, so a
+  link-only post's paid recipe is a draft and cannot be unlocked from the link. Changing that trigger needs proof
+  that marketplace listings stay public-only, so it is a phase of its own. Until then a link-only post whose
+  creation's remix terms are paid, or that remixes a paid recipe, is view-only for link holders:
+  `paidTermsCloseRemix` in `remix-access.ts`, asked by the gate, the web post page and the app's read of one post.
+- **The page address follows the post-id rule too.** `getPostReferenceForShowcaseId` resolves a creation id to a
+  post only for a public post, so `/showcase/<creation id>` never opens a link-only post.
+- **Shown versus listed.** A link-only post is held to the checks of a post on show (content check, safety words)
+  and to none of the listing rules (handle and name, public-post quality, recipe title length, the remix-terms
+  refusal, the sold-bundle freeze), which wait until it goes public.
+- **Step 3's `post-remixes-service.ts:86` was not a leak.** That read is of the parent post; the remixes it lists
+  are public-only already. Nothing changed there.
+- **The web composer has no third submit button.** Link-only is reached from the visibility menu and from Share
+  link; the app composer's visibility sheet offers all three.
+- **Share link is not offered for a template's result**, on either client: it is posted from its run.
+- **A fault found on the way:** the three-choice menu ran off the bottom of a 720 px window, and scrolling closes
+  it, so choices two and three could not be reached. Fixed in `useAnchoredMenu` (`anchoredMenuTop`), pinned by a
+  unit test and by `toBeInViewport` in the E2E spec.
+
+### Known limits
+
+- The web post page is rendered for no viewer, so the creator of a link-only post whose remix is closed by paid
+  terms sees no Remix on their own post page. They can still restore it from Studio.
+- Agents' `publish_post` is unchanged (D7).
+
+### Not yet done
+
+- pgTAP and the migration replay have not run: Docker was not running on the dev Mac. CI runs both, which needs a
+  push, which needs the owner's word (the repository is public).
+- No device check of the app half (Android first, then iPhone).
+- A fresh-context `max` review (the diff has a migration and route admission, about 3,350 lines added): needs a PR.
+- Merge, the live check with two accounts, the OTA (after the web release, on the owner's word), and this file's
+  move to `docs/archive/`.
+
+Evidence: `archive/link-only-sharing-2026-12/` beside the repository (screenshots and the local gate's logs).
