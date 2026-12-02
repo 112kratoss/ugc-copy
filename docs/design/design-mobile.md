@@ -341,6 +341,14 @@ Use `lucide-react-native`. A Babel plugin rewrites each import to that icon's ow
 - Credits (`(tabs)/pricing`) is a tab route with no dock button. The credits pill in Home's top bar opens it.
 - Don't add a destination to the dock without removing one.
 
+### The content frame
+
+Tab screens are laid out in the **content frame**, the room the navigation leaves them, never in the window. `lib/app-shell-layout.ts` answers it (`appShellFor`): the navigation's form, the width it takes at the side, the frame, and the room a tab screen keeps free at its bottom (`tabContentBottomRoom`, the dock's own numbers beside the dock). The tabs layout provides it, and a screen reads it with `useContentFrame()` (`lib/use-content-frame.tsx`); `useReadableColumn` and `Screen` read it too. Outside the tabs (a pushed screen, the reel, a sheet) the frame is the window.
+
+- Until the side rail (the foldables and tablets plan's W1) the navigation is the dock at every width, so the frame is the whole window and nothing moves.
+- A tab screen still reads the window for the text size (`fontScale`) and the pixel density (`scale`), and for anything in the window's coordinates (`measureInWindow`). `__tests__/tab-screens-read-content-frame.test.ts` fails any other window read on a tab screen.
+- What a tab screen opens over the whole window keeps the window: the reel and its zoom, sheets, menus, the side menu and the dock itself.
+
 ### Create menu
 
 The disc opens two choices, each with its description (`lib/create-menu-view-model.ts`):

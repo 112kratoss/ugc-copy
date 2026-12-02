@@ -6,6 +6,7 @@ import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanima
 import { screenErrorLayout } from '@/components/app-error-boundary';
 import { MagicTabBar } from '@/components/magic-tab-bar';
 import { useReducedMotion } from '@/lib/motion';
+import { AppShellProvider } from '@/lib/use-content-frame';
 import { useAppTheme } from '@/lib/theme-context';
 import { zoomUnderlayHidden } from '@/lib/zoom-underlay';
 
@@ -34,65 +35,69 @@ export default function TabLayout() {
 
   return (
     <Animated.View style={[styles.fill, underlayStyle]}>
-      <Tabs
-        screenLayout={screenErrorLayout}
-        backBehavior="history"
-        tabBar={(props) => (
-          // Keep one stable tab-bar tree across route fades; MagicTabBar owns
-          // invisibility and inertness while the focused creator workspace is up.
-          <MagicTabBar
-            {...props}
-            hidden={props.state.routes[props.state.index]?.name === 'creator'}
+      {/* The room the navigation leaves the tab screens (`lib/app-shell-layout.ts`):
+          each one reads it with `useContentFrame()`, never the window. */}
+      <AppShellProvider>
+        <Tabs
+          screenLayout={screenErrorLayout}
+          backBehavior="history"
+          tabBar={(props) => (
+            // Keep one stable tab-bar tree across route fades; MagicTabBar owns
+            // invisibility and inertness while the focused creator workspace is up.
+            <MagicTabBar
+              {...props}
+              hidden={props.state.routes[props.state.index]?.name === 'creator'}
+            />
+          )}
+          screenOptions={{
+            // Android changes content immediately; the custom dock provides the
+            // transition feedback without making the page wait for a fade.
+            animation: reducedMotion ? 'none' : Platform.OS === 'android' ? 'none' : 'fade',
+            headerShown: false,
+            headerStyle: { backgroundColor: theme.colors.background },
+            headerTintColor: theme.colors.text,
+            sceneStyle: { backgroundColor: theme.colors.background },
+          }}>
+          <Tabs.Screen
+            name="index"
+            options={{
+              title: 'Home',
+            }}
           />
-        )}
-        screenOptions={{
-          // Android changes content immediately; the custom dock provides the
-          // transition feedback without making the page wait for a fade.
-          animation: reducedMotion ? 'none' : Platform.OS === 'android' ? 'none' : 'fade',
-          headerShown: false,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerTintColor: theme.colors.text,
-          sceneStyle: { backgroundColor: theme.colors.background },
-        }}>
-        <Tabs.Screen
-          name="index"
-          options={{
-            title: 'Home',
-          }}
-        />
-        <Tabs.Screen
-          name="creator"
-          options={{
-            title: 'Create',
-          }}
-        />
-        <Tabs.Screen
-          name="studio"
-          options={{
-            title: 'Alerts',
-          }}
-        />
-        <Tabs.Screen
-          name="showcase"
-          options={{
-            title: 'Explore',
-            href: null,
-          }}
-        />
-        <Tabs.Screen
-          name="pricing"
-          options={{
-            title: 'Credits',
-            href: null,
-          }}
-        />
-        <Tabs.Screen
-          name="profile"
-          options={{
-            title: 'Profile',
-          }}
-        />
-      </Tabs>
+          <Tabs.Screen
+            name="creator"
+            options={{
+              title: 'Create',
+            }}
+          />
+          <Tabs.Screen
+            name="studio"
+            options={{
+              title: 'Alerts',
+            }}
+          />
+          <Tabs.Screen
+            name="showcase"
+            options={{
+              title: 'Explore',
+              href: null,
+            }}
+          />
+          <Tabs.Screen
+            name="pricing"
+            options={{
+              title: 'Credits',
+              href: null,
+            }}
+          />
+          <Tabs.Screen
+            name="profile"
+            options={{
+              title: 'Profile',
+            }}
+          />
+        </Tabs>
+      </AppShellProvider>
     </Animated.View>
   );
 }

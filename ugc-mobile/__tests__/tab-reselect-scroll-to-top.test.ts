@@ -61,7 +61,7 @@ describe('bottom-tab reselect scroll-to-top wiring', () => {
 
     // Without this the skeleton collapses the content, the list clamps to the
     // top, and the filter row slides away from the finger that pressed it.
-    expect(source).toContain('minHeight: windowHeight');
+    expect(source).toContain('minHeight: frameHeight');
   });
 
   it('drops a pending lane placement the moment the reader takes the list', () => {
