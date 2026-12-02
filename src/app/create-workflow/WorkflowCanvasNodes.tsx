@@ -25,7 +25,9 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import {
+  AudioLines,
   Clapperboard,
+  Combine,
   Download,
   FileText,
   Image as ImageIcon,
@@ -62,9 +64,11 @@ import type {
   NoteNodeData,
   SoundEffectsGenerateNodeData,
   TextInputNodeData,
+  VideoAudioNodeData,
   VideoFrameNodeData,
   VideoGenerateNodeData,
   VideoInputNodeData,
+  VideoJoinNodeData,
   VideoTrimNodeData,
   VoiceoverGenerateNodeData,
   WorkflowCanvasEdge,
@@ -74,6 +78,9 @@ import type {
   WorkflowNodeKind,
 } from '@/lib/workflow-canvas';
 import {
+  WORKFLOW_JOIN_CLIP_HANDLES,
+  WORKFLOW_JOIN_MAX_CLIPS,
+  WORKFLOW_JOIN_MIN_CLIPS,
   WORKFLOW_SUBJECTS_VIDEO_MODEL,
   WORKFLOW_UTILITY_MAX_INPUT_SECONDS,
   getWorkflowVideoStepInputSides,
@@ -104,6 +111,8 @@ export const WORKFLOW_NODE_LIBRARY: WorkflowNodeLibraryItem[] = [
   { type: 'sound-effects-generate', label: 'Sound FX', icon: <Volume2 className="h-4 w-4" /> },
   { type: 'video-frame', label: 'Frame', icon: <ImageDown className="h-4 w-4" /> },
   { type: 'video-trim', label: 'Trim', icon: <Scissors className="h-4 w-4" /> },
+  { type: 'video-join', label: 'Join', icon: <Combine className="h-4 w-4" /> },
+  { type: 'video-audio', label: 'Add audio', icon: <AudioLines className="h-4 w-4" /> },
   { type: 'note', label: 'Note', icon: <MessageSquareText className="h-4 w-4" /> },
   { type: 'group', label: 'Group', icon: <Plus className="h-4 w-4" /> },
 ];
@@ -132,6 +141,11 @@ const HANDLE_COLORS: Record<string, string> = {
   audio: '#f2b95e',
   'reference-audio': '#f2b95e',
   'subject-image': '#c084fc',
+  // A join's clip points take a video, so they wear its colour.
+  'clip-1': '#22c55e',
+  'clip-2': '#22c55e',
+  'clip-3': '#22c55e',
+  'clip-4': '#22c55e',
 };
 
 const HANDLE_SIZE = 12;
@@ -1267,6 +1281,47 @@ export function getVideoTrimNodeSummary(data: Pick<VideoTrimNodeData, 'startSeco
   return `${formatUtilitySeconds(data.startSeconds)} → ${formatUtilitySeconds(data.endSeconds)} (${formatUtilitySeconds(length)})`;
 }
 
+/** How a join takes a clip of another shape than its first, in a line. */
+export function getVideoJoinNodeSummary(data: Pick<VideoJoinNodeData, 'fit'>): string {
+  return data.fit === 'fill' ? 'Other shapes cropped to fill' : 'Other shapes fitted with bars';
+}
+
+/** What Add audio does with its track, in a line: "Replaces the clip’s sound • plays once • 100%". */
+export function getVideoAudioNodeSummary(data: Pick<VideoAudioNodeData, 'mode' | 'loop' | 'trackVolume'>): string {
+  const how = data.mode === 'mix' ? 'Over the clip’s sound' : 'Replaces the clip’s sound';
+  return `${how} • ${data.loop ? 'loops' : 'plays once'} • ${Math.round(data.trackVolume * 100)}%`;
+}
+
+/** A utility step's settings and caps in two lines, and the first thing stopping it from running. */
+function UtilityStepFacts({ summary, caps, runtime }: { summary: string; caps: string; runtime?: WorkflowNodeRuntimeData }) {
+  const issue = runtime?.capabilityValidation?.issues[0]?.message;
+  return (
+    <div className="mt-3 grid gap-2 text-[11px] text-zinc-400">
+      <div>{summary}</div>
+      <div>{caps}</div>
+      {issue ? <div className="text-rose-300">{issue}</div> : null}
+    </div>
+  );
+}
+
+/** A utility step's clip on its card: its first frame behind an Open video button. */
+function UtilityVideoPreview({ previewUrl, label, dragging }: { previewUrl: string; label: string; dragging?: boolean }) {
+  return (
+    <PreviewMediaLink href={previewUrl} label={label} kind="video" disabled={dragging}>
+      <span className="relative flex h-28 w-full items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/40 text-zinc-200">
+        {dragging ? null : (
+          <video src={previewUrl} preload="metadata" muted playsInline className="absolute inset-0 h-full w-full object-cover" />
+        )}
+        <span className="relative inline-flex items-center gap-2 rounded-full bg-black/70 px-3 py-2 text-xs font-medium">
+          <Play aria-hidden="true" className="h-4 w-4" /> Open video
+        </span>
+      </span>
+    </PreviewMediaLink>
+  );
+}
+
+const UTILITY_CLIP_CAPS = `Free • clips up to ${WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s`;
+
 /**
  * A utility step's output, offered for download (owner, 2026-12-01: it stays on the canvas with
  * a download until step 8 puts it in Creations). The file is in the account's own folder, and
@@ -1324,13 +1379,7 @@ const VideoFrameNode = memo(function VideoFrameNode({ data, dragging }: NodeProp
       <InputHandleLabel label="CLIP" top={38} />
       <TargetHandle id="video" top={38} />
       <SourceHandle id="image" top={86} />
-      <div className="mt-3 grid gap-2 text-[11px] text-zinc-400">
-        <div>{getVideoFrameNodeSummary(typed)}</div>
-        <div>Free • clips up to {WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s</div>
-        {runtime?.capabilityValidation?.issues[0] ? (
-          <div className="text-rose-300">{runtime.capabilityValidation.issues[0].message}</div>
-        ) : null}
-      </div>
+      <UtilityStepFacts summary={getVideoFrameNodeSummary(typed)} caps={UTILITY_CLIP_CAPS} runtime={runtime} />
       {outputUrl && !dragging ? <UtilityOutputDownload outputUrl={outputUrl} filename="frame.jpg" label="Download the frame" /> : null}
     </NodeShell>
   );
@@ -1351,30 +1400,80 @@ const VideoTrimNode = memo(function VideoTrimNode({ data, dragging }: NodeProps)
       status={typed.runState.status}
       runtime={runtime}
       minHeight={previewUrl ? undefined : 120}
-      preview={previewUrl ? (
-        <PreviewMediaLink href={previewUrl} label="Open trimmed clip" kind="video" disabled={dragging}>
-          <span className="relative flex h-28 w-full items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/40 text-zinc-200">
-            {dragging ? null : (
-              <video src={previewUrl} preload="metadata" muted playsInline className="absolute inset-0 h-full w-full object-cover" />
-            )}
-            <span className="relative inline-flex items-center gap-2 rounded-full bg-black/70 px-3 py-2 text-xs font-medium">
-              <Play aria-hidden="true" className="h-4 w-4" /> Open video
-            </span>
-          </span>
-        </PreviewMediaLink>
-      ) : undefined}
+      preview={previewUrl ? <UtilityVideoPreview previewUrl={previewUrl} label="Open trimmed clip" dragging={dragging} /> : undefined}
     >
       <InputHandleLabel label="CLIP" top={38} />
       <TargetHandle id="video" top={38} />
       <SourceHandle id="video" top={86} />
-      <div className="mt-3 grid gap-2 text-[11px] text-zinc-400">
-        <div>{getVideoTrimNodeSummary(typed)}</div>
-        <div>Free • clips up to {WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s</div>
-        {runtime?.capabilityValidation?.issues[0] ? (
-          <div className="text-rose-300">{runtime.capabilityValidation.issues[0].message}</div>
-        ) : null}
-      </div>
+      <UtilityStepFacts summary={getVideoTrimNodeSummary(typed)} caps={UTILITY_CLIP_CAPS} runtime={runtime} />
       {outputUrl && !dragging ? <UtilityOutputDownload outputUrl={outputUrl} filename="trim.mp4" label="Download the trimmed clip" /> : null}
+    </NodeShell>
+  );
+});
+
+/** Where a join's CLIP points sit: one under another, 38 px apart, as the motion step's do. */
+const JOIN_HANDLE_TOPS = WORKFLOW_JOIN_CLIP_HANDLES.map((_, index) => 34 + index * 38);
+const JOIN_HANDLE_FLOOR = JOIN_HANDLE_TOPS[JOIN_HANDLE_TOPS.length - 1]! + 32;
+
+const VideoJoinNode = memo(function VideoJoinNode({ data, dragging }: NodeProps) {
+  const typed = data as unknown as RuntimeWorkflowNodeData<VideoJoinNodeData>;
+  const runtime = getWorkflowNodeRuntimeData(typed);
+  const outputUrl = typed.runState.outputUrl;
+  const previewUrl = outputUrl ? getDisplayMediaUrl(outputUrl) : null;
+
+  return (
+    <NodeShell
+      dragging={dragging}
+      icon={<Combine className="h-4 w-4" />}
+      title={typed.title}
+      subtitle={typed.subtitle}
+      status={typed.runState.status}
+      runtime={runtime}
+      minHeight={JOIN_HANDLE_FLOOR}
+      preview={previewUrl ? <UtilityVideoPreview previewUrl={previewUrl} label="Open joined clip" dragging={dragging} /> : undefined}
+    >
+      {/* Clear of the point and its ring, which would cover the number a label of this kind ends on. */}
+      {WORKFLOW_JOIN_CLIP_HANDLES.map((handle, index) => (
+        <InputHandleLabel key={`label-${handle}`} label={`CLIP ${index + 1}`} top={JOIN_HANDLE_TOPS[index]!} width={18} offset={98} />
+      ))}
+      {WORKFLOW_JOIN_CLIP_HANDLES.map((handle, index) => (
+        <TargetHandle key={handle} id={handle} top={JOIN_HANDLE_TOPS[index]!} />
+      ))}
+      <SourceHandle id="video" top={JOIN_HANDLE_TOPS[1]!} />
+      <UtilityStepFacts
+        summary={getVideoJoinNodeSummary(typed)}
+        caps={`Free • ${WORKFLOW_JOIN_MIN_CLIPS} to ${WORKFLOW_JOIN_MAX_CLIPS} clips, each up to ${WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s`}
+        runtime={runtime}
+      />
+      {outputUrl && !dragging ? <UtilityOutputDownload outputUrl={outputUrl} filename="joined.mp4" label="Download the joined clip" /> : null}
+    </NodeShell>
+  );
+});
+
+const VideoAudioNode = memo(function VideoAudioNode({ data, dragging }: NodeProps) {
+  const typed = data as unknown as RuntimeWorkflowNodeData<VideoAudioNodeData>;
+  const runtime = getWorkflowNodeRuntimeData(typed);
+  const outputUrl = typed.runState.outputUrl;
+  const previewUrl = outputUrl ? getDisplayMediaUrl(outputUrl) : null;
+
+  return (
+    <NodeShell
+      dragging={dragging}
+      icon={<AudioLines className="h-4 w-4" />}
+      title={typed.title}
+      subtitle={typed.subtitle}
+      status={typed.runState.status}
+      runtime={runtime}
+      minHeight={previewUrl ? undefined : 120}
+      preview={previewUrl ? <UtilityVideoPreview previewUrl={previewUrl} label="Open clip with its new sound" dragging={dragging} /> : undefined}
+    >
+      <InputHandleLabel label="CLIP" top={38} />
+      <InputHandleLabel label="AUDIO" top={86} width={18} offset={84} />
+      <TargetHandle id="video" top={38} />
+      <TargetHandle id="audio" top={86} />
+      <SourceHandle id="video" top={62} />
+      <UtilityStepFacts summary={getVideoAudioNodeSummary(typed)} caps={UTILITY_CLIP_CAPS} runtime={runtime} />
+      {outputUrl && !dragging ? <UtilityOutputDownload outputUrl={outputUrl} filename="with-audio.mp4" label="Download the clip with its new sound" /> : null}
     </NodeShell>
   );
 });
@@ -1586,6 +1685,8 @@ export const workflowCanvasNodeTypes = {
   group: GroupNode,
   'video-frame': VideoFrameNode,
   'video-trim': VideoTrimNode,
+  'video-join': VideoJoinNode,
+  'video-audio': VideoAudioNode,
 };
 
 export const workflowCanvasEdgeTypes = {

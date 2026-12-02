@@ -215,6 +215,42 @@ describe('WorkflowNodeEditors: utility steps', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Keep to the end of the clip' }));
     expect(screen.queryByRole('spinbutton', { name: 'End (seconds)' })).not.toBeInTheDocument();
   });
+
+  it('sets how a join takes a clip of another shape, and says what it joins', () => {
+    renderInteractiveInspector(createWorkflowNode('video-join', { x: 0, y: 0 }));
+
+    const shape = screen.getByRole('combobox', { name: 'Clips of another shape' });
+    expect(shape).toHaveValue('fit');
+    fireEvent.change(shape, { target: { value: 'fill' } });
+    expect(screen.getByRole('combobox', { name: 'Clips of another shape' })).toHaveValue('fill');
+    expect(screen.getByText(/Clips play in the order of the CLIP points they come into/)).toBeInTheDocument();
+    expect(screen.getByText(/Free\. Joins 2 to 4 clips of up to 60 s each\./)).toBeInTheDocument();
+    expect(screen.getByText('Cost: Free')).toBeInTheDocument();
+    // With no clips connected, the run check says what it needs.
+    expect(screen.getByRole('status')).toHaveTextContent('Join clips needs at least 2 clips.');
+  });
+
+  it('sets what Add audio does with its track: in the clip’s sound’s place or over it, repeated, and how loud', () => {
+    renderInteractiveInspector(createWorkflowNode('video-audio', { x: 0, y: 0 }));
+
+    const track = screen.getByRole('combobox', { name: 'Track' });
+    expect(track).toHaveValue('replace');
+    fireEvent.change(track, { target: { value: 'mix' } });
+    expect(screen.getByRole('combobox', { name: 'Track' })).toHaveValue('mix');
+
+    const repeat = screen.getByRole('checkbox', { name: 'Repeat a shorter track to the end of the clip' });
+    expect(repeat).not.toBeChecked();
+    fireEvent.click(repeat);
+    expect(screen.getByRole('checkbox', { name: 'Repeat a shorter track to the end of the clip' })).toBeChecked();
+
+    const volume = screen.getByRole('spinbutton', { name: 'Track volume (%)' });
+    expect(volume).toHaveValue(100);
+    fireEvent.change(volume, { target: { value: '250' } });
+    // Held to twice the track's own volume.
+    expect(screen.getByRole('spinbutton', { name: 'Track volume (%)' })).toHaveValue(200);
+    expect(screen.getByText(/the track is cut to the clip’s length/)).toBeInTheDocument();
+    expect(screen.getByText('Cost: Free')).toBeInTheDocument();
+  });
 });
 
 describe('WorkflowNodeEditors', () => {

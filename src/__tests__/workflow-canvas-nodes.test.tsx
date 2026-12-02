@@ -500,6 +500,62 @@ describe('WorkflowCanvasNodes edge controls', () => {
     expect(screen.queryByRole('link', { name: 'Download the trimmed clip' })).not.toBeInTheDocument();
   });
 
+  it('draws a join with its four CLIP points in play order and an Add audio with a clip and a track in', () => {
+    const JoinNode = workflowCanvasNodeTypes['video-join'] as unknown as ComponentType<Record<string, unknown>>;
+    const AudioNode = workflowCanvasNodeTypes['video-audio'] as unknown as ComponentType<Record<string, unknown>>;
+    const join = createWorkflowNode('video-join', { x: 0, y: 0 });
+    const audio = createWorkflowNode('video-audio', { x: 0, y: 0 });
+
+    const { rerender } = render(<JoinNode id={join.id} data={join.data} dragging={false} />);
+    for (const point of [1, 2, 3, 4]) {
+      expect(screen.getByText(`CLIP ${point}`)).toBeInTheDocument();
+      expect(screen.getByTestId(`workflow-handle-target-clip-${point}`)).toBeInTheDocument();
+    }
+    // Top to bottom in the order they play.
+    const tops = [1, 2, 3, 4].map((point) => parseFloat((screen.getByTestId(`workflow-handle-target-clip-${point}`) as HTMLElement).style.top));
+    expect([...tops].sort((left, right) => left - right)).toEqual(tops);
+    expect(screen.getByTestId('workflow-handle-source-video')).toBeInTheDocument();
+    expect(screen.getByText('Other shapes fitted with bars')).toBeInTheDocument();
+    expect(screen.getByText('Free • 2 to 4 clips, each up to 60 s')).toBeInTheDocument();
+    rerender(<JoinNode id={join.id} data={{ ...join.data, fit: 'fill' }} dragging={false} />);
+    expect(screen.getByText('Other shapes cropped to fill')).toBeInTheDocument();
+
+    rerender(<AudioNode id={audio.id} data={audio.data} dragging={false} />);
+    expect(screen.getByText('CLIP')).toBeInTheDocument();
+    expect(screen.getByText('AUDIO')).toBeInTheDocument();
+    expect(screen.getByTestId('workflow-handle-target-video')).toBeInTheDocument();
+    expect(screen.getByTestId('workflow-handle-target-audio')).toBeInTheDocument();
+    expect(screen.getByTestId('workflow-handle-source-video')).toBeInTheDocument();
+    expect(screen.getByText('Replaces the clip’s sound • plays once • 100%')).toBeInTheDocument();
+    rerender(<AudioNode id={audio.id} data={{ ...audio.data, mode: 'mix', loop: true, trackVolume: 0.6 }} dragging={false} />);
+    expect(screen.getByText('Over the clip’s sound • loops • 60%')).toBeInTheDocument();
+
+    rerender(
+      <AudioNode
+        id={audio.id}
+        data={{ ...audio.data, __runtime: { capabilityValidation: { issues: [{ code: 'track-required', message: 'Add audio needs a track. Connect an audio output to its AUDIO point.' }] } } }}
+        dragging={false}
+      />,
+    );
+    expect(screen.getByText('Add audio needs a track. Connect an audio output to its AUDIO point.')).toBeInTheDocument();
+
+    const ran = (data: Record<string, unknown>, outputUrl: string) => ({
+      ...data,
+      runState: { status: 'succeeded', generationId: null, outputUrl, error: null, cost: null, updatedAt: '2026-12-02T10:00:00.000Z' },
+    });
+    rerender(<JoinNode id={join.id} data={ran(join.data, 'generated_videos/user-1/workflow-output-run-1-join.mp4')} dragging={false} />);
+    expect(screen.getByRole('link', { name: 'Download the joined clip' })).toHaveAttribute(
+      'href',
+      '/api/media?bucket=generated_videos&path=user-1%2Fworkflow-output-run-1-join.mp4&download=1&filename=joined.mp4',
+    );
+    expect(screen.getByRole('button', { name: 'Open joined clip' })).toBeInTheDocument();
+    rerender(<AudioNode id={audio.id} data={ran(audio.data, 'generated_videos/user-1/workflow-output-run-1-audio.mp4')} dragging={false} />);
+    expect(screen.getByRole('link', { name: 'Download the clip with its new sound' })).toHaveAttribute(
+      'href',
+      '/api/media?bucket=generated_videos&path=user-1%2Fworkflow-output-run-1-audio.mp4&download=1&filename=with-audio.mp4',
+    );
+  });
+
   it('renders a typed approval checkpoint and resumes an awaiting run from the node', () => {
     const graph = createTemplateReadyStarterGraph();
     const node = graph.nodes.find((candidate) => candidate.type === 'approval-gate');

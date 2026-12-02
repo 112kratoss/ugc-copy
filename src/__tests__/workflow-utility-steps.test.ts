@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Node's Blob, which an output is uploaded through: jsdom's has no stream().
 import { spawnSync } from 'node:child_process';
-import { closeSync, openSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, rmSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +12,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import {
   MEDIA_EDIT_CLIP_TIMEOUT_MS,
   MEDIA_EDIT_FRAME_TIMEOUT_MS,
+  MEDIA_EDIT_JOIN_MAX_INPUT_BYTES,
+  MEDIA_EDIT_JOIN_TIMEOUT_MS,
   MEDIA_EDIT_MAX_INPUT_SECONDS,
   probeMediaEditInput,
 } from '@/lib/media-edit';
@@ -21,10 +23,13 @@ import {
   createWorkflowNode,
   normalizeWorkflowGraph,
   WORKFLOW_UTILITY_MAX_INPUT_SECONDS,
+  type AudioInputNodeData,
+  type VideoAudioNodeData,
   type VideoFrameNodeData,
   type VideoInputNodeData,
   type VideoTrimNodeData,
   type WorkflowCanvasGraph,
+  type WorkflowHandleType,
   type WorkflowNodeKind,
 } from '@/lib/workflow-canvas';
 import {
@@ -42,9 +47,18 @@ import {
 const stagedRemoteMedia = vi.hoisted(() => ({ stageAllowlistedRemoteMedia: vi.fn() }));
 vi.mock('@/lib/staged-remote-media', () => stagedRemoteMedia);
 
+// This file's staging keeps to a root of its own. The capacity scan of a shared root opens other
+// files' workspaces, and one removed under it reads as unsafe (a race in staging-workspace.ts):
+// with many cuts here, a run of the whole suite could meet it.
+const ownTmp = mkdtempSync(path.join(os.tmpdir(), 'utility-steps-staging-'));
+process.env.TMPDIR = ownTmp;
+afterAll(() => rmSync(ownTmp, { recursive: true, force: true }));
+
 let directory: string;
 let redThenBlue = '';
 let tooLong = '';
+let tallGreen = '';
+let tone = '';
 
 function encode(file: string, args: string[]) {
   const result = spawnSync(getFfmpegPath(), ['-hide_banner', '-loglevel', 'error', ...args, '-y', file], { encoding: 'utf8' });
@@ -62,6 +76,10 @@ beforeAll(async () => {
   ]);
   tooLong = path.join(directory, 'too-long.mp4');
   encode(tooLong, ['-f', 'lavfi', '-i', `color=c=black:s=32x18:r=1:d=${MEDIA_EDIT_MAX_INPUT_SECONDS + 15}`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p']);
+  tallGreen = path.join(directory, 'tall-green.mp4');
+  encode(tallGreen, ['-f', 'lavfi', '-i', 'color=c=lime:s=90x160:r=25:d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p']);
+  tone = path.join(directory, 'tone.mp3');
+  encode(tone, ['-f', 'lavfi', '-i', 'sine=frequency=880:duration=1', '-c:a', 'libmp3lame']);
 }, 60_000);
 
 afterAll(async () => {
@@ -96,6 +114,8 @@ function storage(options: {
   uploadError?: { message: string; status?: number; statusCode?: string };
   rateLimited?: boolean;
   guest?: boolean;
+  /** A file's size as storage reads it, by its path in its bucket; 4 KiB otherwise. */
+  sizes?: Record<string, number>;
 } = {}) {
   const calls: string[] = [];
   const uploads: Upload[] = [];
@@ -125,7 +145,7 @@ function storage(options: {
       from: (bucket: string) => ({
         info: async (filePath: string) => {
           calls.push(`info ${bucket}/${filePath}`);
-          return { data: { size: 4096 }, error: null };
+          return { data: { size: options.sizes?.[`${bucket}/${filePath}`] ?? 4096 }, error: null };
         },
         createSignedUrl: async (filePath: string) => {
           calls.push(`sign ${bucket}/${filePath}`);
@@ -395,7 +415,7 @@ describe('executeWorkflowUtilityNode', () => {
     const { graph, node } = graphWith('video-frame');
     expect(await run({ supabase: guest.supabase, graph, nodeId: node.id })).toMatchObject({
       status: 'failed',
-      error_message: 'Cutting clips is free for signed-in accounts. Sign in, then run this step again.',
+      error_message: 'Editing clips is free for signed-in accounts. Sign in, then run this step again.',
     });
     expect(guest.counted).toEqual([]);
     expect(guest.calls).toEqual([]);
@@ -472,14 +492,277 @@ describe('executeWorkflowUtilityNode', () => {
   });
 });
 
+/** Uploaded clips into a join, each on the CLIP point `points` names, wired in the order given. */
+function joinGraph(points: Array<{ handle: WorkflowHandleType; storagePath: string | null; title?: string }>, fit: 'fit' | 'fill' = 'fit') {
+  const join = createWorkflowNode('video-join', { x: 400, y: 0 });
+  const clips = points.map((point, index) => {
+    const clip = createWorkflowNode('video-input', { x: 0, y: index * 200 });
+    return {
+      ...clip,
+      data: {
+        ...(clip.data as VideoInputNodeData),
+        ...(point.title ? { title: point.title } : {}),
+        storagePath: point.storagePath,
+        videoUrl: point.storagePath ? `https://project.supabase.co/storage/v1/object/sign/${point.storagePath}?token=t` : null,
+        durationSeconds: 2,
+      },
+    };
+  });
+  const graph = normalizeWorkflowGraph({
+    nodes: [...clips, { ...join, data: { ...join.data, fit } }],
+    edges: points.map((point, index) => createCanvasEdge(clips[index]!.id, 'video', join.id, point.handle)),
+  });
+  return { graph, node: graph.nodes.find((candidate) => candidate.id === join.id)!, clips };
+}
+
+/** An uploaded clip and an uploaded track into an Add audio step, set as `data` says. */
+function audioGraph(track: Partial<AudioInputNodeData> | null, data: Partial<VideoAudioNodeData> = {}) {
+  const { graph: clipGraph, input } = graphWith('video-trim');
+  const step = createWorkflowNode('video-audio', { x: 300, y: 0 });
+  const audio = createWorkflowNode('audio-input', { x: 0, y: 200 });
+  const graph = normalizeWorkflowGraph({
+    nodes: [
+      clipGraph.nodes.find((node) => node.id === input.id)!,
+      { ...step, data: { ...(step.data as VideoAudioNodeData), ...data } },
+      ...(track ? [{
+        ...audio,
+        data: {
+          ...(audio.data as AudioInputNodeData),
+          storagePath: 'generated_audio/user-1/workflow-input-2-track.mp3',
+          audioUrl: 'https://project.supabase.co/storage/v1/object/sign/generated_audio/user-1/workflow-input-2-track.mp3?token=t',
+          ...track,
+        },
+      }] : []),
+    ],
+    edges: [
+      createCanvasEdge(input.id, 'video', step.id, 'video'),
+      ...(track ? [createCanvasEdge(audio.id, 'audio', step.id, 'audio')] : []),
+    ],
+  });
+  return { graph, node: graph.nodes.find((node) => node.id === step.id)!, input, track: audio };
+}
+
+async function probeUpload(bytes: Buffer, name: string) {
+  const copy = path.join(directory, name);
+  await writeFile(copy, bytes);
+  const fd = openSync(copy, 'r');
+  try {
+    return await probeMediaEditInput({ path: copy, leaseFd: fd });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+describe('executeWorkflowUtilityNode: joins and tracks', () => {
+  it('joins the clips in the order of their CLIP points, whatever order they were wired in', async () => {
+    const { supabase, calls, uploads } = storage();
+    const first = stages(redThenBlue);
+    const second = stages(tallGreen);
+    // CLIP 2 wired first: the join still plays CLIP 1 first.
+    const { graph, node, clips } = joinGraph([
+      { handle: 'clip-2', storagePath: 'generated_videos/user-1/workflow-input-2-clip.mp4' },
+      { handle: 'clip-1', storagePath: 'generated_videos/user-1/workflow-input-1-clip.mp4' },
+    ]);
+
+    const result = await run({ supabase, graph, nodeId: node.id });
+
+    const filePath = `user-1/${WORKFLOW_OUTPUT_FILE_PREFIX}run-1-${node.id}.mp4`;
+    expect(result).toMatchObject({
+      status: 'succeeded',
+      input_snapshot: { sourceNodeIds: [clips[1]!.id, clips[0]!.id], fit: 'fit' },
+      output_snapshot: { outputUrl: `generated_videos/${filePath}`, outputKind: 'video', clipSeconds: [2, 1] },
+    });
+    const snapshot = (result as unknown as { output_snapshot: { durationSeconds: number } }).output_snapshot;
+    expect(snapshot.durationSeconds).toBeCloseTo(3, 1);
+    // Each clip read by its stored name, one after another, then the result kept.
+    expect(calls).toEqual([
+      'info generated_videos/user-1/workflow-input-1-clip.mp4',
+      'sign generated_videos/user-1/workflow-input-1-clip.mp4',
+      'info generated_videos/user-1/workflow-input-2-clip.mp4',
+      'sign generated_videos/user-1/workflow-input-2-clip.mp4',
+      `upload generated_videos/${filePath}`,
+    ]);
+    const probe = await probeUpload(uploads[0]!.bytes, 'joined-upload.mp4');
+    // Fitted to the first clip's frame, with sound throughout (silence where a clip has none).
+    expect(probe).toMatchObject({ width: 160, height: 90, hasAudio: true });
+    expect(probe.durationSeconds).toBeCloseTo(3, 0);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('stages one clip per point, the first, however many edges a saved graph gives a point', async () => {
+    const { supabase, calls } = storage();
+    stages(redThenBlue);
+    stages(tallGreen);
+    const points = [
+      { handle: 'clip-1' as WorkflowHandleType, storagePath: 'generated_videos/user-1/workflow-input-1-clip.mp4' },
+      { handle: 'clip-2' as WorkflowHandleType, storagePath: 'generated_videos/user-1/workflow-input-2-clip.mp4' },
+      ...Array.from({ length: 30 }, (_, index) => ({
+        handle: (index % 2 ? 'clip-1' : 'clip-2') as WorkflowHandleType,
+        storagePath: `generated_videos/user-1/workflow-input-extra-${index}.mp4`,
+      })),
+    ];
+    const { graph, node } = joinGraph(points);
+
+    expect(await run({ supabase, graph, nodeId: node.id })).toMatchObject({ status: 'succeeded', output_snapshot: { clipSeconds: [2, 1] } });
+    expect(stagedRemoteMedia.stageAllowlistedRemoteMedia).toHaveBeenCalledTimes(2);
+    expect(calls.filter((call) => call.startsWith('sign'))).toEqual([
+      'sign generated_videos/user-1/workflow-input-1-clip.mp4',
+      'sign generated_videos/user-1/workflow-input-2-clip.mp4',
+    ]);
+  });
+
+  it('starts no join when staging its clips left too little time for it', async () => {
+    const { supabase, uploads } = storage();
+    const first = stages(redThenBlue);
+    const second = stages(tallGreen);
+    const { graph, node } = joinGraph([
+      { handle: 'clip-1', storagePath: 'generated_videos/user-1/workflow-input-1-clip.mp4' },
+      { handle: 'clip-2', storagePath: 'generated_videos/user-1/workflow-input-2-clip.mp4' },
+    ]);
+    await expect(executeWorkflowUtilityNode({
+      supabase, userId: 'user-1', runId: 'run-1', node, graph,
+      ffmpegDeadlineMs: Date.now() + workflowUtilityStepTimeLimitMs({ type: 'video-join' }) - 1_000,
+    })).rejects.toBeInstanceOf(WorkflowUtilityStepOutOfTimeError);
+    expect(uploads).toEqual([]);
+    // Both clips were let go.
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a join’s clips together to one upload’s worth, and lets go of what it staged', async () => {
+    const { supabase, calls, uploads } = storage({
+      sizes: { 'generated_videos/user-1/workflow-input-1-clip.mp4': MEDIA_EDIT_JOIN_MAX_INPUT_BYTES - 1024 },
+    });
+    const first = stages(redThenBlue);
+    const { graph, node } = joinGraph([
+      { handle: 'clip-1', storagePath: 'generated_videos/user-1/workflow-input-1-clip.mp4' },
+      { handle: 'clip-2', storagePath: 'generated_videos/user-1/workflow-input-2-clip.mp4' },
+    ]);
+
+    expect(await run({ supabase, graph, nodeId: node.id })).toMatchObject({
+      status: 'failed',
+      error_message: `Clips of up to ${Math.floor(MEDIA_EDIT_JOIN_MAX_INPUT_BYTES / 1024 / 1024)} MB together can be joined.`,
+    });
+    // The second clip is never linked or staged; the first is let go.
+    expect(calls).not.toContain('sign generated_videos/user-1/workflow-input-2-clip.mp4');
+    expect(stagedRemoteMedia.stageAllowlistedRemoteMedia).toHaveBeenCalledTimes(1);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(uploads).toEqual([]);
+  });
+
+  it('never joins a clip that is not the account’s own, and says which clip is missing', async () => {
+    const theirs = storage();
+    const first = stages(redThenBlue);
+    const foreign = joinGraph([
+      { handle: 'clip-1', storagePath: 'generated_videos/user-1/workflow-input-1-clip.mp4' },
+      { handle: 'clip-2', storagePath: 'generated_videos/user-2/workflow-input-2-clip.mp4' },
+    ]);
+    expect(await run({ supabase: theirs.supabase, graph: foreign.graph, nodeId: foreign.node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'This clip is not one of your files. Connect a clip you uploaded or made.',
+    });
+    expect(theirs.calls.some((call) => call.includes('user-2'))).toBe(false);
+    expect(first).toHaveBeenCalledTimes(1);
+
+    const empty = storage();
+    const missing = joinGraph([
+      { handle: 'clip-1', storagePath: 'generated_videos/user-1/workflow-input-1-clip.mp4' },
+      { handle: 'clip-2', storagePath: null, title: 'Second shot' },
+    ]);
+    expect(await run({ supabase: empty.supabase, graph: missing.graph, nodeId: missing.node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'Second shot has no video yet. Run or upload it first.',
+    });
+
+    const lone = joinGraph([{ handle: 'clip-1', storagePath: 'generated_videos/user-1/workflow-input-1-clip.mp4' }]);
+    expect(await run({ supabase: empty.supabase, graph: lone.graph, nodeId: lone.node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'Join clips needs at least 2 clips. Connect them to its CLIP points in the order they play.',
+    });
+    // Nothing is counted or read for a join that cannot run.
+    expect(empty.counted).toEqual([]);
+    expect(empty.calls).toEqual([]);
+  });
+
+  it('puts the track on the clip, at the clip’s length, reading the track from the account’s audio', async () => {
+    const { supabase, calls, uploads } = storage();
+    const clipStaged = stages(redThenBlue);
+    const trackStaged = stages(tone);
+    const { graph, node, input, track } = audioGraph({}, { mode: 'replace', loop: true, trackVolume: 0.8 });
+
+    const result = await run({ supabase, graph, nodeId: node.id });
+
+    const filePath = `user-1/${WORKFLOW_OUTPUT_FILE_PREFIX}run-1-${node.id}.mp4`;
+    expect(result).toMatchObject({
+      status: 'succeeded',
+      input_snapshot: { sourceNodeId: input.id, trackNodeId: track.id, mode: 'replace', loop: true, trackVolume: 0.8 },
+      output_snapshot: { outputUrl: `generated_videos/${filePath}`, outputKind: 'video', clipSeconds: 2, durationSeconds: 2 },
+    });
+    expect(calls).toEqual([
+      'info generated_videos/user-1/workflow-input-1-clip.mp4',
+      'sign generated_videos/user-1/workflow-input-1-clip.mp4',
+      'info generated_audio/user-1/workflow-input-2-track.mp3',
+      'sign generated_audio/user-1/workflow-input-2-track.mp3',
+      `upload generated_videos/${filePath}`,
+    ]);
+    // The staged track is read as a track: the stager is asked for audio.
+    expect(stagedRemoteMedia.stageAllowlistedRemoteMedia.mock.calls[1]![0]).toMatchObject({ kind: 'audio' });
+    const probe = await probeUpload(uploads[0]!.bytes, 'with-track-upload.mp4');
+    expect(probe).toMatchObject({ width: 160, height: 90, hasAudio: true });
+    expect(probe.durationSeconds).toBeCloseTo(2, 0);
+    expect(clipStaged).toHaveBeenCalledTimes(1);
+    expect(trackStaged).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads a track only from the account’s own audio, never a clip’s bucket or a kept input', async () => {
+    for (const storagePath of [
+      'generated_audio/user-2/workflow-input-2-track.mp3',
+      'generated_videos/user-1/workflow-input-2-track.mp4',
+      'generation_inputs/user-1/run-1/02-reference.mp3',
+    ]) {
+      const { supabase, calls } = storage();
+      const clipStaged = stages(redThenBlue);
+      const { graph, node } = audioGraph({ storagePath });
+      expect(await run({ supabase, graph, nodeId: node.id }), storagePath).toMatchObject({
+        status: 'failed',
+        error_message: 'This track is not one of your files. Connect a track you uploaded or made.',
+      });
+      expect(calls.filter((call) => call.includes('track')), storagePath).toEqual([]);
+      expect(clipStaged, storagePath).toHaveBeenCalledTimes(1);
+      stagedRemoteMedia.stageAllowlistedRemoteMedia.mockReset();
+    }
+  });
+
+  it('says it is missing a track before counting or reading anything', async () => {
+    const { supabase, calls, counted } = storage();
+    const none = audioGraph(null);
+    expect(await run({ supabase, graph: none.graph, nodeId: none.node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'The connected track has no audio yet. Run or upload it first.',
+    });
+    const empty = audioGraph({ storagePath: null, audioUrl: null, title: 'Voiceover take' });
+    expect(await run({ supabase, graph: empty.graph, nodeId: empty.node.id })).toMatchObject({
+      status: 'failed',
+      error_message: 'Voiceover take has no audio yet. Run or upload it first.',
+    });
+    expect(counted).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+});
+
 describe('when a utility step may start', () => {
   it('starts a step only while its whole time limit, and the room around it, fits in the function', () => {
     expect(workflowUtilityStepTimeLimitMs({ type: 'video-frame' })).toBe(MEDIA_EDIT_FRAME_TIMEOUT_MS);
     expect(workflowUtilityStepTimeLimitMs({ type: 'video-trim' })).toBe(MEDIA_EDIT_CLIP_TIMEOUT_MS);
-    // Seconds into a 300 s function: a trim by 120 s, a frame by 210 s.
+    expect(workflowUtilityStepTimeLimitMs({ type: 'video-audio' })).toBe(MEDIA_EDIT_CLIP_TIMEOUT_MS);
+    expect(workflowUtilityStepTimeLimitMs({ type: 'video-join' })).toBe(MEDIA_EDIT_JOIN_TIMEOUT_MS);
+    // Seconds into a 300 s function: a join by 60 s, a trim or Add audio by 120 s, a frame by 210 s.
+    expect(latestWorkflowUtilityStepStartMs({ type: 'video-join' }, 0)).toBe(60_000);
     expect(latestWorkflowUtilityStepStartMs({ type: 'video-trim' }, 0)).toBe(120_000);
+    expect(latestWorkflowUtilityStepStartMs({ type: 'video-audio' }, 0)).toBe(120_000);
     expect(latestWorkflowUtilityStepStartMs({ type: 'video-frame' }, 0)).toBe(210_000);
-    for (const type of ['video-frame', 'video-trim'] as const) {
+    for (const type of ['video-frame', 'video-trim', 'video-join', 'video-audio'] as const) {
       expect(latestWorkflowUtilityStepStartMs({ type }, 1_000) + workflowUtilityStepTimeLimitMs({ type }))
         .toBeLessThan(1_000 + WORKFLOW_WORKER_INVOCATION_MS);
     }

@@ -100,7 +100,10 @@ export function getNodePreviewKind(nodeType: WorkflowNodeKind): PreviewMediaKind
     return 'image';
   }
 
-  if (nodeType === 'video-input' || nodeType === 'video-generate' || nodeType === 'motion-generate' || nodeType === 'video-trim') {
+  if (
+    nodeType === 'video-input' || nodeType === 'video-generate' || nodeType === 'motion-generate'
+    || nodeType === 'video-trim' || nodeType === 'video-join' || nodeType === 'video-audio'
+  ) {
     return 'video';
   }
 

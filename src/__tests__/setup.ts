@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { configure } from '@testing-library/react';
-import { afterEach, vi } from 'vitest';
+import { afterAll, afterEach, vi } from 'vitest';
 
 import { resetFeedbackState } from '@/components/feedback-state';
 import { forgetAccountReads } from '@/lib/browser-account-reads';
@@ -74,4 +74,17 @@ if (typeof Element !== 'undefined') {
 afterEach(() => {
   resetFeedbackState();
   forgetAccountReads();
+});
+
+// Razorpay's checkout.js never loads in jsdom, so the timer that gives up on it after 20 s
+// (`loadRazorpayCheckout`) outlives a test that drew a top-up panel. Firing after the file's
+// window was torn down, it threw "window is not defined" and failed a run in which every test
+// passed (2026-12-02, from create-motion-client). Every file ends by failing the checkout scripts
+// still loading, which clears their timers while the window is there; each caller of the loader
+// already handles a failed load.
+afterAll(() => {
+  if (typeof document === 'undefined') return;
+  for (const script of document.querySelectorAll('script[src^="https://checkout.razorpay.com/"]')) {
+    script.dispatchEvent(new Event('error'));
+  }
 });

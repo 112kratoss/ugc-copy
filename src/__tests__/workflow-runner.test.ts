@@ -644,6 +644,8 @@ const STEP_START_SERVICES: Record<WorkflowNodeKind, StepStartService | null> = {
   // Cut by the worker itself on the server, never through a start (workflow-utility-steps.ts).
   'video-frame': null,
   'video-trim': null,
+  'video-join': null,
+  'video-audio': null,
 };
 
 /** One node of the kind as the canvas makes it, with the inputs it needs to start. */
