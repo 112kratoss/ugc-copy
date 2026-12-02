@@ -37,12 +37,15 @@ const PURCHASES_ENTRY = path.join('react-native-purchases', 'dist', 'purchases.j
 const purchasesBrowserStub = path.join(__dirname, 'bundler', 'revenuecat-browser-stub.js');
 
 // Every Expo Router layout loads the NativeTabs trigger (withLayoutContext checks
-// each child against it). On Android the trigger's Material icon converter
-// imports expo-symbols, which requires all seven weights of the Material Symbols
-// font: about 3 MB of every Play download of 0.1.6. The app has no NativeTabs,
-// so Android gets the converter Expo ships for the other platforms, which draws
-// no icon, and the fonts drop out of the bundle.
-const NATIVE_TAB_TRIGGER = path.join('expo-router', 'build', 'native-tabs', 'NativeTabTrigger.js');
+// each child against it). On Android the trigger's icon options load the
+// Material icon converter, which imports expo-symbols, and that requires all
+// seven weights of the Material Symbols font: about 3 MB of every Play download
+// of 0.1.6. Since Expo Router 58 expo-symbols is an optional peer, required
+// inside a try, and nothing here installs it, so none of it is bundled today;
+// this keeps it so should anything install it. The app has no NativeTabs, so
+// Android gets the converter Expo ships for the other platforms, which draws no
+// icon.
+const OPTIONS_ICON_CONVERTER = path.join('expo-router', 'build', 'native-tabs', 'utils', 'optionsIconConverter.android.js');
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
   if (moduleName.startsWith(LUCIDE_ESM_PREFIX)) {
@@ -60,12 +63,12 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   }
   if (
     platform === 'android'
-    && moduleName === './utils/materialIconConverter'
-    && context.originModulePath.endsWith(NATIVE_TAB_TRIGGER)
+    && moduleName === './materialIconConverter'
+    && context.originModulePath.endsWith(OPTIONS_ICON_CONVERTER)
   ) {
     return {
       type: 'sourceFile',
-      filePath: path.join(path.dirname(context.originModulePath), 'utils', 'materialIconConverter.js'),
+      filePath: path.join(path.dirname(context.originModulePath), 'materialIconConverter.js'),
     };
   }
   return context.resolveRequest(context, moduleName, platform);

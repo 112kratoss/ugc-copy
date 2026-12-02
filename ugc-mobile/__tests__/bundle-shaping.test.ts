@@ -137,32 +137,45 @@ describe('metro resolution', () => {
     expect(existsSync(resolution.filePath ?? '')).toBe(true);
   });
 
-  const nativeTabs = path.join(mobileRoot, 'node_modules/expo-router/build/native-tabs');
+  const iconOptions = path.join(mobileRoot, 'node_modules/expo-router/build/native-tabs/utils/optionsIconConverter.android.js');
 
   it("gives Android Expo Router's other-platform icon converter, which never reaches expo-symbols", () => {
-    const resolution = resolve('./utils/materialIconConverter', 'android', path.join(nativeTabs, 'NativeTabTrigger.js'));
+    const resolution = resolve('./materialIconConverter', 'android', iconOptions);
 
-    expect(resolution).toEqual({ type: 'sourceFile', filePath: path.join(nativeTabs, 'utils', 'materialIconConverter.js') });
+    expect(resolution).toEqual({ type: 'sourceFile', filePath: path.join(path.dirname(iconOptions), 'materialIconConverter.js') });
     expect(readFileSync(resolution.filePath ?? '', 'utf8')).not.toContain('require(');
   });
 
   it('leaves the icon converter to Metro on iOS and for any other importer', () => {
-    expect(resolve('./utils/materialIconConverter', 'ios', path.join(nativeTabs, 'NativeTabTrigger.js'))).toEqual({ type: 'default' });
-    expect(resolve('./utils/materialIconConverter', 'android', path.join(mobileRoot, 'lib/icons.ts'))).toEqual({ type: 'default' });
+    expect(resolve('./materialIconConverter', 'ios', iconOptions)).toEqual({ type: 'default' });
+    expect(resolve('./materialIconConverter', 'android', path.join(mobileRoot, 'lib/icons.ts'))).toEqual({ type: 'default' });
   });
 });
 
 describe('Material Symbols on Android', () => {
   const router = path.join(mobileRoot, 'node_modules/expo-router/build');
-  const requiring = (specifier: string) => filesUnder(router, /\.js$/)
-    .filter((file) => readFileSync(file, 'utf8').includes(`require("${specifier}")`))
-    .map((file) => path.relative(router, file));
+  /** Each file of the router's build that requires a matching specifier, with those specifiers. */
+  const requiring = (matches: (specifier: string) => boolean) => Object.fromEntries(
+    filesUnder(router, /\.js$/)
+      .map((file) => [
+        path.relative(router, file),
+        [...readFileSync(file, 'utf8').matchAll(/require\((["'])([^"']+)\1\)/g)].map(([, , specifier]) => specifier).filter(matches),
+      ] as const)
+      .filter(([, specifiers]) => specifiers.length > 0),
+  );
 
   it('reaches the bundle only through the icon converter the redirect replaces', () => {
-    // An SDK update that imports expo-symbols anywhere else brings all seven
-    // font weights back, and needs the redirect in metro.config.js revisited.
-    expect(requiring('expo-symbols')).toEqual(['native-tabs/utils/materialIconConverter.android.js']);
-    expect(requiring('./utils/materialIconConverter')).toEqual(['native-tabs/NativeTabTrigger.js']);
+    // Expo Router 58 requires expo-symbols, an optional peer, in one shim, and
+    // only the Android Material icon converter loads that. An SDK update that
+    // imports it anywhere else brings all seven font weights back once anything
+    // installs it, and needs the redirect in metro.config.js revisited.
+    expect(requiring((specifier) => specifier.endsWith('expo-symbols'))).toEqual({
+      'native-tabs/utils/materialIconConverter.android.js': ['../../optional-libraries/expo-symbols'],
+      'optional-libraries/expo-symbols.js': ['expo-symbols'],
+    });
+    expect(requiring((specifier) => specifier.endsWith('materialIconConverter'))).toEqual({
+      'native-tabs/utils/optionsIconConverter.android.js': ['./materialIconConverter'],
+    });
   });
 
   it('is never drawn by the app: no NativeTabs, no SymbolView', () => {

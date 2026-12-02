@@ -1,7 +1,8 @@
-import { StackRouter, type ParamListBase, type StackNavigationState } from 'expo-router/build/react-navigation/routers/index.js';
 import { describe, expect, it } from 'vitest';
 
 import { popToRemixCreator, remixCreatorBelowReel, removeRemixCreator } from '../lib/remix-creator-under-reel';
+
+import { rootStackAfter, rootStackOf, type RootStackState } from './fixtures/root-stack-router';
 
 const tabs = { key: 'tabs-1', name: '(tabs)' };
 const creator = (params: Record<string, string | string[]>, key = 'create-1') => ({ key, name: 'create/[tool]', params: { tool: 'video', ...params } });
@@ -50,23 +51,12 @@ describe('remixCreatorBelowReel', () => {
   });
 });
 
-// The actions run through React Navigation's own stack router, as the app's root stack runs them.
-describe('the stack actions, through StackRouter', () => {
-  const router = StackRouter({});
-  const options = { routeNames: ['(tabs)', 'create/[tool]', 'viewer', 'creators/[username]'], routeParamList: {}, routeGetIdList: {} };
-  const asNavigationState = (routes: { key: string; name: string; params?: object }[]) => ({
-    stale: false as const,
-    type: 'stack' as const,
-    key: 'root',
-    index: routes.length - 1,
-    routeNames: options.routeNames,
-    preloadedRoutes: [],
-    routes,
-  }) as unknown as StackNavigationState<ParamListBase>;
-  const keysAfter = (state: StackNavigationState<ParamListBase>, action: ReturnType<typeof popToRemixCreator>) => {
-    const next = router.getStateForAction(state, action as unknown as Parameters<typeof router.getStateForAction>[1], options);
-    return next && 'routes' in next ? next.routes.map((route) => route.key) : null;
-  };
+// The actions run through the router the app's root stack is built with.
+describe("the stack actions, through the root stack's router", () => {
+  const asNavigationState = (routes: { key: string; name: string; params?: object }[]) =>
+    rootStackOf('root', ['(tabs)', 'create/[tool]', 'viewer', 'creators/[username]'], routes);
+  const keysAfter = (state: RootStackState, action: ReturnType<typeof popToRemixCreator>) =>
+    rootStackAfter(state, action)?.routes.map((route) => route.key) ?? null;
 
   it('pops back to the creator, every screen on it going', () => {
     const routes = [tabs, creator({ remix: 'gen-9', remixPost: 'post-9' }), reel('viewer-0'), profile, reel()];

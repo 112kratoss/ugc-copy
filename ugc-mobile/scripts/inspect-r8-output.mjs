@@ -232,6 +232,23 @@ function* kotlinFiles(dir) {
 }
 
 /**
+ * Every installed copy of `expo` and the `expo-*` packages, wherever npm put
+ * it: a copy that cannot share the top level is nested under the package that
+ * needs it (since SDK 58, expo-modules-core itself sits under expo).
+ */
+function expoPackageDirs(modulesDir, depth = 0) {
+  if (depth > 4 || !existsSync(modulesDir)) return [];
+  return readdirSync(modulesDir).flatMap((entry) => {
+    const full = path.join(modulesDir, entry);
+    if (entry.startsWith('@')) {
+      return readdirSync(full).flatMap((scoped) => expoPackageDirs(path.join(full, scoped, 'node_modules'), depth + 1));
+    }
+    const own = entry === 'expo' || entry.startsWith('expo-') ? [{ packageName: entry, dir: full }] : [];
+    return [...own, ...expoPackageDirs(path.join(full, 'node_modules'), depth + 1)];
+  });
+}
+
+/**
  * Every record and enumerable declared by an installed Expo module, as fully
  * qualified class names. These are the classes expo-modules-core builds through
  * kotlin-reflect at runtime, so they must survive R8 with their members.
@@ -240,9 +257,8 @@ export function collectExpoReflectedTypes(root = projectRoot) {
   const modulesDir = path.join(root, 'node_modules');
   const found = new Map();
   if (!existsSync(modulesDir)) return [];
-  const packages = readdirSync(modulesDir).filter((name) => name === 'expo' || name.startsWith('expo-'));
-  for (const packageName of packages) {
-    const sourceRoot = path.join(modulesDir, packageName, 'android', 'src', 'main');
+  for (const { packageName, dir } of expoPackageDirs(modulesDir)) {
+    const sourceRoot = path.join(dir, 'android', 'src', 'main');
     for (const file of kotlinFiles(sourceRoot)) {
       const source = readFileSync(file, 'utf8');
       const importsRecord = source.includes(RECORD_IMPORT) || source.includes('package expo.modules.kotlin.records');
