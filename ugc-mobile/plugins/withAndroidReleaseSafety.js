@@ -8,7 +8,7 @@ const {
 } = require('expo/config-plugins');
 
 const PLUGIN_NAME = 'withAndroidReleaseSafety';
-const PLUGIN_VERSION = '5.0.0';
+const PLUGIN_VERSION = '5.1.0';
 const MATERIAL_COMPONENTS_VERSION = '1.14.0';
 
 // R8 release shape. Pinned by __tests__/android-config.test.ts; widened one
@@ -49,6 +49,18 @@ const RELEASE_PROPERTIES = {
   'android.enableShrinkResourcesInReleaseBuilds': 'true',
   'android.r8.optimizedResourceShrinking': 'true',
   'android.enableR8.fullMode': 'true',
+  // AGP 9.0 (React Native 0.87 on) changes two R8 defaults from AGP 8, each a
+  // widening no build of this app has launched with. Both stay at their AGP 8
+  // value until a device-verified build of their own:
+  //   - `-keep class A` still keeps A's default constructor
+  //     (`android.r8.strictFullModeForKeepRules`, true from AGP 9.0), for the
+  //     libraries' consumer rules as much as ours;
+  //   - a library's global options (-dontoptimize, -dontobfuscate) in its
+  //     consumer rules still apply rather than being dropped silently
+  //     (`android.r8.globalOptionsInConsumerRules.disallowed`, true from AGP
+  //     9.0). A release build's configuration.txt lists them.
+  'android.r8.strictFullModeForKeepRules': 'false',
+  'android.r8.globalOptionsInConsumerRules.disallowed': 'false',
   'org.gradle.jvmargs': '-Xmx3072m -XX:MaxMetaspaceSize=1536m',
   // Phase 5b. React Native's core Image is retired from app code
   // (__tests__/react-native-image-retired.test.ts), so Fresco's GIF and WebP

@@ -61,6 +61,12 @@ describe('mobile production release contracts', () => {
     );
     expect(easJson.cli.version).toBe('21.2.0');
     expect(easJson.cli.requireCommit).toBe(true);
+    // Every iOS build runs on an image chosen here, Xcode 27.2 as on the dev
+    // Mac, not the one the SDK's alias points at (Xcode 27.1 for sdk-58).
+    // eas-cli 21.2.0's eas.json schema takes any image name; EAS checks it.
+    for (const profile of ['development', 'preview', 'production']) {
+      expect(easJson.build[profile].ios?.image, profile).toBe('macos-tahoe-26.6-xcode-27.2');
+    }
     expect(easJson.build.production.env.MAGICBOOKLET_INCLUDE_DEV_CLIENT).toBe('false');
     // The source build of ReactAndroid for four ABIs overran the EAS free plan's
     // 45-minute limit (build 68 was cancelled in the last native step on

@@ -88,6 +88,21 @@ describe('Android native network config', () => {
       key: 'android.enableR8.fullMode',
       value: 'true',
     });
+    // AGP 9.0 made R8 stricter in two ways at once (its release notes, "Gradle
+    // properties' defaults"): `-keep class A` no longer keeps A's default
+    // constructor, and a library's -dontoptimize or -dontobfuscate is dropped.
+    // Neither has been launched on a device, so both stay at AGP 8's value,
+    // each to be widened by a build of its own.
+    expect(properties).toContainEqual({
+      type: 'property',
+      key: 'android.r8.strictFullModeForKeepRules',
+      value: 'false',
+    });
+    expect(properties).toContainEqual({
+      type: 'property',
+      key: 'android.r8.globalOptionsInConsumerRules.disallowed',
+      value: 'false',
+    });
     expect(properties).toContainEqual({
       type: 'property',
       key: 'org.gradle.jvmargs',

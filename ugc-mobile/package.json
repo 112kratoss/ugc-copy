@@ -6,8 +6,7 @@
   "expo": {
     "install": {
       "exclude": [
-        "react-native",
-        "@shopify/flash-list"
+        "react-native"
       ]
     },
     "autolinking": {
