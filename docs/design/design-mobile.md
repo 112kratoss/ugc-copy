@@ -367,6 +367,8 @@ These screens push over the tabs:
 
 Every pushed screen has a real way back, including its loading and error states. Forms and settings should not feel like feed pages.
 
+**A creator's page** (`components/creator-profile-screen.tsx`) is drawn on a phone's page, 430pt at most and centred, in two columns. A wider window gets the whole width and as many columns as keep a tile about a phone's (`CREATOR_GRID` in `lib/profile-grid-layout.ts`): three unfolded, four on a tablet held upright, six held sideways. The header, the sticky tabs, the tools rows and the empty and blocked states sit in the readable column (640pt, centred), and the loading skeleton takes the page's columns. A change of columns keeps the first tile on screen where it was, as on Profile (rule 5 of `lib/keyed-masonry-layouts.ts`).
+
 ## Overlays
 
 - **Menus** (`components/native-menu.tsx`, described in `lib/native-menu.ts`): a ••• opens a menu anchored to it. On iOS it is a SwiftUI `Menu`, which from iOS 26 grows out of the button and back into it. On Android the app draws it (`components/anchored-menu.tsx`): Material 3's dropdown, as Expo UI binds it, lets an app set its fill colour and nothing else.
@@ -513,6 +515,7 @@ Rules:
   - A pin's picture is capped at the phone's tallest shape (320 over the 189.7-wide pin), not at a fixed 320. A fixed cap cut tall pictures into wide strips on two stretched columns.
   - A fold, an unfold or a turn keeps the reader on the post they were looking at, drawn in the same frame (rule 4 in `lib/keyed-masonry-layouts.ts`, followed by `useKeyedMasonryPlace`).
   - In a wide grid the first page (12 posts) fills less than a screen, so Explore reads its second page as it opens (`lib/feed-pagination.ts`).
+- **Search's posts follow the window too** (`lib/search-post-grid.ts`). A phone keeps two across, and one at the accessibility text sizes. A wider window draws Explore's columns (`SHOWCASE_GRID`) at the standard sizes; at the accessibility sizes it keeps each card wide (277 to 420pt, `SEARCH_POST_GRID_LARGE_TEXT`), two unfolded and on a tablet held upright, four held sideways, rather than stretch one card across a tablet. Pictures keep the phone's tallest shape there, as Explore's pins do (`searchPostMaxMediaHeight`); a phone keeps its 320. The posts are a view in the search's scroll view, not a list, so a change of columns redraws them in place and keeps the screen's offset, not the post.
 
 ### The reel
 
@@ -642,6 +645,11 @@ Create is a prompt-first single page for Image, Video and Motion, not a wizard.
 - A signed-out profile invites sign-in without looking broken.
 - Each segment's empty state says what will appear there.
 - Creations and Posts each have independent Active / Archived filters, counted with the server's totals (the profile's `stats`, the rules the lists apply) and with the loaded items only where a server sends none. Creations adds Failed between them while a run failed, and keeps it while it is chosen, so clearing the last failure leaves its empty state in place; its rows are the failed runs, paged on their own (`status=failed`) so a large library is not read to find them, each opening the run's status page, and the Rendering strip stays above them. Archived creations are paged on their own too (`archived=only`), and open their scoped management feed for restoring, which reads the same pages. The filter reuses the existing accessible Pressable radio controls and theme tokens on both platforms, and its row wraps at larger text sizes; no new native module or gesture is needed.
+
+- **On a wider window** (foldables and tablets plan, 2026-12-02; `lib/profile-grid-layout.ts`):
+  - The grid follows the window, not the device (`lib/window-class.ts`). A phone keeps its three columns, drawn exactly as before. A wider window gets as many as keep a tile about a phone's (`PROFILE_GRID`): four unfolded, five on a tablet held upright, eight held sideways, evenly spaced to the same 18pt edges.
+  - The title, the header and its cards, the segmented control, the filter chips and an empty state sit in the readable column (640pt, centred, `readableColumnMaxWidth`), above a grid that spans the window. On a phone they run edge to edge as before.
+  - A fold, an unfold or a turn keeps the tile at the top of the screen in place, drawn as the list lands: FlashList's own `maintainVisibleContentPosition` (on for this list) follows it by key, and rule 5 of `lib/keyed-masonry-layouts.ts` moves FlashList's offset in the same pass so it finds the tile however far down the grid (`__tests__/flash-list-grid-resize.test.ts`). The tile moves only by as much as the header above it grew or shrank: Profile's header reflows into the 640pt column on a fold or an unfold, and nothing scrolls the list for that (a creator page's header is a list item, so its tiles do not move).
 
 ### Alerts
 
