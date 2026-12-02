@@ -4,6 +4,12 @@
 -- creations shows it, and it keeps the copy its post page serves. A finished
 -- remix of it by someone else is credited to it and counted on it, as for a
 -- public post, and stops being once the post is private.
+--
+-- Proven elsewhere (PR 1020's review asked): a public post moved to unlisted
+-- takes its creation out of public and keeps the copy its page serves,
+-- generation_exposure_follows_post.test.sql section 3; and no client role reads
+-- a post or a creation directly, whatever its visibility (neither table has a
+-- client grant, 42501), client_rls_boundaries.test.sql.
 
 begin;
 

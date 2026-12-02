@@ -1,7 +1,7 @@
 # Link-only sharing: "Anyone with the link" can view and remix
 
-Status 2026-12-02: built on branch `link-only-sharing` (seven commits off `origin/main` `4718aa60d`), not pushed,
-no PR. The owner accepted D1 to D8 as recommended ("Accept all eight") and then said "Start building"; D9 was built
+Status 2026-12-03: built on branch `link-only-sharing`, pushed as PR 1020 on the owner's word ("Push and open PR"),
+reviewed once and its findings fixed or answered (section 6); not merged. The owner accepted D1 to D8 as recommended ("Accept all eight") and then said "Start building"; D9 was built
 as yes, as said before the start. D5 is not built (section 6). What was built, what differs from this plan and what
 is left is section 6; sections 1 to 5 are the plan as it was written.
 
@@ -138,7 +138,9 @@ D1 to D8: accepted by the owner as recommended, 2026-12-02.
 
 ## 6. Build log (2026-12-02)
 
-Branch `link-only-sharing`, worktree `.claude/worktrees/link-only-sharing`. Nothing pushed, merged or published.
+Branch `link-only-sharing`, worktree `.claude/worktrees/link-only-sharing`. Pushed on the owner's word
+(2026-12-02, "Push and open PR") as PR 1020. Not merged, nothing published. The review and its answers are at
+the end of this section.
 
 ### Built
 
@@ -177,7 +179,22 @@ Branch `link-only-sharing`, worktree `.claude/worktrees/link-only-sharing`. Noth
 
 - The web post page is rendered for no viewer, so the creator of a link-only post whose remix is closed by paid
   terms sees no Remix on their own post page. They can still restore it from Studio.
-- Agents' `publish_post` is unchanged (D7).
+- Agents' `publish_post` makes no link-only post (D7). Since the review an agent reads one as `link_only` and can
+  make it public or private.
+- **A run start is asked by the creation, not the post.** The remix entry points (`/api/remix-source`,
+  `/api/showcase/remix`) and the page address answer a link-only post only to its post id, as planned. A start
+  request carries only `sourceGenerationId`, so the start gate and the two imports it runs ask by the creation
+  (`linkOnlyAccess: 'creation-id'`). The creation's id is told only by the post, to whoever holds the link, and no
+  public payload carries it (the owner library strips `source_generation_id`), so it is the link at one remove.
+  What it does not follow is a link the creator ended by deleting the post and sharing the creation again: an
+  earlier holder who kept the creation id could still start a credited run from it. Closing that means a
+  `sourcePostId` on the three start routes, both creators and the contract; not built.
+- **Installed apps before the OTA read a link-only post as private.** Their visibility menu shows Private ticked
+  with the link live, and an edit saved from their composer sends `private` and ends the link. The app's half
+  ships as an OTA straight after the web release, which is when this ends for every 0.1.9 and 0.1.10 install.
+- **Share link on a one-tap template's result** says "anyone can open and remix". The link opens, and the post
+  offers the template; it offers no Remix of the result, as on a public post. Neither client's library says a
+  creation is such a result, so the words are not narrowed.
 
 ### Local gate (2026-12-02 22:50 to 23:49, at `4b084e8fa`)
 
@@ -189,13 +206,34 @@ and the perf self-tests passed; mobile test and typecheck passed. The E2E suite 
 straight after (2 passed, 57.9 s). The branch was then rebased onto `origin/main` `cb346c5c3` (#1018, app only, no
 file in common), and the app's suite and typecheck passed on the combined tree (563 files, 8,827 tests).
 
+### CI and review (PR 1020, 2026-12-03)
+
+First CI run: the migration replay and `link_only_posts.test.sql` passed; two older pgTAP files still pinned
+"unlisted is stored private" (`generation_exposure_follows_post.test.sql` test 8, `owner_profile_counts.test.sql`
+tests 10, 18, 19 and 52 to 54) and were brought to the stored-as-asked rule.
+
+A fresh-context review (one reviewer, the owner's standing word of 2026-11-04) found no list or paywall leak and
+seven gaps:
+
+| # | Finding | Outcome |
+|---|---|---|
+| 1 | The agent tools read a link-only post as private: `publish_post` with `visibility: private` answered "already published (private) … Nothing was changed" with the link open. | Fixed. `agent-post-read.ts` has the state `link_only` and the visibility `unlisted`; a repeat that asks for private or public changes it, and the unchanged answer says how to end the link. |
+| 2 | Installed apps from before the OTA show Private for a link-only post, and their composer's save ends the link. | Answered: a known limit above, closed by the OTA that follows the web release. |
+| 3 | A run start accepts a creation id alone, against this plan's step 2. | Answered: a known limit above. The plan's sentence holds for the remix entry points and the page address, not for a start. |
+| 4 | A refused link-only source failed the run (400) where a public source's refusal starts an ordinary run. | Fixed in `source-generation.ts`: a creation with a link-only post is a source as a public one is. Only a creation with no link-only post answers 400. |
+| 5 | The list guard matched one spelling of a filter. | Fixed: `link-only-posts-stay-out-of-lists.test.ts` reads every filter on `visibility` and names the three files whose filter is not `public` or `private` alone. |
+| 6 | pgTAP never moved a public post to link-only, nor read one as a client role. | Answered: both are proven in `generation_exposure_follows_post.test.sql` (section 3) and `client_rls_boundaries.test.sql` (no client grant on either table); the link-only file now says so. |
+| 7 | A stale comment in `post-update-service.ts` ("moved to private by any save"). | Fixed. |
+
+The reviewer's two open questions: `getShowcaseFeedItemById` has no `review_status` filter in its query, and the
+row is dropped by `resolvePostRowsToFeedItems` (`visibleRows`), as before this branch; and Share link on a one-tap
+template's result is the last known limit above.
+
 ### Not yet done
 
-- pgTAP and the migration replay have not run: Docker was not running on the dev Mac. CI runs both, which needs a
-  push, which needs the owner's word (the repository is public).
-- No device check of the app half (Android first, then iPhone).
-- A fresh-context `max` review (the diff has a migration and route admission, about 3,350 lines added): needs a PR.
-- Merge, the live check with two accounts, the OTA (after the web release, on the owner's word), and this file's
-  move to `docs/archive/`.
+- No device check of the app half (Android first, then iPhone): it needs this server change live.
+- Merge, the live check with two accounts, the OTA (after the web release), each on the owner's word, and this
+  file's move to `docs/archive/`.
+- D5 as a phase of its own.
 
 Evidence: `archive/link-only-sharing-2026-12/` beside the repository (screenshots and the local gate's logs).

@@ -1824,7 +1824,8 @@ export async function updateOwnerPostForRoute({
       // value of a key left out, so a save that names neither never puts back what another device
       // changed since this request read the post (a post made private again made public, a covered
       // one uncovered). Both composers send both; a visibility toggle sends its visibility alone.
-      // A post still stored unlisted is moved to private by any save (product decision 12).
+      // An unlisted post ("Anyone with the link", owner 2026-12-02) stays unlisted through a save
+      // that names no visibility.
       ...(typeof body.isNsfw === 'boolean' ? { is_nsfw: body.isNsfw } : {}),
       ...(requestedVisibility !== null || nextVisibility !== post.visibility ? { visibility: nextVisibility } : {}),
       category: nextCategory,

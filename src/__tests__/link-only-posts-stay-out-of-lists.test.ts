@@ -70,6 +70,53 @@ describe('link-only posts stay out of every list', () => {
     }
   });
 
+  // The first case sees one spelling of a filter that takes unlisted posts in. This one reads
+  // every filter on `visibility` (PR 1020's review): one that names `public` or `private` alone
+  // cannot let a link-only post in, the lists above are held by the cases above, and any other
+  // (a value from a variable, "not public", an `or`) must be named here with who it answers.
+  it('no other filter on visibility can let a link-only post into a list', () => {
+    const VISIBILITY_FILTER = /\.(eq|neq|in|not|filter|is|gt|gte|lt|lte|like|ilike|contains|overlaps)\(\s*['"`]visibility['"`]\s*,\s*([^\n]{0,120})|\.or\(\s*[^\n]*visibility[^\n]*/g;
+    const CLOSED = /^(?:'public'|'private')\s*\)/;
+    const open = new Map<string, string[]>();
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8');
+      for (const match of source.matchAll(VISIBILITY_FILTER)) {
+        const [whole, operator, value = ''] = match;
+        if (operator === 'eq' && CLOSED.test(value)) continue;
+        if (operator === 'in' && /^\[\s*'public'\s*,\s*'unlisted'\s*\]\s*\)/.test(value)) continue;
+        const name = path.relative(SRC, file);
+        // The filter as written, to its closing bracket: `neq('visibility', 'public')`.
+        open.set(name, [...(open.get(name) ?? []), whole.trim().replace(/^\./, '').replace(/\)[^)]*$/, ')')]);
+      }
+    }
+    expect(Object.fromEntries(open)).toEqual({
+      // The operator console's "private" filter and count: everything that is not public, for
+      // an operator, behind the admin gate.
+      'lib/admin-content-service.ts': [
+        "neq('visibility', 'public')",
+        "neq('visibility', 'public')",
+      ],
+      // A creator's own posts, filtered by the visibility they picked: always `.eq('user_id', …)` too.
+      'lib/owner-posts.ts': [
+        "eq('visibility', visibility)",
+        "eq('visibility', visibility)",
+        "eq('visibility', visibility)",
+      ],
+      // One post's reference, read by one id (`maybeSingle`), never a list: `public` by the
+      // post's or its creation's id, `unlisted` by the post's own id alone (the case below).
+      'lib/posts-server.ts': [
+        "eq('visibility', visibility)",
+        "eq('visibility', visibility)",
+      ],
+    });
+  });
+
+  it('a link-only post’s reference is read by the post’s own id, never its creation’s', () => {
+    const source = readFileSync(path.join(SRC, 'lib/posts-server.ts'), 'utf8');
+    const unlistedReads = [...source.matchAll(/findPostReferenceByColumn\(([^)]*)'unlisted'\)/g)].map((match) => match[1]);
+    expect(unlistedReads).toEqual(["adminSupabase, 'id', id, "]);
+  });
+
   it('a post lists only the public remixes of it', () => {
     const source = readFileSync(path.join(SRC, 'lib/post-remixes-service.ts'), 'utf8');
     const list = source.slice(source.indexOf(".eq('remix_parent_post_id', id)"));
