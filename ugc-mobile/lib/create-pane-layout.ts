@@ -70,12 +70,19 @@ export function createLayout(window: { width: number; height: number }): CreateL
 export const CREATE_RESULT_PANE_CHROME = 150;
 /** The shortest a result is drawn in the pane, on the shortest window that has one (480pt). */
 export const CREATE_RESULT_MIN_MEDIA_HEIGHT = 240;
+/**
+ * The row of Previous, "1 of 3" and Next under a run that made several outputs (a button's 48
+ * and the gap above it), which stands between the result and Post to feed.
+ */
+export const CREATE_RESULT_PAGER_ROOM = 66;
 
 /**
  * How tall the result is drawn in its pane: the pane's height inside the safe area, less its
- * heading and the first action. The full-screen view over a phone's page draws it 480pt tall;
- * the pane draws it as tall as it can show it whole, on black bands, as that view does.
+ * heading and the first action, and less the pager when the run made several. The full-screen
+ * view over a phone's page draws it 480pt tall; the pane draws it as tall as it can show it whole,
+ * on black bands, as that view does.
  */
-export function createResultMediaHeight(paneHeight: number): number {
-  return Math.round(Math.max(CREATE_RESULT_MIN_MEDIA_HEIGHT, paneHeight - CREATE_RESULT_PANE_CHROME));
+export function createResultMediaHeight(paneHeight: number, withPager = false): number {
+  const chrome = CREATE_RESULT_PANE_CHROME + (withPager ? CREATE_RESULT_PAGER_ROOM : 0);
+  return Math.round(Math.max(CREATE_RESULT_MIN_MEDIA_HEIGHT, paneHeight - chrome));
 }

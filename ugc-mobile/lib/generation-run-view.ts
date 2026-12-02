@@ -48,9 +48,11 @@ export function runViewSaysError(view: GenerationRunView) {
  *   over the page ("View progress", "View result"), as it always has on a phone; the view's
  *   ✕ or Back to creator gives Generate back.
  * - `running`: beside the result pane only. The run is in view there, so the button is
- *   Generate, waiting ("Generating…") while the run is on its way, and Generate again as
- *   soon as it is not, over a result or a failure that stays in the pane until the next run
- *   (the web's creators keep Generate's place the same way).
+ *   Generate, waiting ("Generating…") while a start or a check of the run is on its way, and
+ *   Generate again as soon as it is not, over a result or a failure that stays in the pane
+ *   until the next run (the web's creators keep Generate's place the same way). A check that
+ *   stopped is no run on its way: the pane offers Retry status check, and Generate waits, off,
+ *   as it does while any run may still be going.
  */
 export type CreatorBarAction = 'generate' | 'progress' | 'result' | 'running';
 
@@ -59,7 +61,7 @@ export function creatorBarAction({ twoPanes, hasOutput, inFlight, hasRun }: {
   twoPanes: boolean;
   /** This tool's run made something. */
   hasOutput: boolean;
-  /** This tool's run is on its way: a start or a check of its progress, or a check that stopped while it may still run. */
+  /** A start, or a check of a run's progress, is on its way (read beside the pane only). */
   inFlight: boolean;
   /** This tool has a run to open: one on its way, or one the server has answered for. */
   hasRun: boolean;
@@ -74,8 +76,10 @@ export function creatorBarAction({ twoPanes, hasOutput, inFlight, hasRun }: {
  * is Generate, as it always has. Beside the result pane, a message the pane is saying as the
  * run's own error (a failure, a refusal, a check that stopped) is left to the pane, where it
  * stays until the next run: the bar does not say it a second time, as the web's bar does not
- * beside its result. Anything else the message says (an upload that failed, a limit) is the
- * bar's, as it was.
+ * beside its result. Anything else the message says (an upload that failed, a limit, why the
+ * tool cannot change yet) is the bar's, as it was, and beside the pane the bar says it while a
+ * run goes too, since the pane's wait shows no message. The pane's words are its own copy of the
+ * run's (`runFailure` in the screen), so a message the page reuses never stands in for them.
  */
 export function creatorBarMessage({ message, paneView, runError }: {
   message: string | null;

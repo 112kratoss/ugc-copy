@@ -4,6 +4,7 @@ import {
   CREATE_INPUTS_MAX_WIDTH,
   CREATE_INPUTS_MIN_WIDTH,
   CREATE_RESULT_MIN_MEDIA_HEIGHT,
+  CREATE_RESULT_PAGER_ROOM,
   CREATE_RESULT_PANE_CHROME,
   createLayout,
   createPanes,
@@ -86,6 +87,13 @@ describe("the result's height in its pane", () => {
     expect(createResultMediaHeight(800 - 34 - 24)).toBe(592);
     // An unfolded foldable turned sideways: 701 tall.
     expect(createResultMediaHeight(701 - 34 - 24)).toBe(493);
+  });
+
+  it('keeps Post to feed in view under a run with several outputs, the pager between them', () => {
+    expect(CREATE_RESULT_PAGER_ROOM).toBe(66);
+    expect(createResultMediaHeight(742, true)).toBe(742 - 150 - 66);
+    expect(createResultMediaHeight(742, false)).toBe(742 - 150);
+    expect(createResultMediaHeight(300, true)).toBe(CREATE_RESULT_MIN_MEDIA_HEIGHT);
   });
 
   it('is never drawn shorter than its floor, on the shortest window with two panes', () => {
