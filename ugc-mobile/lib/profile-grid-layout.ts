@@ -2,9 +2,11 @@ import { adaptiveGridColumns, windowClassFor, type AdaptiveGrid } from './window
 
 /**
  * The geometry of the two profile grids, Profile's own (`components/profile-dashboard.tsx`)
- * and a creator's page (`components/creator-profile-screen.tsx`), by the window's
- * width (foldables and tablets plan, `archive/foldables-and-tablets-2026-12-01/`
- * in the parent folder).
+ * and a creator's page (`components/creator-profile-screen.tsx`), by the width
+ * each is laid out in (foldables and tablets plan, `archive/foldables-and-tablets-2026-12-01/`
+ * in the parent folder): Profile's content frame, a tab's room beside the
+ * navigation (`lib/use-content-frame.tsx`), and a creator's page's window,
+ * which as a pushed screen covers the navigation.
  *
  * A compact window gets exactly the numbers each grid has always drawn on a
  * phone, quirks included; the tests hold every compact width to them. A wider
@@ -59,9 +61,9 @@ export interface ProfileGridLayout {
   slotWidth: number;
 }
 
-export function profileGridLayout(windowWidth: number): ProfileGridLayout {
-  if (windowClassFor(windowWidth) === 'compact') {
-    const pageWidth = Math.min(windowWidth, PROFILE_PHONE_PAGE_MAX_WIDTH);
+export function profileGridLayout(width: number): ProfileGridLayout {
+  if (windowClassFor(width) === 'compact') {
+    const pageWidth = Math.min(width, PROFILE_PHONE_PAGE_MAX_WIDTH);
     const padding = pageWidth < 390 ? 16 : 18;
     const columns = PROFILE_GRID.compact;
     const tileWidth = Math.floor((pageWidth - padding * 2 - PROFILE_GALLERY_GAP * (columns - 1)) / columns);
@@ -75,11 +77,11 @@ export function profileGridLayout(windowWidth: number): ProfileGridLayout {
       slotWidth: pageWidth / columns,
     };
   }
-  const columns = adaptiveGridColumns(windowWidth, PROFILE_GRID);
+  const columns = adaptiveGridColumns(width, PROFILE_GRID);
   const listPadding = PROFILE_WIDE_PADDING - PROFILE_GALLERY_GAP / 2;
   // FlashList's cell: the list's width inside its padding, shared between the
   // columns. A tile fills it but for half a gap on each side.
-  const slotWidth = (windowWidth - listPadding * 2) / columns;
+  const slotWidth = (width - listPadding * 2) / columns;
   const tileWidth = Math.floor(slotWidth - PROFILE_GALLERY_GAP);
   return {
     columns,

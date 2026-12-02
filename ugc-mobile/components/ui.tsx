@@ -9,7 +9,6 @@ import {
   Pressable,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
   type PressableProps,
   type StyleProp,
@@ -28,7 +27,8 @@ import { fittedWordmarkSize } from '@/lib/wordmark-fit';
 import { MIN_HIT_TARGET_PT } from '@/lib/hit-target';
 import { getAvatarInitial } from '@/lib/profile-view-model';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
-import { getMagicTabBarMetrics } from '@/lib/tab-bar-layout';
+import { tabContentBottomRoom } from '@/lib/app-shell-layout';
+import { useAppShell } from '@/lib/use-content-frame';
 import { useReadableColumn } from '@/lib/use-readable-column';
 import { haptic } from '@/lib/haptics';
 import { useAnimatedState, usePressMotion } from '@/lib/motion';
@@ -127,19 +127,21 @@ export function Screen({
 }) {
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  // Inside the tabs, the room the navigation leaves (`lib/use-content-frame.tsx`).
+  const shell = useAppShell();
   // On a foldable or a tablet every standard page sits in the readable column
   // (`lib/use-readable-column.ts`); a phone's padding is unchanged.
   const column = useReadableColumn();
   const sidePadding = appTheme.spacing.screen + column.inset;
   const topPadding = appTheme.spacing.screen + (insideTab || safeTop ? resolvedTopInset(insets.top) : 0);
-  // `contentBottomPadding` clears the raised centre button as well as the bar;
+  // `contentBottomPadding` (`tabContentBottomRoom`, the dock's own numbers
+  // beside the dock) clears the raised centre button as well as the bar;
   // the overlap variant only clears the bar, which leaves the last control
   // under the Create button — it is opaque and takes the tap regardless of the
   // bar's blur. Feeds want that overlap so media runs to the edge, but `Screen`
   // is always a gutter-padded container, never edge-to-edge media.
   const bottomPadding = insideTab
-    ? getMagicTabBarMetrics(width, resolvedBottomInset(insets.bottom)).contentBottomPadding
+    ? tabContentBottomRoom(shell, resolvedBottomInset(insets.bottom)).contentBottomPadding
     : 36;
 
   if (!scroll) {

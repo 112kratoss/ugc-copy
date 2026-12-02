@@ -33,9 +33,9 @@ type Owed = {
 /**
  * Brings the native list to where a masonry named with `keyedMasonryData` has
  * moved its own offset to keep the reader's place (posts above the screen gone,
- * or back; a change of the window's width, when `windowWidth` is given). Returns
- * what the list's `onContentSizeChange`, `onScroll` and `onScrollBeginDrag`
- * have to call.
+ * or back; a change of the grid's width, when `width` is given, which on a tab
+ * screen is its content frame's, `lib/use-content-frame.tsx`). Returns what the
+ * list's `onContentSizeChange`, `onScroll` and `onScrollBeginDrag` have to call.
  *
  * The list has already drawn its tiles around that offset in this commit, and
  * the scroll made here lands with them, before the frame is shown. One case
@@ -63,11 +63,11 @@ type Owed = {
 export function useKeyedMasonryPlace(
   listRef: RefObject<KeyedMasonryList | null>,
   data: readonly unknown[],
-  windowWidth?: number,
+  width?: number,
 ) {
   const owed = useRef<Owed | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const widthRef = useRef(windowWidth);
+  const widthRef = useRef(width);
   const dataRef = useRef(data);
 
   useLayoutEffect(() => {
@@ -172,11 +172,11 @@ export function useKeyedMasonryPlace(
   // before this one, and moved its offset to the kept post (rule 4 in
   // lib/keyed-masonry-layouts.ts).
   useLayoutEffect(() => {
-    if (windowWidth === undefined || widthRef.current === windowWidth) return;
-    widthRef.current = windowWidth;
+    if (width === undefined || widthRef.current === width) return;
+    widthRef.current = width;
     const resize = takeKeyedMasonryResize(data);
     if (resize) place.oweResize(resize);
-  }, [windowWidth, data, place]);
+  }, [width, data, place]);
 
   // On the way out only: `place` is made again with a new `listRef`, and the
   // scroll just owed must outlive that.
