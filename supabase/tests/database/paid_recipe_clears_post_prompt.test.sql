@@ -261,8 +261,9 @@ select is(
         'posts_advance_nsfw_revision'
       )
   ),
-  array['a_posts_store_unlisted_as_private', 'b_posts_keep_prompt_out_of_paid_recipe', 'posts_advance_nsfw_revision'],
-  'the prompt guard fires on update after the unlisted rule and before the NSFW revision'
+  -- The unlisted rule it used to follow is gone (20261202162302_link_only_posts.sql).
+  array['b_posts_keep_prompt_out_of_paid_recipe', 'posts_advance_nsfw_revision'],
+  'the prompt guard fires on update before the NSFW revision, and the unlisted rule is gone'
 );
 
 select * from finish();

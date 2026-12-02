@@ -199,8 +199,8 @@ async function releasePostCreateClaim(
 
 function readRequestedVisibility(formData: FormData): ShowcaseVisibility {
   const value = formData.get('visibility');
-  // As `preparePostCreationSubmission` reads it: private (or the retired unlisted), else public.
-  return value === 'private' || value === 'unlisted' ? 'private' : 'public';
+  // As `preparePostCreationSubmission` reads it: private or unlisted ("Anyone with the link") as asked, else public.
+  return value === 'private' || value === 'unlisted' ? value : 'public';
 }
 
 function createdPostBody(

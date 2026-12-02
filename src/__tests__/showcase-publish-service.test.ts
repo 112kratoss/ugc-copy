@@ -867,10 +867,11 @@ describe('publishGenerationToShowcaseForRoute', () => {
     expect(adminClient.queued).toEqual([{ p_paths: ['showcase/gen-1/example.preview.late.webp'] }]);
   });
 
-  // Product decision 12 (2026-10-17): a post is public or private. Installed
-  // apps and Studio's old menu can still ask for unlisted; it is stored and
-  // answered as private, the safe reading of "only people with the link".
-  it('stores and answers a requested unlisted post as private, taking its derivative down', async () => {
+  // "Anyone with the link" (owner, 2026-12-02, undoing product decision 12 of
+  // 2026-10-17): a creation shared as unlisted is stored and answered unlisted.
+  // Its creation is not public, its page has a path, the copy that page serves
+  // stays, and it is embedded for no feed or search.
+  it('stores and answers a requested unlisted post as asked, keeping the copy its page serves', async () => {
     const generation = {
       id: 'gen-1',
       user_id: 'user-1',
@@ -887,11 +888,11 @@ describe('publishGenerationToShowcaseForRoute', () => {
     const adminClient = createAdminClientMock(generation);
     const publishGenerationPostWithResourceBundleAtomically = vi.fn(async () => ({
       postId: 'post-1',
-      visibility: 'private' as const,
+      visibility: 'unlisted' as const,
       bundleId: null,
       bundleStatus: null,
     }));
-    const ensureGenerationPostCoverMedia = vi.fn();
+    const ensureGenerationPostCoverMedia = vi.fn(async () => ({ outcome: 'created' as const, error: null }));
     const requestPostEmbedding = vi.fn(async () => undefined);
 
     const result = await publishGenerationToShowcaseForRoute({
@@ -917,21 +918,25 @@ describe('publishGenerationToShowcaseForRoute', () => {
       body: {
         success: true,
         isPublic: false,
-        visibility: 'private',
+        visibility: 'unlisted',
         postId: 'post-1',
-        showcasePath: null,
+        showcasePath: '/showcase/post-1',
         ownerPath: '/post/post-1/edit',
-        resourceBundlePath: '/post/post-1/edit#recipe',
+        resourceBundlePath: '/showcase/post-1#recipe',
         resourceBundleStatus: null,
-        message: 'Saved as a private post',
+        message: 'Anyone with the link can see this post',
       },
     });
     expect(publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
-      generationUpdate: expect.objectContaining({ is_public: false, showcase_asset_path: null }),
-      post: expect.objectContaining({ visibility: 'private', showcase_asset_path: null }),
+      generationUpdate: expect.objectContaining({
+        is_public: false,
+        showcase_asset_path: expect.stringMatching(/^showcase\/gen-1\/example\./),
+      }),
+      post: expect.objectContaining({
+        visibility: 'unlisted',
+        showcase_asset_path: expect.stringMatching(/^showcase\/gen-1\/example\./),
+      }),
     }));
-    expect(adminClient.removeMock).toHaveBeenCalledWith(['showcase/gen-1/example.jpg']);
-    expect(ensureGenerationPostCoverMedia).not.toHaveBeenCalled();
     await Promise.resolve();
     expect(requestPostEmbedding).not.toHaveBeenCalled();
   });

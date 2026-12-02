@@ -40,7 +40,7 @@ import { listSourceToolsCatalog } from '@/lib/source-tools-server';
 import { normalizeSourceToolInputWithCatalog } from '@/lib/source-tools';
 import { replacePostSourceTools } from '@/lib/post-source-tools-server';
 import { buildGenerationPostSourceTools } from '@/lib/generation-post-source-tools';
-import { MAGICBOOKLET_SOURCE_KIND } from '@/lib/showcase';
+import { MAGICBOOKLET_SOURCE_KIND, type ShowcaseVisibility } from '@/lib/showcase';
 import {
   fetchWithProviderTimeout,
 } from '@/lib/provider-fetch';
@@ -147,7 +147,7 @@ export type ShowcasePublishRequestBody = {
   isNsfw?: boolean;
   generationId: string;
   isPublic?: boolean;
-  /** Installed apps can still send 'unlisted'; it is stored and answered as 'private'. */
+  /** `unlisted` is "Anyone with the link" (owner, 2026-12-02): stored and answered as asked. */
   visibility?: 'public' | 'unlisted' | 'private';
   title?: string;
   description?: string;
@@ -220,7 +220,7 @@ export type ShowcasePublishServiceResult =
       body: {
         success: true;
         isPublic: boolean;
-        visibility: 'public' | 'private';
+        visibility: ShowcaseVisibility;
         postId: string | null;
         showcasePath: string | null;
         ownerPath: string | null;
@@ -299,16 +299,12 @@ function normalizeTextValue(value: unknown): string | null {
   return typeof value === 'string' ? value.trim() : null;
 }
 
-function normalizeRequestedVisibility(value: unknown, legacyIsPublic?: boolean): 'public' | 'private' {
-  if (value === 'public' || value === 'private') {
+function normalizeRequestedVisibility(value: unknown, legacyIsPublic?: boolean): ShowcaseVisibility {
+  // Unlisted is "Anyone with the link" (owner, 2026-12-02, undoing product
+  // decision 12 of 2026-10-17): stored as asked. Its page opens for whoever
+  // holds the link and it is in no feed, search or profile.
+  if (value === 'public' || value === 'private' || value === 'unlisted') {
     return value;
-  }
-
-  // Unlisted was dropped (product decision 12, 2026-10-17): a post is public
-  // or private. Installed apps and Studio's old menu can still ask for it, and
-  // get a private post, the safe reading of "only people with the link".
-  if (value === 'unlisted') {
-    return 'private';
   }
 
   return legacyIsPublic ? 'public' : 'private';
@@ -716,7 +712,9 @@ export async function publishGenerationToShowcaseForRoute({
   const effectiveVisibility = requestedVisibility;
   const shouldExposePost = effectiveVisibility !== 'private';
   const effectiveIsPublic = effectiveVisibility === 'public';
-  const effectiveShareInputMediaForRemix = effectiveIsPublic && requestBody.shareInputMediaForRemix === true;
+  // A link-only post hands its creator's inputs to whoever remixes it from the
+  // link, as a public one does (`resolveRemixAccess` decides who that is).
+  const effectiveShareInputMediaForRemix = shouldExposePost && requestBody.shareInputMediaForRemix === true;
   const hasRequestedResourceBundlePayload = !recipeLocked
     && Object.prototype.hasOwnProperty.call(requestBody, 'resourceBundle');
   // Editors echo owner reads back, and reads merge generation-derived
@@ -1471,7 +1469,9 @@ export async function publishGenerationToShowcaseForRoute({
       message:
         effectiveVisibility === 'public'
           ? 'Successfully published to showcase'
-          : 'Saved as a private post',
+          : effectiveVisibility === 'unlisted'
+            ? 'Anyone with the link can see this post'
+            : 'Saved as a private post',
       ...recipeReport,
     },
   };

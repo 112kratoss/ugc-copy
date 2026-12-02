@@ -489,9 +489,9 @@ describe('updateOwnerPostForRoute', () => {
     expect(cacheMocks.invalidateShowcaseFeedAndRefreshPostPages).not.toHaveBeenCalled();
   });
 
-  // Product decision 12 (2026-10-17): a post is public or private. An installed
-  // app's menu can still ask for unlisted, and a post saved before the
-  // decision may still hold it: either way the save stores and answers private.
+  // "Anyone with the link" (owner, 2026-12-02, undoing product decision 12 of
+  // 2026-10-17): asked for, unlisted is stored and answered, its page has a
+  // path, and a post that holds it keeps it through a save that names none.
   describe('unlisted', () => {
     function createDependencies() {
       return {
@@ -509,7 +509,7 @@ describe('updateOwnerPostForRoute', () => {
       } satisfies PostUpdateDependencies;
     }
 
-    it('stores and answers a requested unlisted as private', async () => {
+    it('stores and answers a requested unlisted as asked, with the path its link opens', async () => {
       const { client } = createSupabaseMock({ bundle: null });
       const dependencies = createDependencies();
 
@@ -523,14 +523,14 @@ describe('updateOwnerPostForRoute', () => {
 
       expect(result).toMatchObject({
         ok: true,
-        body: { visibility: 'private', showcasePath: null, resourceBundlePath: '/post/post-1/edit#recipe' },
+        body: { visibility: 'unlisted', showcasePath: '/showcase/post-1' },
       });
       expect(dependencies.updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
-        patch: expect.objectContaining({ visibility: 'private' }),
+        patch: expect.objectContaining({ visibility: 'unlisted' }),
       }));
     });
 
-    it('moves a post still stored unlisted to private on a save that names no visibility', async () => {
+    it('keeps a post stored unlisted as it is on a save that names no visibility', async () => {
       const { client } = createSupabaseMock({
         post: {
           id: 'post-1',
@@ -554,6 +554,13 @@ describe('updateOwnerPostForRoute', () => {
         bundle: null,
       });
       const dependencies = createDependencies();
+      // The RPC answers the visibility the row holds, whether or not the patch named one.
+      dependencies.updatePostWithResourceBundleAtomically.mockImplementation(async ({ patch }) => ({
+        postId: 'post-1',
+        visibility: (patch.visibility ?? 'unlisted') as 'public' | 'unlisted' | 'private',
+        bundleId: null,
+        bundleStatus: null,
+      }));
 
       const result = await updateOwnerPostForRoute({
         adminSupabase: client,
@@ -563,13 +570,11 @@ describe('updateOwnerPostForRoute', () => {
         dependencies,
       });
 
-      expect(result).toMatchObject({ ok: true, body: { visibility: 'private', showcasePath: null } });
-      expect(dependencies.updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
-        patch: expect.objectContaining({ visibility: 'private', title: 'Old unlisted note, retitled' }),
-      }));
-      // Its page drew it until now: off its page is a removal, every cached page at once.
-      expect(cacheMocks.invalidateShowcaseFeedCache).toHaveBeenCalledTimes(1);
-      expect(cacheMocks.invalidateShowcaseFeedAndRefreshPostPages).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: true, body: { visibility: 'unlisted', showcasePath: '/showcase/post-1' } });
+      const { patch } = dependencies.updatePostWithResourceBundleAtomically.mock.calls[0][0] as { patch: Record<string, unknown> };
+      expect(patch).toMatchObject({ title: 'Old unlisted note, retitled' });
+      // Nothing moved it: the save never writes a visibility other than the one it holds.
+      expect(patch.visibility ?? 'unlisted').toBe('unlisted');
     });
   });
 
@@ -1873,16 +1878,23 @@ describe('updateOwnerPostForRoute', () => {
       expect(dependencies.createGenerationShowcaseDerivative).not.toHaveBeenCalled();
     });
 
-    // Unlisted is stored private (product decision 12), so it takes the
-    // going-private path: no public copy is made for it, and the one the
-    // public post had is taken down.
-    it('takes a public post asked to go unlisted private, media included', async () => {
+    // Unlisted is "Anyone with the link" (owner, 2026-12-02): its page still
+    // serves the creation, so it keeps a copy to serve and nothing is taken down.
+    it('keeps the copy its page serves when a public post goes unlisted', async () => {
       const { client } = createSupabaseMock({
         post: generatedPost,
         bundle: null,
         generation: generationRow,
       });
-      const dependencies = createDependencies();
+      const dependencies = createDependencies({
+        // The RPC answers what it stored.
+        updatePostWithResourceBundleAtomically: vi.fn(async ({ patch }: { patch: { visibility?: string } }) => ({
+          postId: 'post-1',
+          visibility: patch.visibility as 'public' | 'unlisted' | 'private',
+          bundleId: null,
+          bundleStatus: null,
+        })),
+      });
 
       const result = await updateOwnerPostForRoute({
         adminSupabase: client,
@@ -1892,14 +1904,13 @@ describe('updateOwnerPostForRoute', () => {
         dependencies,
       });
 
-      expect(result).toMatchObject({ ok: true, body: { visibility: 'private', showcasePath: null } });
-      expect(dependencies.createGenerationShowcaseDerivative).not.toHaveBeenCalled();
-      expect(dependencies.ensureDurableGenerationMedia).toHaveBeenCalledTimes(1);
-      expect(dependencies.updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
-        patch: expect.objectContaining({ visibility: 'private', showcase_asset_path: null }),
+      expect(result).toMatchObject({ ok: true, body: { visibility: 'unlisted', showcasePath: '/showcase/post-1' } });
+      expect(dependencies.createGenerationShowcaseDerivative).toHaveBeenCalledWith(expect.objectContaining({
+        generationId: 'generation-1',
+        privateMedia: false,
       }));
-      expect(dependencies.removeGenerationShowcaseDerivative).toHaveBeenCalledWith(expect.objectContaining({
-        showcaseAssetPath: 'showcase/generation-1/example.abc123.jpg',
+      expect(dependencies.updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        patch: expect.objectContaining({ visibility: 'unlisted', showcase_asset_path: expect.any(String) }),
       }));
     });
 

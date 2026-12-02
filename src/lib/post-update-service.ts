@@ -424,15 +424,11 @@ function normalizeBody(value: unknown): string | null {
     : null;
 }
 
-// Unlisted was dropped (product decision 12, 2026-10-17): a post is public or
-// private. An installed app can still ask for unlisted and a post saved before
-// the decision can still hold it; either way the save stores private.
-function normalizeVisibility(value: unknown): 'public' | 'private' | null {
-  if (value === 'public' || value === 'private') {
-    return value;
-  }
-
-  return value === 'unlisted' ? 'private' : null;
+// Unlisted is "Anyone with the link" (owner, 2026-12-02, undoing product
+// decision 12 of 2026-10-17): asked for, it is stored, and a post that holds it
+// keeps it through a save that names no visibility.
+function normalizeVisibility(value: unknown): ShowcaseVisibility | null {
+  return value === 'public' || value === 'private' || value === 'unlisted' ? value : null;
 }
 
 function resourceBundleUsesMediaScope(value: unknown): boolean {
