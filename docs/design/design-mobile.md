@@ -390,6 +390,8 @@ Every pushed screen has a real way back, including its loading and error states.
   - The grabber really drags.
   - A swipe down or a tap on the backdrop dismisses the sheet.
   - Its top corners are `radii.xl`.
+  - On a wider window it is held to 560pt and centred, with its scrim still across the whole window (`SheetPanel`, `sheetMaxWidth` in `lib/window-class.ts`; foldables and tablets plan, 2026-12-02). A compact window's sheets span it as before. An Android phone held sideways is a wide window (phones are not locked to portrait yet, decision 1 of the plan) and gets the cap, as it gets Explore's wider columns.
+  - A sheet that draws its own panel appends `useSheetPanelFrame()`. The comments sheet still spans the window until the reel's large-screen work gives its sheet presentation the frame (its panel also draws the post page's inline comments, which keep their width) or a side panel. `__tests__/sheet-panel-width.test.tsx` counts each file's grabbers against its panels and frames, so a new sheet held by neither fails.
 
   Drawing a grabber without the drag is worse than drawing none.
 - Keep sheet action lists short, put destructive or final actions last, and never use a sheet for ordinary page navigation.
