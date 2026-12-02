@@ -206,3 +206,32 @@ index 15a03c3..631d257 100644
  // Since Gradle 9.0, all the projects in the path must have an existing folder.
  // As we build :packages:react-native:ReactAndroid, we need to declare the folders
  // for :packages and :packages:react-native as well as otherwise the build from
+diff --git a/node_modules/react-native/src/private/renderer/events/ReactNativeResponder.js b/node_modules/react-native/src/private/renderer/events/ReactNativeResponder.js
+index 1323f08..6356bff 100644
+--- a/node_modules/react-native/src/private/renderer/events/ReactNativeResponder.js
++++ b/node_modules/react-native/src/private/renderer/events/ReactNativeResponder.js
+@@ -325,6 +325,13 @@ function negotiateResponder(
+         setCurrentTarget(event, null);
+         return currentNode;
+       }
++      // A handler that stops propagation ends the negotiation with no
++      // responder, as the renderer's ResponderEventPlugin did
++      // (executeDispatchesInOrderStopAtTrue).
++      if (event.isPropagationStopped()) {
++        setCurrentTarget(event, null);
++        return null;
++      }
+     }
+   }
+ 
+@@ -338,6 +345,10 @@ function negotiateResponder(
+         setCurrentTarget(event, null);
+         return currentNode;
+       }
++      if (event.isPropagationStopped()) {
++        setCurrentTarget(event, null);
++        return null;
++      }
+     }
+   }
+ 

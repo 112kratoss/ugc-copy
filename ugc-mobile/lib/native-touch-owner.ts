@@ -31,6 +31,14 @@ import type { GestureResponderEvent } from 'react-native';
  * anything above it: it notes the touch, declines it, and stops the question
  * there, so that nothing above is asked and nothing holds the touch.
  *
+ * Stopping the question takes a patch since React Native 0.88, whose renderer
+ * hands every event to React Native's own dispatch by default: its responder
+ * (`src/private/renderer/events/ReactNativeResponder.js`) went on asking every
+ * view up the tree whatever a handler had stopped, so the Modal's host took
+ * the touch again. The hunk in `patches/react-native+0.88.1.patch` ends the
+ * question where it is stopped, as the renderer's own responder did through
+ * 0.83; `__tests__/native-touch-owner-responder.test.tsx` runs that dispatch.
+ *
  * The question is put again at each move JS hears of, to everything above the
  * view, and a sheet's drag takes a touch once it has moved down a little: a
  * finger that slid on the play button as it pressed. So whatever takes a
