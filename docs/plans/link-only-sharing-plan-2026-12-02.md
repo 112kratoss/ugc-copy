@@ -179,6 +179,16 @@ Branch `link-only-sharing`, worktree `.claude/worktrees/link-only-sharing`. Noth
   terms sees no Remix on their own post page. They can still restore it from Studio.
 - Agents' `publish_post` is unchanged (D7).
 
+### Local gate (2026-12-02 22:50 to 23:49, at `4b084e8fa`)
+
+`.agents/skills/local-checks/scripts/run.sh --e2e`: web test, lint, typecheck, typecheck:scripts, typecheck:tests
+and the perf self-tests passed; mobile test and typecheck passed. The E2E suite ended 511 passed, 2 failed,
+2 skipped in 52.6 minutes. Both failures were the dev server going away mid-run, not an assertion:
+`link-only-sharing.spec.ts:272` (`net::ERR_CONNECTION_REFUSED` on its `page.goto`) and
+`public-pages-polish.spec.ts:217` (a 45 s `page.goto` timeout on `/models/wan-2-7`). Both passed when run alone
+straight after (2 passed, 57.9 s). The branch was then rebased onto `origin/main` `cb346c5c3` (#1018, app only, no
+file in common), and the app's suite and typecheck passed on the combined tree (563 files, 8,827 tests).
+
 ### Not yet done
 
 - pgTAP and the migration replay have not run: Docker was not running on the dev Mac. CI runs both, which needs a
