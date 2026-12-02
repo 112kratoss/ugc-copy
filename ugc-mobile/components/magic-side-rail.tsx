@@ -178,6 +178,9 @@ export function MagicSideRail({
         bounces={false}
         overScrollMode="never"
         showsVerticalScrollIndicator={false}
+        // With Explore's search keyboard up, a place opens at the first press,
+        // as on the dock, and a press between the controls puts the keyboard away.
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           flexGrow: 1,
           paddingTop: insets.top + SIDE_RAIL_END_SPACE,
@@ -185,7 +188,7 @@ export function MagicSideRail({
           paddingLeft: inset,
         }}
       >
-        {shell.holdsSidebar ? <SideRailHead folded={!sidebar} form={form} /> : null}
+        {shell.holdsSidebar ? <SideRailHead folded={!sidebar} /> : null}
         <SideRailCreate
           label={createLabel}
           busy={createBusy}
@@ -235,13 +238,13 @@ export function MagicSideRail({
 /**
  * The head of a window that holds the sidebar: the button that folds it to the
  * rail and opens it again (the web's "Hide sidebar"), in the same place either
- * way, and beside it, in the sidebar, the brand as the web's sidebar shows it.
+ * way. No name beside it: the product draws its name in one component
+ * (`BrandLockup`, hig-onboarding), which at its smallest is wider than the
+ * 132pt the sidebar leaves beside the button, and Home's header carries it.
  */
-function SideRailHead({ folded, form }: { folded: boolean; form: SharedValue<number> }) {
+function SideRailHead({ folded }: { folded: boolean }) {
   const theme = useAppTheme();
-  const sidebarForm = useSidebarFormStyle(form);
   const label = folded ? 'Show sidebar' : 'Hide sidebar';
-  const brandLeft = SIDE_RAIL_ICON_CENTRE + SIDE_RAIL_HEAD_SIZE / 2 + 8;
 
   return (
     <View style={{ height: SIDE_RAIL_HEAD_SLOT }}>
@@ -269,38 +272,6 @@ function SideRailHead({ folded, form }: { folded: boolean; form: SharedValue<num
       >
         <PanelLeft size={appTheme.icon.default} color={theme.colors.muted} />
       </Pressable>
-      <Animated.View
-        pointerEvents="none"
-        // The app's name, read by the system already: not a stop of its own.
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={[
-          {
-            position: 'absolute',
-            left: brandLeft,
-            width: SIDEBAR_WIDTH - brandLeft - SIDE_RAIL_EDGE,
-            top: 0,
-            height: SIDE_RAIL_HEAD_SIZE,
-            justifyContent: 'center',
-          },
-          sidebarForm,
-        ]}
-      >
-        <Text
-          numberOfLines={1}
-          maxFontSizeMultiplier={1.2}
-          style={{ color: theme.colors.text, fontSize: 15, lineHeight: 18, fontWeight: '800', letterSpacing: -0.2 }}
-        >
-          Magic Booklet
-        </Text>
-        <Text
-          numberOfLines={1}
-          maxFontSizeMultiplier={1.2}
-          style={{ color: theme.colors.muted, fontSize: 11, lineHeight: 14, fontWeight: '700', letterSpacing: 1.4, textTransform: 'uppercase' }}
-        >
-          Creator studio
-        </Text>
-      </Animated.View>
     </View>
   );
 }
@@ -459,7 +430,9 @@ function SideRailControl({
       <Pressable
         accessibilityRole={role}
         accessibilityLabel={accessibilityLabel}
-        accessibilityState={role === 'tab' ? { selected: active } : undefined}
+        // A button has no selected state; an empty one, never `undefined`, which
+        // Android keeps the last state for (hig-accessibility-label-states).
+        accessibilityState={role === 'tab' ? { selected: active } : {}}
         onPress={() => {
           if (role === 'tab') haptic.select();
           onPress();

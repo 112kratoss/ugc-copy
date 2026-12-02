@@ -507,7 +507,7 @@ describe('HIG tab bars and sidebars — the side rail', () => {
 
   it('announces each place as a tab with its selected state, and the sidebar button\'s state', () => {
     expect(rail).toContain('accessibilityRole={role}');
-    expect(rail).toContain("accessibilityState={role === 'tab' ? { selected: active } : undefined}");
+    expect(rail).toContain("accessibilityState={role === 'tab' ? { selected: active } : {}}");
     // Sidebars: the button that hides it says which way it goes and whether
     // the sidebar is open.
     expect(rail).toContain("folded ? 'Show sidebar' : 'Hide sidebar'");
