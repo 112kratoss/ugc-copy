@@ -20,6 +20,7 @@ import {
   SelectionMode,
   applyEdgeChanges,
   applyNodeChanges,
+  useStoreApi,
   type Connection,
   type EdgeChange,
   type NodeChange,
@@ -32,6 +33,7 @@ import type {
   WorkflowCanvasNode,
 } from '@/lib/workflow-canvas';
 import { WorkflowCanvasOverlays } from './WorkflowCanvasOverlays';
+import { restoreDroppedHandleBounds } from './workflowCanvasHandleBounds';
 import { WorkflowOutputThumbnails } from './WorkflowOutputThumbnails';
 import {
   WorkflowCanvasPreviewProvider,
@@ -91,6 +93,16 @@ interface WorkflowCanvasSurfaceProps {
   renderNodes: WorkflowCanvasNode[];
   selection: CanvasSelectionState;
   setReactFlowInstance: Dispatch<SetStateAction<ReactFlowInstance | null>>;
+}
+
+/**
+ * Puts back the points' positions React Flow can drop while it still draws a card (see
+ * workflowCanvasHandleBounds.ts). It sits inside <ReactFlow>, so it reads this canvas's own store.
+ */
+function RestoreDroppedHandleBounds() {
+  const store = useStoreApi();
+  useEffect(() => restoreDroppedHandleBounds(store), [store]);
+  return null;
 }
 
 function areItemRefsEqual<T>(left: T[], right: T[]) {
@@ -314,6 +326,7 @@ export function WorkflowCanvasSurface({
           nodesDraggable={!isReadOnly}
           defaultEdgeOptions={defaultEdgeOptions}
         >
+          <RestoreDroppedHandleBounds />
           <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#27272a" />
           <MiniMap
             pannable
