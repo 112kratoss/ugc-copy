@@ -108,6 +108,7 @@ import { useReducedMotion } from '@/lib/motion';
 import { appleZoomOpenSourceId, appleZoomSourceId, type AppleZoomOpen } from '@/lib/apple-zoom';
 import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
 import { mediaColors } from '@/lib/theme';
+import { useAppTheme } from '@/lib/theme-context';
 import {
   AppleZoomReturnPictureView,
   AppleZoomSource,
@@ -117,6 +118,7 @@ import {
 } from '@/components/apple-zoom';
 import { forgetAppleZoomSurface, noteAppleZoomPopBegan, noteAppleZoomPopEnded, registerAppleZoomSurface } from '@/lib/apple-zoom-surface';
 import { LetterboxBands } from '@/components/letterbox-bands';
+import { crossesIntoPanel, reelScreenFor } from '@/lib/reel-panel-layout';
 import { TopScrim } from '@/components/top-scrim';
 import { resolvedTopInset } from '@/lib/safe-area';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -585,7 +587,9 @@ function prepareZoomPicture(
   ) return;
   stillOpacity.set(0);
   stillCarriesVideo.set(Boolean(video));
-  holdStill({ preview, geometry: { screen: layerScreen, tile: null, tileRadius: 0, aspectRatio }, standing, post, video });
+  // On the reel's pane: the window, or the window less the details panel
+  // beside it on an expanded window (lib/reel-panel-layout.ts).
+  holdStill({ preview, geometry: { screen: reelScreenFor(layerScreen), tile: null, tileRadius: 0, aspectRatio }, standing, post, video });
 }
 
 /**
@@ -1258,7 +1262,8 @@ export function useMediaZoomSource({
       // The layer measures itself when it is laid out; a module reloaded since
       // (development) has forgotten, and asks again.
       if (layerScreen.width <= 0) measureLayerNow?.();
-      const screen = layerScreen;
+      // The reel's pane: the window, or the window less the details panel.
+      const screen = reelScreenFor(layerScreen);
       if (!rect || screen.width <= 0 || screen.height <= 0) {
         openPlainly();
         return;
@@ -1346,7 +1351,7 @@ export function MediaZoomSourceView({
   // own rectangle.
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const pageFrame = useMemo(
-    () => (zoomed && appleZoomTile ? appleZoomPageFrame({ width: screenWidth, height: screenHeight }, source.aspectRatio, appleZoomTile) : null),
+    () => (zoomed && appleZoomTile ? appleZoomPageFrame(reelScreenFor({ width: screenWidth, height: screenHeight }), source.aspectRatio, appleZoomTile) : null),
     [appleZoomTile, screenHeight, screenWidth, source.aspectRatio, zoomed]
   );
   return (
@@ -1552,6 +1557,7 @@ export interface MediaZoomStageValue {
  */
 export function useMediaZoomStage({
   screen,
+  besidePanel = false,
   initialItemId,
   activeItemId,
   aspectRatio,
@@ -1566,6 +1572,15 @@ export function useMediaZoomStage({
   onExit,
 }: {
   screen: ZoomSize;
+  /**
+   * The reel stands beside the details panel of an expanded window
+   * (lib/reel-panel-layout.ts), the viewer's own answer: `screen` is then the
+   * pane left of it. Without it every close is judged on `screen` alone, as on
+   * a phone; the flight layer's measured size is not asked, since on Android 14
+   * and older it takes in the navigation bar and a cutout that the window
+   * leaves out (review of #1011).
+   */
+  besidePanel?: boolean;
   /** The post the reel was opened on, which is what a hand-off is keyed to. */
   initialItemId: string;
   /**
@@ -1679,6 +1694,8 @@ export function useMediaZoomStage({
   activeItemRef.current = activeItemId ?? initialItemId;
   const screenRef = useRef(screen);
   screenRef.current = screen;
+  const besidePanelRef = useRef(besidePanel);
+  besidePanelRef.current = besidePanel;
   const aspectRef = useRef(aspectRatio);
   aspectRef.current = aspectRatio;
   const pictureRef = useRef(activePicture);
@@ -2325,16 +2342,32 @@ export function useMediaZoomStage({
         requestAnimationFrame(() => measureTile(framesLeft - 1));
         return;
       }
-      if (!isReturnableRect(rect, screenRef.current)) {
+      const alone = pictureOnly && !beforeHandoff;
+      const live = !beforeHandoff && !alone;
+      // Where the close can fly. With no panel, the reel's screen, as ever.
+      // Beside the details panel (lib/reel-panel-layout.ts) a picture flown by
+      // the layer (alone, or before the hand-off) crosses the whole layer, so a
+      // tile on the panel's side is in reach. The reel shrinking itself (a clip,
+      // a post swiped to) does so inside its stage, the pane: a tile reaching
+      // into the panel would have it slide under the panel and be cut at the
+      // pane's edge, so that close is the plain fade (review of #1011).
+      const panelBeside = besidePanelRef.current;
+      const reach = panelBeside && !live && layerScreen.width > 0 ? layerScreen : screenRef.current;
+      const intoPanel = panelBeside && live && rect !== null && crossesIntoPanel(rect, screenRef.current);
+      if (!isReturnableRect(rect, reach) || intoPanel) {
+        // That tile is on screen, beside the pane: shown again under the
+        // fade, not an empty cell until the reel has gone.
+        if (intoPanel) {
+          clearHiddenZoomSources();
+          hiddenItemRef.current = null;
+        }
         cannotFly();
         return;
       }
-      const alone = pictureOnly && !beforeHandoff;
       if (nativeZoom && !alone) {
         cannotFly();
         return;
       }
-      const live = !beforeHandoff && !alone;
       const geometry: ZoomGeometry = {
         screen: screenRef.current,
         tile: rect,
@@ -2756,6 +2789,16 @@ export function MediaZoomFlightLayer({
       ? 0
       : interpolate(flightProgress.value, [GROUND_RAMP_FROM, 1], [0, 1], Extrapolation.CLAMP),
   }));
+  // Beside the reel's pane on an expanded window, the details panel's side
+  // (lib/reel-panel-layout.ts): it comes up with the reel's own ground over the
+  // last stretch of an open and goes with it at a close's start, so the screen
+  // beneath never shows beside a landed picture, and the reel's own panel
+  // takes over from it at the hand-off with nothing changing.
+  const theme = useAppTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const panelGroundStyle = useAnimatedStyle(() => ({
+    opacity: stillOpacity.value * interpolate(flightProgress.value, [GROUND_RAMP_FROM, 1], [0, 1], Extrapolation.CLAMP),
+  }));
   // The bands stay out of a video's window while it is still the tile: the
   // tile shows through that window until the layer's video has drawn.
   const bandStyle = useAnimatedStyle(() => ({
@@ -2924,6 +2967,21 @@ export function MediaZoomFlightLayer({
             </Animated.View>
           )}
         </Animated.View>
+      ) : null}
+      {still && still.geometry.screen.width < windowWidth ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[{
+            position: 'absolute',
+            top: 0,
+            bottom: 0,
+            left: still.geometry.screen.width,
+            right: 0,
+            borderLeftWidth: StyleSheet.hairlineWidth,
+            borderLeftColor: theme.colors.border,
+            backgroundColor: theme.colors.app,
+          }, panelGroundStyle]}
+        />
       ) : null}
     </View>
   );

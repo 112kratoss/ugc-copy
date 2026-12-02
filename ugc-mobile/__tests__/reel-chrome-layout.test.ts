@@ -281,6 +281,14 @@ describe('the rail\'s slots', () => {
     expect(reelRailShapes(post({ details: undefined }))).toEqual(['bare-count', 'bare-count', 'bare', 'round-labelled', 'bare']);
   });
 
+  it('draws no Details beside the details panel, where the details already stand', () => {
+    expect(reelRailShapes(post(), { detailsPage: false })).toEqual(['bare-count', 'bare-count', 'bare', 'round-labelled', 'bare']);
+    const size = { width: 870, height: 800, topInset: 24, bottomInset: 48, fontScale: 1 };
+    expect(reelChromeLayoutFor(post(), size, { detailsPage: false }).rail.columns).toBe(1);
+    // A phone is a phone, panel or no panel.
+    expect(reelChromeLayoutFor(post(), { ...size, width: 411 }, { detailsPage: false })).toEqual(phoneLayout(48));
+  });
+
   it('counts a label at the system text size', () => {
     expect(reelRailSlotHeight('bare')).toBe(48);
     expect(reelRailSlotHeight('bare-count')).toBe(66);

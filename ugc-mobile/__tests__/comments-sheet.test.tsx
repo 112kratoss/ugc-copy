@@ -524,6 +524,21 @@ describe('inline post comments', () => {
   });
 });
 
+describe('post comments in the details panel', () => {
+  // Beside the reel's media on an expanded window (`components/reel-details-panel.tsx`).
+  const renderPanel = () => renderInline({ presentation: 'panel', contentHeader: undefined });
+
+  it('stands its header over the thread, as the sheet does, drawn in place', () => {
+    pages = [page([comment()])];
+    const { tree } = renderPanel();
+    const list = tree.root.findByType('list' as never);
+    expect(texts(tree.root)).toEqual(expect.arrayContaining(['Comments · 1', 'This prompt is unreal.']));
+    expect(texts(list)).not.toContain('Comments · 1');
+    expect(list.props.keyboardShouldPersistTaps).toBe('handled');
+    expect(tree.root.findAll((node) => String(node.type) === 'modal')).toHaveLength(0);
+  });
+});
+
 describe('comments sheet', () => {
   it('shows the empty state when a post has no comments', () => {
     pages = [page([])];

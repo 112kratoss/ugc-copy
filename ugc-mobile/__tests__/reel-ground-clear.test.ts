@@ -28,7 +28,8 @@ describe('the reel\'s ground as it grows out of its tile and shrinks back', () =
   it('clears every layer behind the media, the window and the screen included', () => {
     expect(viewer.match(/backgroundColor: ground \}/g)?.length).toBeGreaterThanOrEqual(6);
     expect(viewer).not.toMatch(/style=\{\{ width, height, backgroundColor: '#000' \}\}/);
-    expect(viewer).toContain('<MediaZoomStage stage={zoom} screen={{ width, height }} groundClear={groundClear}>');
+    // The reel's pane: the window, or the window less the details panel on an expanded one.
+    expect(viewer).toContain('<MediaZoomStage stage={zoom} screen={reelScreen} groundClear={groundClear}>');
     expect(zoom).toContain("overflow: 'hidden', backgroundColor: groundClear ? 'transparent' : '#000' }");
     // A native screen took no new background once mounted, so it is clear for good.
     expect(layout).toContain("contentStyle: { backgroundColor: 'transparent' },");

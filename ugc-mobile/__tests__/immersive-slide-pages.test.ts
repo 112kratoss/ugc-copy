@@ -169,3 +169,17 @@ describe('immersive slide pages', () => {
     })).toBeNull();
   });
 });
+
+describe('beside the details panel of an expanded window', () => {
+  // lib/reel-panel-layout.ts: the details stand beside the media, with no page to swipe to.
+  it('builds no details page, for a picture, a written post or a run with nothing yet', () => {
+    expect(buildImmersiveSlidePages(item(), { detailsPage: false }).map((page) => page.type)).toEqual(['media']);
+    expect(buildImmersiveSlidePages(item({ previewKind: 'text' }), { detailsPage: false }).map((page) => page.type)).toEqual(['text']);
+    expect(buildImmersiveSlidePages(item({ mediaItems: [] }), { detailsPage: false }).map((page) => page.type)).toEqual(['status']);
+  });
+
+  it('keeps the swipe-left page everywhere else, as it always was', () => {
+    expect(buildImmersiveSlidePages(item()).map((page) => page.type)).toEqual(['media', 'details']);
+    expect(buildImmersiveSlidePages(item(), { detailsPage: true }).map((page) => page.type)).toEqual(['media', 'details']);
+  });
+});

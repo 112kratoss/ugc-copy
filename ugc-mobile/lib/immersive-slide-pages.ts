@@ -23,7 +23,15 @@ export type ImmersiveSlidePage =
  * "show the media" handler that had no media to show. The status page is that
  * missing ground floor, and it says why the media is absent.
  */
-export function buildImmersiveSlidePages(item: ImmersivePreviewItem): ImmersiveSlidePage[] {
+export function buildImmersiveSlidePages(
+  item: ImmersivePreviewItem,
+  /**
+   * `detailsPage: false` beside the details panel of an expanded window
+   * (lib/reel-panel-layout.ts), where the details stand beside the media and
+   * there is no page to swipe to.
+   */
+  { detailsPage = true }: { detailsPage?: boolean } = {},
+): ImmersiveSlidePage[] {
   const pages: ImmersiveSlidePage[] = [];
 
   if (item.previewKind === 'text') {
@@ -45,7 +53,7 @@ export function buildImmersiveSlidePages(item: ImmersivePreviewItem): ImmersiveS
     });
   }
 
-  if (hasImmersiveDetailsPage(item)) {
+  if (detailsPage && hasImmersiveDetailsPage(item)) {
     pages.push({ type: 'details' });
   }
 

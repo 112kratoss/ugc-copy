@@ -70,6 +70,7 @@ import {
 import { wasVideoMovedByReader } from '@/lib/reader-video-moves';
 import { createReelWatchVisit, reelCaptionSlopBelow } from '@/lib/reel-progress-view-model';
 import { ZoomPostChrome } from '@/components/zoom-post-chrome';
+import { ReelDetailsPanel, ReelDetailsPanelGround } from '@/components/reel-details-panel';
 import {
   getImmersiveInitialIndex,
   getImmersiveStatusSlide,
@@ -84,6 +85,7 @@ import { itemsWithoutBlockedRemixCredits } from '@/lib/remix-credit/remix-credit
 import { createLeavesMediaReport, leavesMediaPage, viewerNativeBackOptions, viewerNativeBarSoundOptions } from '@/lib/viewer-native-back';
 import { createReelHandoffPage, useReelChromePage, type ReelHandoffPage } from '@/lib/reel-chrome-page';
 import { compactReelChromeLayout, reelChromeLayoutFor, type ReelChromeLayout } from '@/lib/reel-chrome-layout';
+import { reelPanelLayout } from '@/lib/reel-panel-layout';
 import { createReelClosing, useReelClosing, type ReelClosing } from '@/lib/reel-closing';
 import { reelLeaveFor } from '@/lib/reel-leave';
 import {
@@ -438,6 +440,13 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   const leaving = useScreenLeaving();
   const reducedMotion = useReducedMotion();
   const { width, height } = useWindowDimensions();
+  // On an expanded window a post's details stand in a panel beside the reel
+  // (lib/reel-panel-layout.ts): the reel, and the zoom into and out of it, take
+  // the rest, and its slides have no details page to swipe to.
+  const detailsPanel = reelPanelLayout({ width, height });
+  const reelWidth = detailsPanel?.reelWidth ?? width;
+  const reelScreen = useMemo(() => ({ width: reelWidth, height }), [height, reelWidth]);
+  const detailsPage = !detailsPanel;
   const insets = useSafeAreaInsets();
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
@@ -749,10 +758,15 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   if (initialContentOffset === null && items.length > 0) {
     setInitialContentOffset({ x: 0, y: initialIndex * height });
   }
-  const position = useMemo(
-    () => resolveViewerPosition(items, savedPosition, initialId, initialPage),
-    [items, savedPosition, initialId, initialPage]
-  );
+  const position = useMemo(() => {
+    const resolved = resolveViewerPosition(items, savedPosition, initialId, detailsPage ? initialPage : undefined);
+    // Beside the panel a slide has no details page: a place kept on one (the
+    // reader turned a tablet with Details open) is its media page, and comes
+    // back as Details when the panel goes.
+    return resolved && !detailsPage && resolved.pageKey === 'details'
+      ? { ...resolved, pageKey: resolved.mediaPageKey }
+      : resolved;
+  }, [detailsPage, items, savedPosition, initialId, initialPage]);
   const activeIndex = Math.max(0, items.findIndex((item) => item.id === position?.itemId));
   useEffect(() => {
     if (!clubsNotes) return;
@@ -764,7 +778,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // range in a lower-priority render. iOS keeps its existing preparation timing.
   const deferredVideoIndex = useDeferredValue(activeIndex);
   const preparedVideoIndex = Platform.OS === 'android' ? deferredVideoIndex : activeIndex;
-  const detailsPageOpenItemId = isDetailsPageCovering(items[activeIndex], position) ? position?.itemId ?? null : null;
+  const detailsPageOpenItemId = detailsPage && isDetailsPageCovering(items[activeIndex], position) ? position?.itemId ?? null : null;
   const setActiveIndex = useCallback((next: number | ((current: number) => number)) => {
     setSavedPosition((saved) => {
       const current = resolveViewerPosition(items, saved, initialId, initialPage);
@@ -836,7 +850,8 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
 
   const overlayOpenItemId = getImmersiveVideoBlockerId({
     actionsOpenItemId,
-    commentsOpenItemId,
+    // The thread beside the reel covers nothing: the video plays on.
+    commentsOpenItemId: detailsPanel ? null : commentsOpenItemId,
     detailsPageOpenItemId,
     unlockRemixOpenItemId,
   });
@@ -905,7 +920,8 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   const barBack = nativeBack && !flownBack;
   const leaveReel = useLeaveReel();
   const zoom = useMediaZoomStage({
-    screen: { width, height },
+    screen: reelScreen,
+    besidePanel: Boolean(detailsPanel),
     initialItemId: initialId,
     activeItemId: activeItem?.id ?? null,
     aspectRatio: activeMedia.aspectRatio,
@@ -1056,11 +1072,21 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // Gated on focus: the listener would otherwise outlive a push to a creator
   // profile or the sign-in screen and swallow their back key.
   useHardwareBack(isFocused && detailsOpenForActive, showMediaForActive);
+  // Beside the details panel the thread is open in the panel, over no media:
+  // Back is back to the details, not out of the reel, and only while the reel
+  // has the screen (a profile pushed from the thread keeps its own back key).
+  const panelThreadOpen = Boolean(detailsPanel) && Boolean(activeItem) && commentsOpenItemId === activeItem?.id;
+  const closePanelThread = useCallback(() => {
+    setCommentsReplyToId(null);
+    setCommentsOpenItemId(null);
+  }, []);
+  useHardwareBack(isFocused && panelThreadOpen, closePanelThread);
   // Android's back key leaves the reel the way its own Back control does, so
   // the post shrinks into the tile it came from instead of being cut away. A
-  // sheet or the details page answers the key first and keeps this switched off.
+  // sheet, the details page or the panel's thread answers the key first and
+  // keeps this switched off.
   useHardwareBack(
-    isFocused && !detailsOpenForActive && !overlayOpenItemId,
+    isFocused && !detailsOpenForActive && !overlayOpenItemId && !panelThreadOpen,
     zoom.dismiss
   );
   const feedSessionId = (laneBacked ? laneSource.feedSessionId : sourceQuery.data?.feedSessionId) ?? routeFeedSessionId ?? null;
@@ -1823,7 +1849,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
 
   if (selectionMissing && !savedPosition) {
     return (
-      <ViewerShell topInset={topInset} bottomInset={bottomInset}>
+      <ViewerShell topInset={topInset} bottomInset={bottomInset} panelWidth={detailsPanel?.panelWidth}>
         {shellHidesBar}
         <View style={{ width: '100%', maxWidth: 420, gap: 12 }}>
           <StatusBlock
@@ -1838,7 +1864,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
 
   if (!items.length && sourceQuery.isLoading) {
     return (
-      <ViewerShell topInset={topInset} bottomInset={bottomInset} preview={openingPreview} video={zoom.lentVideo} post={openingPost}>
+      <ViewerShell topInset={topInset} bottomInset={bottomInset} preview={openingPreview} video={zoom.lentVideo} post={openingPost} panelWidth={detailsPanel?.panelWidth}>
         {shellHidesBar}
         {/* The logo's three sparkles on the black screen while the post is on its way (owner, 2026-11-23). */}
         <MediaLoadingSparkle state="loading" label="Loading preview" handoff={VIEWER_SPARKLE_HANDOFF} />
@@ -1848,7 +1874,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
 
   if (!items.length && sourceQuery.isError) {
     return (
-      <ViewerShell topInset={topInset} bottomInset={bottomInset}>
+      <ViewerShell topInset={topInset} bottomInset={bottomInset} panelWidth={detailsPanel?.panelWidth}>
         {shellHidesBar}
         <View style={{ width: '100%', maxWidth: 420, gap: 12 }}>
           <StatusBlock
@@ -1869,7 +1895,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     // Loaded, and nothing left to show: the posts here were removed, or none
     // of them can be drawn in this reel. A final state, so it offers a way on.
     return (
-      <ViewerShell topInset={topInset} bottomInset={bottomInset}>
+      <ViewerShell topInset={topInset} bottomInset={bottomInset} panelWidth={detailsPanel?.panelWidth}>
         {shellHidesBar}
         <View style={{ width: '100%', maxWidth: 420, gap: 12 }}>
           <StatusBlock
@@ -1885,6 +1911,25 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // The screen's side of an item's actions: the rail's native menu asks for it
   // per slide (`components/viewer-actions-menu.tsx`), and the sheet below — the
   // fallback where native menus are missing — takes it for the open item.
+  // A thread's count, from the sheet or the panel's thread, written where the
+  // reel reads it: the lanes and reel sources, and a creator's grid, which a
+  // reel opened on it reads and is the reel's to write. Never by reranking the
+  // source feed.
+  const applyCommentCount = (item: ImmersivePreviewItem, commentCount: number) => {
+    if (!item.showcasePostId) return;
+    queryClient.setQueryData<ImmersiveSourceData>(
+      sourceQueryKey,
+      (current) => applyCommentCountToSourceData(current, {
+        postId: item.showcasePostId!,
+        commentCount,
+      })
+    );
+    updateCachedCreatorGridPost(queryClient, item.showcasePostId, (cached) => ({
+      ...cached,
+      commentCount: Math.max(0, commentCount),
+    }));
+  };
+
   const actionCallbacksFor = (item: ImmersivePreviewItem): ViewerActionCallbacks => ({
     authReturnTo: returnPathFor(item),
     onComments: item.canComment ? () => {
@@ -1894,6 +1939,10 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     } : undefined,
     onDetails: () => {
       setActionsOpenItemId(null);
+      if (detailsPanel) {
+        setCommentsOpenItemId(null);
+        return;
+      }
       activeSlideRef.current?.openDetails();
     },
     onRecreate: () => void recreateItem(item),
@@ -1943,7 +1992,11 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     {/* The reel is drawn inside a window that grows out of the tapped tile and
         shrinks back into it, so opening a post reads as that post getting
         bigger rather than as another screen arriving. */}
-    <MediaZoomStage stage={zoom} screen={{ width, height }} groundClear={groundClear}>
+    {/* Beside the details panel on an expanded window, a row: the reel's
+        stage takes what the panel leaves. One view either way, so a turn
+        between the two keeps the reel mounted, and its place. */}
+    <View style={{ flex: 1, flexDirection: detailsPanel ? 'row' : 'column' }}>
+    <MediaZoomStage stage={zoom} screen={reelScreen} groundClear={groundClear}>
     {/* The touch handlers only read whether a finger is on the reel, which a
         close UIKit's zoom is dragging tells nothing else (lib/reel-touches.ts). */}
     <View style={{ flex: 1, backgroundColor: ground }} {...reelTouches.handlers}>
@@ -2017,6 +2070,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
             setEndSlidePage(items.length);
             setActionsOpenItemId(null);
             setUnlockRemixOpenItemId(null);
+            if (detailsPanel) closePanelThread();
             return;
           }
           if (endSlidePage !== null) setEndSlidePage(null);
@@ -2041,6 +2095,10 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           setActiveIndex(clampedIndex);
           setActionsOpenItemId(null);
           setUnlockRemixOpenItemId(null);
+          // Beside the panel the reel swipes with a thread open. It belongs to
+          // the post it was opened on: the next post lands with its details,
+          // and a reply named for the last one is not carried to it.
+          if (detailsPanel) closePanelThread();
         }}
         onScrollToIndexFailed={({ index }) => {
           requestAnimationFrame(() => {
@@ -2061,7 +2119,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         ListFooterComponent={endSlide ? (
           <ReelEndSlide
             state={endSlide}
-            width={width}
+            width={reelWidth}
             height={height}
             onRetry={pagedGrid ? pagedGrid.retryNextPage : retryNeighbours}
             onBack={zoom.dismiss}
@@ -2112,7 +2170,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
             notes={item.noteSet.notes}
             frontNoteId={item.id}
             label={source === 'creator-profile' ? `Notes by ${item.creatorLabel}` : 'Notes for you'}
-            width={width}
+            width={reelWidth}
             height={height}
             topInset={topInset}
             bottomInset={bottomInset}
@@ -2173,7 +2231,8 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
             remixLoading={remixingItemId === item.id}
             saveLoading={saveMutation.isPending && saveMutation.variables?.postId === item.showcasePostId}
             topInset={topInset}
-            width={width}
+            width={reelWidth}
+            detailsPage={detailsPage}
           />
         ))}
         scrollEnabled={!overlayOpenItemId && !isHorizontalScrolling}
@@ -2237,7 +2296,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           visible={actionsOpenItemId === activeItem.id}
         />
       ) : null}
-      {activeItem?.canComment && activeItem.showcasePostId ? (
+      {!detailsPanel && activeItem?.canComment && activeItem.showcasePostId ? (
         <CommentsSheet
           key={activeItem.showcasePostId}
           authReturnTo={returnPathFor(activeItem)}
@@ -2251,21 +2310,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
             setCommentsReplyToId(null);
             setCommentsOpenItemId(null);
           }}
-          onCommentCountChange={(commentCount) => {
-            queryClient.setQueryData<ImmersiveSourceData>(
-              sourceQueryKey,
-              (current) => applyCommentCountToSourceData(current, {
-                postId: activeItem.showcasePostId!,
-                commentCount,
-              })
-            );
-            // The sheet writes the lanes and the reel sources; a creator's
-            // grid, which a reel opened on it reads, is the reel's to write.
-            updateCachedCreatorGridPost(queryClient, activeItem.showcasePostId!, (item) => ({
-              ...item,
-              commentCount: Math.max(0, commentCount),
-            }));
-          }}
+          onCommentCountChange={(commentCount) => applyCommentCount(activeItem, commentCount)}
           visible={commentsOpenItemId === activeItem.id}
         />
       ) : null}
@@ -2290,6 +2335,46 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
       ) : null}
     </View>
     </MediaZoomStage>
+    {detailsPanel ? (
+      // The closing slide is no post's: the panel stands empty beside it.
+      activeItem && !onEndSlide ? (
+        <ReelDetailsPanel
+          item={activeItem}
+          width={detailsPanel.panelWidth}
+          height={height}
+          topInset={topInset}
+          bottomInset={bottomInset}
+          // In as the reel lands, out as its close sets off.
+          landed={zoom.landed && zoom.drawn}
+          closing={closing}
+          reelStill={reelMotion.still}
+          groundStyle={zoom.groundStyle}
+          stageStyle={zoom.stageStyle}
+          commentsOpen={commentsOpenItemId === activeItem.id}
+          onOpenComments={() => {
+            setCommentsReplyToId(null);
+            setCommentsOpenItemId(activeItem.id);
+          }}
+          onCloseComments={() => {
+            setCommentsReplyToId(null);
+            setCommentsOpenItemId(null);
+          }}
+          authReturnTo={returnPathFor(activeItem)}
+          deliveryId={activeItem.recommendation?.deliveryId ?? null}
+          initialReplyToId={commentsReplyToId}
+          initialSection={activeItem.id === openedSection?.itemId ? openedSection.section : undefined}
+          onCommentCountChange={(commentCount) => applyCommentCount(activeItem, commentCount)}
+          onActionsOpen={() => slideHandlers.onActionsOpen(activeItem.id)}
+          onCreatorOpen={slideHandlers.onCreatorOpen}
+          onRecreate={slideHandlers.onRecreate}
+          onSave={(item) => slideHandlers.onSave(item)}
+          onShare={slideHandlers.onShare}
+          remixLoading={remixingItemId === activeItem.id}
+          saveLoading={saveMutation.isPending && saveMutation.variables?.postId === activeItem.showcasePostId}
+        />
+      ) : <ReelDetailsPanelGround width={detailsPanel.panelWidth} groundStyle={zoom.groundStyle} stageStyle={zoom.stageStyle} />
+    ) : null}
+    </View>
     </ViewerActionsMenuProvider>
     </ViewerGroundContext.Provider>
     </ViewerLeavingContext.Provider>
@@ -2307,9 +2392,30 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
  * lands a second view lies under the first, as on the slide, so the frame the
  * first misses does not show the tile's picture (`MediaZoomLentVideo.landing`).
  */
-function ViewerShell({ topInset, bottomInset, preview = null, video = null, post = null, children }: { topInset: number; bottomInset: number; preview?: ZoomPreview | null; video?: MediaZoomLentVideo | null; post?: ImmersivePreviewItem | null; children: React.ReactNode }) {
+function ViewerShell({ topInset, bottomInset, preview = null, video = null, post = null, panelWidth = 0, children }: {
+  topInset: number;
+  bottomInset: number;
+  preview?: ZoomPreview | null;
+  video?: MediaZoomLentVideo | null;
+  post?: ImmersivePreviewItem | null;
+  /**
+   * The details panel's width on an expanded window (lib/reel-panel-layout.ts):
+   * the shell stands in the reel's pane beside the panel's place, so the reel
+   * that replaces it does not move over.
+   */
+  panelWidth?: number;
+  children: React.ReactNode;
+}) {
   // Only over the tile's own picture: the post is drawn as the reel draws it.
   const chromePost = preview ? post : null;
+  if (panelWidth > 0) {
+    return (
+      <View style={{ flex: 1, flexDirection: 'row', backgroundColor: '#000' }}>
+        <ViewerShell topInset={topInset} bottomInset={bottomInset} preview={preview} video={video} post={post}>{children}</ViewerShell>
+        <ReelDetailsPanelGround width={panelWidth} />
+      </View>
+    );
+  }
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000', paddingTop: topInset, paddingBottom: bottomInset, paddingHorizontal: 24 }}>
       {preview ? <Image
@@ -2560,10 +2666,16 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   onLeaveWindow,
   onActiveChromeShift,
   onLeavesMedia,
+  detailsPage = true,
 }: {
   active: boolean;
   /** How much of the slide is built (lib/reel-slide-build.ts); the slide in view is always whole. */
   build: ReelSlideBuild;
+  /**
+   * Whether the post's details are a page a swipe left reaches: false beside
+   * the details panel of an expanded window (lib/reel-panel-layout.ts).
+   */
+  detailsPage?: boolean;
   initialSection?: PostDetailsSection;
   prepareVideo: boolean;
   activeSlideRef: MutableRefObject<ImmersiveSlideHandle | null>;
@@ -2624,8 +2736,8 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   // picture's frame on a wider window (lib/reel-chrome-layout.ts). The
   // progress bar keeps to it with the caption, as `ReelSlideChrome` lays it out.
   const chromeProgress = useMemo(
-    () => reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }).progress,
-    [bottomInset, fontScale, height, item, topInset, width],
+    () => reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }, { detailsPage }).progress,
+    [bottomInset, detailsPage, fontScale, height, item, topInset, width],
   );
   // Joins the progress bar in this slide's chrome to the video playing on one
   // of its media pages (components/reel-progress-bar.tsx).
@@ -2679,7 +2791,12 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
     toggleFollow();
   }, [authReturnTo, toggleFollow, user]);
 
-  const pages = useMemo(() => buildImmersiveSlidePages(item), [item]);
+  const pages = useMemo(() => buildImmersiveSlidePages(item, { detailsPage }), [detailsPage, item]);
+  // A turn across an expanded window takes the details page out of the slide or
+  // puts it back. The slide keeps the shape a phone draws it in, a pager with its
+  // details page or a page alone, so its media page stays mounted and a clip
+  // keeps its place through the turn instead of starting over (review of #1011).
+  const paged = useMemo(() => buildImmersiveSlidePages(item).length > 1, [item]);
   const currentHorizontalIndex = Math.max(0, pages.findIndex((page) => slidePageKey(page) === pageKey));
   // Apply the requested page when the native scroll view is created, so Read
   // more never flashes the media page before its first layout.
@@ -2855,6 +2972,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
           width={width}
           height={height}
           fontScale={fontScale}
+          detailsPage={detailsPage}
           topInset={topInset}
           bottomInset={bottomInset}
           pageIndex={draggedPageIndex}
@@ -2882,7 +3000,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
     );
   };
 
-  if (pages.length <= 1) {
+  if (!paged) {
     return (
       <ReelScrubberContext.Provider value={scrubber}>
       <View collapsable={false} onLayout={onLayoutAsNeighbour} accessibilityElementsHidden={!active} importantForAccessibility={active ? 'auto' : 'no-hide-descendants'} style={{ width, height }}>
@@ -2893,6 +3011,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
           prepareVideo={prepareVideo}
           authReturnTo={authReturnTo}
           bottomInset={bottomInset}
+          detailsPage={detailsPage}
           height={height}
           item={item}
           initialSection={initialSection}
@@ -2968,6 +3087,7 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
             prepareVideo={prepareVideo && preparedMediaIndex === pageIndex}
             authReturnTo={authReturnTo}
             bottomInset={bottomInset}
+            detailsPage={detailsPage}
             height={height}
             item={item}
             initialSection={initialSection}
@@ -2987,7 +3107,9 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
           />
           </View>
         ))}
-        scrollEnabled={active}
+        // Beside the details panel a slide may be its media page alone, with
+        // nowhere to go sideways.
+        scrollEnabled={active && pages.length > 1}
         showsHorizontalScrollIndicator={false}
         style={{ width, height, backgroundColor: ground }}
         windowSize={IMMERSIVE_HORIZONTAL_LIST_TUNING.windowSize}
@@ -3156,6 +3278,7 @@ const PHONE_PLATE = compactReelChromeLayout(0).plate;
 
 function MediaSlidePage({
   active,
+  detailsPage = true,
   detailsParts,
   initialSection,
   slideActive,
@@ -3181,6 +3304,8 @@ function MediaSlidePage({
   width,
 }: {
   active: boolean;
+  /** False beside the details panel, where the rail draws no Details (lib/reel-panel-layout.ts). */
+  detailsPage?: boolean;
   /** How many parts of a details page to draw (lib/reel-slide-build.ts); whole when left out. */
   detailsParts?: number;
   initialSection?: PostDetailsSection;
@@ -3220,7 +3345,7 @@ function MediaSlidePage({
   // follows: the phone's 22pt and 90pt, or a phone's width beside the rail on
   // a wider window (lib/reel-chrome-layout.ts). Worked out for those pages only.
   const plate = page.type === 'text' || page.type === 'audio' || page.type === 'status'
-    ? reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }).plate
+    ? reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }, { detailsPage }).plate
     : PHONE_PLATE;
   return (
     <View style={{ width, height, backgroundColor: ground }}>

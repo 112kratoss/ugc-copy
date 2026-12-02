@@ -61,8 +61,13 @@ describe('comment authentication return integration', () => {
     const commentsStart = source.indexOf('<CommentsSheet');
     const commentsEnd = source.indexOf('<UnlockRemixPrompt', commentsStart);
     const commentsSource = source.slice(commentsStart, commentsEnd);
+    // The sheet and the thread in the details panel share one writer of the count.
+    const writerStart = source.indexOf('const applyCommentCount = ');
+    const writer = source.slice(writerStart, source.indexOf('\n  };\n', writerStart));
 
-    expect(commentsSource).toContain('applyCommentCountToSourceData');
-    expect(commentsSource).not.toContain('sourceQuery.refetch');
+    expect(commentsSource).toContain('applyCommentCount(activeItem, commentCount)');
+    expect(writer).toContain('applyCommentCountToSourceData');
+    expect(writer).not.toContain('sourceQuery.refetch');
+    expect(source.match(/onCommentCountChange=\{\(commentCount\) => applyCommentCount\(activeItem, commentCount\)\}/g)).toHaveLength(2);
   });
 });
