@@ -1,6 +1,6 @@
 # Android large-screen activity
 
-Status: **built into a dev client and checked on the Pixel_9a emulator (Android 16) on 2026-12-02. The portrait lock passed. `density` drew some text at the old density, a React Native bug; the patch in `patches/` here fixes it (checked on the same emulator the same day). Waiting for the next Android store build, and `density` ships only together with that patch.** This is Phase 2 of the foldables and tablets plan (`archive/foldables-and-tablets-2026-12-01/` in the parent folder). The owner gave full permission for the plan on 2026-12-02.
+Status: **built into a dev client and checked on the Pixel_9a emulator (Android 16) on 2026-12-02. The portrait lock passed. `density` drew some text at the old density, a React Native bug. The patch in `patches/` here fixed the cases that check found, and leaves two known gaps (below). What ran on the emulator, the same day, was the patch's changes behind an on/off switch. The exact patch was only applied and syntax-checked by the compiler, for arm64: no app was built from it, and nothing was compiled for `armeabi-v7a`, which the store build also makes. Waiting for the next Android store build, and `density` ships only together with that patch.** This is Phase 2 of the foldables and tablets plan (`archive/foldables-and-tablets-2026-12-01/` in the parent folder). The owner gave full permission for the plan on 2026-12-02.
 
 The plugin sits here, outside `plugins/` and outside `app.json`'s plugin list, so no build uses it yet. Its React Native patch sits in `patches/` here, outside the app's `patches/`, so `postinstall` does not apply it. In place, either would move the Android runtime fingerprint, and both would move the iOS one too. JavaScript-only updates would then stop reaching the binaries already out.
 
@@ -12,7 +12,7 @@ The plugin sits here, outside `plugins/` and outside `app.json`'s plugin list, s
    - Without it, a change of density recreates the activity, and the app comes back at the top of its first screen.
    - Phase 0 saw Home lose its place this way on the Pixel_9a with `wm density 320`.
    - Some foldables change density between their two screens. A display-size setting does too.
-   - On its own it leaves some text drawn at the old density, because React Native 0.83 keeps running through the change. Ship it only with the patch below.
+   - On its own it leaves some text drawn at the old density, because React Native 0.83 keeps running through the change. Ship it only with the patch below. Even with the patch, text fields and line measurements may keep the old density for a while (its known gaps).
 2. **Phones keep portrait.**
    - Since 2026-08-29 (`d8a3aa63a`, "resolve Play quality warnings") the manifest locks no orientation, as Play's large-screen check asks. So a phone with auto-rotate on turns the app sideways. There, Home's dock covers the feed and the reel's rail is cut off at both ends (Phase 0, `phase0/android-01`–`03`).
    - The activity asks for portrait while the **display's** shorter side is under 600dp, and for no orientation at 600dp or more.
@@ -57,10 +57,30 @@ It backports two upstream fixes to 0.83.10. Five files, C++ only:
 
   Here the change is unconditional, which is what that flag on does.
 
+### Known gaps: what it does not cover
+
+Both were read from the 0.83.10 source, and neither was checked on a device. Upstream has fixed neither (React Native `main`, read on 2026-12-02), so dropping the patch later closes neither.
+
+1. **Text fields (`TextInput`).**
+   - A text field's state is renewed only when its text changes (`AndroidTextInputShadowNode::updateStateIfNeeded`).
+   - Once a field has text, its box is measured from a Java copy of that text (`measureCachedSpannableById`). The copy's font size was turned into pixels when the text last changed (`ReactEditText.updateCachedSpannable`).
+   - So after a change of density, a field is likely measured at the old density until its text changes again. A field that grows with its text, like a creator's prompt box, could come out too tall going down, or cut its last line going up.
+   - The field's own font size is applied again on a change of configuration (`ReactEditText.onConfigurationChanged`, behind `enableFontScaleChangesUpdatingLayout`, on by default in 0.83). So the typed text itself should be drawn at the new size.
+2. **Line measurements.**
+   - The cache behind `measureLines` is not keyed by density; #57084 left it so. Its key is `LineMeasureCacheKey` in `TextMeasureCache.h`: the text, its paragraph attributes and its size in points.
+   - Two things read it:
+     - `onTextLayout`;
+     - a row with `alignItems: 'baseline'`, which takes each text's baseline from its measured lines (`ParagraphShadowNode::baseline`).
+   - After a change of density, a paragraph whose text and size in points are unchanged gets the old density's lines. `onTextLayout` then sends nothing, because it skips lines equal to the last ones it sent (`ParagraphEventEmitter::onTextLayout`).
+   - In this app it reaches two places:
+     - The creator screen's prompt. Its mention menu finds the caret's line from a hidden copy's lines (`PromptMentionMenu` in `components/media-creation-screen.tsx`, and `lib/prompt-mention-placement.ts`).
+     - The profile's stats row (`components/profile-dashboard.tsx`).
+   - In points, the old lines differ from the new mostly by rounding, so the likely effect is a pixel or so.
+
 ### How it was checked (2026-12-02)
 
 The test was on the Pixel_9a emulator, Android 16, with a debug dev client of main `57940bd33` that had the plugin wired in.
-- **The build.** The same code sat behind a runtime switch (a system property), so one binary ran both ways. Evidence is in `archive/foldables-and-tablets-2026-12-01/phase2-android/density-text-2026-12-02/` in the parent folder.
+- **The build.** It carried the patch's changes, each behind a runtime switch (a system property), so one binary ran both ways. Evidence is in `archive/foldables-and-tablets-2026-12-01/phase2-android/density-text-2026-12-02/` in the parent folder.
 - **420 → 320 with the history above.**
   - Switch off: the dock's labels at 29px, all five cut.
   - Switch on: 22px, none cut, and the same pid throughout.
@@ -68,14 +88,19 @@ The test was on the Pixel_9a emulator, Android 16, with a debug dev client of ma
   - Switch off: "Create" given a box 2px narrow and cut.
   - Switch on: whole.
 - **Phone, a cold start at 420, off and on.** The same 35 short labels at the same pixel sizes, boxes and ellipsizing, and pixel-identical header, dock and feed.
-- **The exact patch.** It applies, re-applies and reverses with patch-package, alone and beside the shipped patch. Its three changed sources compile for arm64 under the build's own flags, `-Werror` included, with no warnings.
+- **The exact patch.** It applies, re-applies and reverses with patch-package, alone and beside the shipped patch. Its three changed sources pass the compiler's checks for arm64 (`-fsyntax-only` with the build's own flags, `-Werror` included), with no warnings.
+  - That is not a build. No app was built from the exact patch: the second full build ran out of disk.
+  - Nothing was compiled for `armeabi-v7a`, which the store build also makes (`eas.json`'s `production` profile builds `armeabi-v7a,arm64-v8a`).
 - **Parked here,** it moves neither runtime fingerprint: both platforms' hashes are the same with and without the file.
 
 ### Effect on phones, iOS and the fingerprints
 
-- **Phones.** A phone's density never changes while the app runs, so neither fix has anything to do there.
+- **Phones.** A phone's density changes while the app runs when someone changes Display size (Settings → Display). Today that recreates the activity. With `density` shipped, it happens in place on every phone, so the patch and its gaps matter there as much as on a tablet.
+  - At a fixed density neither fix has anything to do. The emulator check found a phone at 420dpi the same with and without them.
+  - A change of density at phone size was not checked with the patch.
+    - Without it, the device check's control drew the dock right after one, because at phone size the dock's labels change size in points.
+    - Text whose box stays the same in points would keep the old pixels on a phone too.
   - One small difference: without prepared layouts the state is also renewed when only the paragraph's attributes change (number of lines, ellipsizing), not only its text. Upstream ships this with the flag on.
-  - The emulator check found the phone unchanged.
 - **iOS.** iOS links React Native prebuilt (`RCT_USE_PREBUILT_RNCORE`) and compiles none of these files.
   - Pods compile against the changed headers. The one that includes them, gesture-handler, only checks whether a node is a paragraph and reads none of the changed structs.
   - Any file in `patches/` still moves the iOS fingerprint.
@@ -86,6 +111,7 @@ The test was on the Pixel_9a emulator, Android 16, with a debug dev client of ma
 - At React Native 0.87 the caches' half is upstream.
 - At 0.89 or later, drop the patch and turn on `fixTextLayoutOnPixelDensityChange` until it is on by default.
 - The guard test pins 0.83.10, so a React Native bump fails it until this is decided.
+- Dropping it closes neither known gap: both are still open upstream.
 
 ### Apply and reverse (for a test build)
 
@@ -140,6 +166,11 @@ Build a dev client with the plugin applied: prebuild with the dev-client flag, t
   - Phone at 420dpi → `wm size 1840x2208` → `wm size reset` → `wm size 1600x2560` → `wm density 320` → `adb emu rotate`. The dock's five labels read in full, at the size a cold start at 320dpi gives.
   - Then `wm density 420`: "Create" is not cut to "Crea…".
   - Without the patch the first cuts the labels to "Ho…", and the second cuts "Create".
+- **Text fields (a known gap):** type in Search, and several lines in a creator's prompt box. Then `wm density 320`, and later `wm density 420`. Note whether the typed text and each field's height follow, before typing again and after.
+- **Line measurements (a known gap):** after each change, look at two things:
+  - the profile's stats row keeps its numbers and labels on one baseline;
+  - a mention typed in a creator's prompt opens its menu at the caret's line.
+- **Phone, Display size:** at phone size, with Home, a post and a creator screen open, `wm density 360` and back to 420 (or Settings → Display size). Text reads at the new size, and nothing is cut.
 
 ## How to reverse
 
