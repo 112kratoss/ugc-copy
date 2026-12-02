@@ -754,6 +754,18 @@ export const WORKFLOW_RUN_RATE_LIMIT = {
   windowSeconds: 10 * 60,
 } as const;
 
+/**
+ * A canvas utility step's cut, per account (workflow-utility-steps.ts). The steps are free
+ * (owner, 2026-12-01), so their ffmpeg is held to a count of its own rather than to credits:
+ * a run can hold any number of them, and the run limit above counts runs, not steps. Forty in
+ * ten minutes is a creator cutting clip after clip.
+ */
+export const WORKFLOW_UTILITY_STEP_RATE_LIMIT = {
+  scope: 'workflow:utility-step',
+  limit: 40,
+  windowSeconds: 10 * 60,
+} as const;
+
 export class BackendRateLimitError extends Error {
   status = 429;
   retryAfterSeconds: number;

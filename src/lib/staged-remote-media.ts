@@ -9,7 +9,7 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 
 import {
   openAllowlistedRemoteMedia,
-  MAX_REMOTE_MEDIA_BYTES,
+  remoteMediaByteLimit,
   type RemoteMediaKind,
 } from '@/lib/remote-media-security';
 
@@ -25,11 +25,16 @@ export type StagedRemoteMedia = {
 export async function stageAllowlistedRemoteMedia(params: {
   url: string;
   kind: RemoteMediaKind;
+  /**
+   * For a file whose size the caller knows: the download is held to it and the workspace reserves
+   * only that much, not the kind's largest (`remoteMediaByteLimit`).
+   */
+  maxBytes?: number;
 }): Promise<StagedRemoteMedia> {
   const media = await openAllowlistedRemoteMedia(params);
   let workspace: Awaited<ReturnType<typeof createStagingWorkspace>>;
   try {
-    workspace = await createStagingWorkspace(MAX_REMOTE_MEDIA_BYTES[params.kind]);
+    workspace = await createStagingWorkspace(remoteMediaByteLimit(params.kind, params.maxBytes));
   } catch (error) {
     // The response is already open, but no pipeline owns its body yet. Release
     // that source if disk allocation fails, retaining the allocation error.

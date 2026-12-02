@@ -39,8 +39,10 @@ import type {
   NoteNodeData,
   SoundEffectsGenerateNodeData,
   TextInputNodeData,
+  VideoFrameNodeData,
   VideoGenerateNodeData,
   VideoInputNodeData,
+  VideoTrimNodeData,
   VoiceoverGenerateNodeData,
   WorkflowCanvasEdge,
   WorkflowCanvasGraph,
@@ -64,6 +66,7 @@ import {
   WORKFLOW_SUBJECT_IMAGES_MIN,
   WORKFLOW_SUBJECTS_MAX,
   WORKFLOW_SUBJECTS_VIDEO_MODEL,
+  WORKFLOW_UTILITY_MAX_INPUT_SECONDS,
   type WorkflowResolvedSubject,
   getResolvedWorkflowImageReferences,
   getIncomingEdges,
@@ -330,6 +333,22 @@ function NumberField({
         className="w-full rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm outline-none focus:border-emerald-500/40"
       />
     </div>
+  );
+}
+
+/** What a utility step costs and takes, under its settings, and what would stop its run now. */
+function UtilityStepNote({ issue }: { issue: string | null }) {
+  return (
+    <>
+      {issue ? (
+        <p role="status" className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs leading-5 text-rose-100">
+          {issue}
+        </p>
+      ) : null}
+      <p className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.06] px-4 py-3 text-xs leading-5 text-emerald-100">
+        Free. Works on clips of up to {WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s. The result stays on the canvas, where you can download it or connect it to the next step.
+      </p>
+    </>
   );
 }
 
@@ -2932,12 +2951,79 @@ function NodeEditorContent({
         </>
       )}
 
+      {selectedKind === 'video-frame' && (
+        <>
+          <SelectField
+            label="Frame"
+            value={(node.data as VideoFrameNodeData).position}
+            onChange={(value) => onUpdateNode(node.id, { ...node.data, position: value } as Partial<WorkflowNodeData>)}
+            options={[
+              { value: 'last', label: 'Last frame' },
+              { value: 'first', label: 'First frame' },
+              { value: 'at', label: 'At a time' },
+            ]}
+          />
+          {(node.data as VideoFrameNodeData).position === 'at' && (
+            <NumberField
+              label="Time into the clip (seconds)"
+              value={(node.data as VideoFrameNodeData).atSeconds}
+              min={0}
+              max={WORKFLOW_UTILITY_MAX_INPUT_SECONDS}
+              step={0.1}
+              onChange={(value) => onUpdateNode(node.id, { ...node.data, atSeconds: value } as Partial<WorkflowNodeData>)}
+            />
+          )}
+          <UtilityStepNote issue={capabilityValidation.issues[0]?.message ?? null} />
+        </>
+      )}
+
+      {selectedKind === 'video-trim' && (
+        <>
+          <NumberField
+            label="Start (seconds)"
+            value={(node.data as VideoTrimNodeData).startSeconds}
+            min={0}
+            max={WORKFLOW_UTILITY_MAX_INPUT_SECONDS}
+            step={0.1}
+            onChange={(value) => onUpdateNode(node.id, { ...node.data, startSeconds: value } as Partial<WorkflowNodeData>)}
+          />
+          <CheckboxField
+            label="Keep to the end of the clip"
+            checked={(node.data as VideoTrimNodeData).endSeconds === null}
+            onChange={(checked) => {
+              const data = node.data as VideoTrimNodeData;
+              onUpdateNode(node.id, {
+                ...node.data,
+                endSeconds: checked ? null : Math.round((data.startSeconds + 5) * 10) / 10,
+              } as Partial<WorkflowNodeData>);
+            }}
+          />
+          {(node.data as VideoTrimNodeData).endSeconds !== null && (
+            <NumberField
+              label="End (seconds)"
+              value={(node.data as VideoTrimNodeData).endSeconds ?? 0}
+              min={0.1}
+              max={WORKFLOW_UTILITY_MAX_INPUT_SECONDS}
+              step={0.1}
+              onChange={(value) => onUpdateNode(node.id, { ...node.data, endSeconds: value } as Partial<WorkflowNodeData>)}
+            />
+          )}
+          <UtilityStepNote issue={capabilityValidation.issues[0]?.message ?? null} />
+        </>
+      )}
+
       <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-4">
         <div className="text-xs uppercase tracking-[0.18em] text-zinc-500">Latest run</div>
         <div className="mt-3 space-y-2 text-sm text-zinc-300">
           <div>Status: {node.data.runState.status}</div>
-          <div>Generation ID: {node.data.runState.generationId || 'None yet'}</div>
-          <div>Cost: {node.data.runState.cost ?? 'N/A'}</div>
+          {selectedKind === 'video-frame' || selectedKind === 'video-trim' ? (
+            <div>Cost: Free</div>
+          ) : (
+            <>
+              <div>Generation ID: {node.data.runState.generationId || 'None yet'}</div>
+              <div>Cost: {node.data.runState.cost ?? 'N/A'}</div>
+            </>
+          )}
           {node.data.runState.error && <div className="text-rose-300">{node.data.runState.error}</div>}
         </div>
         {node.data.runState.outputUrl && (

@@ -16,6 +16,8 @@ const OUTPUT_KIND_BY_NODE_TYPE: Partial<Record<WorkflowNodeKind, WorkflowCanvasO
   'voiceover-generate': 'audio',
   'music-generate': 'audio',
   'sound-effects-generate': 'audio',
+  'video-frame': 'image',
+  'video-trim': 'video',
 };
 
 export interface WorkflowCanvasLibrarySummary {

@@ -26,14 +26,26 @@ import { getCanonicalStoredMediaLocation, getUserOwnedStoredMediaLocation } from
  * Shares and templates never name it: a share drops every input's file and a
  * template publish copies its fixed inputs into its own bucket.
  *
- * Only `workflow-input-` files in the account's own folder are ever removed: a
- * creation's output shown on the canvas belongs to the creation. Every read is
+ * The output files the canvas's utility steps made (`workflow-output-`, named by
+ * its run steps, which go with it) are read from its runs before the delete and
+ * go under the same check: a creation started from a frame or a trim reads it.
+ *
+ * Only `workflow-input-` and `workflow-output-` files in the account's own folder
+ * are ever removed: a creation's output shown on the canvas belongs to the
+ * creation. Every read is
  * paged until a page comes back empty, since PostgREST answers at most its
  * max_rows a request without saying so; a read that fails removes nothing.
  */
 
 const WORKFLOW_UPLOAD_BUCKETS = ['generated_images', 'generated_videos', 'generated_audio'] as const;
 const WORKFLOW_INPUT_FILE_PREFIX = 'workflow-input-';
+/**
+ * What a canvas utility step's output file is named with in the account's folder
+ * (workflow-utility-steps.ts). Its run steps name it, not the graph, so a deleted
+ * canvas's are read from its runs before it goes (`listWorkflowStepOutputs`), and
+ * go then as its input files do, under the same check.
+ */
+export const WORKFLOW_OUTPUT_FILE_PREFIX = 'workflow-output-';
 const RENDERED_STATUSES = new Set(['succeeded', 'failed']);
 /** Rows a page asks for; reading goes on until a page comes back empty. */
 const PAGE_SIZE = 500;
@@ -61,20 +73,58 @@ function collectStoragePaths(value: unknown, output: Set<string>): void {
   }
 }
 
-/** The account's own input files a stored graph names, never anything else it shows. */
-export function listWorkflowInputUploads(graph: unknown, userId: string): WorkflowInputUpload[] {
-  const values = new Set<string>();
-  collectStoragePaths(graph, values);
+/** The files among `values` that are the account's own, directly in its folder, named with `prefix`. */
+function listOwnWorkflowFiles(values: Iterable<string>, userId: string, prefix: string): WorkflowInputUpload[] {
   const uploads = new Map<string, WorkflowInputUpload>();
   for (const value of values) {
     const location = getUserOwnedStoredMediaLocation(value, userId, { allowedBuckets: WORKFLOW_UPLOAD_BUCKETS });
     if (!location) continue;
     const name = location.filePath.slice(userId.length + 1);
-    if (!name.startsWith(WORKFLOW_INPUT_FILE_PREFIX) || name.includes('/')) continue;
+    if (!name.startsWith(prefix) || name.includes('/')) continue;
     const storagePath = `${location.bucket}/${location.filePath}`;
     uploads.set(storagePath, { bucket: location.bucket, filePath: location.filePath, storagePath });
   }
   return [...uploads.values()];
+}
+
+/** The account's own input files a stored graph names, never anything else it shows. */
+export function listWorkflowInputUploads(graph: unknown, userId: string): WorkflowInputUpload[] {
+  const values = new Set<string>();
+  collectStoragePaths(graph, values);
+  return listOwnWorkflowFiles(values, userId, WORKFLOW_INPUT_FILE_PREFIX);
+}
+
+/**
+ * The output files the canvas's utility steps made, read from its runs' steps before the canvas
+ * is deleted (its runs and steps go with it). Throws when a read fails, and the caller then
+ * removes nothing.
+ */
+export async function listWorkflowStepOutputs(
+  client: SupabaseClient,
+  { userId, canvasId }: { userId: string; canvasId: string },
+): Promise<WorkflowInputUpload[]> {
+  const runs = await readEveryPage<{ id: string }>((afterId) => {
+    let query = client.from('workflow_canvas_runs').select('id').eq('canvas_id', canvasId).eq('user_id', userId)
+      .order('id', { ascending: true }).limit(PAGE_SIZE);
+    if (afterId) query = query.gt('id', afterId);
+    return query;
+  }, "the canvas's runs");
+  const values = new Set<string>();
+  for (let start = 0; start < runs.length; start += ID_CHUNK) {
+    const chunk = runs.slice(start, start + ID_CHUNK).map((run) => run.id);
+    const steps = await readEveryPage<{ id: string; output_snapshot: unknown }>((afterId) => {
+      let query = client.from('workflow_canvas_run_steps').select('id, output_snapshot').in('run_id', chunk)
+        .like('output_snapshot->>outputUrl', `%/${WORKFLOW_OUTPUT_FILE_PREFIX}%`)
+        .order('id', { ascending: true }).limit(PAGE_SIZE);
+      if (afterId) query = query.gt('id', afterId);
+      return query;
+    }, "the canvas's step outputs");
+    for (const step of steps) {
+      const outputUrl = (step.output_snapshot as { outputUrl?: unknown } | null)?.outputUrl;
+      if (typeof outputUrl === 'string') values.add(outputUrl);
+    }
+  }
+  return listOwnWorkflowFiles(values, userId, WORKFLOW_OUTPUT_FILE_PREFIX);
 }
 
 /** Whether a stored value names the file, by its stored form or its object path, plain or URL-encoded. */

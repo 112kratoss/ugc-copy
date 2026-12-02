@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   downloadAllowlistedRemoteMedia,
   isPrivateOrSpecialIp,
+  MAX_REMOTE_MEDIA_BYTES,
+  openAllowlistedRemoteMedia,
+  remoteMediaByteLimit,
   RemoteMediaSecurityError,
 } from '@/lib/remote-media-security';
 import {
@@ -65,6 +68,35 @@ describe('remote media security', () => {
         },
       })),
     })).rejects.toThrow('exceeds the allowed size');
+  });
+
+  it('holds a file a caller knows the size of to that size, and never to more than its kind allows', async () => {
+    expect(remoteMediaByteLimit('video', 4096)).toBe(4096);
+    expect(remoteMediaByteLimit('video', MAX_REMOTE_MEDIA_BYTES.video * 2)).toBe(MAX_REMOTE_MEDIA_BYTES.video);
+    expect(remoteMediaByteLimit('video', 0)).toBe(MAX_REMOTE_MEDIA_BYTES.video);
+    expect(remoteMediaByteLimit('video', Number.NaN)).toBe(MAX_REMOTE_MEDIA_BYTES.video);
+    expect(remoteMediaByteLimit('video')).toBe(MAX_REMOTE_MEDIA_BYTES.video);
+
+    const open = (maxBytes?: number) => openAllowlistedRemoteMedia({
+      url: 'https://media.example.test/clip.mp4',
+      kind: 'video',
+      ...(maxBytes === undefined ? {} : { maxBytes }),
+      allowedHosts: ['media.example.test'],
+      lookup: async () => [{ address: '8.8.8.8', family: 4 }],
+      // An MP4's own first box (`ftyp`), so the opener's signature check passes.
+      fetcher: vi.fn(async () => {
+        const bytes = new Uint8Array(64);
+        bytes.set([0, 0, 0, 0x20, ...Buffer.from('ftypisom')]);
+        return new Response(bytes, {
+          status: 200,
+          headers: { 'content-type': 'video/mp4', 'content-length': '64' },
+        });
+      }),
+    });
+    await expect(open(32)).rejects.toThrow('exceeds the allowed size');
+    const media = await open(64);
+    expect(media.contentLength).toBe(64);
+    await media.body.cancel();
   });
 
   it('downloads allowlisted public media with a timeout and manual redirects', async () => {
