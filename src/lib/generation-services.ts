@@ -101,13 +101,7 @@ import {
   moderateGenerationContent,
   providerBodyHasMediaInputs,
 } from '@/lib/generation-content-moderation';
-import { currentGenerationSafetySurface, markGenerationSafetySurface } from '@/lib/generation-safety-surface';
-import {
-  checkGenerationOutput,
-  GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX,
-  isOutputCheckExempt,
-} from '@/lib/generation-output-check';
-import { GENERATION_OUTPUT_BLOCKED_MESSAGE, GENERATION_OUTPUT_UNCHECKED_MESSAGE } from '@/lib/provider-failure-messages';
+import { currentGenerationSafetySurface } from '@/lib/generation-safety-surface';
 import { currentGenerationPresetVersionId, withoutPromptSettings } from '@/lib/generation-preset-scope';
 export { getPublicGenerationStartFailure };
 export type { GenerationStartFailureCode, PublicGenerationStartFailure };
@@ -146,7 +140,7 @@ import {
 } from '@/lib/provider-admission';
 import { enqueueProviderSubmission } from '@/lib/generation-submission-queue-store';
 import { isAllowlistedRemoteMediaUrl, type RemoteMediaKind } from '@/lib/remote-media-security';
-import { stageAllowlistedRemoteMedia, type StagedRemoteMedia } from '@/lib/staged-remote-media';
+import { stageAllowlistedRemoteMedia } from '@/lib/staged-remote-media';
 import { loadGenerationModelOperationalConfig } from '@/lib/generation-model-catalog-store';
 import {
   geminiOmni12FramePairRefusal,
@@ -299,8 +293,7 @@ export interface PersistedGenerationOutput {
 }
 
 export interface PersistedGenerationOutputListResult {
-  /** `blocked`: the results check refused one of the renders; the run is failed and keeps none. */
-  status: GenerationTerminalSettlementStatus | 'blocked';
+  status: GenerationTerminalSettlementStatus;
   outputs: PersistedGenerationOutput[];
 }
 
@@ -642,13 +635,9 @@ async function startGenerationRecord(
         p_duration: record.duration ?? null,
         p_creation_mode: record.creation_mode ?? null,
         p_source_generation_id: record.source_generation_id ?? null,
-        // Marked with the start's surface for the results check on its render.
-        p_workflow_settings: markGenerationSafetySurface(
-          presetVersionId
-            ? withoutPromptSettings(record.workflow_settings)
-            : record.workflow_settings ?? null,
-          currentGenerationSafetySurface(),
-        ),
+        p_workflow_settings: presetVersionId
+          ? withoutPromptSettings(record.workflow_settings)
+          : record.workflow_settings ?? null,
         p_client_request_key_hash: record.client_request_key_hash ?? null,
         // Named only for a preset's run, so every other start calls the function as before.
         ...(presetVersionId ? { p_preset_version_id: presetVersionId } : {}),
@@ -2016,150 +2005,13 @@ function getFallbackPreviewUrl(
   return category === 'image' || contentType?.startsWith('image/') ? outputUrl : null;
 }
 
-/**
- * How an import ended: settled as a run settles, or `blocked`, a render the
- * results check refused, whose run is failed and refunded and keeps nothing.
- */
-export type GeneratedOutputPersistStatus = GenerationTerminalSettlementStatus | 'blocked';
-
-/** What the import job knows of earlier tries, for the results check. */
-export type GeneratedOutputPersistOptions = {
-  outputCheck?: {
-    /** The import's last check (`GENERATION_OUTPUT_CHECK_LAST_IMPORT_ATTEMPT`): a render still unchecked fails its run. */
-    lastImportAttempt?: boolean;
-  };
-};
-
-type OutputCheckDecision = { keep: true } | { keep: false; message: string; blocked: boolean };
-
-/**
- * The results check on a staged render, before anything of it is stored
- * (`generation-output-check`). A website start's render is not checked. Throws
- * when the render could not be checked and the import may try again, so it is
- * never shown unchecked.
- */
-async function decideOutputCheck(
-  generation: Pick<SyncableGenerationRecord, 'id' | 'model' | 'category' | 'workflow_settings'>,
-  stagedMedia: StagedRemoteMedia,
-  options: GeneratedOutputPersistOptions,
-): Promise<OutputCheckDecision> {
-  if (isOutputCheckExempt(generation.workflow_settings)) return { keep: true };
-  const verdict = await checkGenerationOutput({
-    filePath: stagedMedia.filePath,
-    readerLeaseFd: stagedMedia.readerLeaseFd,
-    contentType: stagedMedia.contentType,
-    category: generation.category,
-  });
-  if (verdict.outcome === 'blocked') {
-    // The rule only: what the render shows is not described in logs.
-    logBackendWarning('generation_output_check_blocked', {
-      generationId: generation.id,
-      model: generation.model,
-      rule: verdict.rule,
-      refused: verdict.refused === true,
-    });
-    return { keep: false, message: GENERATION_OUTPUT_BLOCKED_MESSAGE, blocked: true };
-  }
-  if (verdict.outcome === 'unchecked') {
-    logBackendWarning('generation_output_check_unchecked', {
-      generationId: generation.id,
-      model: generation.model,
-      reason: verdict.reason,
-      lastImportAttempt: options.outputCheck?.lastImportAttempt === true,
-    });
-    if (options.outputCheck?.lastImportAttempt) {
-      return { keep: false, message: GENERATION_OUTPUT_UNCHECKED_MESSAGE, blocked: false };
-    }
-    throw new Error(`The render could not be checked (${verdict.reason}); its import will be tried again.`);
-  }
-  return { keep: true };
-}
-
-/**
- * Every file of the run in storage, whichever try wrote it: a render's paths are
- * fixed by its task, so a try that stored a render before failing left it there.
- */
-async function listRunOutputs(
-  supabase: SupabaseClient,
-  bucket: string,
-  generation: Pick<SyncableGenerationRecord, 'id' | 'user_id' | 'prediction_id'>,
-): Promise<string[]> {
-  const stem = `generated_${generation.prediction_id}`;
-  try {
-    const { data, error } = await supabase.storage.from(bucket).list(generation.user_id, { limit: 100, search: stem });
-    if (error) throw error;
-    return (data ?? [])
-      .map((entry) => entry.name)
-      .filter((name) => name.startsWith(`${stem}.`) || name.startsWith(`${stem}_`))
-      .map((name) => `${bucket}/${generation.user_id}/${name}`);
-  } catch (error) {
-    logBackendWarning('generation_output_check_cleanup_list_failed', { generationId: generation.id, error });
-    return [];
-  }
-}
-
-/**
- * Fails and refunds a run the results check did not keep, after removing what
- * any try of it stored. A block that cannot settle throws with
- * `GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX`, which the import job records, so its
- * next try settles it without asking the check again.
- */
-async function settleOutputNotKept(
-  supabase: SupabaseClient,
-  settlementSupabase: SupabaseClient,
-  bucket: string,
-  generation: Pick<SyncableGenerationRecord, 'id' | 'user_id' | 'prediction_id'>,
-  decision: Extract<OutputCheckDecision, { keep: false }>,
-  settledAt: string,
-  uploadedThisTry: ReadonlyArray<string | null | undefined> = [],
-): Promise<GeneratedOutputPersistStatus> {
-  await removeUnrecordedGenerationOutputs(supabase, {
-    generationId: generation.id,
-    ownerUserId: generation.user_id,
-    uploaded: [...uploadedThisTry, ...await listRunOutputs(supabase, bucket, generation)],
-  });
-  let settled: 'failed' | 'succeeded';
-  try {
-    settled = await settleGenerationFailed(settlementSupabase, generation.prediction_id!, settledAt, decision.message);
-  } catch (error) {
-    if (!decision.blocked) throw error;
-    const reason = error instanceof Error ? error.message : 'settlement failed';
-    throw new Error(`${GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX} the results check blocked this render; ${reason}`);
-  }
-  return settled === 'failed' ? 'blocked' : settled;
-}
-
-/**
- * Settles a run whose block an earlier try recorded but could not settle
- * (`GENERATION_OUTPUT_BLOCKED_ERROR_PREFIX` in its import job's last error),
- * before anything is downloaded again: a download that failed would overwrite
- * the record, and the try after it would ask the check again, which may judge a
- * borderline render differently.
- */
-export async function settleKnownBlockedOutput(
-  supabase: SupabaseClient,
-  settlementSupabase: SupabaseClient,
-  generation: Pick<SyncableGenerationRecord, 'id' | 'user_id' | 'prediction_id' | 'category' | 'model'>,
-  completedAt?: string | null,
-): Promise<GeneratedOutputPersistStatus> {
-  return settleOutputNotKept(
-    supabase,
-    settlementSupabase,
-    getStorageBucket(generation.category, generation.model),
-    generation,
-    { keep: false, message: GENERATION_OUTPUT_BLOCKED_MESSAGE, blocked: true },
-    completedAt ?? new Date().toISOString(),
-  );
-}
-
 export async function persistGeneratedOutput(
   supabase: SupabaseClient,
   settlementSupabase: SupabaseClient,
   generation: SyncableGenerationRecord,
   tempUrl: string,
-  completedAt?: string | null,
-  options: GeneratedOutputPersistOptions = {},
-): Promise<GeneratedOutputPersistStatus> {
+  completedAt?: string | null
+): Promise<GenerationTerminalSettlementStatus> {
   const bucket = getStorageBucket(generation.category, generation.model);
   const settledAt = completedAt ?? new Date().toISOString();
 
@@ -2169,11 +2021,6 @@ export async function persistGeneratedOutput(
       kind: getRemoteMediaKindForBucket(bucket),
     });
     try {
-      // Checked before anything is uploaded, so a blocked render is never stored.
-      const decision = await decideOutputCheck(generation, stagedMedia, options);
-      if (!decision.keep) {
-        return await settleOutputNotKept(supabase, settlementSupabase, bucket, generation, decision, settledAt);
-      }
       const extension = inferOutputExtension(
         stagedMedia.sourceName,
         stagedMedia.contentType,
@@ -2281,8 +2128,7 @@ export async function persistGeneratedOutputList(
   settlementSupabase: SupabaseClient,
   generation: Pick<SyncableGenerationRecord, 'id' | 'user_id' | 'prediction_id' | 'category' | 'model' | 'workflow_settings'>,
   tempUrls: string[],
-  completedAt?: string | null,
-  options: GeneratedOutputPersistOptions = {},
+  completedAt?: string | null
 ): Promise<PersistedGenerationOutputListResult> {
   const bucket = getStorageBucket(generation.category, generation.model);
   const outputs: PersistedGenerationOutput[] = [];
@@ -2295,8 +2141,6 @@ export async function persistGeneratedOutputList(
     previewError: null as string | null,
   };
 
-  // Set when the results check does not keep one of the renders: the run keeps none.
-  let notKept: Extract<OutputCheckDecision, { keep: false }> | null = null;
   for (const [index, tempUrl] of tempUrls.entries()) {
     try {
       const stagedMedia = await stageAllowlistedRemoteMedia({
@@ -2304,14 +2148,6 @@ export async function persistGeneratedOutputList(
         kind: getRemoteMediaKindForBucket(bucket),
       });
       try {
-        // Each render is checked before it is uploaded. A render that could
-        // not be checked throws into the catch below, which leaves the run
-        // short of an output, so the whole import is tried again.
-        const decision = await decideOutputCheck(generation, stagedMedia, options);
-        if (!decision.keep) {
-          notKept = decision;
-          break;
-        }
         const extension = inferOutputExtension(
           stagedMedia.sourceName,
           stagedMedia.contentType,
@@ -2366,21 +2202,6 @@ export async function persistGeneratedOutputList(
         };
       }
     }
-  }
-
-  if (notKept) {
-    // The renders uploaded before the refused one go too, and those of earlier
-    // tries: a run the check did not keep keeps nothing.
-    const status = await settleOutputNotKept(
-      supabase,
-      settlementSupabase,
-      bucket,
-      generation,
-      notKept,
-      completedAt ?? new Date().toISOString(),
-      [...outputs.map((output) => output.storagePath), primaryPreview.previewUrl, primaryPreview.displayUrl],
-    );
-    return { status, outputs: [] };
   }
 
   if (outputs.length !== tempUrls.length || !outputs.some((output) => output.index === 0)) {

@@ -50,7 +50,8 @@ export type WorkflowNodeKind =
   | 'video-frame'
   | 'video-trim'
   | 'video-join'
-  | 'video-audio';
+  | 'video-audio'
+  | 'video-split';
 
 export type WorkflowHandleType =
   | 'text'
@@ -71,7 +72,9 @@ export type WorkflowHandleType =
   | 'clip-1'
   | 'clip-2'
   | 'clip-3'
-  | 'clip-4';
+  | 'clip-4'
+  // A split's second part: a clip, from its AFTER point (its first part is its `video` point).
+  | 'video-after';
 
 export type WorkflowRunStatus = 'idle' | 'queued' | 'processing' | 'awaiting_approval' | 'succeeded' | 'failed' | 'blocked';
 
@@ -79,6 +82,8 @@ export interface WorkflowNodeRunState {
   status: WorkflowRunStatus;
   generationId: string | null;
   outputUrl: string | null;
+  /** Outputs on points other than a node's first: a split's AFTER part, on `video-after`. */
+  outputs?: Partial<Record<'video-after', string>>;
   error: string | null;
   cost: number | null;
   updatedAt: string | null;
@@ -360,6 +365,27 @@ export interface VideoAudioNodeData extends BaseWorkflowNodeData {
   trackVolume: number;
 }
 
+/** Where a split cuts its clip: at its strongest change of picture, or at a time the creator sets. */
+export type WorkflowSplitCutAt = 'scene' | 'time';
+
+/**
+ * A utility step: a clip in two at one cut, the part before it on the step's `video` point and
+ * the part after it on `video-after` (AFTER). `atSeconds` is the cut in time mode, and where it
+ * cuts in scene mode when the clip has no change of picture strong enough to be one.
+ */
+export interface VideoSplitNodeData extends BaseWorkflowNodeData {
+  cutAt: WorkflowSplitCutAt;
+  atSeconds: number | null;
+}
+
+/** What a source point puts out: a split's AFTER point is a clip like any `video` point. */
+export function workflowSourceMedia(handle: string | null | undefined): string | null | undefined {
+  return handle === 'video-after' ? 'video' : handle;
+}
+
+/** Neither part of a split is shorter than this; `MEDIA_EDIT_SPLIT_MIN_PART_SECONDS` is held equal. */
+export const WORKFLOW_SPLIT_MIN_PART_SECONDS = 0.5;
+
 /** A join's points, in the order its clips play. */
 export const WORKFLOW_JOIN_CLIP_HANDLES = ['clip-1', 'clip-2', 'clip-3', 'clip-4'] as const;
 /** A join takes 2 to 4 clips (owner, 2026-12-01); `MEDIA_EDIT_JOIN_MAX_CLIPS` (media-edit.ts) is held equal. */
@@ -374,7 +400,7 @@ export function isWorkflowJoinClipHandle(value: unknown): value is typeof WORKFL
  * The utility steps. They run inside the run worker, on the server, with no provider and no
  * credits (owner, 2026-12-01: free, with caps), and published canvas templates refuse them.
  */
-export const WORKFLOW_UTILITY_NODE_KINDS = ['video-frame', 'video-trim', 'video-join', 'video-audio'] as const;
+export const WORKFLOW_UTILITY_NODE_KINDS = ['video-frame', 'video-trim', 'video-join', 'video-audio', 'video-split'] as const;
 export type WorkflowUtilityNodeKind = typeof WORKFLOW_UTILITY_NODE_KINDS[number];
 
 /**
@@ -409,7 +435,8 @@ export type WorkflowNodeData =
   | VideoFrameNodeData
   | VideoTrimNodeData
   | VideoJoinNodeData
-  | VideoAudioNodeData;
+  | VideoAudioNodeData
+  | VideoSplitNodeData;
 
 export type WorkflowCanvasNode = Node<WorkflowNodeData, WorkflowNodeKind>;
 export type WorkflowCanvasEdge = Edge;
@@ -601,6 +628,10 @@ const WORKFLOW_NODE_HANDLE_SCHEMAS: Record<WorkflowNodeKind, WorkflowNodeHandleS
     inputs: ['video', 'audio'],
     outputs: ['video'],
   },
+  'video-split': {
+    inputs: ['video'],
+    outputs: ['video', 'video-after'],
+  },
 };
 
 const EMPTY_RUN_STATE: WorkflowNodeRunState = {
@@ -774,6 +805,8 @@ function createNodeData(type: WorkflowNodeKind): WorkflowNodeData {
       return { title: 'Join clips', subtitle: 'One after another', fit: 'fit', runState: createNodeRunState() };
     case 'video-audio':
       return { title: 'Add audio', subtitle: 'A track on a clip', mode: 'replace', loop: false, trackVolume: 1, runState: createNodeRunState() };
+    case 'video-split':
+      return { title: 'Split at the cut', subtitle: 'Before and after', cutAt: 'scene', atSeconds: null, runState: createNodeRunState() };
   }
 }
 
@@ -1461,6 +1494,19 @@ export function normalizeNodeData(type: WorkflowNodeKind, data?: Partial<Workflo
         runState,
       };
     }
+    case 'video-split': {
+      const split = data as Partial<VideoSplitNodeData> | undefined;
+      const atSeconds = normalizeUtilitySeconds(split?.atSeconds);
+      return {
+        ...(base as VideoSplitNodeData),
+        ...assistantMetadata,
+        title,
+        subtitle,
+        cutAt: split?.cutAt === 'time' ? 'time' : 'scene',
+        atSeconds: atSeconds !== null && atSeconds > 0 ? atSeconds : null,
+        runState,
+      };
+    }
   }
 }
 
@@ -1882,7 +1928,8 @@ export function isApprovalGateNode(node: WorkflowCanvasNode): node is WorkflowCa
   return node.type === 'approval-gate';
 }
 
-export function validateWorkflowConnection(sourceType: WorkflowHandleType | null | undefined, targetType: WorkflowHandleType | null | undefined): boolean {
+export function validateWorkflowConnection(sourceHandle: WorkflowHandleType | null | undefined, targetType: WorkflowHandleType | null | undefined): boolean {
+  const sourceType = workflowSourceMedia(sourceHandle);
   if (!sourceType || !targetType) return false;
   if (sourceType === 'text' && targetType === 'prompt') return true;
   if (sourceType === 'image' && (targetType === 'image-reference' || targetType === 'reference-image' || targetType === 'element-image' || targetType === 'start-frame' || targetType === 'end-frame' || targetType === 'subject-image' || targetType === 'image')) return true;
@@ -2268,7 +2315,9 @@ type WorkflowCapabilityIssueCode =
   | 'frame-past-clip-end'
   | 'trim-ends-before-start'
   | 'trim-past-clip-end'
-  | 'track-required';
+  | 'track-required'
+  | 'split-time-required'
+  | 'split-outside-clip';
 
 interface WorkflowCapabilityIssue {
   code: WorkflowCapabilityIssueCode;
@@ -2494,9 +2543,13 @@ function getWorkflowSourceReferenceHandle(
   return null;
 }
 
-function getWorkflowVideoReferenceStoragePath(sourceNode: WorkflowCanvasNode | undefined): string | null {
+function getWorkflowVideoReferenceStoragePath(sourceNode: WorkflowCanvasNode | undefined, sourceHandle?: string | null): string | null {
   if (!sourceNode) {
     return null;
+  }
+
+  if (sourceHandle === 'video-after') {
+    return getNodeOutputUrlForHandle(sourceNode, sourceHandle);
   }
 
   if (sourceNode.type === 'video-input') {
@@ -2769,8 +2822,8 @@ export function getResolvedWorkflowVideoReferences(
         edgeId: edge.id,
         handle,
         displayName,
-        url: sourceNode ? getNodeOutputUrl(sourceNode) : null,
-        storagePath: getWorkflowVideoReferenceStoragePath(sourceNode),
+        url: sourceNode ? getNodeOutputUrlForHandle(sourceNode, edge.sourceHandle) : null,
+        storagePath: getWorkflowVideoReferenceStoragePath(sourceNode, edge.sourceHandle),
         sourceGenerationId: getWorkflowVideoReferenceSourceGenerationId(sourceNode),
         sourceNodeId: sourceNode?.id ?? null,
         sourceTitle: typeof sourceNode?.data.title === 'string' ? sourceNode.data.title : null,
@@ -2837,6 +2890,7 @@ function utilityStepTitle(node: Pick<WorkflowCanvasNode, 'type' | 'data'>): stri
     case 'video-frame': return 'Take a frame';
     case 'video-join': return 'Join clips';
     case 'video-audio': return 'Add audio';
+    case 'video-split': return 'Split at the cut';
     default: return 'Trim';
   }
 }
@@ -2849,6 +2903,8 @@ function utilityStepTitle(node: Pick<WorkflowCanvasNode, 'type' | 'data'>): stri
  */
 type KnownClipLengthOptions = {
   throughCheckpoints?: boolean;
+  /** The point the length is asked of: a split's AFTER part on `video-after`. */
+  sourceHandle?: string | null;
   /** Each node's length once per walk, by the depth it is met at. */
   memo?: Map<string, number | null>;
 };
@@ -2865,7 +2921,7 @@ function getKnownWorkflowSourceVideoDurationSeconds(
   // Each node is followed once: a saved graph can lead one clip into many points of a chain of
   // joins, which would otherwise be walked again for every path to it (review, 2026-12-02).
   const memo = options.memo ?? new Map<string, number | null>();
-  const key = `${node.id}|${depth}|${options.throughCheckpoints ? 1 : 0}`;
+  const key = `${node.id}|${options.sourceHandle ?? ''}|${depth}|${options.throughCheckpoints ? 1 : 0}`;
   if (memo.has(key)) return memo.get(key) ?? null;
   const seconds = readKnownWorkflowSourceVideoDurationSeconds(node, graph, depth, { ...options, memo });
   memo.set(key, seconds);
@@ -2884,14 +2940,14 @@ function readKnownWorkflowSourceVideoDurationSeconds(
       const [clipEdge] = getWorkflowUtilityClipEdges(graph, node.id);
       // A trim's length is its clip's, through a checkpoint too: no published template has one.
       const clipSeconds = clipEdge
-        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, clipEdge.source), graph, depth + 1, { throughCheckpoints: true, memo: options.memo })
+        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, clipEdge.source), graph, depth + 1, { throughCheckpoints: true, sourceHandle: clipEdge.sourceHandle, memo: options.memo })
         : null;
       return getWorkflowTrimOutputSeconds(data, clipSeconds);
     }
     if (node.type === 'video-join') {
       // The clips one after another: known when every clip's length is.
       const clipSeconds = getWorkflowUtilityClipEdges(graph, node.id).map((edge) => getKnownWorkflowSourceVideoDurationSeconds(
-        getNodeById(graph, edge.source), graph, depth + 1, { throughCheckpoints: true, memo: options.memo },
+        getNodeById(graph, edge.source), graph, depth + 1, { throughCheckpoints: true, sourceHandle: edge.sourceHandle, memo: options.memo },
       ));
       return clipSeconds.length >= WORKFLOW_JOIN_MIN_CLIPS && clipSeconds.every((seconds): seconds is number => seconds !== null)
         ? Math.round(clipSeconds.reduce((total, seconds) => total + Math.min(seconds, WORKFLOW_UTILITY_MAX_INPUT_SECONDS), 0) * 1000) / 1000
@@ -2901,13 +2957,25 @@ function readKnownWorkflowSourceVideoDurationSeconds(
       // As long as its clip: the track is cut or repeated to it.
       const [clipEdge] = getWorkflowUtilityClipEdges(graph, node.id);
       return clipEdge
-        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, clipEdge.source), graph, depth + 1, { throughCheckpoints: true, memo: options.memo })
+        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, clipEdge.source), graph, depth + 1, { throughCheckpoints: true, sourceHandle: clipEdge.sourceHandle, memo: options.memo })
         : null;
+    }
+    if (node.type === 'video-split') {
+      // Known only where the creator set the cut: the part before it, or the clip's rest after it.
+      const data = normalizeNodeData('video-split', node.data as Partial<WorkflowNodeData>) as VideoSplitNodeData;
+      if (data.cutAt !== 'time' || data.atSeconds === null) return null;
+      if (options.sourceHandle !== 'video-after') return data.atSeconds;
+      const [clipEdge] = getWorkflowUtilityClipEdges(graph, node.id);
+      const clipSeconds = clipEdge
+        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, clipEdge.source), graph, depth + 1, { throughCheckpoints: true, sourceHandle: clipEdge.sourceHandle, memo: options.memo })
+        : null;
+      const end = clipSeconds === null ? null : Math.min(clipSeconds, WORKFLOW_UTILITY_MAX_INPUT_SECONDS);
+      return end !== null && end > data.atSeconds ? Math.round((end - data.atSeconds) * 1000) / 1000 : null;
     }
     if (node.type === 'approval-gate' && options.throughCheckpoints) {
       const passed = getIncomingEdges(graph, node.id).find((edge) => edge.targetHandle === 'video');
       return passed
-        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, passed.source), graph, depth + 1, options)
+        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, passed.source), graph, depth + 1, { ...options, sourceHandle: passed.sourceHandle })
         : null;
     }
   }
@@ -3015,7 +3083,7 @@ function inspectWorkflowUtilityStep(graph: WorkflowCanvasGraph, node: WorkflowCa
     // Each clip is held to the cap, as one clip in is (owner, 2026-12-01).
     for (const edge of clipEdges) {
       const source = getNodeById(graph, edge.source);
-      const seconds = getKnownWorkflowSourceVideoDurationSeconds(source, graph, 0, { throughCheckpoints: true });
+      const seconds = getKnownWorkflowSourceVideoDurationSeconds(source, graph, 0, { throughCheckpoints: true, sourceHandle: edge.sourceHandle });
       if (seconds !== null && seconds > WORKFLOW_UTILITY_MAX_INPUT_SECONDS) {
         return [{
           code: 'clip-too-long',
@@ -3036,7 +3104,7 @@ function inspectWorkflowUtilityStep(graph: WorkflowCanvasGraph, node: WorkflowCa
   }
 
   const source = getNodeById(graph, clipEdges[0]!.source);
-  const clipSeconds = getKnownWorkflowSourceVideoDurationSeconds(source, graph, 0, { throughCheckpoints: true });
+  const clipSeconds = getKnownWorkflowSourceVideoDurationSeconds(source, graph, 0, { throughCheckpoints: true, sourceHandle: clipEdges[0]!.sourceHandle });
   const issues: WorkflowCapabilityIssue[] = [];
   if (clipSeconds !== null && clipSeconds > WORKFLOW_UTILITY_MAX_INPUT_SECONDS) {
     issues.push({
@@ -3046,6 +3114,23 @@ function inspectWorkflowUtilityStep(graph: WorkflowCanvasGraph, node: WorkflowCa
   }
 
   if (node.type === 'video-audio') {
+    return issues;
+  }
+
+  if (node.type === 'video-split') {
+    const split = normalizeNodeData('video-split', node.data as Partial<WorkflowNodeData>) as VideoSplitNodeData;
+    if (split.cutAt === 'time' && split.atSeconds === null) {
+      issues.push({ code: 'split-time-required', message: 'Set the time to split the clip at.' });
+    } else if (
+      split.atSeconds !== null
+      && clipSeconds !== null
+      && (split.atSeconds < WORKFLOW_SPLIT_MIN_PART_SECONDS || split.atSeconds > clipSeconds - WORKFLOW_SPLIT_MIN_PART_SECONDS)
+    ) {
+      issues.push({
+        code: 'split-outside-clip',
+        message: `The clip is ${formatClipSeconds(clipSeconds)} long. Split it at least ${WORKFLOW_SPLIT_MIN_PART_SECONDS} s from either end.`,
+      });
+    }
     return issues;
   }
 
@@ -3413,11 +3498,11 @@ export function inspectWorkflowNodeCapabilities(
     if (sendsReferenceMedia && referenceVideoSecondsCap !== null) {
       const referenceVideoSeconds = getIncomingEdges(graph, node.id)
         .filter((edge) => edge.targetHandle === 'reference-video')
-        .map((edge) => getNodeById(graph, edge.source))
+        .map((edge) => ({ source: getNodeById(graph, edge.source), sourceHandle: edge.sourceHandle }))
         // A motion step's clip is as long as its own reference clip, which only its run
         // measures, so it is left out here rather than guessed; the quote measures every file.
-        .filter((source) => source?.type !== 'motion-generate')
-        .map((source) => getKnownWorkflowSourceVideoDurationSeconds(source, graph))
+        .filter(({ source }) => source?.type !== 'motion-generate')
+        .map(({ source, sourceHandle }) => getKnownWorkflowSourceVideoDurationSeconds(source, graph, 0, { sourceHandle }))
         .filter((duration): duration is number => typeof duration === 'number' && duration > 0)
         .reduce((total, duration) => total + duration, 0);
       if (referenceVideoSeconds > referenceVideoSecondsCap) {
@@ -3561,7 +3646,7 @@ export function inspectWorkflowNodeCapabilities(
       }
 
       const sourceNode = getNodeById(graph, edge.source);
-      const durationSeconds = getKnownWorkflowSourceVideoDurationSeconds(sourceNode, graph);
+      const durationSeconds = getKnownWorkflowSourceVideoDurationSeconds(sourceNode, graph, 0, { sourceHandle: edge.sourceHandle });
       if (typeof durationSeconds !== 'number' || durationSeconds <= model.maxDuration) {
         continue;
       }
@@ -3661,7 +3746,7 @@ export function validateWorkflowConnectionForGraph(params: {
 
   if (targetNode.type === 'approval-gate') {
     const approval = normalizeNodeData('approval-gate', targetNode.data) as ApprovalGateNodeData;
-    if (sourceHandle !== approval.mediaKind || targetHandle !== approval.mediaKind) {
+    if (workflowSourceMedia(sourceHandle) !== approval.mediaKind || targetHandle !== approval.mediaKind) {
       return {
         valid: false,
         message: `This approval checkpoint reviews ${approval.mediaKind} output. Connect a matching ${approval.mediaKind} handle.`,
@@ -3700,14 +3785,14 @@ export function validateWorkflowConnectionForGraph(params: {
         return { valid: false, message: `${title} takes one track. Remove the one it has to connect another.` };
       }
     } else if (targetNode.type === 'video-join') {
-      if (sourceHandle !== 'video' || !isWorkflowJoinClipHandle(targetHandle)) {
+      if (workflowSourceMedia(sourceHandle) !== 'video' || !isWorkflowJoinClipHandle(targetHandle)) {
         return { valid: false, message: utilityStepPointMessage(targetNode, targetHandle) };
       }
       if (taken(targetHandle)) {
         return { valid: false, message: `That point of ${title} has a clip. Connect this one to an empty point.` };
       }
     } else {
-      if (sourceHandle !== 'video' || targetHandle !== 'video') {
+      if (workflowSourceMedia(sourceHandle) !== 'video' || targetHandle !== 'video') {
         return { valid: false, message: utilityStepPointMessage(targetNode, targetHandle) };
       }
       if (taken('video')) {
@@ -4253,8 +4338,8 @@ export function resolveNodeInputs(graph: WorkflowCanvasGraph, nodeId: string): R
       }
     }
 
-    if (edge.sourceHandle === 'video') {
-      const url = getNodeOutputUrl(source);
+    if (workflowSourceMedia(edge.sourceHandle) === 'video') {
+      const url = getNodeOutputUrlForHandle(source, edge.sourceHandle);
       if (url) videoUrls.push(url);
     }
 
@@ -4272,6 +4357,14 @@ export function resolveNodeInputs(graph: WorkflowCanvasGraph, nodeId: string): R
     startFrameUrl,
     endFrameUrl,
   };
+}
+
+/** What a node puts out on `sourceHandle`: a split's AFTER part on `video-after`, its first output otherwise. */
+export function getNodeOutputUrlForHandle(node: WorkflowCanvasNode, sourceHandle: string | null | undefined): string | null {
+  if (sourceHandle === 'video-after') {
+    return node.type === 'video-split' ? node.data.runState.outputs?.['video-after'] ?? null : null;
+  }
+  return getNodeOutputUrl(node);
 }
 
 export function getNodeOutputUrl(node: WorkflowCanvasNode): string | null {
@@ -4299,7 +4392,7 @@ export function inspectWorkflowNodeDependencies(
     const approval = normalizeNodeData('approval-gate', node.data) as ApprovalGateNodeData;
     const incoming = getIncomingEdges(graph, node.id);
     const matchingInputs = incoming.filter((edge) => (
-      edge.sourceHandle === approval.mediaKind && edge.targetHandle === approval.mediaKind
+      workflowSourceMedia(edge.sourceHandle) === approval.mediaKind && edge.targetHandle === approval.mediaKind
     ));
 
     if (incoming.length !== 1 || matchingInputs.length !== 1) {
@@ -4313,7 +4406,7 @@ export function inspectWorkflowNodeDependencies(
     if (!source) {
       return { kind: 'blocked', message: 'The approval checkpoint source is missing.' };
     }
-    if (getNodeOutputUrl(source)) {
+    if (getNodeOutputUrlForHandle(source, matchingInputs[0]!.sourceHandle)) {
       return { kind: 'ready', message: null };
     }
     if (
@@ -4374,7 +4467,7 @@ export function inspectWorkflowNodeDependencies(
       continue;
     }
 
-    const outputUrl = getNodeOutputUrl(source);
+    const outputUrl = getNodeOutputUrlForHandle(source, edge.sourceHandle);
     if (outputUrl) {
       continue;
     }
@@ -4397,7 +4490,7 @@ export function inspectWorkflowNodeDependencies(
 
     const handleLabel = edge.sourceHandle === 'image'
       ? 'image'
-      : edge.sourceHandle === 'video'
+      : workflowSourceMedia(edge.sourceHandle) === 'video'
         ? 'video'
         : edge.sourceHandle === 'audio'
           ? 'audio'

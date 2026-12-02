@@ -438,6 +438,28 @@ describe('the uploads a deleted canvas named', () => {
       ]);
     });
 
+    it('take a split’s second part with its first', async () => {
+      const cleanup = createCleanupClient({
+        runs: [{ id: 'run-3', canvas_id: 'canvas-1' }],
+        steps: [{
+          id: 'step-000',
+          run_id: 'run-3',
+          output_snapshot: {
+            outputUrl: 'generated_videos/user-1/workflow-output-run-3-video-split-1.mp4',
+            outputKind: 'video',
+            outputs: { 'video-after': 'generated_videos/user-1/workflow-output-run-3-video-split-1-after.mp4' },
+          },
+        }],
+      });
+
+      await deleteCanvas(canvasNaming([]), cleanup);
+
+      expect(cleanup.removals).toEqual([{
+        bucket: 'generated_videos',
+        paths: ['user-1/workflow-output-run-3-video-split-1.mp4', 'user-1/workflow-output-run-3-video-split-1-after.mp4'],
+      }]);
+    });
+
     it('stay while a creation still renders from one, and go once it keeps its own copy', async () => {
       const rendering = createCleanupClient({
         runs: [{ id: 'run-2', canvas_id: 'canvas-1' }],

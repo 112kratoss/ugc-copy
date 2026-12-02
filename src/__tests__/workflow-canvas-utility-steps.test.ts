@@ -20,14 +20,19 @@ import {
   serializeWorkflowGraph,
   validateWorkflowConnectionForGraph,
   validateWorkflowTemplateAuthoringGraph,
+  getNodeOutputUrlForHandle,
+  resolveNodeInputs,
   WORKFLOW_JOIN_CLIP_HANDLES,
+  WORKFLOW_SPLIT_MIN_PART_SECONDS,
   WORKFLOW_UTILITY_MAX_INPUT_SECONDS,
+  workflowSourceMedia,
   type AudioInputNodeData,
   type VideoAudioNodeData,
   type VideoFrameNodeData,
   type VideoGenerateNodeData,
   type VideoInputNodeData,
   type VideoJoinNodeData,
+  type VideoSplitNodeData,
   type VideoTrimNodeData,
   type WorkflowCanvasGraph,
   type WorkflowCanvasNode,
@@ -51,8 +56,9 @@ function clipNode(seconds: number | null, id = 'clip') {
 }
 
 function stepNode(
-  kind: 'video-frame' | 'video-trim' | 'video-join' | 'video-audio',
-  data: Partial<VideoFrameNodeData & VideoTrimNodeData & VideoJoinNodeData & VideoAudioNodeData> = {},
+  kind: 'video-frame' | 'video-trim' | 'video-join' | 'video-audio' | 'video-split',
+  // Any kind's settings: a frame's `atSeconds` is a number, a split's may be null.
+  data: Partial<VideoFrameNodeData & VideoTrimNodeData & VideoJoinNodeData & VideoAudioNodeData> | Partial<VideoSplitNodeData> = {},
   id: string = kind,
 ) {
   const node = createWorkflowNode(kind, { x: 300, y: 0 });
@@ -496,5 +502,127 @@ describe('canvas utility steps: a saved graph past the connection rules', () => 
       .toEqual(['clip-too-long']);
     // Path by path it is 4^8 = 65,536 walks of the first join; once per step and depth, a few hundred reads.
     expect(reads).toBeLessThan(2_000);
+  });
+});
+
+describe('canvas utility steps: split at the cut', () => {
+  const connect = (graph: WorkflowCanvasGraph, sourceNodeId: string, sourceHandle: WorkflowHandleType, targetNodeId: string, targetHandle: WorkflowHandleType) => (
+    validateWorkflowConnectionForGraph({ graph, sourceNodeId, sourceHandle, targetNodeId, targetHandle })
+  );
+  const ran = (after: string | null) => ({
+    status: 'succeeded' as const,
+    generationId: null,
+    outputUrl: 'generated_videos/user-1/workflow-output-run-1-video-split.mp4',
+    outputs: after ? { 'video-after': after } : undefined,
+    error: null,
+    cost: null,
+    updatedAt: null,
+  });
+
+  it('cuts at the scene change by default, and puts out the part before on BEFORE and the rest on AFTER', () => {
+    const split = createWorkflowNode('video-split', { x: 0, y: 0 });
+    expect(split.data).toMatchObject({ title: 'Split at the cut', cutAt: 'scene', atSeconds: null });
+    expect(isRunnableNode(split) && isWorkflowUtilityNode(split)).toBe(true);
+    expect(getWorkflowNodeInputHandles('video-split')).toEqual(['video']);
+    expect(getWorkflowNodeOutputHandles('video-split')).toEqual(['video', 'video-after']);
+    expect(workflowSourceMedia('video-after')).toBe('video');
+    expect(getNodePreviewKind('video-split')).toBe('video');
+    expect(normalizeNodeData('video-split', { cutAt: 'middle', atSeconds: -1 } as unknown as Partial<WorkflowNodeData>)).toMatchObject({ cutAt: 'scene', atSeconds: null });
+    expect(normalizeNodeData('video-split', { cutAt: 'time', atSeconds: 2.34567 } as unknown as Partial<WorkflowNodeData>)).toMatchObject({ cutAt: 'time', atSeconds: 2.346 });
+    expect(WORKFLOW_SPLIT_MIN_PART_SECONDS).toBe(0.5);
+  });
+
+  it('hands its AFTER part on as a clip to any step that takes one, and its BEFORE part as before', () => {
+    const video = createWorkflowNode('video-generate', { x: 900, y: 0 });
+    const approval = createWorkflowNode('approval-gate', { x: 900, y: 300 });
+    const graph = graphOf(
+      [clipNode(8), stepNode('video-split'), stepNode('video-trim'), stepNode('video-join'), { ...video, id: 'render' } as WorkflowCanvasNode, { ...approval, id: 'check', data: { ...approval.data, mediaKind: 'video' } } as WorkflowCanvasNode],
+      [['clip', 'video', 'video-split', 'video']],
+    );
+    expect(connect(graph, 'video-split', 'video-after', 'video-trim', 'video')).toEqual({ valid: true, message: null });
+    expect(connect(graph, 'video-split', 'video-after', 'video-join', 'clip-2')).toEqual({ valid: true, message: null });
+    expect(connect(graph, 'video-split', 'video', 'video-join', 'clip-1')).toEqual({ valid: true, message: null });
+    expect(connect(graph, 'video-split', 'video-after', 'render', 'reference-video').valid).toBe(true);
+    expect(connect(graph, 'video-split', 'video-after', 'check', 'video').valid).toBe(true);
+    // Never as a picture.
+    expect(connect(graph, 'video-split', 'video-after', 'render', 'start-frame').valid).toBe(false);
+  });
+
+  it('reads each point’s own part when the step after it runs', () => {
+    const graph = graphOf(
+      [clipNode(8), { ...stepNode('video-split'), data: { ...stepNode('video-split').data, runState: ran('generated_videos/user-1/workflow-output-run-1-video-split-after.mp4') } } as WorkflowCanvasNode, stepNode('video-trim', {}, 'trim-after'), stepNode('video-trim', {}, 'trim-before')],
+      [['clip', 'video', 'video-split', 'video'], ['video-split', 'video-after', 'trim-after', 'video'], ['video-split', 'video', 'trim-before', 'video']],
+    );
+    const split = graph.nodes.find((node) => node.id === 'video-split')!;
+    expect(getNodeOutputUrlForHandle(split, 'video-after')).toBe('generated_videos/user-1/workflow-output-run-1-video-split-after.mp4');
+    expect(getNodeOutputUrlForHandle(split, 'video')).toBe('generated_videos/user-1/workflow-output-run-1-video-split.mp4');
+    expect(resolveNodeInputs(graph, 'trim-after').videoUrls).toEqual(['generated_videos/user-1/workflow-output-run-1-video-split-after.mp4']);
+    expect(resolveNodeInputs(graph, 'trim-before').videoUrls).toEqual(['generated_videos/user-1/workflow-output-run-1-video-split.mp4']);
+    // A step after AFTER waits for the part, not for the step's first output alone.
+    const noAfter = graphOf(
+      [clipNode(8), { ...stepNode('video-split'), data: { ...stepNode('video-split').data, runState: ran(null) } } as WorkflowCanvasNode, stepNode('video-trim', {}, 'trim-after')],
+      [['clip', 'video', 'video-split', 'video'], ['video-split', 'video-after', 'trim-after', 'video']],
+    );
+    expect(inspectWorkflowNodeDependencies(noAfter, noAfter.nodes.find((node) => node.id === 'trim-after')!).kind).toBe('blocked');
+  });
+
+  it('asks for a time when it cuts at one, and keeps it half a second inside a clip of known length', () => {
+    const issues = (data: Partial<VideoSplitNodeData>, seconds: number | null = 8) => issuesOf(
+      graphOf([clipNode(seconds), stepNode('video-split', data)], [['clip', 'video', 'video-split', 'video']]),
+      'video-split',
+    );
+    expect(issues({})).toEqual([]);
+    expect(issues({ cutAt: 'time' })).toEqual([{ code: 'split-time-required', message: 'Set the time to split the clip at.' }]);
+    expect(issues({ cutAt: 'time', atSeconds: 3 })).toEqual([]);
+    expect(issues({ cutAt: 'time', atSeconds: 7.8 })).toEqual([{ code: 'split-outside-clip', message: 'The clip is 8 s long. Split it at least 0.5 s from either end.' }]);
+    // A fallback time is held to the clip too.
+    expect(issues({ cutAt: 'scene', atSeconds: 0.2 }).map((issue) => issue.code)).toEqual(['split-outside-clip']);
+    // A clip of unknown length waits for the run.
+    expect(issues({ cutAt: 'time', atSeconds: 40 }, null)).toEqual([]);
+    expect(issues({}, WORKFLOW_UTILITY_MAX_INPUT_SECONDS + 5).map((issue) => issue.code)).toEqual(['clip-too-long']);
+  });
+
+  it('knows each part’s length when the creator set the cut, and prices the step after AFTER by it', () => {
+    const motion = createWorkflowNode('motion-generate', { x: 900, y: 0 });
+    const character = createWorkflowNode('image-input', { x: 0, y: 600 });
+    const graph = (cutAt: 'time' | 'scene') => graphOf(
+      [
+        clipNode(8),
+        stepNode('video-split', { cutAt, atSeconds: 3 }),
+        stepNode('video-frame', { position: 'at', atSeconds: 4 }, 'frame-before'),
+        stepNode('video-frame', { position: 'at', atSeconds: 4 }, 'frame-after'),
+        { ...motion, id: 'motion' } as WorkflowCanvasNode,
+        { ...character, id: 'character' } as WorkflowCanvasNode,
+      ],
+      [
+        ['clip', 'video', 'video-split', 'video'],
+        ['video-split', 'video', 'frame-before', 'video'],
+        ['video-split', 'video-after', 'frame-after', 'video'],
+        ['video-split', 'video-after', 'motion', 'reference-video'],
+        ['character', 'image', 'motion', 'reference-image'],
+      ],
+    );
+    // Before is 3 s, so 4 s is past it; after is 5 s, so 4 s is inside it.
+    expect(issuesOf(graph('time'), 'frame-before')).toEqual([{ code: 'frame-past-clip-end', message: 'The clip is 3 s long. Pick a time inside it.' }]);
+    expect(issuesOf(graph('time'), 'frame-after')).toEqual([]);
+    expect(planWorkflowStepPrice(graph('time'), graph('time').nodes.find((node) => node.id === 'motion')!)).toMatchObject({
+      kind: 'quote',
+      input: { kind: 'motion', settings: { duration: 5 } },
+    });
+    // Where it cuts at the scene change, neither part's length is known before the run.
+    expect(issuesOf(graph('scene'), 'frame-before')).toEqual([]);
+    expect(planWorkflowStepPrice(graph('scene'), graph('scene').nodes.find((node) => node.id === 'motion')!)).toMatchObject({ kind: 'unavailable' });
+    expect(planWorkflowStepPrice(graph('time'), graph('time').nodes.find((node) => node.id === 'video-split')!)).toEqual({ kind: 'free' });
+  });
+
+  it('survives a save and a share, counts as a canvas that makes clips, and is refused by a published template', () => {
+    const graph = graphOf([clipNode(8), stepNode('video-split', { cutAt: 'time', atSeconds: 2.5 }), stepNode('video-trim')], [['clip', 'video', 'video-split', 'video'], ['video-split', 'video-after', 'video-trim', 'video']]);
+    for (const serialized of [serializeWorkflowGraph(graph, { mode: 'client-save' }), createWorkflowShareSnapshotGraph(graph)]) {
+      expect(serialized.nodes.find((node) => node.id === 'video-split')!.data).toMatchObject({ cutAt: 'time', atSeconds: 2.5 });
+      expect(serialized.edges.find((edge) => edge.target === 'video-trim')).toMatchObject({ sourceHandle: 'video-after' });
+    }
+    expect(createWorkflowCanvasLibrarySummary(graph).output_kinds).toEqual(['video']);
+    const validation = validateWorkflowTemplateAuthoringGraph({ graph, outputNodeId: 'video-split' });
+    expect(validation.issues).toContainEqual(expect.objectContaining({ code: 'unsupported-node', nodeId: 'video-split' }));
   });
 });

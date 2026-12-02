@@ -122,6 +122,9 @@ export async function listWorkflowStepOutputs(
     for (const step of steps) {
       const outputUrl = (step.output_snapshot as { outputUrl?: unknown } | null)?.outputUrl;
       if (typeof outputUrl === 'string') values.add(outputUrl);
+      // A split's second part is kept beside its first, under the same name and prefix.
+      const after = (step.output_snapshot as { outputs?: Record<string, unknown> } | null)?.outputs?.['video-after'];
+      if (typeof after === 'string') values.add(after);
     }
   }
   return listOwnWorkflowFiles(values, userId, WORKFLOW_OUTPUT_FILE_PREFIX);

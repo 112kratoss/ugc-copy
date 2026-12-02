@@ -22,7 +22,6 @@ export type GenerationOutputImportErrorClass =
   | 'host_not_allowed'
   | 'file_too_large'
   | 'provider_fetch_failed'
-  | 'output_check_failed'
   | 'storage_failed'
   | 'other';
 
@@ -75,9 +74,6 @@ export function classifyGenerationOutputImportError(
   if (!text) return 'other';
   if (/exceeds the allowed size|maximum allowed size|too large|payload too large/.test(text)) return 'file_too_large';
   if (/not allowlisted/.test(text)) return 'host_not_allowed';
-  // The results check could not answer (generation-output-check), which reads
-  // like a fetch failure below but is Kie's chat endpoint, not the render's host.
-  if (/could not be checked|output_check_blocked/.test(text)) return 'output_check_failed';
   if (/remote media|remote response|fetch failed|timed out|timeout|econn|enotfound|socket|aborted|network/.test(text)) {
     return 'provider_fetch_failed';
   }

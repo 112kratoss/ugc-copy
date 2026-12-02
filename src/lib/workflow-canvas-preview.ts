@@ -20,6 +20,7 @@ const OUTPUT_KIND_BY_NODE_TYPE: Partial<Record<WorkflowNodeKind, WorkflowCanvasO
   'video-trim': 'video',
   'video-join': 'video',
   'video-audio': 'video',
+  'video-split': 'video',
 };
 
 export interface WorkflowCanvasLibrarySummary {

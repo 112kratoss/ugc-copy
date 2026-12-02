@@ -230,6 +230,22 @@ describe('WorkflowNodeEditors: utility steps', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Join clips needs at least 2 clips.');
   });
 
+  it('sets where a split cuts: at the scene change with a time to fall back on, or at a time', () => {
+    renderInteractiveInspector(createWorkflowNode('video-split', { x: 0, y: 0 }));
+
+    const cutAt = screen.getByRole('combobox', { name: 'Cut at' });
+    expect(cutAt).toHaveValue('scene');
+    const fallback = screen.getByRole('spinbutton', { name: 'If no scene change is found, split at (seconds, 0 for none)' });
+    expect(fallback).toHaveValue(0);
+    fireEvent.change(fallback, { target: { value: '1.5' } });
+    expect(screen.getByRole('spinbutton', { name: 'If no scene change is found, split at (seconds, 0 for none)' })).toHaveValue(1.5);
+
+    fireEvent.change(cutAt, { target: { value: 'time' } });
+    expect(screen.getByRole('spinbutton', { name: 'Split at (seconds)' })).toHaveValue(1.5);
+    expect(screen.getByText(/The part before the cut comes out on BEFORE and the rest on AFTER/)).toBeInTheDocument();
+    expect(screen.getByText('Cost: Free')).toBeInTheDocument();
+  });
+
   it('sets what Add audio does with its track: in the clip’s sound’s place or over it, repeated, and how loud', () => {
     renderInteractiveInspector(createWorkflowNode('video-audio', { x: 0, y: 0 }));
 

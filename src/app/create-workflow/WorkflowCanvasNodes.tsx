@@ -39,6 +39,7 @@ import {
   Plus,
   Scissors,
   ShieldCheck,
+  Split,
   Trash2,
   Video,
   Volume2,
@@ -69,6 +70,7 @@ import type {
   VideoGenerateNodeData,
   VideoInputNodeData,
   VideoJoinNodeData,
+  VideoSplitNodeData,
   VideoTrimNodeData,
   VoiceoverGenerateNodeData,
   WorkflowCanvasEdge,
@@ -113,6 +115,7 @@ export const WORKFLOW_NODE_LIBRARY: WorkflowNodeLibraryItem[] = [
   { type: 'video-trim', label: 'Trim', icon: <Scissors className="h-4 w-4" /> },
   { type: 'video-join', label: 'Join', icon: <Combine className="h-4 w-4" /> },
   { type: 'video-audio', label: 'Add audio', icon: <AudioLines className="h-4 w-4" /> },
+  { type: 'video-split', label: 'Split', icon: <Split className="h-4 w-4" /> },
   { type: 'note', label: 'Note', icon: <MessageSquareText className="h-4 w-4" /> },
   { type: 'group', label: 'Group', icon: <Plus className="h-4 w-4" /> },
 ];
@@ -146,6 +149,8 @@ const HANDLE_COLORS: Record<string, string> = {
   'clip-2': '#22c55e',
   'clip-3': '#22c55e',
   'clip-4': '#22c55e',
+  // A split's second part is a clip too.
+  'video-after': '#22c55e',
 };
 
 const HANDLE_SIZE = 12;
@@ -311,6 +316,18 @@ function InputHandleLabel({
     <div
       className="pointer-events-none absolute z-10 -translate-y-1/2 text-right text-[10px] font-medium uppercase tracking-[0.18em] text-zinc-500"
       style={{ top, left: `-${offset}px`, width: `${width * 4}px` }}
+    >
+      {label}
+    </div>
+  );
+}
+
+/** An output point's name, beside the point on a card's right edge. */
+function OutputHandleLabel({ label, top, width = 16, offset = 76 }: { label: string; top: number; width?: number; offset?: number }) {
+  return (
+    <div
+      className="pointer-events-none absolute z-10 -translate-y-1/2 text-left text-[10px] font-medium uppercase tracking-[0.18em] text-zinc-500"
+      style={{ top, right: `-${offset}px`, width: `${width * 4}px` }}
     >
       {label}
     </div>
@@ -1292,6 +1309,14 @@ export function getVideoAudioNodeSummary(data: Pick<VideoAudioNodeData, 'mode' |
   return `${how} • ${data.loop ? 'loops' : 'plays once'} • ${Math.round(data.trackVolume * 100)}%`;
 }
 
+/** Where a split cuts, in a line: "At the scene change", "At the scene change, or 2.5 s", "At 2.5 s". */
+export function getVideoSplitNodeSummary(data: Pick<VideoSplitNodeData, 'cutAt' | 'atSeconds'>): string {
+  if (data.cutAt === 'time') {
+    return data.atSeconds === null ? 'At a time you set' : `At ${formatUtilitySeconds(data.atSeconds)}`;
+  }
+  return data.atSeconds === null ? 'At the scene change' : `At the scene change, or ${formatUtilitySeconds(data.atSeconds)}`;
+}
+
 /** A utility step's settings and caps in two lines, and the first thing stopping it from running. */
 function UtilityStepFacts({ summary, caps, runtime }: { summary: string; caps: string; runtime?: WorkflowNodeRuntimeData }) {
   const issue = runtime?.capabilityValidation?.issues[0]?.message;
@@ -1327,7 +1352,7 @@ const UTILITY_CLIP_CAPS = `Free • clips up to ${WORKFLOW_UTILITY_MAX_INPUT_SEC
  * a download until step 8 puts it in Creations). The file is in the account's own folder, and
  * the media route hands it over as an attachment.
  */
-function UtilityOutputDownload({ outputUrl, filename, label }: { outputUrl: string; filename: string; label: string }) {
+function UtilityOutputDownload({ outputUrl, filename, label, text = 'Download' }: { outputUrl: string; filename: string; label: string; text?: string }) {
   const location = getStoredMediaLocation(outputUrl);
   if (!location) return null;
   return (
@@ -1343,7 +1368,7 @@ function UtilityOutputDownload({ outputUrl, filename, label }: { outputUrl: stri
       onKeyDown={(event) => event.stopPropagation()}
     >
       <Download aria-hidden="true" className="h-3.5 w-3.5" />
-      Download
+      {text}
     </a>
   );
 }
@@ -1669,6 +1694,48 @@ function WorkflowInsertEdge({
   );
 }
 
+const VideoSplitNode = memo(function VideoSplitNode({ data, dragging }: NodeProps) {
+  const typed = data as unknown as RuntimeWorkflowNodeData<VideoSplitNodeData>;
+  const runtime = getWorkflowNodeRuntimeData(typed);
+  const beforeUrl = typed.runState.outputUrl;
+  const afterUrl = typed.runState.outputs?.['video-after'] ?? null;
+  const beforePreview = beforeUrl ? getDisplayMediaUrl(beforeUrl) : null;
+  const afterPreview = afterUrl ? getDisplayMediaUrl(afterUrl) : null;
+
+  return (
+    <NodeShell
+      dragging={dragging}
+      icon={<Split className="h-4 w-4" />}
+      title={typed.title}
+      subtitle={typed.subtitle}
+      status={typed.runState.status}
+      runtime={runtime}
+      minHeight={beforePreview ? undefined : 132}
+      preview={beforePreview && afterPreview ? (
+        <div className="grid grid-cols-2 gap-2">
+          <UtilityVideoPreview previewUrl={beforePreview} label="Open the part before the cut" dragging={dragging} />
+          <UtilityVideoPreview previewUrl={afterPreview} label="Open the part after the cut" dragging={dragging} />
+        </div>
+      ) : undefined}
+    >
+      <InputHandleLabel label="CLIP" top={38} />
+      <TargetHandle id="video" top={38} />
+      {/* Clear of each point and its ring. */}
+      <OutputHandleLabel label="BEFORE" top={38} width={18} offset={100} />
+      <OutputHandleLabel label="AFTER" top={86} width={18} offset={100} />
+      <SourceHandle id="video" top={38} />
+      <SourceHandle id="video-after" top={86} />
+      <UtilityStepFacts summary={getVideoSplitNodeSummary(typed)} caps={UTILITY_CLIP_CAPS} runtime={runtime} />
+      {beforeUrl && afterUrl && !dragging ? (
+        <div className="flex flex-wrap gap-2">
+          <UtilityOutputDownload outputUrl={beforeUrl} filename="before.mp4" label="Download the part before the cut" text="Before" />
+          <UtilityOutputDownload outputUrl={afterUrl} filename="after.mp4" label="Download the part after the cut" text="After" />
+        </div>
+      ) : null}
+    </NodeShell>
+  );
+});
+
 export const workflowCanvasNodeTypes = {
   'text-input': TextInputNode,
   'image-input': ImageInputNode,
@@ -1687,6 +1754,7 @@ export const workflowCanvasNodeTypes = {
   'video-trim': VideoTrimNode,
   'video-join': VideoJoinNode,
   'video-audio': VideoAudioNode,
+  'video-split': VideoSplitNode,
 };
 
 export const workflowCanvasEdgeTypes = {

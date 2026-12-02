@@ -556,6 +556,43 @@ describe('WorkflowCanvasNodes edge controls', () => {
     );
   });
 
+  it('draws a split with a clip in, BEFORE and AFTER out, where it cuts, and both parts to download', () => {
+    const SplitNode = workflowCanvasNodeTypes['video-split'] as unknown as ComponentType<Record<string, unknown>>;
+    const split = createWorkflowNode('video-split', { x: 0, y: 0 });
+
+    const { rerender } = render(<SplitNode id={split.id} data={split.data} dragging={false} />);
+    for (const label of ['CLIP', 'BEFORE', 'AFTER']) expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.getByTestId('workflow-handle-target-video')).toBeInTheDocument();
+    expect(screen.getByTestId('workflow-handle-source-video')).toBeInTheDocument();
+    expect(screen.getByTestId('workflow-handle-source-video-after')).toBeInTheDocument();
+    expect(screen.getByText('At the scene change')).toBeInTheDocument();
+    expect(screen.getByText('Free • clips up to 60 s')).toBeInTheDocument();
+    rerender(<SplitNode id={split.id} data={{ ...split.data, atSeconds: 2.5 }} dragging={false} />);
+    expect(screen.getByText('At the scene change, or 2.5 s')).toBeInTheDocument();
+    rerender(<SplitNode id={split.id} data={{ ...split.data, cutAt: 'time', atSeconds: 2.5 }} dragging={false} />);
+    expect(screen.getByText('At 2.5 s')).toBeInTheDocument();
+
+    const ran = {
+      ...split.data,
+      runState: {
+        status: 'succeeded', generationId: null, error: null, cost: null, updatedAt: '2026-12-02T10:00:00.000Z',
+        outputUrl: 'generated_videos/user-1/workflow-output-run-1-split.mp4',
+        outputs: { 'video-after': 'generated_videos/user-1/workflow-output-run-1-split-after.mp4' },
+      },
+    };
+    rerender(<SplitNode id={split.id} data={ran} dragging={false} />);
+    expect(screen.getByRole('link', { name: 'Download the part before the cut' })).toHaveAttribute(
+      'href',
+      '/api/media?bucket=generated_videos&path=user-1%2Fworkflow-output-run-1-split.mp4&download=1&filename=before.mp4',
+    );
+    expect(screen.getByRole('link', { name: 'Download the part after the cut' })).toHaveAttribute(
+      'href',
+      '/api/media?bucket=generated_videos&path=user-1%2Fworkflow-output-run-1-split-after.mp4&download=1&filename=after.mp4',
+    );
+    expect(screen.getByRole('button', { name: 'Open the part before the cut' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open the part after the cut' })).toBeInTheDocument();
+  });
+
   it('renders a typed approval checkpoint and resumes an awaiting run from the node', () => {
     const graph = createTemplateReadyStarterGraph();
     const node = graph.nodes.find((candidate) => candidate.type === 'approval-gate');

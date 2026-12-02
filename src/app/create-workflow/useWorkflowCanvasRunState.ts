@@ -18,6 +18,7 @@ function areRunStatesEqual(left: WorkflowNodeRunState, right: WorkflowNodeRunSta
     left.status === right.status &&
     left.generationId === right.generationId &&
     left.outputUrl === right.outputUrl &&
+    left.outputs?.['video-after'] === right.outputs?.['video-after'] &&
     left.error === right.error &&
     left.cost === right.cost &&
     left.updatedAt === right.updatedAt
@@ -32,7 +33,10 @@ function createRunStateFromStep(
     outputUrl?: string | null;
     pendingOutputUrl?: string | null;
     cost?: number | null;
+    outputs?: Record<string, unknown> | null;
   } | null) ?? null;
+  // A split's second part, on its AFTER point.
+  const after = outputSnapshot?.outputs?.['video-after'];
 
   return createNodeRunState({
     ...node.data.runState,
@@ -41,6 +45,7 @@ function createRunStateFromStep(
     outputUrl: outputSnapshot?.outputUrl
       || (step.status === 'awaiting_approval' ? outputSnapshot?.pendingOutputUrl : null)
       || node.data.runState.outputUrl,
+    outputs: typeof after === 'string' && after ? { 'video-after': after } : node.data.runState.outputs,
     cost: outputSnapshot?.cost ?? node.data.runState.cost,
     error: step.error_message,
     updatedAt: step.finished_at || step.started_at,

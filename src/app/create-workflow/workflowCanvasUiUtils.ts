@@ -102,7 +102,7 @@ export function getNodePreviewKind(nodeType: WorkflowNodeKind): PreviewMediaKind
 
   if (
     nodeType === 'video-input' || nodeType === 'video-generate' || nodeType === 'motion-generate'
-    || nodeType === 'video-trim' || nodeType === 'video-join' || nodeType === 'video-audio'
+    || nodeType === 'video-trim' || nodeType === 'video-join' || nodeType === 'video-audio' || nodeType === 'video-split'
   ) {
     return 'video';
   }

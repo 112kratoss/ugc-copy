@@ -14,10 +14,12 @@ import {
   isWorkflowUtilityNode,
   normalizeNodeData,
   WORKFLOW_JOIN_MIN_CLIPS,
+  workflowSourceMedia,
   type ImageGenerateNodeData,
   type MotionGenerateNodeData,
   type VideoGenerateNodeData,
   type VideoInputNodeData,
+  type VideoSplitNodeData,
   type VideoTrimNodeData,
   type WorkflowCanvasEdge,
   type WorkflowCanvasGraph,
@@ -89,6 +91,15 @@ function expectedClipSeconds(graph: WorkflowCanvasGraph, clipEdge: WorkflowCanva
       ? seconds.reduce((total, value) => total + value, 0)
       : null;
   }
+  if (source?.type === 'video-split' && depth < 8) {
+    // Known only where the creator set the cut: the part before it, or the clip's rest after it.
+    const data = normalizeNodeData('video-split', source.data as Partial<WorkflowNodeData>) as VideoSplitNodeData;
+    if (data.cutAt !== 'time' || data.atSeconds === null) return null;
+    if (clipEdge?.sourceHandle !== 'video-after') return data.atSeconds;
+    const [splitClip] = getWorkflowUtilityClipEdges(graph, source.id);
+    const clipSeconds = expectedClipSeconds(graph, splitClip, depth + 1);
+    return clipSeconds !== null && clipSeconds > data.atSeconds ? clipSeconds - data.atSeconds : null;
+  }
   if (source?.type === 'video-audio' && depth < 8) {
     // As long as its clip: the track is cut, or repeated, to it.
     const [clipEdge] = getWorkflowUtilityClipEdges(graph, source.id);
@@ -99,7 +110,7 @@ function expectedClipSeconds(graph: WorkflowCanvasGraph, clipEdge: WorkflowCanva
 
 /** The length a motion step will be charged for: its clip's. */
 function expectedMotionClipSeconds(graph: WorkflowCanvasGraph, node: WorkflowCanvasNode): number | null {
-  return expectedClipSeconds(graph, getIncomingEdges(graph, node.id).find((edge) => edge.sourceHandle === 'video'));
+  return expectedClipSeconds(graph, getIncomingEdges(graph, node.id).find((edge) => workflowSourceMedia(edge.sourceHandle) === 'video'));
 }
 
 /**
@@ -174,7 +185,7 @@ export function planWorkflowStepPrice(graph: WorkflowCanvasGraph, node: Workflow
   if (node.type === 'motion-generate') {
     const data = normalizeNodeData('motion-generate', node.data as Partial<WorkflowNodeData>) as MotionGenerateNodeData;
     const incoming = getIncomingEdges(graph, node.id);
-    if (!incoming.some((edge) => edge.sourceHandle === 'video') || !incoming.some((edge) => edge.sourceHandle === 'image')) {
+    if (!incoming.some((edge) => workflowSourceMedia(edge.sourceHandle) === 'video') || !incoming.some((edge) => edge.sourceHandle === 'image')) {
       return { kind: 'unavailable', reason: 'Motion control requires both an image input and a video input.' };
     }
     const clipSeconds = expectedMotionClipSeconds(graph, node);

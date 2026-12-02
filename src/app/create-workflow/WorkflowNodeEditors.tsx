@@ -44,6 +44,7 @@ import type {
   VideoGenerateNodeData,
   VideoInputNodeData,
   VideoJoinNodeData,
+  VideoSplitNodeData,
   VideoTrimNodeData,
   VoiceoverGenerateNodeData,
   WorkflowCanvasEdge,
@@ -72,6 +73,8 @@ import {
   WORKFLOW_SUBJECTS_VIDEO_MODEL,
   WORKFLOW_UTILITY_MAX_INPUT_SECONDS,
   isWorkflowUtilityNodeKind,
+  WORKFLOW_SPLIT_MIN_PART_SECONDS,
+  workflowSourceMedia,
   type WorkflowResolvedSubject,
   getResolvedWorkflowImageReferences,
   getIncomingEdges,
@@ -1283,7 +1286,7 @@ function getSeedanceAssetSummaryItems(
   nodeId: string
 ): SeedanceReferenceSummaryItem[] {
   return getIncomingEdges(graph, nodeId)
-    .filter((edge) => edge.sourceHandle === 'image' || edge.sourceHandle === 'video' || edge.sourceHandle === 'audio')
+    .filter((edge) => edge.sourceHandle === 'image' || workflowSourceMedia(edge.sourceHandle) === 'video' || edge.sourceHandle === 'audio')
     // A frame pair goes as frames (first_frame_url, last_frame_url), never as a reference or
     // a prepared asset, so it is not one of the step's Seedance references.
     .filter((edge) => edge.targetHandle !== 'start-frame' && edge.targetHandle !== 'end-frame')
@@ -1315,7 +1318,7 @@ function getSeedanceAssetSummaryItems(
           ? 'Video'
           : source.type === 'audio-input'
             ? 'Audio'
-            : edge.sourceHandle === 'video'
+            : workflowSourceMedia(edge.sourceHandle) === 'video'
               ? 'Video'
               : edge.sourceHandle === 'audio'
                 ? 'Audio'
@@ -3041,6 +3044,34 @@ function NodeEditorContent({
             issue={capabilityValidation.issues[0]?.message ?? null}
             caps={`Joins ${WORKFLOW_JOIN_MIN_CLIPS} to ${WORKFLOW_JOIN_MAX_CLIPS} clips of up to ${WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s each.`}
           />
+        </>
+      )}
+
+      {selectedKind === 'video-split' && (
+        <>
+          <SelectField
+            label="Cut at"
+            value={(node.data as VideoSplitNodeData).cutAt}
+            onChange={(value) => onUpdateNode(node.id, { ...node.data, cutAt: value } as Partial<WorkflowNodeData>)}
+            options={[
+              { value: 'scene', label: 'The scene change' },
+              { value: 'time', label: 'A time' },
+            ]}
+          />
+          <NumberField
+            label={(node.data as VideoSplitNodeData).cutAt === 'time'
+              ? 'Split at (seconds)'
+              : 'If no scene change is found, split at (seconds, 0 for none)'}
+            value={(node.data as VideoSplitNodeData).atSeconds ?? 0}
+            min={0}
+            max={WORKFLOW_UTILITY_MAX_INPUT_SECONDS}
+            step={0.1}
+            onChange={(value) => onUpdateNode(node.id, { ...node.data, atSeconds: value > 0 ? value : null } as Partial<WorkflowNodeData>)}
+          />
+          <p className="text-xs leading-5 text-zinc-400">
+            The part before the cut comes out on BEFORE and the rest on AFTER, each at least {WORKFLOW_SPLIT_MIN_PART_SECONDS} s long.
+          </p>
+          <UtilityStepNote issue={capabilityValidation.issues[0]?.message ?? null} />
         </>
       )}
 

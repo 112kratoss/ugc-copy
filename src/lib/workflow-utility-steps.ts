@@ -13,14 +13,18 @@ import {
   addAudioTrack,
   assertMediaEditInput,
   assertMediaEditTrack,
+  findSceneCut,
   joinVideos,
   MEDIA_EDIT_CLIP_TIMEOUT_MS,
   MEDIA_EDIT_FRAME_TIMEOUT_MS,
   MEDIA_EDIT_JOIN_MAX_INPUT_BYTES,
   MEDIA_EDIT_JOIN_TIMEOUT_MS,
+  MEDIA_EDIT_MAX_INPUT_SECONDS,
+  MEDIA_EDIT_SCENE_TIMEOUT_MS,
   MediaEditInputError,
   mediaEditOutputBlob,
   probeMediaEditInput,
+  splitVideo,
   takeVideoFrame,
   trimVideo,
   withOwnedStoredClip,
@@ -32,6 +36,7 @@ import {
 import {
   getNodeById,
   getNodeOutputUrl,
+  getNodeOutputUrlForHandle,
   getWorkflowUtilityClipEdges,
   getWorkflowUtilityTrackEdges,
   normalizeNodeData,
@@ -42,6 +47,7 @@ import {
   type VideoFrameNodeData,
   type VideoInputNodeData,
   type VideoJoinNodeData,
+  type VideoSplitNodeData,
   type VideoTrimNodeData,
   type WorkflowCanvasGraph,
   type WorkflowCanvasNode,
@@ -125,14 +131,15 @@ export function workflowUtilityStepTimeLimitMs(node: Pick<WorkflowCanvasNode, 't
   switch (node.type) {
     case 'video-frame': return MEDIA_EDIT_FRAME_TIMEOUT_MS;
     case 'video-join': return MEDIA_EDIT_JOIN_TIMEOUT_MS;
+    case 'video-split': return MEDIA_EDIT_SCENE_TIMEOUT_MS + MEDIA_EDIT_CLIP_TIMEOUT_MS;
     default: return MEDIA_EDIT_CLIP_TIMEOUT_MS;
   }
 }
 
 /**
  * The latest moment a utility step may start in a function that began at `invocationStartedAtMs`
- * and still end inside it: a join (180 s) up to 60 s in, a trim or an Add audio (120 s) up to
- * 120 s in, a frame (30 s) up to 210 s in. Counted from the function's start, not the advance's:
+ * and still end inside it: a join (180 s) up to 60 s in, a split (150 s) up to 90 s in, a trim or
+ * an Add audio (120 s) up to 120 s in, a frame (30 s) up to 210 s in. Counted from the function's start, not the advance's:
  * the worker advances up to ten runs in one function, one after another, and the webhook first
  * imports the render that finished (review, 2026-12-02). A step past it stays queued for the
  * worker's next pass, which runs in a function of its own.
@@ -150,10 +157,12 @@ export function workflowUtilityOutputPath(params: {
   runId: string;
   nodeId: string;
   extension: MediaEditOutput['extension'];
+  /** A split's second part, kept as `…-after` beside its first. */
+  part?: 'after';
 }): string {
   const node = params.nodeId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120);
   const run = params.runId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64);
-  return `${params.userId}/${WORKFLOW_OUTPUT_FILE_PREFIX}${run}-${node}.${params.extension}`;
+  return `${params.userId}/${WORKFLOW_OUTPUT_FILE_PREFIX}${run}-${node}${params.part ? `-${params.part}` : ''}.${params.extension}`;
 }
 
 /**
@@ -161,12 +170,12 @@ export function workflowUtilityOutputPath(params: {
  * holds to the account's own uploads (workflow-upload-consumption.ts), never its `videoUrl`,
  * which a save keeps as any text; or the output the step before it ended with in this run.
  */
-function clipLink(source: WorkflowCanvasNode): string | null {
+function clipLink(source: WorkflowCanvasNode, sourceHandle?: string | null): string | null {
   if (source.type === 'video-input') {
     const data = normalizeNodeData('video-input', source.data as Partial<WorkflowNodeData>) as VideoInputNodeData;
     return data.storagePath;
   }
-  const outputUrl = getNodeOutputUrl(source);
+  const outputUrl = getNodeOutputUrlForHandle(source, sourceHandle);
   return outputUrl ? storedPathOfMediaRouteLink(outputUrl) : null;
 }
 
@@ -204,7 +213,7 @@ function formatSeconds(seconds: number): string {
 }
 
 /**
- * Runs a frame or trim step. A clip the step cannot use ends it `failed` with the reason in
+ * Runs a utility step. A clip the step cannot use ends it `failed` with the reason in
  * words for the creator; storage or the machine failing throws, and the worker tries the
  * step again.
  */
@@ -224,7 +233,8 @@ export async function executeWorkflowUtilityNode(params: {
       throw new WorkflowUtilityStepOutOfTimeError();
     }
   };
-  const clipSources = getWorkflowUtilityClipEdges(graph, node.id).map((edge) => getNodeById(graph, edge.source));
+  const clipEdges = getWorkflowUtilityClipEdges(graph, node.id);
+  const clipSources = clipEdges.map((edge) => getNodeById(graph, edge.source));
   const [trackEdge] = getWorkflowUtilityTrackEdges(graph, node.id);
   const trackSource = trackEdge ? getNodeById(graph, trackEdge.source) : undefined;
   const frame = node.type === 'video-frame'
@@ -239,6 +249,9 @@ export async function executeWorkflowUtilityNode(params: {
   const audio = node.type === 'video-audio'
     ? normalizeNodeData('video-audio', node.data as Partial<WorkflowNodeData>) as VideoAudioNodeData
     : null;
+  const split = node.type === 'video-split'
+    ? normalizeNodeData('video-split', node.data as Partial<WorkflowNodeData>) as VideoSplitNodeData
+    : null;
   const inputSnapshot: Record<string, unknown> = {
     ...(join
       ? { sourceNodeIds: clipSources.map((source) => source?.id ?? null), fit: join.fit }
@@ -246,13 +259,14 @@ export async function executeWorkflowUtilityNode(params: {
     ...(frame ? { position: frame.position, ...(frame.position === 'at' ? { atSeconds: frame.atSeconds } : {}) } : {}),
     ...(trim ? { startSeconds: trim.startSeconds, endSeconds: trim.endSeconds } : {}),
     ...(audio ? { trackNodeId: trackSource?.id ?? null, mode: audio.mode, loop: audio.loop, trackVolume: audio.trackVolume } : {}),
+    ...(split ? { cutAt: split.cutAt, atSeconds: split.atSeconds } : {}),
   };
   const failed = (message: string): WorkflowUtilityStepResult => ({
     status: 'failed',
     input_snapshot: inputSnapshot,
     error_message: message,
   });
-  if (!frame && !trim && !join && !audio) {
+  if (!frame && !trim && !join && !audio && !split) {
     return failed('This step cannot run here.');
   }
 
@@ -264,7 +278,7 @@ export async function executeWorkflowUtilityNode(params: {
   if (join && clipSources.length > WORKFLOW_JOIN_MAX_CLIPS) {
     return failed(`${node.data.title || 'Join clips'} takes at most ${WORKFLOW_JOIN_MAX_CLIPS} clips.`);
   }
-  const clipLinks = clipSources.map((source) => (source ? clipLink(source) : null));
+  const clipLinks = clipSources.map((source, index) => (source ? clipLink(source, clipEdges[index]!.sourceHandle) : null));
   const missingClip = clipLinks.findIndex((link) => !link);
   if (clipLinks.length === 0 || missingClip >= 0) {
     const source = clipSources[Math.max(0, missingClip)];
@@ -295,9 +309,9 @@ export async function executeWorkflowUtilityNode(params: {
     throw error;
   }
 
-  const store = async (output: MediaEditOutput, extra: Record<string, unknown>): Promise<WorkflowUtilityStepResult> => {
+  const upload = async (output: MediaEditOutput, part?: 'after'): Promise<string> => {
     const bucket = OUTPUT_BUCKETS[output.contentType];
-    const filePath = workflowUtilityOutputPath({ userId, runId, nodeId: node.id, extension: output.extension });
+    const filePath = workflowUtilityOutputPath({ userId, runId, nodeId: node.id, extension: output.extension, ...(part ? { part } : {}) });
     const { error } = await supabase.storage.from(bucket).upload(filePath, await mediaEditOutputBlob(output), {
       contentType: output.contentType,
       upsert: true,
@@ -309,17 +323,18 @@ export async function executeWorkflowUtilityNode(params: {
       }
       throw new Error(`The step's output could not be stored: ${error.message}`);
     }
-    return {
-      status: 'succeeded',
-      input_snapshot: inputSnapshot,
-      output_snapshot: {
-        outputUrl: `${bucket}/${filePath}`,
-        outputKind: output.contentType === 'image/jpeg' ? 'image' : 'video',
-        bytes: output.bytes,
-        ...extra,
-      },
-    };
+    return `${bucket}/${filePath}`;
   };
+  const store = async (output: MediaEditOutput, extra: Record<string, unknown>): Promise<WorkflowUtilityStepResult> => ({
+    status: 'succeeded',
+    input_snapshot: inputSnapshot,
+    output_snapshot: {
+      outputUrl: await upload(output),
+      outputKind: output.contentType === 'image/jpeg' ? 'image' : 'video',
+      bytes: output.bytes,
+      ...extra,
+    },
+  });
   const rounded = (seconds: number) => Math.round(seconds * 1000) / 1000;
 
   try {
@@ -373,6 +388,42 @@ export async function executeWorkflowUtilityNode(params: {
             loop: audio.loop,
             trackVolume: audio.trackVolume,
           }, (made) => store(made, { clipSeconds: rounded(clipSeconds), durationSeconds: rounded(clipSeconds) }));
+        });
+      });
+    }
+
+    if (split) {
+      return await withOwnedStoredClip({ supabase, userId, link: clipLinks[0]!, allowedBuckets: UTILITY_INPUT_BUCKETS }, async (input) => {
+        const probe = await probeMediaEditInput(input);
+        const clipSeconds = assertMediaEditInput(probe);
+        ensureTimeForFfmpeg();
+        // The strongest change of picture, or the creator's time where there is none or they chose one.
+        let found: number | null = null;
+        if (split.cutAt === 'scene') {
+          try {
+            found = await findSceneCut(input, clipSeconds, probe.frameRate);
+          } catch (error) {
+            // A scan that ran out of time cuts at the creator's time when they set one (review, 2026-12-02).
+            if (!(error instanceof MediaEditInputError && error.problem === 'too-slow' && split.atSeconds !== null)) throw error;
+          }
+        }
+        const cutSeconds = found ?? split.atSeconds;
+        if (cutSeconds === null) {
+          throw new MediaEditInputError('out-of-range', 'No cut was found in this clip. Set a time to split it at.');
+        }
+        const end = Math.min(clipSeconds, MEDIA_EDIT_MAX_INPUT_SECONDS);
+        // The second part is made and kept first: a retry writes both files again, under the same names.
+        let afterUrl = '';
+        return splitVideo(input, cutSeconds, clipSeconds, {
+          after: async (after) => { afterUrl = await upload(after, 'after'); },
+          before: (before) => store(before, {
+            clipSeconds: rounded(clipSeconds),
+            cutSeconds: rounded(cutSeconds),
+            cutFoundBy: found !== null ? 'scene' : 'time',
+            durationSeconds: rounded(cutSeconds),
+            afterSeconds: rounded(end - cutSeconds),
+            outputs: { 'video-after': afterUrl },
+          }),
         });
       });
     }

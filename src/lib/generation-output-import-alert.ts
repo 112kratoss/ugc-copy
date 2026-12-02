@@ -40,7 +40,6 @@ const NEXT_STEP: Record<GenerationOutputImportErrorClass, string> = {
   host_not_allowed: 'add the provider host to MEDIA_IMPORT_HOST_ALLOWLIST',
   file_too_large: 'check the media size cap against the model\'s output',
   provider_fetch_failed: 'check the provider\'s file URLs and status',
-  output_check_failed: 'check the Kie key and balance, and generation_output_check_unchecked in the logs',
   storage_failed: 'check Supabase Storage',
   other: 'read last_error on generation_output_import_jobs',
 };
