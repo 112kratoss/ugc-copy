@@ -125,9 +125,10 @@ import { installKeyedMasonryLayouts } from '@/lib/keyed-masonry-layouts';
 import { useProfileMediaRevalidation } from '@/lib/use-profile-media-revalidation';
 import { useCreatorPayoutState } from '@/lib/use-creator-payout-state';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
+import { useAppShell, useContentFrame } from '@/lib/use-content-frame';
 import { flattenShowcaseFeedPages } from '@/lib/showcase-feed-query';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
-import { getMagicTabBarMetrics } from '@/lib/tab-bar-layout';
+import { tabContentBottomRoom } from '@/lib/app-shell-layout';
 import { formatCreditBalance } from '@/lib/pricing';
 import { SHOWCASE_PLAYBACK_VIEWABILITY } from '@/lib/showcase-feed-events';
 import { useTabBarAmbientFeed } from '@/lib/tab-bar-ambient';
@@ -205,13 +206,17 @@ export function ProfileDashboard({
   const [backgroundMediaReady, setBackgroundMediaReady] = useState(false);
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
-  const { width, scale } = useWindowDimensions();
+  // The pixel density from the window; the width from the room the navigation
+  // leaves the tab (`lib/use-content-frame.tsx`).
+  const { scale } = useWindowDimensions();
+  const shell = useAppShell();
+  const { width, windowClass } = shell.frame;
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
-  const tabBarMetrics = getMagicTabBarMetrics(width, bottomInset);
+  const tabBarRoom = tabContentBottomRoom(shell, bottomInset);
   // The grid's columns and slots at this width (`lib/profile-grid-layout.ts`):
   // what the warm-ups below decode for, and how many tiles a row holds.
-  const { columns: gridColumns, slotWidth } = profileGridLayout(width);
+  const { columns: gridColumns, slotWidth } = profileGridLayout(width, windowClass);
 
   const profileQuery = useQuery({
     queryKey: ['profile', user?.id],
@@ -630,7 +635,7 @@ export function ProfileDashboard({
       <ProfileMediaList
         activeTab={activeTab}
         cards={signedOutPreviewCards}
-        contentBottomPadding={tabBarMetrics.contentBottomOverlapPadding}
+        contentBottomPadding={tabBarRoom.contentBottomOverlapPadding}
         emptyTitle={activeTab === 'Saved' ? 'Sign in to view saved media' : `Sign in to view your ${activeTab.toLowerCase()}`}
         fallbackAvatarInitials="C"
         header={(
@@ -683,7 +688,7 @@ export function ProfileDashboard({
       activeTab={activeTab}
       viewKey={tabScope.join(':')}
       cards={tabCards}
-      contentBottomPadding={tabBarMetrics.contentBottomOverlapPadding}
+      contentBottomPadding={tabBarRoom.contentBottomOverlapPadding}
       emptyTitle={getProfileMediaEmptyTitle(...tabScope)}
       emptyBody={getProfileMediaEmptyBody(...tabScope)}
       fallbackAvatarInitials={initials}
@@ -829,17 +834,17 @@ function ProfileMediaList({
   const theme = useAppTheme();
   const listRef = useRef<FlashListRef<ProfileMediaCard>>(null);
   useScrollToTop(listRef);
-  const { width } = useWindowDimensions();
-  // Three columns on a phone, as always; more in a wider window, each tile about
+  const { width, windowClass } = useContentFrame();
+  // Three columns on a phone, as always; more in a wider frame, each tile about
   // a phone's (`lib/profile-grid-layout.ts`). A change of columns keeps the
   // reader's place through FlashList's own `maintainVisibleContentPosition`,
   // which this list leaves on, with rule 5 of `lib/keyed-masonry-layouts.ts`
   // drawing the tiles where its correction lands.
-  const gridLayout = profileGridLayout(width);
+  const gridLayout = profileGridLayout(width, windowClass);
   const { columns, tileWidth: cardWidth, tileHeight: cardHeight } = gridLayout;
   // The header and the empty state read across: in a wider window they sit in
   // the readable column, centred over the grid, lined up with its outer edges.
-  const readableWidth = readableColumnMaxWidth(width);
+  const readableWidth = readableColumnMaxWidth(width, windowClass);
   const readableColumn = readableWidth === null ? undefined : {
     width: '100%' as const,
     maxWidth: readableWidth + gridLayout.headerInset * 2,

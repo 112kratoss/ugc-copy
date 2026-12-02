@@ -61,6 +61,10 @@ vi.mock('react-native', () => ({
       ...props,
       style: resolvePressableStyle(style),
     }, children),
+  // The side rail's column (`components/magic-side-rail.tsx`).
+  ScrollView: ({ children, ...props }: MockProps) =>
+    React.createElement('scroll-view', props, children),
+  StyleSheet: { hairlineWidth: 0.5 },
   Text: ({ children, ...props }: MockProps) =>
     React.createElement('text', props, children),
   View: ({ children, ...props }: MockProps) =>
@@ -100,15 +104,27 @@ vi.mock('lucide-react-native', () => ({
   Users: (props: Record<string, unknown>) => React.createElement('users-icon', props),
   FilePlus2: (props: Record<string, unknown>) => React.createElement('file-plus-icon', props),
   Home: (props: Record<string, unknown>) => React.createElement('home-icon', props),
+  Menu: (props: Record<string, unknown>) => React.createElement('menu-icon', props),
+  PanelLeft: (props: Record<string, unknown>) => React.createElement('panel-left-icon', props),
   Plus: (props: Record<string, unknown>) => React.createElement('plus-icon', props),
   Sparkles: (props: Record<string, unknown>) => React.createElement('sparkles-icon', props),
   User: (props: Record<string, unknown>) => React.createElement('user-icon', props),
   X: (props: Record<string, unknown>) => React.createElement('x-icon', props),
 }));
 
-vi.mock('@/components/magic-create-menu', async () =>
-  vi.importActual('../components/magic-create-menu')
-);
+// The real menu, counting its mounts: a fold between the dock and the side rail
+// keeps it (and the Modal host it draws in) where it is.
+const menuMounts = vi.hoisted(() => ({ count: 0 }));
+vi.mock('@/components/magic-create-menu', async () => {
+  const actual = await vi.importActual<typeof import('../components/magic-create-menu')>('../components/magic-create-menu');
+  function CountedCreateMenu(props: React.ComponentProps<typeof actual.MagicCreateMenu>) {
+    React.useEffect(() => {
+      menuMounts.count += 1;
+    }, []);
+    return React.createElement(actual.MagicCreateMenu, props);
+  }
+  return { ...actual, MagicCreateMenu: CountedCreateMenu };
+});
 
 vi.mock('@/lib/create-menu-view-model', async () =>
   vi.importActual('../lib/create-menu-view-model')
@@ -116,6 +132,9 @@ vi.mock('@/lib/create-menu-view-model', async () =>
 
 vi.mock('@/lib/safe-area', () => ({
   resolvedBottomInset: (value: number) => value,
+  // The side rail's (`magic-side-rail.test.tsx` draws it with the real ones).
+  resolvedTopInset: (value: number) => value,
+  reportedBottomInset: (value: number) => value,
 }));
 
 vi.mock('@/lib/tab-bar-layout', async () =>
@@ -149,6 +168,8 @@ vi.mock('@/lib/use-active-generations', () => ({
 
 import { MagicCreateMenu } from '../components/magic-create-menu';
 import { MagicTabBar } from '../components/magic-tab-bar';
+import { AppShellContext } from '../lib/app-shell-context';
+import { appShellFor, RAIL_WIDTH, SIDEBAR_WIDTH, type WindowSize } from '../lib/app-shell-layout';
 import { appTheme, themes } from '../lib/theme';
 
 const routes = [
@@ -862,5 +883,175 @@ describe('MagicTabBar create menu hand-off', () => {
 
     renderer.act(() => tile(tree, 'Post').props.onPress());
     expect(routerState.push).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * A window 600pt wide or more puts the side rail at the left in place of the
+ * dock, and from 768pt by 480pt the labelled sidebar (`lib/app-shell-layout.ts`,
+ * `components/magic-side-rail.tsx`). The bar renders it in the dock's own view,
+ * so what the dock promises holds beside the tab screens too: Create hides it
+ * without unmounting it, places go through the navigator's `tabPress`, and the
+ * create menu is the same.
+ */
+describe('MagicTabBar beside the tab screens', () => {
+  beforeEach(() => {
+    routerState.push.mockClear();
+    container.listeners.clear();
+    glassState.platform = 'ios';
+    badgeValue = null;
+    runningGenerations = 0;
+  });
+
+  type ShellOptions = { activeIndex?: number; hidden?: boolean; sidebarFolded?: boolean };
+
+  function renderInShell(window: WindowSize, { activeIndex = 0, hidden = false, sidebarFolded = false }: ShellOptions = {}) {
+    container.routeKey = routes[activeIndex].key;
+    // Expo Router 58's tabs hand the bar an emitter and `navigateToTab`, as in `renderTabBar`.
+    const navigation = {
+      emit: vi.fn((_event: unknown) => ({ defaultPrevented: false })),
+      navigateToTab: vi.fn((key: string) => {
+        container.routeKey = key;
+      }),
+    };
+    const state = {
+      index: activeIndex,
+      key: 'tabs-key',
+      routeNames: routes.map((route) => route.name),
+      routes,
+      stale: false,
+      type: 'tab',
+      history: [],
+    };
+    // The provider stays the tree's root across updates, as the tabs layout's
+    // does, so an update is a fold or a turn and never a remount.
+    const element = (size: WindowSize, options: { hidden: boolean; sidebarFolded: boolean }) => (
+      <AppShellContext.Provider value={appShellFor(size, { sidebarFolded: options.sidebarFolded })}>
+        <MagicTabBar
+          state={state as never}
+          emitter={{ emit: navigation.emit } as never}
+          navigateToTab={navigation.navigateToTab}
+          hidden={options.hidden}
+        />
+      </AppShellContext.Provider>
+    );
+
+    let tree: ReturnType<typeof renderer.create> | undefined;
+    renderer.act(() => {
+      tree = renderer.create(element(window, { hidden, sidebarFolded }));
+    });
+    const update = (size: WindowSize, options: Omit<ShellOptions, 'activeIndex'> = {}) => {
+      renderer.act(() => {
+        tree!.update(element(size, { hidden: options.hidden ?? hidden, sidebarFolded: options.sidebarFolded ?? sidebarFolded }));
+      });
+    };
+
+    return { tree: tree!, navigation, update };
+  }
+
+  const hosts = (nodes: renderer.ReactTestInstance[]) => nodes.filter((node) => typeof node.type === 'string');
+  const barRoot = (tree: ReturnType<typeof renderer.create>) => (
+    tree.root.findAll((node) => String(node.type) === 'view')[0]
+  );
+  const railCount = (tree: ReturnType<typeof renderer.create>) => (
+    hosts(tree.root.findAllByProps({ testID: 'side-rail' })).length
+  );
+  const press = (tree: ReturnType<typeof renderer.create>, label: string) => {
+    renderer.act(() => {
+      tree.root.findByProps({ accessibilityLabel: label }).props.onPress();
+    });
+  };
+
+  it('stands the sidebar at the left in place of the dock from 768pt', () => {
+    const { tree } = renderInShell({ width: 1280, height: 800 });
+
+    expect(railCount(tree)).toBe(1);
+    const style = barRoot(tree).props.style as Record<string, unknown>;
+    expect(style).toMatchObject({ position: 'absolute', left: 0, top: -1, bottom: 0, width: SIDEBAR_WIDTH, opacity: 1 });
+    expect(style).not.toHaveProperty('right');
+    // One control per place: the dock is not drawn as well.
+    expect(hosts(tree.root.findAllByProps({ accessibilityLabel: 'Home' }))).toHaveLength(1);
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Hide sidebar' }).length).toBeGreaterThan(0);
+  });
+
+  it('draws the rail from 600pt, with no sidebar button, and the dock below it', () => {
+    const rail = renderInShell({ width: 701, height: 841 }).tree;
+    expect(railCount(rail)).toBe(1);
+    expect(barRoot(rail).props.style).toMatchObject({ width: RAIL_WIDTH });
+    expect(rail.root.findAllByProps({ accessibilityLabel: 'Hide sidebar' })).toHaveLength(0);
+
+    const dock = renderInShell({ width: 599, height: 900 }).tree;
+    expect(railCount(dock)).toBe(0);
+    expect(barRoot(dock).props.style).toMatchObject({ position: 'absolute', left: 0, right: 0, bottom: 0 });
+  });
+
+  it('keeps one create menu across a fold, so an open menu stays open', () => {
+    const { tree, update } = renderInShell({ width: 411, height: 923 });
+    expect(railCount(tree)).toBe(0);
+    const mounts = menuMounts.count;
+    press(tree, 'Open create menu');
+
+    update({ width: 1280, height: 800 });
+    expect(railCount(tree)).toBe(1);
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Generate' }).length).toBeGreaterThan(0);
+
+    update({ width: 1280, height: 800 }, { sidebarFolded: true });
+    expect(barRoot(tree).props.style).toMatchObject({ width: RAIL_WIDTH });
+    update({ width: 411, height: 923 });
+    expect(railCount(tree)).toBe(0);
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Generate' }).length).toBeGreaterThan(0);
+    // The bar's view and its first child, the menu, were never mounted again.
+    expect(menuMounts.count).toBe(mounts);
+    expect(barRoot(tree).props.collapsable).toBe(false);
+  });
+
+  it('hides on Create the dock\'s way: invisible and inert, never unmounted', () => {
+    const { tree, update } = renderInShell({ width: 1280, height: 800 });
+    const mounts = menuMounts.count;
+
+    update({ width: 1280, height: 800 }, { hidden: true });
+
+    const root = barRoot(tree);
+    expect(root.props.style).toMatchObject({ opacity: 0 });
+    expect(root.props.pointerEvents).toBe('none');
+    expect(root.props.accessibilityElementsHidden).toBe(true);
+    expect(root.props.importantForAccessibility).toBe('no-hide-descendants');
+    expect(railCount(tree)).toBe(1);
+    expect(menuMounts.count).toBe(mounts);
+  });
+
+  it('routes a place through the navigator\'s tabPress, as the dock does', () => {
+    const { tree, navigation } = renderInShell({ width: 1280, height: 800 });
+    press(tree, 'Explore');
+    expect(navigation.emit).toHaveBeenCalledWith({ type: 'tabPress', target: 'showcase-key', canPreventDefault: true });
+    expect(navigation.navigateToTab).toHaveBeenCalledWith('showcase-key');
+
+    const prevented = renderInShell({ width: 701, height: 841 });
+    prevented.navigation.emit.mockReturnValueOnce({ defaultPrevented: true });
+    press(prevented.tree, 'Profile');
+    expect(prevented.navigation.navigateToTab).not.toHaveBeenCalled();
+  });
+
+  it('opens the create menu from the rail and sends Generate to the creator', () => {
+    const { tree, navigation } = renderInShell({ width: 701, height: 841 });
+    press(tree, 'Open create menu');
+    expect(tree.root.findByProps({ accessibilityLabel: 'Post' })).toBeTruthy();
+    press(tree, 'Generate');
+    expect(navigation.navigateToTab).toHaveBeenCalledWith('creator-key');
+    expect(routerState.push).not.toHaveBeenCalled();
+  });
+
+  it('marks the focused place and badges Alerts beside the screens too', () => {
+    badgeValue = '3';
+    const { tree } = renderInShell({ width: 1280, height: 800 }, { activeIndex: 3 });
+    // The pressable a screen reader lands on, not the component that draws it.
+    const selected = (label: string) => {
+      const [control] = hosts(tree.root.findAllByProps({ accessibilityLabel: label }))
+        .filter((node) => String(node.type) === 'pressable');
+      return control.props.accessibilityState?.selected;
+    };
+    expect(selected('Alerts, 3 unread')).toBe(true);
+    expect(selected('Home')).toBe(false);
+    expect(selected('Explore')).toBe(false);
   });
 });

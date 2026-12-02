@@ -18,6 +18,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MagicCreateMenu } from '@/components/magic-create-menu';
+import { MagicSideRail } from '@/components/magic-side-rail';
 import { getCreateMenuActionHref, type CreateMenuActionId } from '@/lib/create-menu-view-model';
 import { useAuth } from '@/lib/auth';
 import { openSignUpSheet, signUpNeededToCreate } from '@/lib/join-navigation';
@@ -27,10 +28,12 @@ import { useCrossFade, usePressMotion, useReducedMotion, useSpringState } from '
 import { useTabBarGenerationCount } from '@/lib/use-active-generations';
 import { useTabBarBadge } from '@/lib/use-notification-badge';
 import { resolvedBottomInset } from '@/lib/safe-area';
+import { SIDE_RAIL_CREATE_SIZE } from '@/lib/side-rail-layout';
 import { ADAPTIVE_INACTIVE_COLOR, ADAPTIVE_INACTIVE_LIGHT_COLOR, useTabBarAmbientColor } from '@/lib/tab-bar-ambient';
 import { getMagicTabBarMetrics } from '@/lib/tab-bar-layout';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useAppShell } from '@/lib/use-content-frame';
 
 // Read with a fallback: the focused tests mock the theme down to a couple of
 // colours and have no motion block at all.
@@ -148,6 +151,11 @@ export function MagicTabBar({
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  // Beside a wide window the rail or the sidebar stands at the left in place
+  // of the dock (`lib/app-shell-layout.ts`); a phone gets the dock below, as
+  // it always has.
+  const shell = useAppShell();
+  const beside = shell.navigation !== 'dock';
   const [createMenuVisible, setCreateMenuVisible] = useState(false);
   const closeCreateMenu = () => setCreateMenuVisible(false);
   const { user, credits } = useAuth();
@@ -180,7 +188,7 @@ export function MagicTabBar({
   // Every tab, not just Home: the store is authoritative, and a surface with no
   // media to report hands the neutral dock back when it blurs. Read only by the
   // adaptive surface; glass and the solid bar leave the bar unsubscribed.
-  const fallbackFill = useTabBarAmbientColor(surfaceMode === 'adaptive', theme.scheme);
+  const fallbackFill = useTabBarAmbientColor(surfaceMode === 'adaptive' && !beside, theme.scheme);
   const { isCompact, centerSize, barHeight, centerGap, tabIconSize, tabLabelSize } = metrics;
   // Any translucent surface needs the text to carry itself; only the opaque
   // bar is a known enough backdrop for muted grey.
@@ -220,6 +228,56 @@ export function MagicTabBar({
         : router.push(getCreateMenuActionHref('post') as never)
     ));
   };
+
+  if (beside) {
+    return (
+      <View
+        // The dock's view below, kept as it is across a fold between the two:
+        // the same view in the same place with the create menu its first
+        // child, so an open menu stays open and its Modal host never moves.
+        // Hidden on Create the dock's way, and for the dock's reasons.
+        //
+        // 1pt above the window: TalkBack orders siblings by their place, the
+        // left edge, then the top, then the larger first, and the screens'
+        // container beside it is as tall and wider, so level with it the rail
+        // was read after the screen. The surface itself starts at the window's
+        // top (`MagicSideRail`).
+        collapsable={false}
+        pointerEvents={hidden ? 'none' : 'box-none'}
+        accessibilityElementsHidden={hidden}
+        importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: -1,
+          bottom: 0,
+          width: shell.navigationWidth,
+          opacity: hidden ? 0 : 1,
+        }}
+      >
+        <MagicCreateMenu
+          visible={createMenuOpen}
+          chosen={createMenu.chosen}
+          onClose={closeCreateMenu}
+          onAction={handleCreateMenuAction}
+          horizontalInset={metrics.horizontalPadding}
+          bottomInset={metrics.bottomPadding}
+        />
+        <MagicSideRail
+          shell={shell}
+          places={VISIBLE_TABS}
+          activeRoute={activeRoute}
+          alertsBadge={alertsBadge}
+          createLabel={createControlLabel(runningGenerations)}
+          createBusy={runningGenerations > 0}
+          createMenuOpen={createMenuOpen}
+          generationRing={<GenerationRing size={SIDE_RAIL_CREATE_SIZE} running={runningGenerations > 0} />}
+          onNavigate={navigateTo}
+          onCreate={openCreate}
+        />
+      </View>
+    );
+  }
 
   return (
     <View

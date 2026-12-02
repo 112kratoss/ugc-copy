@@ -10,7 +10,6 @@ import {
   Pressable,
   ScrollView,
   Text,
-  useWindowDimensions,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -111,7 +110,7 @@ import {
   type ShowcaseGridLayout,
   type ShowcaseMasonryCard,
 } from '@/lib/showcase-feed-view-model';
-import { getMagicTabBarMetrics } from '@/lib/tab-bar-layout';
+import { tabContentBottomRoom } from '@/lib/app-shell-layout';
 import { SHOWCASE_DRAW_DISTANCE, SHOWCASE_PLAYBACK_ALLOWANCE } from '@/lib/media-performance';
 import { getShowcasePreviewMediaItems, hasShowcasePreviewMedia } from '@/lib/showcase-media';
 import { Reveal } from '@/components/reveal';
@@ -128,6 +127,7 @@ import type { AppleZoomOpen } from '@/lib/apple-zoom';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
 import { keyedMasonryData } from '@/lib/keyed-masonry-layouts';
 import { useKeyedMasonryPlace } from '@/lib/use-keyed-masonry-place';
+import { useAppShell, useContentFrame } from '@/lib/use-content-frame';
 
 type FeedFilterId = MobileShowcaseFeedFilterId;
 
@@ -266,11 +266,14 @@ export default function ShowcaseScreen() {
   const routeParams = useLocalSearchParams<{ filter?: string | string[]; tool?: string | string[] }>();
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  // The grid is laid out in the room the navigation leaves, not the window
+  // (`lib/use-content-frame.tsx`).
+  const shell = useAppShell();
+  const { width, windowClass } = shell.frame;
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
-  const tabBarMetrics = getMagicTabBarMetrics(width, bottomInset);
-  const gridLayout = useMemo(() => getShowcaseGridLayout(width), [width]);
+  const tabBarRoom = tabContentBottomRoom(shell, bottomInset);
+  const gridLayout = useMemo(() => getShowcaseGridLayout(width, windowClass), [width, windowClass]);
   const feedRef = useRef<FlashListRef<ShowcaseMasonryCard>>(null);
   useScrollToTop(feedRef);
   // A block or hide made from a screen pushed over Explore takes posts out of
@@ -544,9 +547,9 @@ export default function ShowcaseScreen() {
     () => keyedMasonryData(buildShowcaseMasonry(showcaseItems), laneScope),
     [showcaseItems, laneScope],
   );
-  // Given the window's width too: a fold, an unfold or a turn gives the grid new
-  // columns, and the reader stays on the post they were looking at (rule 4 in
-  // lib/keyed-masonry-layouts.ts).
+  // Given the grid's width too (the content frame's): a fold, an unfold or a
+  // turn gives the grid new columns, and the reader stays on the post they
+  // were looking at (rule 4 in lib/keyed-masonry-layouts.ts).
   const keyedMasonryPlace = useKeyedMasonryPlace(feedRef, cards, width);
   const handleContentSizeChange = useCallback((contentWidth: number, contentHeight: number) => {
     keepScrollWithinContent(contentWidth, contentHeight);
@@ -1011,7 +1014,7 @@ export default function ShowcaseScreen() {
     // Pins on this grid are what the reel grows out of and returns to.
     <FeedVideoActivationContext.Provider value={activationStore}>
     <MediaZoomSurface>
-    <WorkspaceSideMenuGestureLayer bottomOffset={tabBarMetrics.contentBottomPadding} enabled={!isSwipingMedia}>
+    <WorkspaceSideMenuGestureLayer bottomOffset={tabBarRoom.contentBottomPadding} enabled={!isSwipingMedia}>
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         <BookPullArea pull={pull}>
         <FlashList
@@ -1066,7 +1069,7 @@ export default function ShowcaseScreen() {
         contentContainerStyle={{
           paddingTop: topInset + 12,
           paddingHorizontal: FEED_HORIZONTAL_PADDING,
-          paddingBottom: tabBarMetrics.contentBottomOverlapPadding + appTheme.spacing.section,
+          paddingBottom: tabBarRoom.contentBottomOverlapPadding + appTheme.spacing.section,
         }}
         // The header keeps one height in every load state. FlashList offsets
         // the first card by the header's height, but the render that delivers
@@ -1201,7 +1204,7 @@ export default function ShowcaseScreen() {
         <FeedUndoNotice
           notice={undoNotice}
           onDismiss={dismissUndoNotice}
-          bottomOffset={tabBarMetrics.contentBottomPadding}
+          bottomOffset={tabBarRoom.contentBottomPadding}
         />
 
 
@@ -1497,7 +1500,7 @@ const MasonryPin = memo(function MasonryPin({
   onScrollToggle?: (scrolling: boolean) => void;
 }) {
   const theme = useAppTheme();
-  const { width } = useWindowDimensions();
+  const { width } = useContentFrame();
   const columnWidth = showcaseCardWidth(width, FEED_HORIZONTAL_PADDING, layout.columnGap, layout.columns);
   const mediaHeight = getShowcaseMediaHeight(
     card,

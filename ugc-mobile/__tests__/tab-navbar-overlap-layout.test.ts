@@ -10,15 +10,15 @@ describe('tab navbar overlap layout', () => {
   it('lets the last Home card clear the raised Create control', () => {
     const source = readSource('components/home-dashboard.tsx');
 
-    expect(source).toMatch(/paddingBottom:\s*tabBarMetrics\.contentBottomPadding \+ 24/);
-    expect(source).not.toMatch(/paddingBottom:\s*tabBarMetrics\.contentBottomOverlapPadding \+ 24/);
+    expect(source).toMatch(/paddingBottom:\s*tabBarRoom\.contentBottomPadding \+ 24/);
+    expect(source).not.toMatch(/paddingBottom:\s*tabBarRoom\.contentBottomOverlapPadding \+ 24/);
   });
 
   it('lets the Feed list render behind the floating navbar', () => {
     const source = readSource('app/(tabs)/showcase.tsx');
 
-    expect(source).not.toMatch(/marginBottom:\s*tabBarMetrics\.contentBottomOverlapPadding/);
-    expect(source).toMatch(/paddingBottom:\s*tabBarMetrics\.contentBottomOverlapPadding \+ appTheme\.spacing\.section/);
+    expect(source).not.toMatch(/marginBottom:\s*tabBarRoom\.contentBottomOverlapPadding/);
+    expect(source).toMatch(/paddingBottom:\s*tabBarRoom\.contentBottomOverlapPadding \+ appTheme\.spacing\.section/);
   });
 
   it('removes the floating navbar reserve from the focused Create workspace', () => {
@@ -46,8 +46,10 @@ describe('tab navbar overlap layout', () => {
 
     // Hiding is MagicTabBar's job via the `hidden` prop so route fades keep one
     // stable navigation tree and do not reset the create menu's local state.
+    // Which routes cover it is one list (`TAB_ROUTES_COVERING_NAVIGATION`);
+    // `tabs-layout-scenes.test.tsx` draws the layout and reads `hidden` back.
     expect(source).toContain(
-      "hidden={props.state.routes[props.state.index]?.name === 'creator'}"
+      'hidden={tabRouteCoversNavigation(props.state.routes[props.state.index]?.name)}'
     );
     expect(source).not.toMatch(/\? null\s*:\s*<MagicTabBar/);
   });

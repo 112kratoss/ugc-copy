@@ -104,8 +104,8 @@ describe('the feed picture cap', () => {
 
   it("leaves a phone's feed card as it was: the cap is read only past compact, and a capped frame alone is centred", () => {
     const dashboard = source('components/home-dashboard.tsx');
-    expect(dashboard).toContain('const column = homeFeedColumn(width);');
-    expect(dashboard).toContain('const mediaMaxHeight = feedMediaMaxHeight(width, windowHeight);');
+    expect(dashboard).toContain('const column = homeFeedColumn(width, windowClass);');
+    expect(dashboard).toContain('const mediaMaxHeight = feedMediaMaxHeight(width, frameHeight, windowClass);');
     // The old cap, inline, is gone: the rule lives in one place.
     expect(dashboard).not.toContain('Math.min(width, 430)');
     const card = source('components/home-feed-card.tsx');

@@ -84,10 +84,22 @@ export interface AdaptiveGrid {
  * that stay about a phone's size keep a picture the shape it has on a phone,
  * where two columns stretched across a tablet cut tall pictures into wide strips
  * (Phase 0, 2026-12-01: a portrait picture drawn 620 × 320 on Explore).
+ *
+ * `width` is what the grid is laid out in: a pushed screen's window, or a tab
+ * screen's content frame (`lib/use-content-frame.tsx`). The kind of grid is the
+ * window's (`windowClass`, the window's class; a width given alone is read as a
+ * window's): beside the rail a 600pt window leaves a frame of 520, still a
+ * medium window's, so it gets the wider grid fitted to its 520 (#1018's review,
+ * finding 4). The floor of one column more than a phone's keeps a pin there
+ * nearer a phone's than a fit alone would (`__tests__/content-frame-rules.test.ts`).
  */
-export function adaptiveGridColumns(windowWidth: number, grid: AdaptiveGrid): number {
-  if (windowClassFor(windowWidth) === 'compact') return grid.compact;
-  const fitted = Math.round((windowWidth - grid.insetWidth) / grid.cellWidth);
+export function adaptiveGridColumns(
+  width: number,
+  grid: AdaptiveGrid,
+  windowClass: WindowClass = windowClassFor(width),
+): number {
+  if (windowClass === 'compact') return grid.compact;
+  const fitted = Math.round((width - grid.insetWidth) / grid.cellWidth);
   return Math.min(grid.max, Math.max(grid.compact + 1, fitted));
 }
 
@@ -101,9 +113,14 @@ export function adaptiveGridColumns(windowWidth: number, grid: AdaptiveGrid): nu
 export const READABLE_COLUMN_MAX_WIDTH = 640;
 
 /**
- * How wide the readable column may be in this window, or null where nothing
- * caps it: a compact window draws edge to edge as a phone always has.
+ * How wide the readable column may be, or null where nothing caps it: a compact
+ * window draws edge to edge as a phone always has. `width` is the room it is
+ * centred in (a window, or a tab screen's frame) and `windowClass` the window's
+ * class, which a width given alone is read as.
  */
-export function readableColumnMaxWidth(windowWidth: number): number | null {
-  return windowClassFor(windowWidth) === 'compact' ? null : READABLE_COLUMN_MAX_WIDTH;
+export function readableColumnMaxWidth(
+  width: number,
+  windowClass: WindowClass = windowClassFor(width),
+): number | null {
+  return windowClass === 'compact' ? null : READABLE_COLUMN_MAX_WIDTH;
 }

@@ -14,7 +14,7 @@ import {
   WandSparkles,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BookPullArea, RefreshBookChip, useBookPull } from '@/components/refresh-book';
@@ -33,10 +33,11 @@ import {
 } from '@/lib/notifications';
 import { useDevicePushRegistration } from '@/lib/push-registration';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
-import { getMagicTabBarMetrics } from '@/lib/tab-bar-layout';
+import { tabContentBottomRoom } from '@/lib/app-shell-layout';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { appTheme, type ThemeColorName } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useAppShell } from '@/lib/use-content-frame';
 import { useReadableColumn } from '@/lib/use-readable-column';
 import type {
   MobileNotification,
@@ -121,10 +122,12 @@ export default function StudioScreen() {
   const { user, api } = useAuth();
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  // Laid out in the room the navigation leaves (`lib/use-content-frame.tsx`).
+  const shell = useAppShell();
+  const { width } = shell.frame;
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
-  const tabBarMetrics = getMagicTabBarMetrics(width, bottomInset);
+  const tabBarRoom = tabContentBottomRoom(shell, bottomInset);
   const scrollRef = useRef<ScrollView>(null);
   useScrollToTop(scrollRef);
   const pageWidth = Math.min(width, 430);
@@ -311,7 +314,7 @@ export default function StudioScreen() {
           // Every row here is a tap target, so the list clears the raised
           // Create button rather than ending under it — the overlap variant
           // only accounts for the bar, and the button sits proud of it.
-          paddingBottom: tabBarMetrics.contentBottomPadding,
+          paddingBottom: tabBarRoom.contentBottomPadding,
           gap: 18,
         }}
       >
