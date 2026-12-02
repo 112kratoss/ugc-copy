@@ -115,7 +115,10 @@ describe('S9 — the wait says what is happening and how long it has been', () =
     // Minimizing and returning must not restart it, so the stamp is taken in
     // generate() rather than when the modal becomes visible.
     expect(screen).toContain('setGenerationStartedAt(Date.now());');
-    expect(workspace).toContain('const waiting = visible && !succeeded && !failed && !pollingInterrupted && !attemptUnconfirmed;');
+    // Live is the wait's own view (lib/generation-run-view.ts, whose order the full-screen view has
+    // always had), on screen over the page or in the result pane beside it.
+    expect(workspace).toContain('const shown = pane ? hasRun : visible;');
+    expect(workspace).toContain("const waiting = shown && view === 'waiting';");
     expect(workspace).toContain('useGenerationElapsedSeconds(waiting ? startedAt : null)');
     const hook = screen.slice(screen.indexOf('function useGenerationElapsedSeconds('));
     expect(hook).toContain('clearInterval(timer)');
@@ -131,7 +134,7 @@ describe('S9 — the result offers the control the chapter asks for', () => {
   // results ... surfacing controls like Edit, Undo, Retry, or Adjust near
   // generated content preserves people's agency."
   it('can run the same draft again without leaving the result', () => {
-    const success = workspace.slice(workspace.indexOf('succeeded && outputUrl'), workspace.indexOf('pollingInterrupted ? ('));
+    const success = workspace.slice(workspace.indexOf("view === 'result' && outputUrl"), workspace.indexOf("view === 'interrupted' ? ("));
     expect(success).toContain("withCreditCost('Generate again', retryCost)");
     expect(success).toContain('onPress={onRetry}');
   });

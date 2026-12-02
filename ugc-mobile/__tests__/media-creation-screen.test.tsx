@@ -106,8 +106,13 @@ const keyboardState = vi.hoisted(() => ({
   },
 }));
 
-// The phone's text size (Settings → Display → Text Size); 1 unless a case sets it.
-const windowState = vi.hoisted(() => ({ fontScale: 1 }));
+// The phone's text size (Settings → Display → Text Size); 1 unless a case sets it. The window is a
+// phone's, 390 × 844, unless a case sets another (a foldable's or a tablet's).
+const windowState = vi.hoisted(() => ({ fontScale: 1, width: 390, height: 844 }));
+
+// What the screen says to VoiceOver and TalkBack (`announceQueued`), heard by the cases on two panes.
+const announcementState = vi.hoisted(() => ({ announce: vi.fn() }));
+vi.mock('@/lib/accessibility-announcement', () => ({ announceQueued: announcementState.announce }));
 
 // Android's back key, as the screen's own surfaces claim it.
 const backHandlerState = vi.hoisted(() => ({
@@ -206,11 +211,13 @@ vi.mock('react-native', () => ({
     create: vi.fn(() => ({ panHandlers: {} })),
   },
   ScrollView: ({ children, ...props }: MockProps) => React.createElement('scrollview', props, children),
+  // The result pane's edge beside the page (a tablet held sideways).
+  StyleSheet: { hairlineWidth: 0.5 },
   Switch: (props: MockProps) => React.createElement('switch', props),
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   TextInput: (props: MockProps) => React.createElement('textinput', props),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
-  useWindowDimensions: () => ({ width: 390, height: 844, scale: 1, fontScale: windowState.fontScale }),
+  useWindowDimensions: () => ({ width: windowState.width, height: windowState.height, scale: 1, fontScale: windowState.fontScale }),
 }));
 
 vi.mock('react-native-safe-area-context', () => ({
@@ -334,6 +341,9 @@ import liveCatalog from './fixtures/live-catalog-descriptors.json';
 import productionMotion from '../../contracts/production-motion-descriptors-v1.json';
 import { parseModelCatalogDetail } from '../lib/generation-model-catalog';
 import { forgetQuotedCosts } from '../lib/quote-memo';
+import { KeyboardAvoidingArea } from '../components/keyboard-aware';
+import { createResultMediaHeight } from '../lib/create-pane-layout';
+import { readableColumnInset } from '../lib/readable-column';
 
 const referenceModeIs = (value: 'frames' | 'elements') => [{ source: 'setting' as const, key: 'referenceMode', operator: 'equals' as const, value }];
 const frameSlots: CatalogInputSlot[] = [
@@ -612,6 +622,9 @@ beforeEach(() => {
   testQueryClient.removeQueries({ queryKey: ['showcase-post'] });
   authState.api.getShowcasePost.mockReset().mockRejectedValue(new ApiError('Post not found.', 404));
   windowState.fontScale = 1;
+  windowState.width = 390;
+  windowState.height = 844;
+  announcementState.announce.mockReset();
 });
 
 function collectText(root: renderer.ReactTestInstance) {
@@ -5896,6 +5909,256 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
     expect(collectText(tree!.root).some((item) => item.includes('1K · 4:5 · JPG'))).toBe(true);
     vi.useRealTimers();
   });
+  // Foldables and tablets plan, Phase 3 (2026-12-02): Create beside its result on an expanded
+  // window, and every other window exactly as before.
+  describe('on a foldable or a tablet', () => {
+    const setWindow = (width: number, height: number) => {
+      windowState.width = width;
+      windowState.height = height;
+    };
+    const page = (tree: renderer.ReactTestRenderer) => tree.root.find((node) => String(node.type) === 'scrollview' && node.props.keyboardDismissMode === 'on-drag');
+    // The keyboard area that holds the page (the result pane has one of its own).
+    const pageArea = (tree: renderer.ReactTestRenderer) => tree.root.findAllByType(KeyboardAvoidingArea)
+      .filter((node) => node.findAll((child) => String(child.type) === 'scrollview' && child.props.keyboardDismissMode === 'on-drag').length > 0);
+    const bar = (tree: renderer.ReactTestRenderer) => tree.root.findByProps({ testID: 'creator-persistent-bar' });
+    // The outermost match only: a mocked `View` and the host element it draws carry the same testID.
+    const pane = (tree: renderer.ReactTestRenderer) => tree.root.findAllByProps({ testID: 'create-result-pane' }, { deep: false });
+    const workspace = (tree: renderer.ReactTestRenderer) => tree.root.findAllByProps({ testID: 'generation-workspace' }, { deep: false });
+    const barAction = (tree: renderer.ReactTestRenderer) => bar(tree).findAll((node) => String(node.type) === 'pressable').at(-1)!;
+    const typePrompt = async (tree: renderer.ReactTestRenderer, prompt: string) => {
+      renderer.act(() => {
+        tree.root.findAll((node) => String(node.type) === 'textinput')[0].props.onChangeText(prompt);
+      });
+      await renderer.act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+    };
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    // A phone, a small phone, an unfolded foldable, a tablet held upright, and a phone turned sideways
+    // (expanded by its width, too short for two panes).
+    it.each([
+      [390, 844],
+      [360, 740],
+      [701, 841],
+      [800, 1280],
+      [923, 411],
+    ])('draws the page at %ix%i exactly as before: one pane, in the readable column', (width, height) => {
+      setWindow(width, height);
+      for (const tool of ['image', 'video', 'motion'] as const) {
+        let tree: renderer.ReactTestRenderer | undefined;
+        renderer.act(() => {
+          tree = renderer.create(<MediaCreationScreen initialTool={tool} />);
+        });
+        const inset = readableColumnInset(width);
+        expect(pane(tree!), tool).toHaveLength(0);
+        // The page's padding and its Generate bar's sides, as the readable column laid them out.
+        expect(page(tree!).props.contentContainerStyle.paddingHorizontal, tool).toBe((width < 380 ? 16 : 20) + inset);
+        expect(bar(tree!).props.style, tool).toMatchObject({ left: 14 + inset, right: 14 + inset });
+        // The page spans the window: nothing narrows its keyboard area.
+        expect(pageArea(tree!).map((node) => node.props.style), tool).toEqual([undefined]);
+        renderer.act(() => { tree!.unmount(); });
+      }
+    });
+
+    it('keeps the run over the page on a tablet held upright, as on a phone', async () => {
+      vi.useFakeTimers();
+      setWindow(800, 1280);
+      authState.api.startGeneration.mockReturnValue(new Promise(() => undefined));
+      let tree: renderer.ReactTestRenderer | undefined;
+      renderer.act(() => {
+        tree = renderer.create(<MediaCreationScreen initialTool="image" />);
+      });
+      await typePrompt(tree!, 'Create an editorial product image.');
+      await renderer.act(async () => {
+        void findPressableByText(tree!.root, 'Generate · 8 credits').props.onPress();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(workspace(tree!)).toHaveLength(1);
+      expect(collectText(workspace(tree!)[0])).toContain('Creating image');
+      expect(pane(tree!)).toHaveLength(0);
+      renderer.act(() => {
+        findPressableByLabelPrefix(tree!.root, 'Minimize generation').props.onPress();
+      });
+      expect(collectText(tree!.root)).toContain('View progress');
+    });
+
+    it('puts the inputs on the left and an empty result pane on the right on a tablet held sideways', () => {
+      setWindow(1280, 800);
+      let tree: renderer.ReactTestRenderer | undefined;
+      renderer.act(() => {
+        tree = renderer.create(<MediaCreationScreen initialTool="image" />);
+      });
+
+      // 520 for the inputs, 760 for the result.
+      expect(pageArea(tree!).map((node) => node.props.style)).toEqual([{ marginRight: 760 }]);
+      expect(page(tree!).props.contentContainerStyle.paddingHorizontal).toBe(20);
+      expect(bar(tree!).props.style).toMatchObject({ left: 14, right: 14 + 760 });
+      expect(pane(tree!)).toHaveLength(1);
+      expect(pane(tree!)[0].props.style).toMatchObject({ position: 'absolute', top: 0, right: 0, bottom: 0, width: 760 });
+      const paneText = collectText(pane(tree!)[0]);
+      expect(paneText).toContain('Your image');
+      expect(paneText).toContain('Describe it in the prompt, then press Generate to see it here.');
+      // A heading; the end of a run beside the page is announced instead (`announceQueued`), on both platforms.
+      expect(pane(tree!)[0].findByProps({ accessibilityRole: 'header' }).props.accessibilityLiveRegion).toBeUndefined();
+      expect(tree!.root.findAllByProps({ testID: 'create-result-empty' }, { deep: false })).toHaveLength(1);
+      expect(workspace(tree!)).toHaveLength(0);
+    });
+
+    it("says what the motion creator needs in its empty pane", () => {
+      setWindow(1280, 800);
+      let tree: renderer.ReactTestRenderer | undefined;
+      renderer.act(() => {
+        tree = renderer.create(<MediaCreationScreen initialTool="motion" />);
+      });
+      const paneText = collectText(pane(tree!)[0]);
+      expect(paneText).toContain('Your motion video');
+      expect(paneText).toContain('Add a character and a motion clip, then press Generate to see it here.');
+    });
+
+    it('shows a run in the pane, never over the page, with Generate waiting beside it', async () => {
+      vi.useFakeTimers();
+      setWindow(1280, 800);
+      authState.api.startGeneration.mockReturnValue(new Promise(() => undefined));
+      let tree: renderer.ReactTestRenderer | undefined;
+      renderer.act(() => {
+        tree = renderer.create(<MediaCreationScreen initialTool="image" />);
+      });
+      await typePrompt(tree!, 'Create an editorial product image.');
+      await renderer.act(async () => {
+        void findPressableByText(tree!.root, 'Generate · 8 credits').props.onPress();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(authState.api.startGeneration).toHaveBeenCalledTimes(1);
+      expect(workspace(tree!)).toHaveLength(0);
+      const paneText = collectText(pane(tree!)[0]);
+      expect(paneText).toContain('Creating image');
+      expect(paneText).toContain('You can leave this screen. Generation will continue in the background.');
+      expect(paneText).not.toContain('You can minimize this view. Generation will continue in the background.');
+      // Nothing to minimize or go back to beside the page.
+      expect(pane(tree!)[0].findAll((node) => node.type === SecondaryButton).map((node) => node.props.label)).toEqual(['Open Alerts']);
+      expect(barAction(tree!).props.accessibilityLabel).toBe('Generating…');
+      expect(barAction(tree!).props.disabled).toBe(true);
+      renderer.act(() => { barAction(tree!).props.onPress?.(); });
+      expect(authState.api.startGeneration).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the result in the pane with its actions, and Generate ready for the next run', async () => {
+      vi.useFakeTimers();
+      setWindow(1280, 800);
+      authState.api.startGeneration.mockResolvedValue({
+        success: true,
+        predictionId: 'prediction-pane',
+        generationId: 'gen-pane',
+        status: 'processing',
+        remainingCredits: 980,
+      });
+      authState.api.getImageGeneration.mockResolvedValue({ status: 'succeeded', output: 'https://cdn.example.com/pane.png' });
+      let tree: renderer.ReactTestRenderer | undefined;
+      renderer.act(() => {
+        tree = renderer.create(<MediaCreationScreen initialTool="image" />);
+      });
+      await typePrompt(tree!, 'Keep this product prompt.');
+      await renderer.act(async () => {
+        await findPressableByText(tree!.root, 'Generate · 8 credits').props.onPress();
+      });
+
+      expect(workspace(tree!)).toHaveLength(0);
+      const result = pane(tree!)[0];
+      expect(collectText(result)).toContain('Your image');
+      // As tall as the pane shows it with Post to feed under it: 800 tall, the page 32 down, 24 at the foot.
+      expect(result.find((node) => String(node.type) === 'media-preview').props).toMatchObject({
+        url: 'https://cdn.example.com/pane.png',
+        height: createResultMediaHeight(800 - 32 - 24),
+        letterbox: true,
+      });
+      expect(result.findAll((node) => node.type === PrimaryButton).map((node) => node.props.label)).toEqual(['Post to feed']);
+      expect(result.findAll((node) => node.type === SecondaryButton).map((node) => node.props.label)).toEqual([
+        'Share',
+        'Generate again · 8 credits',
+        'Open Alerts',
+        'Report AI output',
+      ]);
+      // The bar is Generate again, not View result: the result is already in view.
+      expect(barAction(tree!).props.accessibilityLabel).toBe('Generate · 8 credits');
+      expect(barAction(tree!).props.disabled).toBe(false);
+      expect(collectText(tree!.root)).not.toContain('View result');
+      renderer.act(() => {
+        findPressableByText(result, 'Post to feed').props.onPress();
+      });
+      expect(routerState.push).toHaveBeenCalledWith({ pathname: '/post/new', params: { generationId: 'gen-pane' } });
+    });
+
+    it('says a failure once, in the pane, with Try again beside it', async () => {
+      vi.useFakeTimers();
+      setWindow(1280, 800);
+      authState.api.startGeneration.mockResolvedValue({
+        success: true,
+        predictionId: 'prediction-pane-failed',
+        generationId: 'gen-pane-failed',
+        status: 'processing',
+        remainingCredits: 980,
+      });
+      authState.api.getImageGeneration.mockResolvedValue({ status: 'failed', error: 'The image provider timed out.' });
+      let tree: renderer.ReactTestRenderer | undefined;
+      renderer.act(() => {
+        tree = renderer.create(<MediaCreationScreen initialTool="image" />);
+      });
+      await typePrompt(tree!, 'Create a dramatic studio portrait.');
+      await renderer.act(async () => {
+        await findPressableByText(tree!.root, 'Generate · 8 credits').props.onPress();
+      });
+
+      const failure = pane(tree!)[0];
+      expect(collectText(failure)).toContain('Generation failed');
+      expect(collectText(failure)).toContain('The image provider timed out.');
+      expect(collectText(failure)).toContain('Try again · 8 credits');
+      expect(collectText(failure)).not.toContain('Back to creator');
+      // The bar does not say it a second time.
+      expect(collectText(bar(tree!))).not.toContain('The image provider timed out.');
+      expect(collectText(tree!.root).filter((text) => text === 'The image provider timed out.')).toHaveLength(1);
+    });
+
+    it('moves a run between the page and the pane as a tablet turns, and keeps the draft', async () => {
+      vi.useFakeTimers();
+      setWindow(800, 1280);
+      authState.api.startGeneration.mockReturnValue(new Promise(() => undefined));
+      // A fresh element each time, so the screen renders again and reads the window anew, as
+      // `useWindowDimensions` has it do on a device.
+      const screen = () => <MediaCreationScreen initialTool="image" />;
+      let tree: renderer.ReactTestRenderer | undefined;
+      renderer.act(() => {
+        tree = renderer.create(screen());
+      });
+      await typePrompt(tree!, 'Keep this through the turn.');
+      await renderer.act(async () => {
+        void findPressableByText(tree!.root, 'Generate · 8 credits').props.onPress();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(workspace(tree!)).toHaveLength(1);
+
+      // Turned sideways: the run moves into the pane.
+      setWindow(1280, 800);
+      renderer.act(() => { tree!.update(screen()); });
+      expect(workspace(tree!)).toHaveLength(0);
+      expect(collectText(pane(tree!)[0])).toContain('Creating image');
+      expect(tree!.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.value).toBe('Keep this through the turn.');
+
+      // Upright again: the run is open over the page as it was.
+      setWindow(800, 1280);
+      renderer.act(() => { tree!.update(screen()); });
+      expect(pane(tree!)).toHaveLength(0);
+      expect(collectText(workspace(tree!)[0])).toContain('Creating image');
+      expect(tree!.root.findByProps({ accessibilityLabel: 'Generation prompt' }).props.value).toBe('Keep this through the turn.');
+      expect(authState.api.startGeneration).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('offers enhancement level and undo on every prompt surface', async () => {
     // Three separate prompt surfaces call enhancePrompt (one per creator
     // composer); a device check caught the controls shipping on only one of
@@ -8178,6 +8441,135 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       expect(authState.api.quoteGenerationModel).toHaveBeenCalledTimes(1);
       expect(authState.api.quoteGenerationModel.mock.calls[0][0]).toMatchObject({ kind: 'motion', inputCounts: { images: 1, videos: 1 } });
       expect(generateButton(tree).props.accessibilityLabel).toBe('Generate · 8 credits');
+    });
+
+    // Foldables and tablets plan, Phase 3: the result pane beside the page (a tablet held sideways),
+    // through the paths the review of #1013 found (refusals, messages the page reuses, the end of a run).
+    describe('beside the result pane', () => {
+      const pane = (tree: renderer.ReactTestRenderer) => tree.root.findAllByProps({ testID: 'create-result-pane' }, { deep: false });
+      const paneText = (tree: renderer.ReactTestRenderer) => collectText(pane(tree)[0]).join('\n');
+      const workspace = (tree: renderer.ReactTestRenderer) => tree.root.findAllByProps({ testID: 'generation-workspace' }, { deep: false });
+      const barBlocker = (tree: renderer.ReactTestRenderer) => tree.root.findAllByProps({ testID: 'creator-contextual-blocker' }, { deep: false })
+        .map((node) => collectText(node).join(' '));
+      const switchTool = async (tree: renderer.ReactTestRenderer, tool: string) => {
+        renderer.act(() => { labelled(tree.root, tool).props.onPress(); });
+        await settle();
+      };
+      const refusedStart = 'The video service is unavailable right now. No credits were used.';
+
+      beforeEach(() => {
+        windowState.width = 1280;
+        windowState.height = 800;
+      });
+
+      it('never shows a refused start as a run on its way, and keeps its words through a tool switch', async () => {
+        authState.api.startGeneration.mockRejectedValue(refusal(503, 'provider_unavailable', refusedStart));
+        const tree = await open(<MediaCreationScreen initialTool="image" />);
+        await typePrompt(tree, 'A bottle on linen');
+        await pressGenerate(tree);
+
+        expect(paneText(tree)).toContain('Generation failed');
+        expect(paneText(tree)).toContain(refusedStart);
+        expect(barBlocker(tree)).toEqual([]);
+
+        // Switching away clears the page's message; the pane's run keeps its own words.
+        await switchTool(tree, 'Video');
+        expect(paneText(tree)).not.toContain(refusedStart);
+        await switchTool(tree, 'Image');
+        expect(paneText(tree)).toContain(refusedStart);
+        expect(paneText(tree)).not.toContain('Creating image');
+        expect(paneText(tree)).not.toContain('Generation will continue in the background');
+        expect(authState.api.startGeneration).toHaveBeenCalledTimes(1);
+      });
+
+      it('keeps a refusal in the pane and says a later upload failure on the bar', async () => {
+        authState.api.startGeneration.mockRejectedValue(refusal(503, 'provider_unavailable', refusedStart));
+        vi.mocked(pickMediaList).mockResolvedValue([pickedImage('bravo.png')] as never);
+        vi.mocked(uploadPickedMedia).mockRejectedValue(new Error('Upload failed with status 500.'));
+        const tree = await open(<MediaCreationScreen initialTool="image" />);
+        await typePrompt(tree, 'A bottle on linen');
+        await pressGenerate(tree);
+
+        await renderer.act(async () => { await labelled(tree.root, 'Add reference images').props.onPress(); });
+        await settle();
+        expect(paneText(tree)).toContain(refusedStart);
+        expect(paneText(tree)).not.toContain('Upload failed with status 500.');
+        expect(barBlocker(tree).join(' ')).toContain('Upload failed with status 500.');
+      });
+
+      it('says on the bar what the page says while a run goes beside the pane', async () => {
+        authState.api.startGeneration.mockReturnValue(new Promise(() => undefined));
+        const tree = await open(<MediaCreationScreen initialTool="image" />);
+        await typePrompt(tree, 'A bottle on linen');
+        await pressGenerate(tree);
+        expect(paneText(tree)).toContain('Creating image');
+
+        // A tool switch during a run is refused; on a phone the run's view comes up, beside the pane the bar says why.
+        await switchTool(tree, 'Video');
+        expect(barBlocker(tree)).toEqual(['This generation is still running. You can switch tools when it finishes or leave and follow it in Alerts.']);
+        expect(findPressableByLabelPrefix(tree.root, 'Generating').props.disabled).toBe(true);
+        expect(workspace(tree)).toHaveLength(0);
+      });
+
+      it('puts a finished run away, so a narrower window shows the page, not the result over it', async () => {
+        authState.api.startGeneration.mockResolvedValue(started('pane-finished'));
+        authState.api.getImageGeneration.mockResolvedValue({ status: 'succeeded', output: 'https://cdn.example.com/pane-finished.png' });
+        const screen = () => <MediaCreationScreen initialTool="image" />;
+        const tree = await open(screen());
+        await typePrompt(tree, 'A bottle on linen');
+        await pressGenerate(tree);
+        expect(paneText(tree)).toContain('Your image');
+        expect(announcementState.announce).toHaveBeenCalledWith('Your image is ready.');
+
+        // Turned upright (a medium window): the page and its bar, with the result a press away.
+        windowState.width = 800;
+        windowState.height = 1280;
+        renderer.act(() => { tree.update(screen()); });
+        await settle();
+        expect(pane(tree)).toHaveLength(0);
+        expect(workspace(tree)).toHaveLength(0);
+        renderer.act(() => { findPressableByLabelPrefix(tree.root, 'View result').props.onPress(); });
+        expect(workspace(tree)).toHaveLength(1);
+      });
+
+      it('says a failure that ends beside the page, in the run’s own view', async () => {
+        authState.api.startGeneration.mockResolvedValue(started('pane-failed'));
+        authState.api.getImageGeneration.mockResolvedValue({ status: 'failed', error: 'The image provider timed out.' });
+        const tree = await open(<MediaCreationScreen initialTool="image" />);
+        await typePrompt(tree, 'A bottle on linen');
+        await pressGenerate(tree);
+
+        expect(paneText(tree)).toContain('The image provider timed out.');
+        expect(announcementState.announce).toHaveBeenCalledWith('We couldn’t create this image.');
+        expect(barBlocker(tree)).toEqual([]);
+      });
+
+      it('shows the run with the settings it was started with, not the draft changed since', async () => {
+        authState.api.startGeneration.mockResolvedValue(started('pane-line'));
+        authState.api.getImageGeneration.mockResolvedValue({ status: 'succeeded', output: 'https://cdn.example.com/pane-line.png' });
+        const tree = await open(<MediaCreationScreen initialTool="image" />);
+        await typePrompt(tree, 'A bottle on linen');
+        const lineBefore = collectText(pane(tree)[0])[1];
+        await pressGenerate(tree);
+        expect(collectText(pane(tree)[0])[1]).toBe(lineBefore);
+
+        // A different model is picked while the result is in view.
+        await pickModel(tree, 'Nano Banana Pro');
+        expect(modelChip(tree)).toContain('Nano Banana Pro');
+        expect(collectText(pane(tree)[0])[1]).toBe(lineBefore);
+      });
+
+      it('says nothing over the page, where the run is watched', async () => {
+        windowState.width = 390;
+        windowState.height = 844;
+        authState.api.startGeneration.mockResolvedValue(started('phone-finished'));
+        authState.api.getImageGeneration.mockResolvedValue({ status: 'succeeded', output: 'https://cdn.example.com/phone-finished.png' });
+        const tree = await open(<MediaCreationScreen initialTool="image" />);
+        await typePrompt(tree, 'A bottle on linen');
+        await pressGenerate(tree);
+        expect(workspace(tree)).toHaveLength(1);
+        expect(announcementState.announce).not.toHaveBeenCalled();
+      });
     });
   });
 

@@ -1,4 +1,4 @@
-import { windowClassFor } from './window-class';
+import { TWO_PANE_MIN_HEIGHT, windowHoldsTwoPanes } from './window-class';
 
 /**
  * Whether a post's details stand beside its media as a panel, and how wide
@@ -15,13 +15,17 @@ import { windowClassFor } from './window-class';
  * its facts, its recipe and its thread behind a keyboard. Material calls a
  * window under 480pt tall compact in height.
  *
+ * Which windows have the panel is the app's one two-pane rule
+ * (`windowHoldsTwoPanes` in `lib/window-class.ts`), which Create's result pane
+ * follows too, so the two split at the same windows.
+ *
  * The rule reads only the window, so every place that must agree on where the
  * reel's media is — the reel's slides, the window a post grows in out of its
  * tile, a close back into it — asks the same question and gets the same answer.
  */
 
-/** Below this height a wide window keeps the swipe-left page (Material's compact height). */
-export const REEL_PANEL_MIN_HEIGHT = 480;
+/** Below this height a wide window keeps the swipe-left page (Material's compact height): the two-pane rule's. */
+export const REEL_PANEL_MIN_HEIGHT = TWO_PANE_MIN_HEIGHT;
 /** The panel's share of the window, between its narrowest and widest. */
 export const REEL_PANEL_WIDTH_FRACTION = 0.32;
 /** A phone's width: the details page was laid out for one. */
@@ -37,9 +41,8 @@ export interface ReelPanelLayout {
 }
 
 export function reelPanelLayout(window: { width: number; height: number }): ReelPanelLayout | null {
-  const { width, height } = window;
-  if (!(width > 0) || !(height > 0)) return null;
-  if (windowClassFor(width) !== 'expanded' || height < REEL_PANEL_MIN_HEIGHT) return null;
+  if (!windowHoldsTwoPanes(window)) return null;
+  const { width } = window;
   const panelWidth = Math.round(Math.min(REEL_PANEL_MAX_WIDTH, Math.max(REEL_PANEL_MIN_WIDTH, width * REEL_PANEL_WIDTH_FRACTION)));
   return { panelWidth, reelWidth: width - panelWidth };
 }
