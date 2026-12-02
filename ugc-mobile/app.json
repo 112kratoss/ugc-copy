@@ -15,15 +15,6 @@
     },
     "ios": {
       "supportsTablet": false,
-      "splash": {
-        "image": "./assets/images/splash-icon.png",
-        "resizeMode": "contain",
-        "backgroundColor": "#fbf8f4",
-        "dark": {
-          "image": "./assets/images/splash-icon.png",
-          "backgroundColor": "#000000"
-        }
-      },
       "bundleIdentifier": "com.magicbooklet.mobile",
       "usesAppleSignIn": true,
       "associatedDomains": [
@@ -58,15 +49,6 @@
       }
     },
     "android": {
-      "splash": {
-        "image": "./assets/images/splash-icon.png",
-        "resizeMode": "contain",
-        "backgroundColor": "#fbf8f4",
-        "dark": {
-          "image": "./assets/images/splash-icon.png",
-          "backgroundColor": "#000000"
-        }
-      },
       "package": "com.magicbooklet.mobile",
       "allowBackup": false,
       "googleServicesFile": "./google-services.json",
@@ -170,7 +152,23 @@
       ],
       "expo-font",
       "expo-web-browser",
-      "expo-image"
+      "expo-image",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-icon.png",
+          "resizeMode": "contain",
+          "imageWidth": 200,
+          "backgroundColor": "#fbf8f4",
+          "dark": {
+            "image": "./assets/images/splash-icon.png",
+            "backgroundColor": "#000000"
+          },
+          "ios": {
+            "enableFullScreenImage_legacy": true
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
