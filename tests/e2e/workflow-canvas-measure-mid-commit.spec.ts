@@ -17,7 +17,12 @@ import { expect, test } from '@playwright/test';
 
 const BASE_TIMESTAMP = '2026-03-30T04:00:00.000Z';
 
+// The canvas editor is a chunk only the browser asks for, so the first wait for the canvas also
+// covers the dev server compiling it on a cold runner (workflow-run-catalog-revision.spec.ts).
+const COLD_EDITOR = { timeout: 45_000 };
+
 type RaceState = 'waiting' | 'held' | 'handed-over-mid-commit';
+type Race = { state: RaceState; boundsDropped: boolean };
 
 /** Runs in the page before its scripts. */
 function holdFirstCardMeasurementUntilMidCommit() {
@@ -27,10 +32,14 @@ function holdFirstCardMeasurementUntilMidCommit() {
     child: Fiber | null;
     sibling: Fiber | null;
   };
-  type FlowStore = { getState: () => { nodes: unknown; nodeLookup: unknown } };
+  type FlowState = {
+    nodes: unknown;
+    nodeLookup: Map<string, { id: string; hidden?: boolean; internals?: { handleBounds?: unknown } }>;
+  };
+  type FlowStore = { getState: () => FlowState; subscribe: (listener: (state: FlowState) => void) => () => void };
 
-  const race: { state: RaceState } = { state: 'waiting' };
-  (window as unknown as { __canvasMeasureRace: typeof race }).__canvasMeasureRace = race;
+  const race: Race = { state: 'waiting', boundsDropped: false };
+  (window as unknown as { __canvasMeasureRace: Race }).__canvasMeasureRace = race;
   let heldMeasurement: (() => void) | null = null;
 
   // Holds the first measurement that includes the canvas's cards; every other one goes through.
@@ -96,6 +105,15 @@ function holdFirstCardMeasurementUntilMidCommit() {
       const handOver = heldMeasurement;
       heldMeasurement = null;
       race.state = 'handed-over-mid-commit';
+      // Records that the race happened: React Flow took the measurement in, then dropped the
+      // handle bounds it gave a card while still drawing it.
+      const hadBounds = new Set<string>();
+      store.subscribe((state) => {
+        for (const node of state.nodeLookup.values()) {
+          if (node.internals?.handleBounds) hadBounds.add(node.id);
+          else if (hadBounds.has(node.id) && !node.hidden) race.boundsDropped = true;
+        }
+      });
       queueMicrotask(handOver);
     },
     onPostCommitFiberRoot() {},
@@ -106,6 +124,9 @@ function holdFirstCardMeasurementUntilMidCommit() {
 }
 
 test('a card measured between a commit and React Flow taking it in still connects from its point', async ({ context, page }) => {
+  // Room for the cold editor's wait above the config's 60 s per test: with the suite sharded by
+  // test, this can be the first in its shard to open the canvas.
+  test.setTimeout(120_000);
   const idle = { status: 'idle', generationId: null, outputUrl: null, error: null, cost: null, updatedAt: null };
   const canvas = {
     id: 'canvas-measure-mid-commit',
@@ -184,15 +205,22 @@ test('a card measured between a commit and React Flow taking it in still connect
     await route.continue();
   });
   await page.addInitScript(holdFirstCardMeasurementUntilMidCommit);
+  // Compiles the catalog's routes before they are timed: `page.request` is not routed through the
+  // hold above, and a request that does not name a revision is enough to compile its route.
+  for (const path of ['current', 'models', 'details']) {
+    await page.request.get(`/api/model-catalog/v1/${path}?platform=web`, { timeout: 0 });
+  }
 
   await page.goto(`/create-workflow?canvas=${canvas.id}`);
 
-  const raceState = () => page.evaluate(() => (
-    (window as unknown as { __canvasMeasureRace?: { state: RaceState } }).__canvasMeasureRace?.state ?? null
+  const race = () => page.evaluate(() => (
+    (window as unknown as { __canvasMeasureRace?: Race }).__canvasMeasureRace ?? null
   ));
-  await expect.poll(raceState).not.toBe('waiting');
+  await expect.poll(async () => (await race())?.state, COLD_EDITOR).not.toBe('waiting');
   releaseCatalog();
-  await expect.poll(raceState).toBe('handed-over-mid-commit');
+  await expect.poll(async () => (await race())?.state, COLD_EDITOR).toBe('handed-over-mid-commit');
+  // The race happened in this run: without it the drag below proves nothing.
+  await expect.poll(async () => (await race())?.boundsDropped, COLD_EDITOR).toBe(true);
 
   const step = page.locator('.react-flow__node[data-id="video-generate-1"]');
   const point = (nodeId: string, handleId: string) => page.locator(
