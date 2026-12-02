@@ -75,6 +75,11 @@ const ownPost = require('../fixtures/post-composer-saved-twice.json');
 // shows under Made with (getPublicPostDetail, src/lib/public-posts.ts).
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const creationPost = require('../fixtures/creation-post.json');
+// The same kind of post shared by link ("Anyone with the link", stored `unlisted`), by a creator of
+// its own: its post page reads what a public one's does, and, since its Remix is open, the remix
+// gate's paid-terms rule (isPostRemixClosedByPaidTerms: its recipe, none, and its creation's terms).
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const linkOnlyPost = require('../fixtures/link-only-post.json');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const oneTapTemplate = require('../fixtures/one-tap-template.json');
 // An image post made from a creation, with a published free recipe that comes with its Remix, by a
@@ -425,6 +430,41 @@ const READS = [
     path: '/rest/v1/generations',
     filters: { id: `eq.${creationPost.post.generation_id}` },
     answer: ({ wantsObject }) => json(wantsObject ? creationPost.generation : [creationPost.generation], { 'content-range': '0-0/1' }),
+  },
+  {
+    // fetchPublicPostRow: the post shared by link, by its own id.
+    methods: ['GET'],
+    path: '/rest/v1/posts',
+    filters: { id: `eq.${linkOnlyPost.post.id}` },
+    answer: ({ wantsObject }) => json(wantsObject ? linkOnlyPost.post : [linkOnlyPost.post], { 'content-range': '0-0/1' }),
+  },
+  {
+    // loadPostMediaItemsMap: its one picture.
+    methods: ['GET'],
+    path: '/rest/v1/post_media',
+    filters: { post_id: `in.(${linkOnlyPost.post.id})` },
+    answer: () => json(linkOnlyPost.media, { 'content-range': `0-${linkOnlyPost.media.length - 1}/${linkOnlyPost.media.length}` }),
+  },
+  {
+    // loadPublicPostCreator.
+    methods: ['GET'],
+    path: '/rest/v1/profiles',
+    filters: { id: `eq.${linkOnlyPost.creator.id}` },
+    answer: ({ wantsObject }) => json(wantsObject ? linkOnlyPost.creator : [linkOnlyPost.creator], { 'content-range': '0-0/1' }),
+  },
+  {
+    // getPostResourceBundleDetailByPostId and the remix gate's rule: no recipe.
+    methods: ['GET'],
+    path: '/rest/v1/post_resource_bundles',
+    filters: { post_id: `eq.${linkOnlyPost.post.id}` },
+    answer: () => json([], { 'content-range': '*/0' }),
+  },
+  {
+    // loadPublicPostGeneration, and the remix gate's rule (its remix terms: none).
+    methods: ['GET'],
+    path: '/rest/v1/generations',
+    filters: { id: `eq.${linkOnlyPost.post.generation_id}` },
+    answer: ({ wantsObject }) => json(wantsObject ? linkOnlyPost.generation : [linkOnlyPost.generation], { 'content-range': '0-0/1' }),
   },
   {
     // fetchPublicPostRow: the creation post with a free recipe, by id.
