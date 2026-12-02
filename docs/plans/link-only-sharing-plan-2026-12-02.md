@@ -185,7 +185,8 @@ the end of this section.
   `/api/showcase/remix`) and the page address answer a link-only post only to its post id, as planned. A start
   request carries only `sourceGenerationId`, so the start gate and the two imports it runs ask by the creation
   (`linkOnlyAccess: 'creation-id'`). The creation's id is told only by the post, to whoever holds the link, and no
-  public payload carries it (the owner library strips `source_generation_id`), so it is the link at one remove.
+  public payload carries it (the owner library strips `source_generation_id`, and a remix handed a creator's
+  inputs is told an input's creation only while that creation is public), so it is the link at one remove.
   What it does not follow is a link the creator ended by deleting the post and sharing the creation again: an
   earlier holder who kept the creation id could still start a credited run from it. Closing that means a
   `sourcePostId` on the three start routes, both creators and the contract; not built.
@@ -229,9 +230,20 @@ The reviewer's two open questions: `getShowcaseFeedItemById` has no `review_stat
 row is dropped by `resolvePostRowsToFeedItems` (`visibleRows`), as before this branch; and Share link on a one-tap
 template's result is the last known limit above.
 
+The same reviewer read the fixes (`8c09a24d1..389d1bb4e`): findings 1, 4, 5 and 7 hold, nothing new broken in the
+start gate or the agent paths, and one more way a link-only creation's id was told, which finding 3's answer had
+missed. A remix handed a creator's inputs (shared for remix, or through a bought recipe) was given the id of the
+creation an input came from, and that creation can be one shared by link; a run started from the id is counted on
+its post and its creator is told, with nothing of the post handed over. Fixed: `toRemixerInputMedia` drops the id
+wherever the input has its kept copy (the remix reads the copy by its path), and for a run from before inputs were
+kept, whose input has only that id, `remix-source-server.ts` tells it only while that creation is public, which is
+also the only time a start can read it. So the id of a creation that is not public reaches nobody but its owner
+and whoever holds its post's link.
+
 Local gate on the fixes (2026-12-03 01:18 to 01:23, the working tree that became `72f973a60`): web test, lint,
 typecheck, typecheck:scripts, typecheck:tests, the perf self-tests, mobile test and mobile typecheck all passed.
-E2E was not run again locally; CI's two shards run it.
+The gate passed again on the re-review's fix (01:33 to 01:38, every step). E2E was not run again locally; CI's two
+shards run it.
 
 ### Not yet done
 

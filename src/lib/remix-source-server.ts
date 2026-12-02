@@ -532,15 +532,32 @@ export async function loadRemixSourceBundle(
   }
   // What anyone but the owner restores from: each row cut down to its copy and
   // what a restore reads (`toRemixerInputMedia`), or to the recipe's copy of it.
+  const referencedGenerationCache = new Map<string, Promise<ResultGenerationRow | null>>();
+  const referencedGeneration = (generationId: string) => {
+    if (!referencedGenerationCache.has(generationId)) {
+      referencedGenerationCache.set(generationId, fetchGenerationById(adminSupabase, generationId, typedGeneration.user_id));
+    }
+    return referencedGenerationCache.get(generationId)!;
+  };
+  // The creation an input came from, as anyone but the owner is told it: only while that
+  // creation is public. Any other is the creator's own, which they may have shared by link, and a
+  // run started from its id is counted on that post, so its id is told by that post's link alone
+  // (PR 1020's re-review). A start reads an input by its creation only while it is public anyway.
+  const sourceCreationTold = async (generationId: string | null | undefined): Promise<string | null> => {
+    if (!generationId || isOwner) return generationId ?? null;
+    return (await referencedGeneration(generationId))?.is_public === true ? generationId : null;
+  };
   const restoredInputMedia = isOwner
     ? keptInputMedia
-    : [
+    : await Promise.all([
       ...keptInputMedia.map((item) => {
         const copy = passedOnCopies.get(item.id);
         return copy ? { ...toRemixerInputMedia(item), storagePath: copy.storagePath, url: copy.url } : toRemixerInputMedia(item);
       }),
       ...(withheldInputs?.restoredFromCopies ?? []),
-    ];
+    ].map(async (item) => (
+      item.sourceGenerationId ? { ...item, sourceGenerationId: await sourceCreationTold(item.sourceGenerationId) } : item
+    )));
 
   const restoreIssues: string[] = withheldInputs?.restoreIssue ? [withheldInputs.restoreIssue] : [];
   if (passedOnUnread && !restoreIssues.includes(WITHHELD_INPUTS_RESTORE_ISSUE)) restoreIssues.push(WITHHELD_INPUTS_RESTORE_ISSUE);
@@ -560,8 +577,6 @@ export async function loadRemixSourceBundle(
       restoreIssues.push(`input-media-not-kept:${mediaType}`);
     }
   }
-  const referencedGenerationCache = new Map<string, Promise<ResultGenerationRow | null>>();
-
   const resolveDescriptorUrl = async (
     descriptor: RemixMediaAssetDescriptor,
     issueLabel: string
@@ -581,21 +596,13 @@ export async function loadRemixSourceBundle(
     }
 
     if (descriptor.sourceGenerationId) {
-      const cacheKey = descriptor.sourceGenerationId;
-      if (!referencedGenerationCache.has(cacheKey)) {
-        referencedGenerationCache.set(
-          cacheKey,
-          fetchGenerationById(adminSupabase, cacheKey, typedGeneration.user_id)
-        );
-      }
-
-      const referencedGeneration = await referencedGenerationCache.get(cacheKey)!;
-      if (!referencedGeneration) {
+      const referenced = await referencedGeneration(descriptor.sourceGenerationId);
+      if (!referenced) {
         restoreIssues.push(issueLabel);
         return null;
       }
 
-      const resolvedUrl = await resolveGenerationResultUrl(adminSupabase, referencedGeneration);
+      const resolvedUrl = await resolveGenerationResultUrl(adminSupabase, referenced);
       if (resolvedUrl) {
         return resolvedUrl;
       }
@@ -616,6 +623,7 @@ export async function loadRemixSourceBundle(
     return Promise.all(
       elements.map(async (element) => ({
         ...element,
+        sourceGenerationId: await sourceCreationTold(element.sourceGenerationId),
         url: await resolveDescriptorUrl(
           {
             kind: 'image',
@@ -641,6 +649,7 @@ export async function loadRemixSourceBundle(
 
     return {
       ...descriptor,
+      sourceGenerationId: await sourceCreationTold(descriptor.sourceGenerationId),
       url: await resolveDescriptorUrl(descriptor, issueLabel),
     };
   };
