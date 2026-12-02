@@ -229,6 +229,10 @@ The reviewer's two open questions: `getShowcaseFeedItemById` has no `review_stat
 row is dropped by `resolvePostRowsToFeedItems` (`visibleRows`), as before this branch; and Share link on a one-tap
 template's result is the last known limit above.
 
+Local gate on the fixes (2026-12-03 01:18 to 01:23, the working tree that became `72f973a60`): web test, lint,
+typecheck, typecheck:scripts, typecheck:tests, the perf self-tests, mobile test and mobile typecheck all passed.
+E2E was not run again locally; CI's two shards run it.
+
 ### Not yet done
 
 - No device check of the app half (Android first, then iPhone): it needs this server change live.
