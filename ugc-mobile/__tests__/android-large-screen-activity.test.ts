@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -10,6 +10,13 @@ const shippedAt = join('plugins', fileName);
 const shipped = existsSync(join(projectRoot, shippedAt));
 const parked = existsSync(join(projectRoot, parkedAt));
 const read = (relativePath: string) => readFileSync(join(projectRoot, relativePath), 'utf8');
+
+const textPatchFile = 'react-native+0.83.10+001+density-change-text.patch';
+const textPatchParkedAt = join('experiments/android-large-screen-activity/patches', textPatchFile);
+const textPatchShippedAt = join('patches', textPatchFile);
+const textPatchShipped = existsSync(join(projectRoot, textPatchShippedAt));
+const textPatchParked = existsSync(join(projectRoot, textPatchParkedAt));
+const shippedReactNativePatch = 'patches/react-native+0.83.10.patch';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const plugin = require(join(projectRoot, shipped ? shippedAt : parkedAt)) as {
@@ -166,5 +173,122 @@ describe('Android large-screen activity', () => {
 
   it('refuses a template that no longer calls super.onCreate(null), rather than patching blind', () => {
     expect(() => plugin.addCompactPortraitLock('class MainActivity : ReactActivity() {\n}\n')).toThrow(/read the new template/);
+  });
+});
+
+/** The files a patch changes, by their path inside `node_modules/react-native/`. */
+function filesOf(patch: string) {
+  return [...patch.matchAll(/^diff --git a\/node_modules\/react-native\/(\S+) /gm)].map((match) => match[1]);
+}
+
+/** The lines a patch adds to, or removes from, one file, without their marks. */
+function linesOf(patch: string, file: string, mark: '+' | '-') {
+  const section = patch.split(/^diff --git /m).find((part) => part.startsWith(`a/node_modules/react-native/${file} `));
+  expect(section, file).toBeDefined();
+  return (section ?? '')
+    .split('\n')
+    .filter((line) => line.startsWith(mark) && !line.startsWith(mark.repeat(3)))
+    .map((line) => line.slice(1));
+}
+
+const textLayout = 'ReactCommon/react/renderer/textlayoutmanager';
+const paragraph = 'ReactCommon/react/renderer/components/text/ParagraphShadowNode.cpp';
+const mounting = 'ReactAndroid/src/main/jni/react/fabric/FabricMountingManager.cpp';
+
+/**
+ * With `density` in `configChanges`, React Native keeps running through a
+ * change of density, and 0.83 draws some text at the old one. A paragraph's
+ * state, which carries the text to the view with its sizes in pixels, is
+ * renewed only when the text or its measured size changes; a label whose box
+ * is the same in points keeps the old pixels. On the Pixel 9a, after unfolding,
+ * folding and then a tablet at 320dpi, the dock's labels were drawn at 29px
+ * instead of 22px, cut to "Ho…". And the text measure cache, keyed without the
+ * density, handed out sizes measured at the old one ("Crea…" going back to 420dpi).
+ *
+ * The patch backports both upstream fixes: react/react-native#57084 (the caches
+ * keyed by density, 0.87) and #59049 (the state and the view's padding renewed
+ * when the density changes, behind `fixTextLayoutOnPixelDensityChange`, off by
+ * default in 0.89), here unconditional. It is C++ that Android compiles from
+ * source; iOS links React Native prebuilt and compiles none of it. It ships
+ * with the plugin above, never apart: see the plugin's README.
+ */
+describe('Text after a change of density (React Native patch)', () => {
+  const patch = read(textPatchShipped ? textPatchShippedAt : textPatchParkedAt);
+  const sequenceNumber = (name: string) => Number(/^react-native\+0\.83\.10\+(\d+)\+/.exec(name)?.[1] ?? 0);
+
+  it('lives in one place, and graduates with the plugin', () => {
+    expect([textPatchShipped, textPatchParked].filter(Boolean)).toHaveLength(1);
+    // The plugin without the patch draws stale text after a change of density;
+    // the patch without the plugin moves both fingerprints for nothing.
+    expect(textPatchShipped).toBe(shipped);
+  });
+
+  it('is cut for the installed React Native, and applied after the shipped patch', () => {
+    // patch-package matches a patch by the version in its name. At 0.89 or later,
+    // drop it and turn on `fixTextLayoutOnPixelDensityChange` (0.87 has the caches' half).
+    expect(JSON.parse(read('package.json')).dependencies['react-native']).toBe('0.83.10');
+    expect(JSON.parse(read('package-lock.json')).packages['node_modules/react-native'].version).toBe('0.83.10');
+    expect(JSON.parse(read('package.json')).scripts.postinstall).toBe('patch-package');
+
+    // A package's patches apply in the order of their numbers, the unnumbered
+    // one first. They share no file, so each applies to the file npm installed.
+    expect(existsSync(join(projectRoot, shippedReactNativePatch))).toBe(true);
+    expect(filesOf(read(shippedReactNativePatch)).filter((file) => filesOf(patch).includes(file))).toEqual([]);
+    const otherNumbers = [
+      ...readdirSync(join(projectRoot, 'patches')),
+      ...readdirSync(join(projectRoot, 'experiments')).flatMap((experiment) => {
+        const folder = join(projectRoot, 'experiments', experiment, 'patches');
+        return existsSync(folder) ? readdirSync(folder) : [];
+      }),
+    ]
+      .filter((name) => name.startsWith('react-native+0.83.10') && name !== textPatchFile)
+      .map(sequenceNumber);
+    expect(sequenceNumber(textPatchFile)).toBe(1);
+    expect(otherNumbers).not.toContain(1);
+  });
+
+  it('changes the text caches, the paragraph state and the mounting manager, nothing else', () => {
+    expect(filesOf(patch).sort()).toEqual([
+      mounting,
+      paragraph,
+      `${textLayout}/TextLayoutManagerExtended.h`,
+      `${textLayout}/TextMeasureCache.h`,
+      `${textLayout}/platform/android/react/renderer/textlayoutmanager/TextLayoutManager.cpp`,
+    ]);
+  });
+
+  it('keys both text caches by density (#57084)', () => {
+    const cache = linesOf(patch, `${textLayout}/TextMeasureCache.h`, '+').map((line) => line.trim());
+    expect(cache.filter((line) => line === 'Float pointScaleFactor{};')).toHaveLength(2);
+    expect(cache.filter((line) => line.includes('floatEquality(lhs.pointScaleFactor, rhs.pointScaleFactor)'))).toHaveLength(2);
+    expect(cache.filter((line) => line === 'key.pointScaleFactor);')).toHaveLength(2);
+    // Android fills it in for the measure cache and the prepared-layout cache.
+    const android = linesOf(patch, `${textLayout}/platform/android/react/renderer/textlayoutmanager/TextLayoutManager.cpp`, '+');
+    expect(android.filter((line) => line.trim() === '.pointScaleFactor = layoutContext.pointScaleFactor},')).toHaveLength(2);
+  });
+
+  it("renews a paragraph's state when only the density changed, without a prepared layout too (#59049)", () => {
+    expect(linesOf(patch, `${textLayout}/TextLayoutManagerExtended.h`, '+').map((line) => line.trim())).toEqual(['Float pointScaleFactor{1.0};']);
+    const added = linesOf(patch, paragraph, '+').map((line) => line.trim());
+    expect(added).toContain('state.measuredLayout.pointScaleFactor != layout.pointScaleFactor;');
+    expect(added).toContain('if (!pointScaleFactorChanged &&');
+    expect(added).toContain('.pointScaleFactor = layoutContext.pointScaleFactor,');
+    // Prepared layouts are off by default in 0.83: this is the path the app takes.
+    expect(added).toContain('unpreparedLayout.pointScaleFactor = layoutContext.pointScaleFactor;');
+    expect(added).toContain('updateStateIfNeeded<ParagraphState>(content, unpreparedLayout);');
+    expect(linesOf(patch, paragraph, '-').map((line) => line.trim())).toEqual(['if (state.measuredLayout.measurement.size == layout.measurement.size &&', 'updateStateIfNeeded(content);']);
+  });
+
+  it("sends a view's padding and overflow inset again when only the density changed (#59049)", () => {
+    const added = linesOf(patch, mounting, '+').map((line) => line.trim());
+    expect(added).toContain('bool pointScaleChanged =');
+    expect(added).toContain('oldChildShadowView.layoutMetrics.pointScaleFactor !=');
+    expect(added.filter((line) => line === '(pointScaleChanged &&')).toHaveLength(2);
+    expect(added).toContain('newChildShadowView.layoutMetrics.contentInsets !=');
+    expect(added).toContain('newChildShadowView.layoutMetrics.overflowInset !=');
+  });
+
+  it('takes effect because Android compiles React Native from source', () => {
+    expect(read('plugins/withAndroidReleaseSafety.js')).toContain("includeBuild('../node_modules/react-native')");
   });
 });
