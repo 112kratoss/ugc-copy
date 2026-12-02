@@ -10,7 +10,18 @@ import { isMediaPostWithoutCreation } from '@/lib/post-resource-bundles';
  * down, is answered NOT_FOUND rather than described, as the page answers it.
  */
 
-export type AgentPostState = 'live' | 'private' | 'archived' | 'hidden' | 'removed';
+/**
+ * `link_only` is "Anyone with the link" (owner, 2026-12-02): stored `unlisted`, open to whoever
+ * holds its address and on no list. It is never read as `private`: its link is live.
+ */
+export type AgentPostState = 'live' | 'link_only' | 'private' | 'archived' | 'hidden' | 'removed';
+
+/** A post's stored visibility as an agent is told it. */
+export type AgentPostVisibility = 'public' | 'unlisted' | 'private';
+
+export function agentPostVisibility(visibility: string | null | undefined): AgentPostVisibility {
+  return visibility === 'public' || visibility === 'unlisted' ? visibility : 'private';
+}
 
 /**
  * What a post offers beside itself, as three facts and nothing else: whether it carries a
@@ -42,7 +53,7 @@ export type AgentPostView = {
   description: string | null;
   body: string | null;
   category: string | null;
-  visibility: 'public' | 'private';
+  visibility: AgentPostVisibility;
   state: AgentPostState;
   isNsfw: boolean;
   remixesAllowed: boolean;
@@ -112,7 +123,8 @@ export function agentPostState(row: Pick<PostRow, 'visibility' | 'review_status'
   if (row.tombstoned_at) return 'removed';
   if (row.archived_at) return 'archived';
   if (row.review_status && row.review_status !== 'visible') return 'hidden';
-  return row.visibility === 'public' ? 'live' : 'private';
+  const visibility = agentPostVisibility(row.visibility);
+  return visibility === 'public' ? 'live' : visibility === 'unlisted' ? 'link_only' : 'private';
 }
 
 /**
@@ -152,7 +164,7 @@ export function toAgentPostView(row: PostRow, viewerUserId: string, resource: Re
     description: captionForViewer(row.description, isOwn, resource),
     body: captionForViewer(row.body, isOwn, resource),
     category: row.category,
-    visibility: row.visibility === 'public' ? 'public' : 'private',
+    visibility: agentPostVisibility(row.visibility),
     state: agentPostState(row),
     isNsfw: row.is_nsfw === true,
     // A post with media and no creation has nothing to remix, whatever its stored switch says
