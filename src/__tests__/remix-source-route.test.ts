@@ -1039,6 +1039,60 @@ describe('/api/remix-source route', () => {
     expect(response.status).toBe(404);
   });
 
+  // "Anyone with the link" (owner, 2026-12-02): a link-only post's creation is
+  // not public. Its recipe is handed to someone who names the post, since the
+  // link is what lets them in, and to nobody who names the creation alone.
+  describe('a creation shared by link', () => {
+    function shareByLink(postOverrides: Record<string, unknown> = {}) {
+      generationRows.set('linked-1', {
+        id: 'linked-1',
+        user_id: 'creator-9',
+        is_public: false,
+        share_input_media_for_remix: false,
+        output_url: 'generated_images/creator-9/linked.png',
+        showcase_asset_path: 'showcase/linked-1/linked.abc123.png',
+        category: 'image',
+        model: 'nano-banana-2',
+        prompt: 'A prompt shared by link',
+        title: 'Shared by link',
+        workflow_settings: {},
+      });
+      postRows.set('post-linked-1', createExposedPost('linked-1', {
+        id: 'post-linked-1',
+        user_id: 'creator-9',
+        visibility: 'unlisted',
+        ...postOverrides,
+      }));
+    }
+
+    it('restores it for a viewer who names the post', async () => {
+      shareByLink();
+
+      const { GET } = await import('@/app/api/remix-source/route');
+      const response = await GET(createRouteRequest('http://localhost/api/remix-source?id=linked-1&postId=post-linked-1'));
+
+      expect(response.status).toBe(200);
+      expect((await response.json()).generation.prompt).toBe('A prompt shared by link');
+    });
+
+    it('hides it from a viewer who names the creation alone, or another post', async () => {
+      shareByLink();
+
+      const { GET } = await import('@/app/api/remix-source/route');
+      expect((await GET(createRouteRequest('http://localhost/api/remix-source?id=linked-1'))).status).toBe(404);
+      expect((await GET(createRouteRequest('http://localhost/api/remix-source?id=linked-1&postId=post-other'))).status).toBe(404);
+    });
+
+    it('hides it once its creator makes the post private', async () => {
+      shareByLink({ visibility: 'private' });
+
+      const { GET } = await import('@/app/api/remix-source/route');
+      const response = await GET(createRouteRequest('http://localhost/api/remix-source?id=linked-1&postId=post-linked-1'));
+
+      expect(response.status).toBe(404);
+    });
+  });
+
   it('hides a public remix source from a viewer on either side of a block', async () => {
     gateState.blocked = true;
     generationRows.set('public-1', {

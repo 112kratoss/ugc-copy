@@ -471,3 +471,47 @@ describe('remix credit', () => {
       .rejects.toMatchObject({ status: 500 });
   });
 });
+
+/**
+ * "Anyone with the link" (owner, 2026-12-02). A link-only post's creation is
+ * not public, so the start asks the remix gate about its post. A start carries
+ * no post id, and hands nothing over: it credits the post and tells its creator.
+ */
+describe('a link-only source', () => {
+  const LINK_ONLY_SOURCE = { ...PUBLIC_SOURCE, is_public: false };
+  const LINK_ONLY_POST = { ...EXPOSED_POST, visibility: 'unlisted' };
+
+  function start(rows: Parameters<typeof createSupabaseMock>[0] = {}, caller = REGISTERED) {
+    const { supabase } = createSupabaseMock({ generation: LINK_ONLY_SOURCE, posts: [LINK_ONLY_POST], ...rows });
+    return resolveSourceGenerationId(supabase, 'user-1', SOURCE_ID, caller);
+  }
+
+  const refused = { name: 'SourceGenerationValidationError', status: 400 };
+
+  it('credits a run from someone else’s link-only post', async () => {
+    await expect(start()).resolves.toBe(SOURCE_ID);
+  });
+
+  it.each([
+    ['made private', { visibility: 'private' }],
+    ['archived', { archived_at: '2026-12-02T10:00:00.000Z' }],
+    ['held for review', { review_status: 'hidden' }],
+    ['with remixes turned off', { remixes_allowed: false }],
+  ])('refuses the start from one %s, as from any creation that is not the caller’s to see', async (_label, change) => {
+    await expect(start({ posts: [{ ...LINK_ONLY_POST, ...change }] })).rejects.toMatchObject(refused);
+  });
+
+  it('refuses the start when there is a block between the two', async () => {
+    await expect(start({ blocks: [{ blocker_user_id: 'other-user', blocked_user_id: 'user-1' }] }))
+      .rejects.toMatchObject(refused);
+  });
+
+  it('refuses a guest, whom Remix serves only its own creations', async () => {
+    await expect(start({}, GUEST)).rejects.toMatchObject(refused);
+  });
+
+  it('fails the start when the post cannot be read, rather than crediting or refusing by guess', async () => {
+    await expect(start({ failingReads: { posts: { message: 'timeout' } } }))
+      .rejects.toMatchObject({ name: 'SourceGenerationValidationError', status: 500 });
+  });
+});

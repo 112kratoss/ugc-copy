@@ -231,6 +231,37 @@ describe('importSharedGenerationInputMedia', () => {
 
   // The review of phase 2, finding 1: the post's "Allow remixes" off stops new remixes only, so a run
   // keeps using the inputs a remix handed the viewer.
+  // "Anyone with the link" (owner, 2026-12-02): a link-only post's creation is not
+  // public, and its creator's shared inputs still go to someone who remixes it.
+  it('imports a freely shared input of a link-only post, whose creation is not public', async () => {
+    const stub = createAdminStub({
+      generationRow: { ...SHARING_GENERATION, is_public: false },
+      postRows: [{ ...EXPOSED_POST, visibility: 'unlisted' }],
+    });
+    const result = await importSharedGenerationInputMedia({
+      source: SOURCE_PATH,
+      viewerUserId: VIEWER,
+      dependencies: createDependencies(stub),
+    });
+
+    expect(result).toMatchObject({ outcome: 'imported', storagePath: `generation_inputs/${DEST_PATH}` });
+  });
+
+  it('imports nothing from a creation that is not public and whose post is private', async () => {
+    const stub = createAdminStub({
+      generationRow: { ...SHARING_GENERATION, is_public: false },
+      postRows: [{ ...EXPOSED_POST, visibility: 'private' }],
+    });
+    const result = await importSharedGenerationInputMedia({
+      source: SOURCE_PATH,
+      viewerUserId: VIEWER,
+      dependencies: createDependencies(stub),
+    });
+
+    expect(result).toEqual({ outcome: 'not-eligible' });
+    expect(stub.copy).not.toHaveBeenCalled();
+  });
+
   it('imports a freely shared input after its post’s Allow remixes went off', async () => {
     const stub = createAdminStub({ postRows: [{ ...EXPOSED_POST, remixes_allowed: false }] });
     const result = await importSharedGenerationInputMedia({
@@ -406,7 +437,7 @@ describe('importSharedGenerationInputMedia', () => {
   it.each([
     ['archived', [{ ...EXPOSED_POST, archived_at: '2026-10-28T09:00:00.000Z' }]],
     ['private', [{ ...EXPOSED_POST, visibility: 'private' }]],
-    ['unlisted', [{ ...EXPOSED_POST, visibility: 'unlisted' }]],
+    // An unlisted post is "Anyone with the link" since 2026-12-02 and shares its inputs (above).
     ['hidden by moderation', [{ ...EXPOSED_POST, review_status: 'hidden' }]],
     ['held for review', [{ ...EXPOSED_POST, review_status: 'flagged' }]],
     ['deleted', []],
@@ -802,6 +833,15 @@ describe('resolveRemixResultMedia', () => {
   });
 
   // Ids are uuids: a path that names none is refused as before, not failed as a read that could be retried.
+  it('answers the result of a link-only post, whose creation is not public', async () => {
+    const stub = resultStub({
+      generationRow: { ...RESULT_GENERATION, is_public: false },
+      postRows: [{ ...VIDEO_POST, visibility: 'unlisted' }],
+    });
+
+    await expect(resolveResult(stub)).resolves.toMatchObject({ outcome: 'resolved' });
+  });
+
   it('refuses a path whose creation or owner segment is no uuid', async () => {
     const stub = resultStub({ readErrors: { generations: { message: 'invalid input syntax for type uuid: "abc"', code: '22P02' } } });
     await expect(resolveResult(stub, 'https://project.supabase.co/storage/v1/object/public/showcase_media/showcase/abc/x.png'))

@@ -336,13 +336,15 @@ export async function resolvePostMediaUrl(
 async function findPostReferenceByColumn(
   adminSupabase: SupabaseClient,
   column: 'id' | 'generation_id',
-  value: string
+  value: string,
+  /** Which live posts answer: public ones, or link-only ones ("Anyone with the link"). */
+  visibility: 'public' | 'unlisted' = 'public',
 ): Promise<PostReferenceRow | null> {
   let result = await adminSupabase
     .from('posts')
     .select('id, user_id, generation_id, visibility, category, prompt, title, source_kind, archived_at, review_status')
     .eq(column, value)
-    .eq('visibility', 'public')
+    .eq('visibility', visibility)
     .is('archived_at', null)
     .eq('review_status', 'visible')
     .maybeSingle();
@@ -352,7 +354,7 @@ async function findPostReferenceByColumn(
       .from('posts')
       .select('id, user_id, generation_id, visibility, category, prompt, source_kind, archived_at, review_status')
       .eq(column, value)
-      .eq('visibility', 'public')
+      .eq('visibility', visibility)
       .is('archived_at', null)
       .eq('review_status', 'visible')
       .maybeSingle();
@@ -406,6 +408,36 @@ export async function findPublicPostReferenceByIdOrGenerationId(
   }
 
   return post;
+}
+
+/**
+ * The post a remix names (`POST /api/showcase/remix`): a public one by its id or
+ * its creation's, or a link-only one ("Anyone with the link", owner 2026-12-02)
+ * by its own id alone. The link is what lets someone in to a link-only post, and
+ * a creation id can be learned from places a post id cannot, so a creation id
+ * never finds one. Live and visible to moderation, as every public lookup here.
+ */
+export async function findRemixablePostReferenceByIdOrGenerationId(
+  id: string,
+  adminSupabase = createServiceClient()
+): Promise<PostReferenceRow | null> {
+  const publicPost = await findPublicPostReferenceByIdOrGenerationId(id, adminSupabase);
+  if (publicPost) {
+    return publicPost;
+  }
+
+  const linkOnlyPost = await findPostReferenceByColumn(adminSupabase, 'id', id, 'unlisted');
+  if (
+    !linkOnlyPost ||
+    linkOnlyPost.id !== id ||
+    linkOnlyPost.visibility !== 'unlisted' ||
+    linkOnlyPost.archived_at ||
+    linkOnlyPost.review_status !== 'visible'
+  ) {
+    return null;
+  }
+
+  return linkOnlyPost;
 }
 
 export interface MarketplaceAssetSummaryHydration {

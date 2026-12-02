@@ -818,3 +818,113 @@ describe('resolveRemixAccess', () => {
     })).rejects.toBe(failure);
   });
 });
+
+/**
+ * "Anyone with the link" (owner, 2026-12-02). A link-only post's creation is
+ * never public (`generations.is_public` stays false, so no public list shows
+ * it), and the gate reads the post instead. The link is what lets someone in,
+ * so the entry points that hand the recipe over answer only to the post's id.
+ */
+describe('resolveRemixAccess for a link-only post', () => {
+  const LINK_ONLY_GENERATION: RemixAccessGeneration = { ...GENERATION, is_public: false };
+  const LINK_ONLY_POST = { ...EXPOSED_POST, visibility: 'unlisted' };
+
+  function ask(overrides: Partial<Parameters<typeof resolveRemixAccess>[0]> = {}, tables: Parameters<typeof createClient>[0] = {}) {
+    const { client, from } = createClient({ ...tables, tables: { posts: [LINK_ONLY_POST], ...tables.tables } });
+    return {
+      from,
+      decision: resolveRemixAccess({
+        adminSupabase: client,
+        viewerUserId: 'viewer-1',
+        generation: LINK_ONLY_GENERATION,
+        dependencies: notBlocked(),
+        ...overrides,
+      }),
+    };
+  }
+
+  it('opens it to someone who names the post, with the inputs its creator shares', async () => {
+    await expect(ask({ requestedPostId: 'post-1' }).decision).resolves.toEqual({
+      allowed: true,
+      basis: 'public',
+      post: LINK_ONLY_POST,
+      includeSharedInputMedia: true,
+      recipeEntitled: false,
+      recipe: null,
+    });
+  });
+
+  it('refuses the creation id alone, without reading the post', async () => {
+    const { decision, from } = ask();
+
+    await expect(decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    expect(from).not.toHaveBeenCalledWith('posts');
+  });
+
+  it('refuses another post id', async () => {
+    await expect(ask({ requestedPostId: 'post-2' }).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('answers a run already started from it by its creation id', async () => {
+    await expect(ask({ linkOnlyAccess: 'creation-id' }).decision).resolves.toMatchObject({ allowed: true, basis: 'public' });
+    await expect(ask({ linkOnlyAccess: 'creation-id', purpose: 'reuse' }).decision).resolves.toMatchObject({ allowed: true });
+  });
+
+  it.each([
+    ['made private', { visibility: 'private' }],
+    ['archived', { archived_at: '2026-12-02T10:00:00.000Z' }],
+    ['hidden by moderation', { review_status: 'hidden' }],
+    ['posted by someone who did not make the creation', { user_id: 'someone-else' }],
+  ])('refuses one %s', async (_label, change) => {
+    const tables = { tables: { posts: [{ ...LINK_ONLY_POST, ...change }] } };
+
+    await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ linkOnlyAccess: 'creation-id' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('refuses when there is a block between the two', async () => {
+    const decision = await ask({
+      requestedPostId: 'post-1',
+      dependencies: { isUserRelationshipBlocked: vi.fn(async () => true) },
+    }).decision;
+
+    expect(decision).toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('refuses when its creator turned remixes off', async () => {
+    const tables = { tables: { posts: [{ ...LINK_ONLY_POST, remixes_allowed: false }] } };
+
+    await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('refuses one that carries a paid recipe, which is a draft off a public post', async () => {
+    const tables = { tables: { post_resource_bundles: [{ ...REMIX_RECIPE, status: 'draft' }] } };
+
+    await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('refuses a version of a paid recipe', async () => {
+    const decision = await ask({
+      requestedPostId: 'post-1',
+      generation: { ...LINK_ONLY_GENERATION, remix_recipe_mode: 'paid' },
+    }).decision;
+
+    expect(decision).toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('keeps a template result closed', async () => {
+    const decision = await ask({
+      requestedPostId: 'post-1',
+      generation: { ...LINK_ONLY_GENERATION, template_run_id: 'run-1', template_run_step_id: 'step-1' },
+    }).decision;
+
+    expect(decision).toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('still refuses a public post whose creation is not public', async () => {
+    // The flag is a copy of the post's state and may lag: a public post needs both.
+    const tables = { tables: { posts: [EXPOSED_POST] } };
+
+    await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+});

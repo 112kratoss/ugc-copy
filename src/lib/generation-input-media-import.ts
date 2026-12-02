@@ -160,7 +160,9 @@ export async function importSharedGenerationInputMedia(params: {
     // post that links this generation — that loader re-checks purchase,
     // allowRemix, and eligibility.
     let authorized = false;
-    if (generation.is_public === true && generation.share_input_media_for_remix === true) {
+    // Whether the creation is open at all is the gate's to say, from its post: public, or shared
+    // by link ("Anyone with the link", owner 2026-12-02), whose creation is never public.
+    if (generation.share_input_media_for_remix === true) {
       // What the creator shares with everyone ends with a block between the
       // two, and what the viewer bought does not (owner, 2026-11-06: "blocking
       // means no more post of A can be visible or can be purchased to B, but
@@ -190,6 +192,8 @@ export async function importSharedGenerationInputMedia(params: {
             viewerUserId: params.viewerUserId,
             generation,
             purpose: 'reuse',
+            // A run carries no post id: the file's path came from the remix entry point.
+            linkOnlyAccess: 'creation-id',
             dependencies: { isOwnOrLinkedAccountId: async () => false },
           });
           authorized = access.allowed && access.includeSharedInputMedia;
@@ -410,6 +414,8 @@ export async function resolveRemixResultMedia(params: {
       viewerUserId: params.viewerUserId,
       generation,
       purpose: 'reuse',
+      // A run carries no post id: the file's address came from the remix entry point.
+      linkOnlyAccess: 'creation-id',
       dependencies: { isOwnOrLinkedAccountId: async () => ownedByViewer },
     });
     if (!access.allowed) return { outcome: 'not-eligible' };

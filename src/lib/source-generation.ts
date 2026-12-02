@@ -62,8 +62,21 @@ export async function resolveSourceGenerationId(
   // A private source is still the caller's own when it was made under a guest
   // identity since linked to them. Recreate restores exactly those creations,
   // and they keep their guest UUID for good.
-  if (!data || (!data.is_public && !(await isOwnOrLinkedAccountId(adminSupabase, userId, data.user_id)))) {
+  if (!data) {
     throw new SourceGenerationValidationError('Source generation not found or inaccessible.');
+  }
+  if (!data.is_public && !(await isOwnOrLinkedAccountId(adminSupabase, userId, data.user_id))) {
+    // Someone else's creation that is not public is theirs alone, unless they shared
+    // it by link ("Anyone with the link", owner 2026-12-02): then the run is a remix
+    // of that post while the remix gate would still let the caller in. A start carries
+    // no post id, so the gate is asked by the creation; it hands nothing over here.
+    // A guest remixes nobody's but its own, and a check that cannot be made fails the
+    // start: a guess either credits a creation that was never shared or refuses one
+    // that was.
+    if (callerIsGuest || !(await linkOnlyRemixAllowed(adminSupabase, userId, data))) {
+      throw new SourceGenerationValidationError('Source generation not found or inaccessible.');
+    }
+    return sourceGenerationId;
   }
 
   // Nobody remixes a template's result (`remix-access.ts`), but a create page
@@ -111,6 +124,30 @@ export async function resolveSourceGenerationId(
 export const REMIX_SOURCE_NO_LONGER_REMIXABLE_CODE = 'REMIX_SOURCE_NO_LONGER_REMIXABLE';
 export const REMIX_SOURCE_NO_LONGER_REMIXABLE =
   "This post can't be remixed any more, so this run can't start from it. Your recipe is still in your library: start a new creation from it.";
+
+/**
+ * Whether someone else's creation that is not public is one its creator shared by
+ * link and the caller may remix now. Unlike `remixWouldBeAllowed`, a check that
+ * cannot be made throws: there is no public source to fall back on.
+ */
+async function linkOnlyRemixAllowed(
+  adminSupabase: SupabaseClient,
+  userId: string,
+  generation: RemixAccessGeneration,
+) {
+  try {
+    const access = await resolveRemixAccess({
+      adminSupabase,
+      viewerUserId: userId,
+      generation,
+      linkOnlyAccess: 'creation-id',
+    });
+    return access.allowed;
+  } catch (error) {
+    logBackendError('failed_to_check_remix_access_for_link_only_source', { error });
+    throw new SourceGenerationValidationError('Failed to validate the remix source.', 500);
+  }
+}
 
 /**
  * Whether the remix may go ahead now. The answer credits the post and tells its

@@ -115,6 +115,19 @@ export type RemixAccessDependencies = {
  */
 export type RemixAccessPurpose = 'remix' | 'reuse';
 
+/**
+ * How a link-only post ("Anyone with the link", owner 2026-12-02) may be reached. Its creation is
+ * never public, so the link is what lets someone in.
+ *
+ * - `post-id` (the default): only by naming the post. The remix entry points ask this way
+ *   (`/api/remix-source`, `POST /api/showcase/remix`): they hand the recipe over, and a creation id
+ *   can be learned from places a post id cannot (a remix's own record of what it came from).
+ * - `creation-id`: by the creation alone. A run already started from it asks this way (the start's
+ *   remix credit in `source-generation.ts`, the shared-input import): a start carries no post id,
+ *   and neither hands anything over that the entry points did not.
+ */
+export type RemixLinkOnlyAccess = 'post-id' | 'creation-id';
+
 const REMIX_POST_SELECT =
   'id, user_id, generation_id, category, post_format, source_kind, visibility, archived_at, review_status, remixes_allowed';
 
@@ -182,6 +195,9 @@ async function hasPurchasedBundle(
  *   and model are the template author's. Its owner is told why; anyone else
  *   gets the answer a private source gets, and its post offers no Remix.
  * - The owner, or a guest identity since linked to them, may restore anything else.
+ * - A link-only post (`unlisted`, owner 2026-12-02) opens its creation as a
+ *   public one does, to a caller who reaches it the way `RemixLinkOnlyAccess`
+ *   allows. Its creation is never public, so the post alone is read.
  * - Anyone else needs the generation to be public and its post to be exposed
  *   right now: public, not archived, visible to moderation, and the creator's
  *   own. The generation flag alone is not trusted, because it is a copy of the
@@ -217,6 +233,7 @@ export async function resolveRemixAccess({
   generation,
   requestedPostId = null,
   purpose = 'remix',
+  linkOnlyAccess = 'post-id',
   dependencies,
 }: {
   adminSupabase: SupabaseClient;
@@ -226,6 +243,8 @@ export async function resolveRemixAccess({
   requestedPostId?: string | null;
   /** A new remix (the default), or a run's reuse of a file the viewer holds (`RemixAccessPurpose`). */
   purpose?: RemixAccessPurpose;
+  /** How a link-only post may be reached: by its post id (the default) or by the creation alone. */
+  linkOnlyAccess?: RemixLinkOnlyAccess;
   dependencies?: Partial<RemixAccessDependencies>;
 }): Promise<RemixAccessDecision> {
   const resolved: RemixAccessDependencies = {
@@ -254,7 +273,13 @@ export async function resolveRemixAccess({
     };
   }
 
-  if (generation.is_public !== true || !generation.user_id) {
+  if (!generation.user_id) {
+    return NOT_FOUND;
+  }
+  // A creation that is not public can only be a link-only post's, and a caller held to the post id
+  // who names none cannot reach one: refused before the post is read.
+  const mayReachLinkOnly = linkOnlyAccess === 'creation-id' || Boolean(requestedPostId);
+  if (generation.is_public !== true && !mayReachLinkOnly) {
     return NOT_FOUND;
   }
 
@@ -269,9 +294,14 @@ export async function resolveRemixAccess({
   }
 
   const post = postData as RemixAccessPost | null;
+  // A public post needs its creation's flag too (the flag may lag behind the post, and both must
+  // say public). A link-only post has no flag to agree with: it is reached by its link.
+  const openAsPublic = post?.visibility === 'public' && generation.is_public === true;
+  const openByLink = post?.visibility === 'unlisted'
+    && (linkOnlyAccess === 'creation-id' || requestedPostId === post.id);
   if (
     !post?.user_id
-    || post.visibility !== 'public'
+    || !(openAsPublic || openByLink)
     || post.archived_at
     || post.review_status !== 'visible'
     || (requestedPostId && requestedPostId !== post.id)

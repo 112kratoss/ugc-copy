@@ -36,7 +36,10 @@ import {
   getPostReferenceForShowcaseId,
   getPublicPostDetail,
 } from '@/lib/public-posts';
-import { findPublicPostReferenceByIdOrGenerationId } from '@/lib/posts-server';
+import {
+  findPublicPostReferenceByIdOrGenerationId,
+  findRemixablePostReferenceByIdOrGenerationId,
+} from '@/lib/posts-server';
 import { postgrestSelect } from './fixtures/postgrest-select';
 
 function createServiceClientMock(posts: PostRow[]) {
@@ -119,6 +122,53 @@ describe('public post moderation boundary', () => {
       });
     },
   );
+});
+
+/**
+ * The post a remix names (`POST /api/showcase/remix`). A link-only post
+ * ("Anyone with the link", owner 2026-12-02) answers to its own id alone: the
+ * link is what lets someone in, and a creation id can be learned elsewhere.
+ */
+describe('the post a remix names', () => {
+  const post = (overrides: Partial<PostRow> = {}): PostRow => ({
+    id: 'post-1',
+    generation_id: 'gen-1',
+    visibility: 'public',
+    archived_at: null,
+    review_status: 'visible',
+    category: 'image',
+    prompt: null,
+    source_kind: 'magicbooklet',
+    user_id: 'user-1',
+    ...overrides,
+  });
+  const find = (row: PostRow, id: string) => {
+    helperMocks.createServiceClient.mockReturnValue(createServiceClientMock([row]));
+    return findRemixablePostReferenceByIdOrGenerationId(id);
+  };
+
+  beforeEach(() => {
+    helperMocks.createServiceClient.mockReset();
+  });
+
+  it('finds a public post by its id or by its creation’s', async () => {
+    await expect(find(post(), 'post-1')).resolves.toMatchObject({ id: 'post-1' });
+    await expect(find(post(), 'gen-1')).resolves.toMatchObject({ id: 'post-1' });
+  });
+
+  it('finds a link-only post by its own id, and not by its creation’s', async () => {
+    await expect(find(post({ visibility: 'unlisted' }), 'post-1')).resolves.toMatchObject({ id: 'post-1', visibility: 'unlisted' });
+    await expect(find(post({ visibility: 'unlisted' }), 'gen-1')).resolves.toBeNull();
+  });
+
+  it.each([
+    ['private', { visibility: 'private' }],
+    ['archived', { visibility: 'unlisted', archived_at: '2026-12-02T10:00:00.000Z' }],
+    ['held for review', { visibility: 'unlisted', review_status: 'flagged' }],
+    ['hidden', { visibility: 'unlisted', review_status: 'hidden' }],
+  ] as Array<[string, Partial<PostRow>]>)('finds no %s post', async (_label, overrides) => {
+    await expect(find(post(overrides), 'post-1')).resolves.toBeNull();
+  });
 });
 
 describe('public post detail read', () => {
