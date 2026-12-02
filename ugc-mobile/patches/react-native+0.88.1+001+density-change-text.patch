@@ -1,0 +1,95 @@
+diff --git a/node_modules/react-native/ReactAndroid/src/main/jni/react/fabric/FabricMountingManager.cpp b/node_modules/react-native/ReactAndroid/src/main/jni/react/fabric/FabricMountingManager.cpp
+index 0ed7581..20ca048 100644
+--- a/node_modules/react-native/ReactAndroid/src/main/jni/react/fabric/FabricMountingManager.cpp
++++ b/node_modules/react-native/ReactAndroid/src/main/jni/react/fabric/FabricMountingManager.cpp
+@@ -680,12 +680,22 @@ void FabricMountingManager::executeMount(
+                       CppMountItem::UpdateStateMountItem(newChildShadowView));
+             }
+ 
++            // Padding and overflow insets reach the view in pixels, so a
++            // change of density alone sends them again
++            // (react/react-native#59049).
++            bool pointScaleChanged =
++                oldChildShadowView.layoutMetrics.pointScaleFactor !=
++                newChildShadowView.layoutMetrics.pointScaleFactor;
++
+             // Padding: padding mountItems must be executed before layout props
+             // are updated in the view. This is necessary to ensure that events
+             // (resulting from layout changes) are dispatched with the correct
+             // padding information.
+             if (oldChildShadowView.layoutMetrics.contentInsets !=
+-                newChildShadowView.layoutMetrics.contentInsets) {
++                    newChildShadowView.layoutMetrics.contentInsets ||
++                (pointScaleChanged &&
++                 newChildShadowView.layoutMetrics.contentInsets !=
++                     EdgeInsets::ZERO)) {
+               (maintainMutationOrder ? cppCommonMountItems
+                                      : cppUpdatePaddingMountItems)
+                   .push_back(
+@@ -705,8 +715,11 @@ void FabricMountingManager::executeMount(
+             // children of the current view. The layout of current view may not
+             // change, and we separate this part from layout mount items to not
+             // pack too much data there.
+-            if ((oldChildShadowView.layoutMetrics.overflowInset !=
+-                 newChildShadowView.layoutMetrics.overflowInset)) {
++            if (oldChildShadowView.layoutMetrics.overflowInset !=
++                    newChildShadowView.layoutMetrics.overflowInset ||
++                (pointScaleChanged &&
++                 newChildShadowView.layoutMetrics.overflowInset !=
++                     EdgeInsets::ZERO)) {
+               (maintainMutationOrder ? cppCommonMountItems
+                                      : cppUpdateOverflowInsetMountItems)
+                   .push_back(
+diff --git a/node_modules/react-native/ReactCommon/react/renderer/components/text/ParagraphShadowNode.cpp b/node_modules/react-native/ReactCommon/react/renderer/components/text/ParagraphShadowNode.cpp
+index 17b14c4..6e9d65e 100644
+--- a/node_modules/react-native/ReactCommon/react/renderer/components/text/ParagraphShadowNode.cpp
++++ b/node_modules/react-native/ReactCommon/react/renderer/components/text/ParagraphShadowNode.cpp
+@@ -151,7 +151,14 @@ void ParagraphShadowNode::updateStateIfNeeded(
+ 
+   react_native_assert(textLayoutManager_);
+ 
+-  if (state.measuredLayout.measurement.size == layout.measurement.size &&
++  // A change of density alone leaves the attributed string and the measured
++  // size equal in points, but the view's text was built in pixels at the old
++  // density, so the state is renewed (react/react-native#59049).
++  bool pointScaleFactorChanged =
++      state.measuredLayout.pointScaleFactor != layout.pointScaleFactor;
++
++  if (!pointScaleFactorChanged &&
++      state.measuredLayout.measurement.size == layout.measurement.size &&
+       state.attributedString == content.attributedString &&
+       state.paragraphAttributes == content.paragraphAttributes) {
+     return;
+@@ -253,6 +260,7 @@ Size ParagraphShadowNode::measureContent(
+       measuredLayouts_.push_back(
+           MeasuredPreparedTextLayout{
+               .layoutConstraints = layoutConstraints,
++              .pointScaleFactor = layoutContext.pointScaleFactor,
+               .measurement = measurement,
+               // PreparedTextLayout is not trivially copyable on all platforms
+               // NOLINTNEXTLINE(performance-move-const-arg)
+@@ -336,7 +344,11 @@ void ParagraphShadowNode::layout(LayoutContext layoutContext) {
+       updateStateIfNeeded<ParagraphState>(content, *measuredLayout);
+ 
+     } else {
+-      updateStateIfNeeded(content);
++      // No prepared layout, but the state still records the density its
++      // text was built at.
++      MeasuredPreparedTextLayout unpreparedLayout;
++      unpreparedLayout.pointScaleFactor = layoutContext.pointScaleFactor;
++      updateStateIfNeeded<ParagraphState>(content, unpreparedLayout);
+     }
+   } else {
+     updateStateIfNeeded(content);
+diff --git a/node_modules/react-native/ReactCommon/react/renderer/textlayoutmanager/TextLayoutManagerExtended.h b/node_modules/react-native/ReactCommon/react/renderer/textlayoutmanager/TextLayoutManagerExtended.h
+index 47474ed..6593a18 100644
+--- a/node_modules/react-native/ReactCommon/react/renderer/textlayoutmanager/TextLayoutManagerExtended.h
++++ b/node_modules/react-native/ReactCommon/react/renderer/textlayoutmanager/TextLayoutManagerExtended.h
+@@ -116,6 +116,7 @@ using TextLayoutManagerExtended = detail::TextLayoutManagerExtended<TextLayoutMa
+ 
+ struct MeasuredPreparedTextLayout {
+   LayoutConstraints layoutConstraints;
++  Float pointScaleFactor{1.0};
+   TextMeasurement measurement;
+   TextLayoutManagerExtended::PreparedTextLayout preparedTextLayout{};
+ };

@@ -142,6 +142,7 @@
       "./plugins/withBuildProfileAutolinking",
       "./plugins/withAndroidLocalCleartextDebug",
       "./plugins/withAndroidReleaseSafety",
+      "./plugins/withAndroidLargeScreenActivity",
       "./plugins/withIosHermesSourceMap",
       [
         "expo-notifications",
