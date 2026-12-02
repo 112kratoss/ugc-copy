@@ -289,6 +289,8 @@ describe('the uploads a deleted canvas named', () => {
     failingTable = null as string | null,
     infoError = null as { message: string } | null,
     maxRows = 1000,
+    runs = [] as Array<{ id: string; canvas_id: string; user_id?: string }>,
+    steps = [] as Array<{ id: string; run_id: string; output_snapshot: Record<string, unknown> | null }>,
   } = {}) {
     const removals: Array<{ bucket: string; paths: string[] }> = [];
     const reads: string[] = [];
@@ -296,6 +298,14 @@ describe('the uploads a deleted canvas named', () => {
       workflow_canvases: otherCanvases.map((canvas) => ({ user_id: 'user-1', ...canvas })),
       generations: generations.map((generation) => ({ user_id: 'user-1', created_at: '2026-10-20T00:00:00.000Z', ...generation })),
       generation_input_media: inputMedia.map((row, index) => ({ id: row.id ?? `media-${String(index).padStart(4, '0')}`, ...row })),
+      workflow_canvas_runs: runs.map((run) => ({ user_id: 'user-1', ...run })),
+      workflow_canvas_run_steps: steps,
+    };
+    /** A column, or a `json->>key` path into one, as PostgREST reads it. */
+    const columnValue = (row: Record<string, unknown>, column: string) => {
+      const [name, key] = column.split('->>');
+      const value = row[name!];
+      return key === undefined ? value : (value as Record<string, unknown> | null)?.[key];
     };
     const client = {
       from(table: string) {
@@ -319,6 +329,14 @@ describe('the uploads a deleted canvas named', () => {
           },
           gte: (column: string, value: unknown) => {
             filters.push((row) => String(row[column]) >= String(value));
+            return query;
+          },
+          like: (column: string, pattern: string) => {
+            const expression = new RegExp(`^${pattern.split('%').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+            filters.push((row) => {
+              const value = columnValue(row, column);
+              return typeof value === 'string' && expression.test(value);
+            });
             return query;
           },
           order: (column: string) => {
@@ -381,6 +399,79 @@ describe('the uploads a deleted canvas named', () => {
       { bucket: 'generated_images', paths: ['user-1/workflow-input-11111111-1111-4111-8111-111111111111-cat.png'] },
       { bucket: 'generated_videos', paths: ['user-1/workflow-input-22222222-2222-4222-8222-222222222222-walk.mp4'] },
     ]);
+  });
+
+  describe('and what its utility steps made', () => {
+    const TRIM_OUTPUT = 'generated_videos/user-1/workflow-output-run-1-video-trim-1.mp4';
+    const FRAME_OUTPUT = 'generated_images/user-1/workflow-output-run-2-video-frame-1.jpg';
+
+    function stepsOf(outputs: Array<[string, string]>) {
+      return outputs.map(([runId, outputUrl], index) => ({
+        id: `step-${String(index).padStart(3, '0')}`,
+        run_id: runId,
+        output_snapshot: { outputUrl, outputKind: 'video' },
+      }));
+    }
+
+    it('go with the canvas, read from its runs; a render, another canvas’s run and another account’s file stay', async () => {
+      const cleanup = createCleanupClient({
+        runs: [
+          { id: 'run-1', canvas_id: 'canvas-1' },
+          { id: 'run-2', canvas_id: 'canvas-1' },
+          { id: 'run-9', canvas_id: 'canvas-2' },
+        ],
+        steps: stepsOf([
+          ['run-1', TRIM_OUTPUT],
+          ['run-2', FRAME_OUTPUT],
+          // A creation's render shown by a generator step belongs to the creation.
+          ['run-1', 'generated_videos/user-1/render-1.mp4'],
+          ['run-9', 'generated_videos/user-1/workflow-output-run-9-video-trim-1.mp4'],
+          ['run-2', 'generated_videos/user-2/workflow-output-run-2-video-trim-1.mp4'],
+        ]),
+      });
+
+      await deleteCanvas(canvasNaming([]), cleanup);
+
+      expect(cleanup.removals).toEqual([
+        { bucket: 'generated_videos', paths: ['user-1/workflow-output-run-1-video-trim-1.mp4'] },
+        { bucket: 'generated_images', paths: ['user-1/workflow-output-run-2-video-frame-1.jpg'] },
+      ]);
+    });
+
+    it('stay while a creation still renders from one, and go once it keeps its own copy', async () => {
+      const rendering = createCleanupClient({
+        runs: [{ id: 'run-2', canvas_id: 'canvas-1' }],
+        steps: stepsOf([['run-2', FRAME_OUTPUT]]),
+        generations: [{ id: 'gen-1', status: 'processing', workflow_settings: { startImageUrl: FRAME_OUTPUT } }],
+      });
+      await deleteCanvas(canvasNaming([]), rendering);
+      expect(rendering.removals).toEqual([]);
+
+      const copied = createCleanupClient({
+        runs: [{ id: 'run-2', canvas_id: 'canvas-1' }],
+        steps: stepsOf([['run-2', FRAME_OUTPUT]]),
+        generations: [{ id: 'gen-1', status: 'succeeded', workflow_settings: { startImageUrl: FRAME_OUTPUT } }],
+        inputMedia: [{ generation_id: 'gen-1', metadata: { sourceStoragePath: FRAME_OUTPUT } }],
+      });
+      await deleteCanvas(canvasNaming([]), copied);
+      expect(copied.removals).toEqual([
+        { bucket: 'generated_images', paths: ['user-1/workflow-output-run-2-video-frame-1.jpg'] },
+      ]);
+    });
+
+    it('stay when their runs cannot be read, while the input files still go', async () => {
+      const cleanup = createCleanupClient({
+        runs: [{ id: 'run-1', canvas_id: 'canvas-1' }],
+        steps: stepsOf([['run-1', TRIM_OUTPUT]]),
+        failingTable: 'workflow_canvas_runs',
+      });
+
+      await deleteCanvas(canvasNaming([UPLOAD]), cleanup);
+
+      expect(cleanup.removals).toEqual([
+        { bucket: 'generated_images', paths: ['user-1/workflow-input-11111111-1111-4111-8111-111111111111-cat.png'] },
+      ]);
+    });
   });
 
   it('stay while another canvas of the account names them', async () => {
@@ -549,12 +640,14 @@ describe('the uploads a deleted canvas named', () => {
     expect(cleanup.removals).toEqual([]);
   });
 
-  it('reads nothing more for a canvas that names no upload', async () => {
+  it('reads only its runs for a canvas that names no upload and whose steps made nothing', async () => {
     const cleanup = createCleanupClient();
 
     await deleteCanvas(canvasNaming([SHOWN_OUTPUT]), cleanup);
 
-    expect(cleanup.reads).toEqual([]);
+    // A utility step's output is named by its run steps alone, even once the step is gone
+    // from the graph, so the runs are always asked; nothing else is.
+    expect(cleanup.reads).toEqual(['workflow_canvas_runs']);
     expect(cleanup.removals).toEqual([]);
   });
 });

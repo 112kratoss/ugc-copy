@@ -555,6 +555,9 @@ export function runGenerationCompletionsBackendJob(options: {
             lockedBy: `${context.lockOwner}:workflow`,
             limit: Math.min(WORKFLOW_RUN_STEP_BATCH_LIMIT, terminalTransitions),
             nowMs: context.startedAtMs,
+            // The function began before the drain and the imports above: a utility step it has
+            // no time left for waits for a pass of its own.
+            invocationStartedAtMs: context.startedAtMs,
           })
         : null;
       const templateWake = terminalTransitions > 0
@@ -1040,6 +1043,7 @@ export function runWorkflowRunStepsBackendJob(options: {
         lockedBy: context.lockOwner,
         limit: WORKFLOW_RUN_STEP_BATCH_LIMIT,
         nowMs: context.startedAtMs,
+        invocationStartedAtMs: context.startedAtMs,
       });
       const templates = await processTemplateRunJobs({
         client,

@@ -132,6 +132,15 @@ export function showcaseCardWidth(
  */
 export function showcaseMaxMediaHeight(columnWidth: number, columns: number) {
   if (columns <= SHOWCASE_GRID.compact) return MAX_SHOWCASE_MEDIA_HEIGHT;
+  return showcaseMediaShapeCap(columnWidth);
+}
+
+/**
+ * The tallest a picture is drawn in a pin this wide, by shape: the phone's
+ * tallest (320 over the 189.7-wide pin), and never less than the phone's 320.
+ * For a grid in a window wider than a phone, whatever its column count.
+ */
+export function showcaseMediaShapeCap(columnWidth: number) {
   return Math.max(MAX_SHOWCASE_MEDIA_HEIGHT, Math.round(columnWidth * MAX_SHOWCASE_MEDIA_RATIO));
 }
 

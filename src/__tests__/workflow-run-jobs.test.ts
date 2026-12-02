@@ -212,6 +212,63 @@ describe('workflow run step worker', () => {
     expect(summary.advanced).toBe(1);
   });
 
+  it('tells every advance of a batch when the function they share began', async () => {
+    const client = createFakeClient({ claimed: [makeJob(), makeJob({ id: 'job-2', run_id: 'run-2' }), makeJob({ id: 'job-3', run_id: 'run-3' })] });
+    const advanceRun = vi.fn(async () => ({ status: 'succeeded', created_at: new Date(NOW - 60_000).toISOString() }));
+    const functionStartedAt = Date.now() - 120_000;
+
+    await processWorkflowRunStepJobs({
+      supabase: client as never,
+      lockedBy: 'worker-A',
+      nowMs: NOW,
+      invocationStartedAtMs: functionStartedAt,
+      advanceRun: advanceRun as never,
+    });
+
+    // A utility step late in the batch is held to the time left in the function, not to the
+    // time since its own advance began (workflow-utility-steps.ts).
+    expect(advanceRun).toHaveBeenCalledTimes(3);
+    for (const [call] of advanceRun.mock.calls as unknown as Array<[{ invocationStartedAtMs: number }]>) {
+      expect(call.invocationStartedAtMs).toBe(functionStartedAt);
+    }
+
+    // Left out, the pass's own start by the clock, never the `nowMs` a caller may have fixed.
+    const before = Date.now();
+    await processWorkflowRunStepJobs({
+      supabase: createFakeClient({ claimed: [makeJob()] }) as never,
+      lockedBy: 'worker-B',
+      nowMs: NOW,
+      advanceRun: advanceRun as never,
+    });
+    const [lastCall] = advanceRun.mock.calls.at(-1) as unknown as [{ invocationStartedAtMs: number }];
+    expect(lastCall.invocationStartedAtMs).toBeGreaterThanOrEqual(before);
+  });
+
+  it('keeps the job of a run that held a cut back for time, even while it awaits an approval', async () => {
+    const client = createFakeClient({ claimed: [makeJob()] });
+    const advanceRun = vi.fn(async () => ({
+      status: 'awaiting_approval',
+      created_at: new Date(NOW - 60_000).toISOString(),
+      heldForTime: true,
+    }));
+
+    const summary = await processWorkflowRunStepJobs({ supabase: client as never, lockedBy: 'worker-A', nowMs: NOW, advanceRun: advanceRun as never });
+
+    expect(summary.deferred).toBe(1);
+    expect(client.rpcCalls.map((call) => call.fn)).toContain('defer_workflow_run_step_job');
+    expect(client.rpcCalls.map((call) => call.fn)).not.toContain('finish_workflow_run_step_job');
+
+    // Without a held cut, a run awaiting an approval closes its job: the approval brings it back.
+    const waiting = createFakeClient({ claimed: [makeJob()] });
+    await processWorkflowRunStepJobs({
+      supabase: waiting as never,
+      lockedBy: 'worker-B',
+      nowMs: NOW,
+      advanceRun: vi.fn(async () => ({ status: 'awaiting_approval', created_at: new Date(NOW - 60_000).toISOString() })) as never,
+    });
+    expect(waiting.rpcCalls.map((call) => call.fn)).toContain('finish_workflow_run_step_job');
+  });
+
   it('defers a run that is still waiting instead of spending an attempt', async () => {
     const client = createFakeClient({ claimed: [makeJob()] });
     const advanceRun = vi.fn(async () => ({

@@ -144,11 +144,12 @@ async function processOne(params: {
   job: WorkflowRunStepJob;
   lockedBy: string;
   nowMs: number;
+  invocationStartedAtMs: number;
   advanceRun: AdvanceWorkflowRun;
   endGivenUpRun: EndGivenUpWorkflowRun;
   summary: WorkflowRunStepProcessSummary;
 }): Promise<void> {
-  const { supabase, job, lockedBy, nowMs, advanceRun, endGivenUpRun, summary } = params;
+  const { supabase, job, lockedBy, nowMs, invocationStartedAtMs, advanceRun, endGivenUpRun, summary } = params;
   let heartbeatInFlight = false;
   let leaseLost = false;
   const heartbeatDuringAdvance = async () => {
@@ -175,6 +176,7 @@ async function processOne(params: {
       supabase,
       canvasId: job.canvas_id,
       runId: job.run_id,
+      invocationStartedAtMs,
     });
 
     // Losing the lease mid-advance means another worker has taken over. Stop
@@ -183,7 +185,8 @@ async function processOne(params: {
       && await heartbeatWorkflowRunStepJob(supabase, { id: job.id, lockedBy });
     if (!stillHeld) return;
 
-    if (isRunUnfinished(run?.status)) {
+    // A run that held a cut back for time is kept for the next pass, whatever else it waits on.
+    if (isRunUnfinished(run?.status) || (run as { heldForTime?: boolean } | null | undefined)?.heldForTime) {
       const runAgeMs = run?.created_at ? nowMs - Date.parse(run.created_at) : 0;
       if (Number.isFinite(runAgeMs) && runAgeMs > WORKFLOW_RUN_MAX_LIFETIME_SECONDS * 1000) {
         const lifetimeError = 'Workflow run exceeded its maximum lifetime without finishing.';
@@ -241,6 +244,11 @@ export async function processWorkflowRunStepJobs(params: {
   limit?: number;
   concurrency?: number;
   nowMs?: number;
+  /**
+   * When the function this pass runs in began, by the clock (a caller's `nowMs` may be fixed).
+   * Every advance of the batch shares that function's time; this pass's own start when left out.
+   */
+  invocationStartedAtMs?: number;
   advanceRun?: AdvanceWorkflowRun;
   endGivenUpRun?: EndGivenUpWorkflowRun;
 }): Promise<WorkflowRunStepProcessSummary> {
@@ -250,6 +258,7 @@ export async function processWorkflowRunStepJobs(params: {
     limit = WORKFLOW_RUN_STEP_BATCH_LIMIT,
     concurrency = WORKFLOW_RUN_STEP_CONCURRENCY,
     nowMs = Date.now(),
+    invocationStartedAtMs = Date.now(),
     advanceRun = advanceWorkflowRunOnce,
     endGivenUpRun = endGivenUpWorkflowRun,
   } = params;
@@ -278,7 +287,7 @@ export async function processWorkflowRunStepJobs(params: {
     for (;;) {
       const job = queue.shift();
       if (!job) return;
-      await processOne({ supabase, job, lockedBy, nowMs, advanceRun, endGivenUpRun, summary });
+      await processOne({ supabase, job, lockedBy, nowMs, invocationStartedAtMs, advanceRun, endGivenUpRun, summary });
     }
   });
 

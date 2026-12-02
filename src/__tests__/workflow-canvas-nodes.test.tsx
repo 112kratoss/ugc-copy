@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { workflowCanvasEdgeTypes, workflowCanvasNodeTypes } from '@/app/create-workflow/WorkflowCanvasNodes';
-import { createStarterGraph, createTemplateReadyStarterGraph } from '@/lib/workflow-canvas';
+import { createStarterGraph, createTemplateReadyStarterGraph, createWorkflowNode } from '@/lib/workflow-canvas';
 
 vi.mock('@xyflow/react', async () => {
   const React = await import('react');
@@ -428,6 +428,76 @@ describe('WorkflowCanvasNodes edge controls', () => {
 
     rerender(renderWith('seedance-2', 'Renamed again'));
     expect(updateNodeInternals).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws a frame step and a trim with a clip in, a picture or a clip out, and what each keeps', () => {
+    const FrameNode = workflowCanvasNodeTypes['video-frame'] as unknown as ComponentType<Record<string, unknown>>;
+    const TrimNode = workflowCanvasNodeTypes['video-trim'] as unknown as ComponentType<Record<string, unknown>>;
+    const frame = createWorkflowNode('video-frame', { x: 0, y: 0 });
+    const trim = createWorkflowNode('video-trim', { x: 0, y: 0 });
+
+    const { rerender } = render(<FrameNode id={frame.id} data={frame.data} dragging={false} />);
+    expect(screen.getByText('CLIP')).toBeInTheDocument();
+    expect(screen.getByTestId('workflow-handle-target-video')).toBeInTheDocument();
+    expect(screen.getByTestId('workflow-handle-source-image')).toBeInTheDocument();
+    expect(screen.getByText('Last frame')).toBeInTheDocument();
+    expect(screen.getByText('Free • clips up to 60 s')).toBeInTheDocument();
+    // Nothing to download before a run.
+    expect(screen.queryByRole('link', { name: 'Download the frame' })).not.toBeInTheDocument();
+
+    rerender(<FrameNode id={frame.id} data={{ ...frame.data, position: 'at', atSeconds: 2.5 }} dragging={false} />);
+    expect(screen.getByText('Frame at 2.5 s')).toBeInTheDocument();
+
+    rerender(<TrimNode id={trim.id} data={{ ...trim.data, startSeconds: 1, endSeconds: 4 }} dragging={false} />);
+    expect(screen.getByTestId('workflow-handle-target-video')).toBeInTheDocument();
+    expect(screen.getByTestId('workflow-handle-source-video')).toBeInTheDocument();
+    expect(screen.getByText('1 s → 4 s (3 s)')).toBeInTheDocument();
+    rerender(<TrimNode id={trim.id} data={{ ...trim.data, startSeconds: 1.5, endSeconds: null }} dragging={false} />);
+    expect(screen.getByText('From 1.5 s to the end')).toBeInTheDocument();
+
+    // What would stop its run is said on the card, as the run check says it.
+    rerender(
+      <TrimNode
+        id={trim.id}
+        data={{
+          ...trim.data,
+          startSeconds: 1,
+          endSeconds: 9,
+          __runtime: { capabilityValidation: { issues: [{ code: 'trim-past-clip-end', message: 'The clip is 6 s long. End the trim inside it, or leave the end empty to keep the rest.' }] } },
+        }}
+        dragging={false}
+      />,
+    );
+    expect(screen.getByText('The clip is 6 s long. End the trim inside it, or leave the end empty to keep the rest.')).toBeInTheDocument();
+  });
+
+  it('offers a utility step’s output for download from the account’s folder', () => {
+    const FrameNode = workflowCanvasNodeTypes['video-frame'] as unknown as ComponentType<Record<string, unknown>>;
+    const TrimNode = workflowCanvasNodeTypes['video-trim'] as unknown as ComponentType<Record<string, unknown>>;
+    const frame = createWorkflowNode('video-frame', { x: 0, y: 0 });
+    const trim = createWorkflowNode('video-trim', { x: 0, y: 0 });
+    const ran = (data: Record<string, unknown>, outputUrl: string) => ({
+      ...data,
+      runState: { status: 'succeeded', generationId: null, outputUrl, error: null, cost: null, updatedAt: '2026-12-02T10:00:00.000Z' },
+    });
+
+    const { rerender } = render(
+      <FrameNode id={frame.id} data={ran(frame.data, 'generated_images/user-1/workflow-output-run-1-frame.jpg')} dragging={false} />,
+    );
+    const frameLink = screen.getByRole('link', { name: 'Download the frame' });
+    expect(frameLink).toHaveAttribute('href', '/api/media?bucket=generated_images&path=user-1%2Fworkflow-output-run-1-frame.jpg&download=1&filename=frame.jpg');
+    expect(frameLink).toHaveAttribute('download', 'frame.jpg');
+    expect(screen.getByRole('button', { name: 'Open frame' })).toBeInTheDocument();
+
+    rerender(<TrimNode id={trim.id} data={ran(trim.data, 'generated_videos/user-1/workflow-output-run-1-trim.mp4')} dragging={false} />);
+    expect(screen.getByRole('link', { name: 'Download the trimmed clip' })).toHaveAttribute(
+      'href',
+      '/api/media?bucket=generated_videos&path=user-1%2Fworkflow-output-run-1-trim.mp4&download=1&filename=trim.mp4',
+    );
+
+    // While a card is dragged nothing on it takes a click.
+    rerender(<TrimNode id={trim.id} data={ran(trim.data, 'generated_videos/user-1/workflow-output-run-1-trim.mp4')} dragging />);
+    expect(screen.queryByRole('link', { name: 'Download the trimmed clip' })).not.toBeInTheDocument();
   });
 
   it('renders a typed approval checkpoint and resumes an awaiting run from the node', () => {
