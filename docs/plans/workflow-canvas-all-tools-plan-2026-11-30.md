@@ -1,6 +1,6 @@
 # Workflow canvas: every tool the app offers (audit and plan, 2026-11-30)
 
-Status: audit done, plan proposed to the owner 2026-11-30. Step 1 (frames follow each model) is PR #987, which adds this file; step 2 (the run check reads the start's rules) is PR #989, stacked on it; step 3 (audio steps priced on the canvas) is PR #993, off main; step 7 (Kling O3 named subjects) is the PR stacked on #989 (2026-12-01); steps 4 to 6 and 8 are not started and wait for the owner's answers in §5.
+Status: steps 1, 2, 3 and 7 shipped 2026-12-01 (#987, #989, #993, #994). The owner answered §5 on 2026-12-02 ("Yes, build them": the three proposals stand, recorded there). Step 4 (take a frame, trim; `src/lib/media-edit.ts`) is its own PR off main (2026-12-02); steps 5 and 6 follow it; step 8 waits.
 
 Owner's goal (2026-11-30): "the canvas should be available for many things, like all the tools that's possible should also be included in it". Two tracks were split that day: the canvas becomes the power tool (this plan), and one-tap templates are built as code presets on the generation path by a sibling session ("Templates as code-based presets"). The canvas stays the lab where a preset's recipe is tried first. Nothing here touches the presets' tables, screens or the `/templates` pages.
 
@@ -94,7 +94,7 @@ Each is its own PR on top of #985 until #985 merges, with tests, the local gate,
 1. **Frames follow each model** (small, clearly correct; first). `getWorkflowVideoStepInputSides` reads the video creator's own rule (`videoInputSides` over `getVideoInputAffordances` with no descriptor, whose table `generation-model-affordances.test.ts` holds to every model's published slots), with a parity test drawing every model's Start and End against `getVideoInputLimits`; the video step draws Start and End by it, the connection rules and the run check read it; Seedance 2's frames side (frames or references, as the create page); Wan 2.7 and Grok 1.5 keep a start frame beside references; PR #985's "drawn exactly where accepted" test extended to every model.
 2. **Run check reads the start's rules** (small). §3.2's limits, said on the step before Run, with tests per rule. Built from the code tables (the run check has no descriptor): the creator's fallback affordances for a required start frame, the shared reference count and the clips' combined length (their parity with the published descriptors is now tested), and `WORKFLOW_VIDEO_RUN_DURATION_CAPS` for the output lengths of a Wan reference run and a Gemini 1.2 Flash frame pair (held equal to the server's constants); Ideogram Character's picture too. Not checkable before the run: Wan 2.7's 10 s voice, as an audio input carries no length (the runner measures it).
 3. **Audio prices on the canvas** (small). Voiceover and SFX priced before they run, from the same tables the start charges by.
-4. **Utility steps 1: take a frame, trim** (large: shown to the owner first). `src/lib/media-edit.ts`, the two node kinds, the inline run path, storage, tracing, caps, E2E.
+4. **Utility steps 1: take a frame, trim** (large: shown to the owner first). `src/lib/media-edit.ts`, the two node kinds, the inline run path, storage, tracing, caps, E2E. As built (2026-12-02): node kinds `video-frame` (first, last, or at a time) and `video-trim` (start, and an end or the clip's end), one clip in each; the worker runs them in `advanceWorkflowRunProgress` through `executeWorkflowUtilityNode` (`workflow-utility-steps.ts`), reading only the account's own stored clip and keeping the result as `<user>/workflow-output-<run>-<step>` in `generated_images` or `generated_videos`; a deleted canvas's outputs are read from its runs and removed under the input files' check (`listWorkflowStepOutputs`); a trim's length is known before its run, so the step after it is checked and priced by it. A cut starts only while its whole time limit fits in the function it runs in, counted from that function's start (`latestWorkflowUtilityStepStartMs`: a trim by 120 s, a frame by 210 s), which every caller passes (the crons, the Kie webhook, the run and approval routes, which say `maxDuration = 300`); it is checked again once the clip is staged, before ffmpeg starts. A cut past it waits for the worker's next pass, and its run's job is kept for that pass even while the run awaits an approval. Not in the AI planner, whose blueprint lays out shot cards only.
 5. **Utility steps 2: join, add an audio track** (large).
 6. **Utility steps 3: split at the cut** (large: a step with two outputs of one kind).
 7. **Kling O3 named subjects and multi-shot references** (medium). Built as a SUBJECTS point on a Kling O3 step: pictures whose sources share an @handle make one subject (2 to 4 pictures, up to 3, 12 in all), named in the prompt and in every shot by its handle, replacing frames and reference pictures as the start requires; quoted in the `subjects` mode by its pictures and sent as `klingSubjects`, as the creators send them.
@@ -104,9 +104,11 @@ Not planned: Gemini Omni prepared voices and characters (one model, ids made els
 
 ## 5. Decisions for the owner
 
-1. Utility steps free? Proposed: yes, with caps (a 60 s clip in, four clips in a join).
-2. Where a utility step's output goes. Proposed: on the canvas with a download for now (step 4 to 6); into Creations, so it can be posted, as step 8 once agreed, since posts, remixes and recipes read the generations table.
-3. Published canvas templates stay limited to image, video and approval steps. Proposed: yes; the presets replace them for one-tap templates.
+Answered 2026-12-02: asked "Build canvas steps 4–6 on my three proposals?", the owner said "Yes, build them", so each proposal below is now the decision.
+
+1. Utility steps are free, with caps: a clip in is at most 60 s, and a join takes at most four clips. (`MEDIA_EDIT_MAX_INPUT_SECONDS` in `media-edit.ts`, held equal to the canvas's `WORKFLOW_UTILITY_MAX_INPUT_SECONDS`.)
+2. A utility step's output stays on the canvas with a download for now (steps 4 to 6); into Creations, so it can be posted, is step 8, later, since posts, remixes and recipes read the generations table.
+3. Published canvas templates stay limited to image, video and approval steps (`supportedKinds` in `validateWorkflowTemplateAuthoringGraph` unchanged); the presets cover one-tap templates.
 
 ## 6. Coordination
 

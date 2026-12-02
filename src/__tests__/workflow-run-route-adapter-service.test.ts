@@ -45,7 +45,13 @@ describe('workflow run route adapter service', () => {
     const processWorkflowRunStepJobs = vi.fn(async () => ({
       claimed: 1, advanced: 1, deferred: 0, retried: 0, exhausted: 0, failed: 0, adopted: 0,
     }));
-    const scheduleWorker = vi.fn((callback: () => Promise<void>) => { void callback(); });
+    // after() runs once the request is answered: the clock has moved by then.
+    const requestTime = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(requestTime);
+    const scheduleWorker = vi.fn((callback: () => Promise<void>) => {
+      clock.mockReturnValue(requestTime + 90_000);
+      void callback();
+    });
     const body = {
       startNodeId: 'node-1',
       mode: 'branch',
@@ -88,10 +94,13 @@ describe('workflow run route adapter service', () => {
     });
     expect(scheduleWorker).toHaveBeenCalledTimes(1);
     expect(createServiceClient).toHaveBeenCalledTimes(1);
+    // The pass is told when the request's function began, not when after() ran.
     expect(processWorkflowRunStepJobs).toHaveBeenCalledWith(expect.objectContaining({
       limit: 1,
       concurrency: 1,
+      invocationStartedAtMs: requestTime,
     }));
+    clock.mockRestore();
     expect(startWorkflowRunForRoute).toHaveBeenCalledWith({
       supabase,
       adminSupabase: createServiceClient,

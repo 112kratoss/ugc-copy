@@ -12,6 +12,7 @@ import {
   splitSearchPostColumns,
   type SearchPostPin,
 } from '@/lib/search-post-masonry';
+import { searchPostMaxMediaHeight } from '@/lib/search-post-grid';
 import { getShowcasePreviewMediaItems, hasShowcasePreviewMedia } from '@/lib/showcase-media';
 import { buildTextPostPlate } from '@/lib/text-post-plate-view-model';
 import { accentColor, appTheme, themes } from '@/lib/theme';
@@ -115,8 +116,9 @@ function SearchPostPinCard({
  * Search posts drawn as Explore draws its posts (search UX audit 2026-11-13,
  * finding 3): a masonry of pictures at their own shape, Explore's badge and
  * video mark, the creator by @handle, and a quiet line that says what each
- * was made with and when (`lib/search-post-masonry.ts`). `columns` is two, or
- * one at the accessibility text sizes (`lib/search-post-grid.ts`). The search
+ * was made with and when (`lib/search-post-masonry.ts`). `columns` is two on a
+ * phone, or one at the accessibility text sizes, and more across a wider
+ * window (`lib/search-post-grid.ts`). The search
  * is narrowed to `narrowedTo` when a model or tool filter is on: a post made
  * with it says so first.
  */
@@ -136,6 +138,8 @@ export function SearchPostMasonry({
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const count = Math.max(1, columns);
   const columnWidth = (windowWidth - appTheme.spacing.screen * 2 - COLUMN_GAP * (count - 1)) / count;
+  // A phone's 320; in a wider window the phone's tallest shape, as Explore's.
+  const maxMediaHeight = searchPostMaxMediaHeight(columnWidth, windowWidth);
   const narrowedId = narrowedTo?.id ?? null;
   const narrowedLabel = narrowedTo?.label ?? null;
   const pins = useMemo(
@@ -145,7 +149,7 @@ export function SearchPostMasonry({
     [items, narrowedId, narrowedLabel],
   );
   // Each pin's whole height, its lines as drawn included, so the shorter column is the one that is.
-  const split = splitSearchPostColumns(pins, count, (pin) => searchPostPinMediaHeight(pin, columnWidth) + searchPostPinFooterHeight(pin, columnWidth, fontScale));
+  const split = splitSearchPostColumns(pins, count, (pin) => searchPostPinMediaHeight(pin, columnWidth, maxMediaHeight) + searchPostPinFooterHeight(pin, columnWidth, fontScale));
   return (
     <View testID={testID} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: COLUMN_GAP }}>
       {split.map((column, index) => (
@@ -155,7 +159,7 @@ export function SearchPostMasonry({
               key={pin.id}
               pin={pin}
               width={columnWidth}
-              height={searchPostPinMediaHeight(pin, columnWidth)}
+              height={searchPostPinMediaHeight(pin, columnWidth, maxMediaHeight)}
               onOpen={onOpen}
             />
           ))}

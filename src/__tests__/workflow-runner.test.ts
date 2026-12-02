@@ -129,6 +129,18 @@ vi.mock('@/lib/generation-model-catalog-store', () => ({
     loadGenerationModelOperationByRevisionMock(...args),
 }));
 
+// A utility step's cut is workflow-utility-steps.test.ts's own (ffmpeg on real clips); here
+// each test says what it made.
+const executeWorkflowUtilityNodeMock = vi.fn(async (..._args: unknown[]): Promise<unknown> => {
+  void _args;
+  throw new Error('This test runs no utility step.');
+});
+vi.mock('@/lib/workflow-utility-steps', async (importOriginal) => ({
+  // The time a step may start by is the real one.
+  ...(await importOriginal<typeof import('@/lib/workflow-utility-steps')>()),
+  executeWorkflowUtilityNode: (...args: unknown[]) => executeWorkflowUtilityNodeMock(...args),
+}));
+
 
 type RunnerTestState = {
   run: {
@@ -155,6 +167,61 @@ type RunnerTestState = {
     error_message?: string | null;
   }>;
 };
+
+/**
+ * An uploaded clip whose last frame starts the next clip: a branch run from the frame step, both
+ * steps queued, the clip ready.
+ */
+function createFrameChainState(): RunnerTestState & { frameNodeId: string; videoNodeId: string } {
+  const clip = createWorkflowNode('video-input', { x: 40, y: 40 });
+  const frame = createWorkflowNode('video-frame', { x: 280, y: 40 });
+  const prompt = createWorkflowNode('text-input', { x: 280, y: 240 });
+  const video = createWorkflowNode('video-generate', { x: 520, y: 40 });
+  const graph = normalizeWorkflowGraph({
+    nodes: [
+      {
+        ...clip,
+        data: {
+          ...(clip.data as VideoInputNodeData),
+          storagePath: 'generated_videos/user-1/workflow-input-1-clip.mp4',
+          videoUrl: 'https://project.supabase.co/storage/v1/object/sign/generated_videos/user-1/workflow-input-1-clip.mp4?token=t',
+          durationSeconds: 8,
+        },
+      },
+      frame,
+      { ...prompt, data: { ...(prompt.data as TextInputNodeData), text: 'Carry on from here' } },
+      video,
+    ],
+    edges: [
+      createCanvasEdge(clip.id, 'video', frame.id, 'video'),
+      createCanvasEdge(frame.id, 'image', video.id, 'start-frame'),
+      createCanvasEdge(prompt.id, 'text', video.id, 'prompt'),
+    ],
+  });
+
+  return {
+    frameNodeId: frame.id,
+    videoNodeId: video.id,
+    run: {
+      id: 'run-1',
+      canvas_id: 'canvas-1',
+      user_id: 'user-1',
+      start_node_id: frame.id,
+      mode: 'branch',
+      status: 'processing',
+      created_at: '2026-12-02T10:00:00.000Z',
+      finished_at: null,
+      catalog_revision: 'catalog-rev-1',
+      graph_snapshot: normalizeWorkflowGraph(graph),
+    },
+    graph,
+    steps: [
+      { id: 'step-frame', node_id: frame.id, status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null },
+      { id: 'step-video', node_id: video.id, status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null },
+    ],
+    generations: [],
+  };
+}
 
 function createQueuedWorkflowState(): RunnerTestState & {
   imageNodeId: string;
@@ -338,7 +405,18 @@ function createAwaitingApprovalState(): RunnerTestState & {
 }
 
 function createSupabaseMock(state: RunnerTestState) {
+  const removed: Array<{ bucket: string; paths: string[] }> = [];
   const mock = {
+    /** Files removed from storage, by bucket. */
+    removed,
+    storage: {
+      from: (bucket: string) => ({
+        remove: async (paths: string[]) => {
+          removed.push({ bucket, paths });
+          return { data: [], error: null };
+        },
+      }),
+    },
     rpc: vi.fn(async (name: string, args: Record<string, unknown>) => {
       if (name !== 'approve_workflow_checkpoint') throw new Error(`Unexpected RPC: ${name}`);
       const step = state.steps.find(candidate => candidate.id === args.p_step_id)!;
@@ -443,18 +521,23 @@ function createSupabaseMock(state: RunnerTestState) {
             return query;
           },
           update(updates: Record<string, unknown>) {
-            return {
+            let matched = false;
+            const chain = {
               eq(column: string, value: unknown) {
                 if (column === 'id') {
                   const step = state.steps.find((current) => current.id === value);
                   if (step) {
                     Object.assign(step, updates);
+                    matched = true;
                   }
                 }
 
-                return this;
+                return chain;
               },
+              // The rows an update reached, as PostgREST answers `.select()` after one.
+              select: async () => ({ data: matched ? [{ id: 'updated' }] : [], error: null }),
             };
+            return chain;
           },
         };
       }
@@ -558,6 +641,9 @@ const STEP_START_SERVICES: Record<WorkflowNodeKind, StepStartService | null> = {
   'approval-gate': null,
   note: null,
   group: null,
+  // Cut by the worker itself on the server, never through a start (workflow-utility-steps.ts).
+  'video-frame': null,
+  'video-trim': null,
 };
 
 /** One node of the kind as the canvas makes it, with the inputs it needs to start. */
@@ -1661,6 +1747,273 @@ describe('workflow-runner recovery', () => {
       generation_id: 'gen-video',
     });
     expect(state.graph.nodes.find((node) => node.id === state.videoNodeId)?.data.runState.status).toBe('idle');
+  });
+
+  describe('a utility step', () => {
+    const FRAME_OUTPUT = 'generated_images/user-1/workflow-output-run-1-frame.jpg';
+
+    it('is cut inside the worker, and the step after it starts from what it made in the same advance', async () => {
+      const state = createFrameChainState();
+      const supabase = createSupabaseMock(state);
+      executeWorkflowUtilityNodeMock.mockResolvedValueOnce({
+        status: 'succeeded',
+        input_snapshot: { sourceNodeId: 'clip', position: 'last' },
+        output_snapshot: { outputUrl: FRAME_OUTPUT, outputKind: 'image', bytes: 2048, clipSeconds: 8 },
+      });
+
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      const run = await advanceWorkflowRunOnce({ supabase: supabase as never, canvasId: state.run.canvas_id, runId: state.run.id });
+
+      expect(executeWorkflowUtilityNodeMock).toHaveBeenCalledTimes(1);
+      const [call] = executeWorkflowUtilityNodeMock.mock.calls[0] as [{ userId: string; runId: string; node: { id: string }; graph: WorkflowCanvasGraph; supabase: unknown }];
+      expect(call).toMatchObject({ userId: 'user-1', runId: 'run-1', node: { id: state.frameNodeId } });
+      expect(call.supabase).toBe(supabase);
+      expect(call.graph.nodes.some((node) => node.type === 'video-input')).toBe(true);
+
+      const frameStep = state.steps.find((step) => step.id === 'step-frame')!;
+      expect(frameStep).toMatchObject({
+        status: 'succeeded',
+        generation_id: null,
+        output_snapshot: { outputUrl: FRAME_OUTPUT, outputKind: 'image' },
+        error_message: null,
+      });
+      expect(frameStep.started_at).toEqual(expect.any(String));
+      expect(frameStep.finished_at).toEqual(expect.any(String));
+
+      // The next step is handed the frame's stored path, which its start resolves through the
+      // account's own storage (resolveGenerationMediaSource) and keeps as the input's source.
+      expect(startVideoGenerationMock).toHaveBeenCalledTimes(1);
+      expect(startVideoGenerationMock).toHaveBeenCalledWith(expect.objectContaining({
+        prompt: 'Carry on from here',
+        startImageUrl: FRAME_OUTPUT,
+      }));
+      expect(run.steps?.find((step) => step.node_id === state.videoNodeId)).toMatchObject({ status: 'processing', generation_id: 'gen-video' });
+    });
+
+    it('ends failed, in the words it gave, when its clip cannot be used, and nothing after it starts', async () => {
+      const state = createFrameChainState();
+      const supabase = createSupabaseMock(state);
+      executeWorkflowUtilityNodeMock.mockResolvedValueOnce({
+        status: 'failed',
+        input_snapshot: { sourceNodeId: 'clip', position: 'last' },
+        error_message: 'Clips of up to 60 s can be edited; this one is 75 s.',
+      });
+
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      const run = await advanceWorkflowRunOnce({ supabase: supabase as never, canvasId: state.run.canvas_id, runId: state.run.id });
+
+      expect(state.steps.find((step) => step.id === 'step-frame')).toMatchObject({
+        status: 'failed',
+        output_snapshot: null,
+        error_message: 'Clips of up to 60 s can be edited; this one is 75 s.',
+      });
+      expect(state.steps.find((step) => step.id === 'step-video')).toMatchObject({ status: 'blocked' });
+      expect(startVideoGenerationMock).not.toHaveBeenCalled();
+      expect(run.status).toBe('failed');
+    });
+
+    it('stays queued for the worker’s next try when storage or the machine fails it', async () => {
+      const state = createFrameChainState();
+      const supabase = createSupabaseMock(state);
+      executeWorkflowUtilityNodeMock.mockRejectedValueOnce(new Error('The step\'s output could not be stored: upstream connect error'));
+
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      await expect(advanceWorkflowRunOnce({ supabase: supabase as never, canvasId: state.run.canvas_id, runId: state.run.id }))
+        .rejects.toThrow('could not be stored');
+
+      expect(state.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'queued', output_snapshot: null });
+      expect(startVideoGenerationMock).not.toHaveBeenCalled();
+    });
+
+    it('starts no cut late in an advance, and leaves it queued for the run’s next pickup', async () => {
+      const state = createFrameChainState();
+      // A second frame step from the same clip, after the first.
+      const second = createWorkflowNode('video-frame', { x: 280, y: 400 });
+      const clip = state.graph.nodes.find((node) => node.type === 'video-input')!;
+      state.graph = normalizeWorkflowGraph({
+        ...state.graph,
+        nodes: [...state.graph.nodes, { ...second, id: 'video-frame-z' }],
+        edges: [...state.graph.edges, createCanvasEdge(clip.id, 'video', 'video-frame-z', 'video')],
+      });
+      state.run.graph_snapshot = normalizeWorkflowGraph(state.graph);
+      // A branch run from the clip, so both frame steps are in it, the first ordered first.
+      state.run.start_node_id = clip.id;
+      state.steps.unshift({ id: 'step-clip', node_id: clip.id, status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null });
+      state.steps.push({ id: 'step-frame-z', node_id: 'video-frame-z', status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null });
+      const supabase = createSupabaseMock(state);
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      const { latestWorkflowUtilityStepStartMs } = await import('@/lib/workflow-utility-steps');
+      let now = Date.parse('2026-12-02T10:00:00.000Z');
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      // The first cut takes the function's time up to past the latest a frame may start.
+      executeWorkflowUtilityNodeMock.mockImplementationOnce(async () => {
+        now = latestWorkflowUtilityStepStartMs({ type: 'video-frame' }, now) + 1;
+        return {
+          status: 'succeeded',
+          input_snapshot: { position: 'last' },
+          output_snapshot: { outputUrl: FRAME_OUTPUT, outputKind: 'image' },
+        };
+      });
+
+      const run = await advanceWorkflowRunOnce({ supabase: supabase as never, canvasId: state.run.canvas_id, runId: state.run.id });
+
+      expect(executeWorkflowUtilityNodeMock).toHaveBeenCalledTimes(1);
+      expect((executeWorkflowUtilityNodeMock.mock.calls[0]![0] as { node: { id: string } }).node.id).toBe(state.frameNodeId);
+      expect(state.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'succeeded' });
+      expect(state.steps.find((step) => step.id === 'step-frame-z')).toMatchObject({ status: 'queued', output_snapshot: null });
+      // A generator after the budget still starts: only cuts wait for the next pickup.
+      expect(startVideoGenerationMock).toHaveBeenCalledTimes(1);
+      expect(run.status).toBe('processing');
+
+      // Without the budget spent, the second frame is cut in the same advance.
+      const fresh = createFrameChainState();
+      const freshClip = fresh.graph.nodes.find((node) => node.type === 'video-input')!;
+      fresh.graph = normalizeWorkflowGraph({
+        ...fresh.graph,
+        nodes: [...fresh.graph.nodes, { ...second, id: 'video-frame-z' }],
+        edges: [...fresh.graph.edges, createCanvasEdge(freshClip.id, 'video', 'video-frame-z', 'video')],
+      });
+      fresh.run.graph_snapshot = normalizeWorkflowGraph(fresh.graph);
+      fresh.run.start_node_id = freshClip.id;
+      fresh.steps.unshift({ id: 'step-clip', node_id: freshClip.id, status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null });
+      fresh.steps.push({ id: 'step-frame-z', node_id: 'video-frame-z', status: 'queued', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: null, finished_at: null });
+      executeWorkflowUtilityNodeMock.mockResolvedValue({
+        status: 'succeeded',
+        input_snapshot: { position: 'last' },
+        output_snapshot: { outputUrl: FRAME_OUTPUT, outputKind: 'image' },
+      });
+      await advanceWorkflowRunOnce({ supabase: createSupabaseMock(fresh) as never, canvasId: fresh.run.canvas_id, runId: fresh.run.id });
+      expect(executeWorkflowUtilityNodeMock).toHaveBeenCalledTimes(3);
+      expect(fresh.steps.find((step) => step.id === 'step-frame-z')).toMatchObject({ status: 'succeeded' });
+    });
+
+    it('says it held a cut back for time, so the run is passed over again while a gate awaits approval', async () => {
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      const { latestWorkflowUtilityStepStartMs } = await import('@/lib/workflow-utility-steps');
+      const now = Date.parse('2026-12-02T10:00:00.000Z');
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      const state = createFrameChainState();
+      const clip = state.graph.nodes.find((node) => node.type === 'video-input')!;
+      const gate = createWorkflowNode('approval-gate', { x: 280, y: 400 });
+      state.graph = normalizeWorkflowGraph({
+        ...state.graph,
+        nodes: [...state.graph.nodes, { ...gate, id: 'gate', data: { ...gate.data, mediaKind: 'video' } }],
+        edges: [...state.graph.edges, createCanvasEdge(clip.id, 'video', 'gate', 'video')],
+      });
+      state.run.graph_snapshot = normalizeWorkflowGraph(state.graph);
+      state.steps.push({ id: 'step-gate', node_id: 'gate', status: 'awaiting_approval', generation_id: null, input_snapshot: null, output_snapshot: null, error_message: null, started_at: '2026-12-02T09:59:00.000Z', finished_at: null });
+
+      const run = await advanceWorkflowRunOnce({
+        supabase: createSupabaseMock(state) as never,
+        canvasId: state.run.canvas_id,
+        runId: state.run.id,
+        invocationStartedAtMs: now - latestWorkflowUtilityStepStartMs({ type: 'video-frame' }, 0) - 1,
+      });
+
+      expect(executeWorkflowUtilityNodeMock).not.toHaveBeenCalled();
+      expect(state.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'queued' });
+      expect(run).toMatchObject({ status: 'awaiting_approval', heldForTime: true });
+    });
+
+    it('holds a cut whose staging used the time ffmpeg needed, and keeps the run for its next pass', async () => {
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      const { WorkflowUtilityStepOutOfTimeError } = await import('@/lib/workflow-utility-steps');
+      const state = createFrameChainState();
+      executeWorkflowUtilityNodeMock.mockRejectedValueOnce(new WorkflowUtilityStepOutOfTimeError());
+
+      const run = await advanceWorkflowRunOnce({ supabase: createSupabaseMock(state) as never, canvasId: state.run.canvas_id, runId: state.run.id });
+
+      // Told by when its ffmpeg must end, and left queued, not failed, when it could not.
+      expect(executeWorkflowUtilityNodeMock.mock.calls[0]![0]).toMatchObject({ ffmpegDeadlineMs: expect.any(Number) });
+      expect(state.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'queued', error_message: null });
+      expect(run).toMatchObject({ status: 'processing', heldForTime: true });
+    });
+
+    it('counts its time from the start of the function the advance runs in, not of the advance', async () => {
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      const { latestWorkflowUtilityStepStartMs } = await import('@/lib/workflow-utility-steps');
+      const now = Date.parse('2026-12-02T10:00:00.000Z');
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      // How far into a function a frame may still start (its 30 s, and the room around it).
+      const frameRoom = latestWorkflowUtilityStepStartMs({ type: 'video-frame' }, 0);
+
+      // A worker pass whose function began too long ago for a frame to end inside it: the advance
+      // itself has only just begun (the runs before it in the batch took the time).
+      const late = createFrameChainState();
+      await advanceWorkflowRunOnce({
+        supabase: createSupabaseMock(late) as never,
+        canvasId: late.run.canvas_id,
+        runId: late.run.id,
+        invocationStartedAtMs: now - frameRoom - 1,
+      });
+      expect(executeWorkflowUtilityNodeMock).not.toHaveBeenCalled();
+      expect(late.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'queued', output_snapshot: null });
+
+      // A moment later in the same function's life, it is cut.
+      executeWorkflowUtilityNodeMock.mockResolvedValueOnce({
+        status: 'succeeded',
+        input_snapshot: { position: 'last' },
+        output_snapshot: { outputUrl: FRAME_OUTPUT, outputKind: 'image' },
+      });
+      const early = createFrameChainState();
+      await advanceWorkflowRunOnce({
+        supabase: createSupabaseMock(early) as never,
+        canvasId: early.run.canvas_id,
+        runId: early.run.id,
+        invocationStartedAtMs: now - frameRoom + 1,
+      });
+      expect(executeWorkflowUtilityNodeMock).toHaveBeenCalledTimes(1);
+      expect(early.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'succeeded' });
+    });
+
+    it('removes what it cut when its run went while it was cutting', async () => {
+      const state = createFrameChainState();
+      const supabase = createSupabaseMock(state);
+      executeWorkflowUtilityNodeMock.mockImplementationOnce(async () => {
+        // The canvas is deleted, and its runs and steps with it, mid-cut.
+        state.steps = [];
+        return {
+          status: 'succeeded',
+          input_snapshot: { position: 'last' },
+          output_snapshot: { outputUrl: FRAME_OUTPUT, outputKind: 'image' },
+        };
+      });
+
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      await advanceWorkflowRunOnce({ supabase: supabase as never, canvasId: state.run.canvas_id, runId: state.run.id });
+
+      expect(supabase.removed).toEqual([
+        { bucket: 'generated_images', paths: ['user-1/workflow-output-run-1-frame.jpg'] },
+      ]);
+    });
+
+    it('waits, without being cut, while its clip is still being made', async () => {
+      const state = createFrameChainState();
+      // The clip is made by a video step still rendering, not uploaded.
+      const render = createWorkflowNode('video-generate', { x: 40, y: 400 });
+      const prompt = state.graph.nodes.find((node) => node.type === 'text-input')!;
+      state.graph = normalizeWorkflowGraph({
+        ...state.graph,
+        nodes: [...state.graph.nodes.filter((node) => node.type !== 'video-input'), render],
+        edges: [
+          ...state.graph.edges.filter((edge) => edge.targetHandle !== 'video'),
+          createCanvasEdge(prompt.id, 'text', render.id, 'prompt'),
+          createCanvasEdge(render.id, 'video', state.frameNodeId, 'video'),
+        ],
+      });
+      state.run.graph_snapshot = normalizeWorkflowGraph(state.graph);
+      state.run.start_node_id = render.id;
+      state.steps.unshift({ id: 'step-render', node_id: render.id, status: 'processing', generation_id: 'gen-render', input_snapshot: null, output_snapshot: null, error_message: null, started_at: '2026-12-02T10:00:00.000Z', finished_at: null });
+      state.generations.push({ id: 'gen-render', user_id: 'user-1', status: 'processing', output_url: null });
+      const supabase = createSupabaseMock(state);
+
+      const { advanceWorkflowRunOnce } = await import('@/lib/workflow-runner');
+      const run = await advanceWorkflowRunOnce({ supabase: supabase as never, canvasId: state.run.canvas_id, runId: state.run.id });
+
+      expect(executeWorkflowUtilityNodeMock).not.toHaveBeenCalled();
+      expect(state.steps.find((step) => step.id === 'step-frame')).toMatchObject({ status: 'queued' });
+      expect(run.status).toBe('processing');
+    });
   });
 
   it('keeps provider admission backpressure queued for a durable retry', async () => {

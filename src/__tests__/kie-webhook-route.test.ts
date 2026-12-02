@@ -166,6 +166,7 @@ describe('/api/webhooks/kie route', () => {
       supabase: serviceClientMock.client,
       lockedBy: expect.stringMatching(/^kie-webhook:.*:workflow$/),
       limit: 2,
+      invocationStartedAtMs: expect.any(Number),
     });
     expect(mocks.processTemplateRunJobs).toHaveBeenCalledWith({
       client: serviceClientMock.client,

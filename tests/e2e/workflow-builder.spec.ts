@@ -768,4 +768,152 @@ test.describe('workflow builder smoke tests', () => {
       ]),
     );
   });
+
+  // A Trim step (step 4 of the canvas plan): it takes one clip, is free, runs on the server, and
+  // its result stays on the canvas with a download.
+  test('connects a clip to a trim, runs it free, and offers what it made for download', async ({ context, page }) => {
+    const idle = { status: 'idle', generationId: null, outputUrl: null, error: null, cost: null, updatedAt: null };
+    const TRIM_OUTPUT = 'generated_videos/workflow-user/workflow-output-run-trim-1-video-trim-1.mp4';
+    const canvas = {
+      id: 'canvas-trim',
+      title: 'Trim a clip',
+      created_at: BASE_TIMESTAMP,
+      updated_at: BASE_TIMESTAMP,
+      revision: 0,
+      graph: {
+        version: 1,
+        viewport: { x: 0, y: 0, zoom: 0.8 },
+        nodes: [
+          {
+            id: 'video-input-1',
+            type: 'video-input',
+            position: { x: 40, y: 40 },
+            draggable: true,
+            data: {
+              title: 'Walk-in',
+              subtitle: 'Upload or connect video',
+              videoUrl: 'https://example.supabase.co/storage/v1/object/sign/generated_videos/workflow-user/workflow-input-1-walk.mp4?token=t',
+              storagePath: 'generated_videos/workflow-user/workflow-input-1-walk.mp4',
+              durationSeconds: 8,
+              runState: idle,
+            },
+          },
+          {
+            id: 'video-trim-1',
+            type: 'video-trim',
+            position: { x: 480, y: 40 },
+            draggable: true,
+            data: { title: 'Trim', subtitle: 'Keep part of a clip', startSeconds: 0, endSeconds: null, runState: idle },
+          },
+        ],
+        edges: [] as Array<Record<string, unknown>>,
+      },
+    };
+    const runRequests: Array<Record<string, unknown>> = [];
+
+    await context.addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
+    await page.route('**/api/workflow-canvases', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          canvases: [{ id: canvas.id, title: canvas.title, updated_at: canvas.updated_at, revision: canvas.revision }],
+        }),
+      });
+    });
+    await page.route('**/api/workflow-canvases/*', async (route) => {
+      const method = route.request().method();
+      if (method === 'PATCH') {
+        const payload = route.request().postDataJSON() as { graph?: typeof canvas.graph };
+        if (payload.graph) canvas.graph = payload.graph;
+        canvas.updated_at = UPDATED_TIMESTAMP;
+        canvas.revision += 1;
+      } else if (method !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ canvas }) });
+    });
+    // The run worker's own half (the cut, the stored file) is workflow-utility-steps.test.ts's;
+    // here the run answers as the worker leaves it.
+    await page.route('**/api/workflow-canvases/*/run', async (route) => {
+      runRequests.push(route.request().postDataJSON() as Record<string, unknown>);
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ runId: 'run-trim-1', status: 'processing' }) });
+    });
+    await page.route('**/api/workflow-canvases/*/runs/*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          run: {
+            id: 'run-trim-1',
+            canvas_id: canvas.id,
+            start_node_id: 'video-trim-1',
+            mode: 'node',
+            status: 'succeeded',
+            created_at: UPDATED_TIMESTAMP,
+            finished_at: UPDATED_TIMESTAMP,
+            steps: [{
+              id: 'step-trim-1',
+              node_id: 'video-trim-1',
+              status: 'succeeded',
+              generation_id: null,
+              input_snapshot: { sourceNodeId: 'video-input-1', startSeconds: 0, endSeconds: null },
+              output_snapshot: { outputUrl: TRIM_OUTPUT, outputKind: 'video', durationSeconds: 8 },
+              error_message: null,
+              started_at: UPDATED_TIMESTAMP,
+              finished_at: UPDATED_TIMESTAMP,
+            }],
+          },
+        }),
+      });
+    });
+
+    await page.goto(`/create-workflow?canvas=${canvas.id}`);
+
+    // A trim takes a clip in and puts one out, so its two points share the name `video`.
+    const point = (nodeId: string, side: 'source' | 'target', handleId: string) => page.locator(
+      `.react-flow__node[data-id="${nodeId}"] .react-flow__handle.${side}[data-handleid="${handleId}"]`,
+    );
+    // The card is drawn by the page's script alone, so it is there only once the page has hydrated.
+    const trim = page.locator('.react-flow__node[data-id="video-trim-1"]');
+    await expect(trim.getByText('CLIP', { exact: true })).toBeVisible();
+    await expect(trim.getByText('Free • clips up to 60 s')).toBeVisible();
+    await expect(trim.getByText('The whole clip')).toBeVisible();
+
+    const start = await point('video-input-1', 'source', 'video').boundingBox();
+    const end = await point('video-trim-1', 'target', 'video').boundingBox();
+    expect(start).not.toBeNull();
+    expect(end).not.toBeNull();
+    await page.mouse.move(start!.x + start!.width / 2, start!.y + start!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(end!.x + end!.width / 2, end!.y + end!.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await expect(page.locator('.react-flow__edge[aria-label^="Edge from video-input-1 to video-trim-1"]')).toHaveCount(1);
+    await expect(page.getByText('That connection is not supported', { exact: false })).toHaveCount(0);
+
+    await trim.getByText('Trim', { exact: true }).click();
+    await trim.getByRole('button', { name: 'Run node' }).click();
+    const runStep = page.getByRole('button', { name: 'Run this step · Free' });
+    await expect(runStep).toBeVisible();
+    await runStep.click();
+
+    await expect.poll(() => runRequests.length).toBe(1);
+    expect(runRequests[0]).toMatchObject({ startNodeId: 'video-trim-1', mode: 'node' });
+    const download = trim.getByRole('link', { name: 'Download the trimmed clip' });
+    await expect(download).toBeVisible();
+    await expect(download).toHaveAttribute(
+      'href',
+      '/api/media?bucket=generated_videos&path=workflow-user%2Fworkflow-output-run-trim-1-video-trim-1.mp4&download=1&filename=trim.mp4',
+    );
+
+    // Its settings open on a double click, and say what it costs and takes.
+    await trim.getByText('Trim', { exact: true }).dblclick();
+    await expect(page.getByRole('checkbox', { name: 'Keep to the end of the clip' })).toBeChecked();
+    await expect(page.getByText(/^Free\. Works on clips of up to 60 s\./)).toBeVisible();
+  });
 });

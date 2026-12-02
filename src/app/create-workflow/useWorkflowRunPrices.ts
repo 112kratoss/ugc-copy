@@ -8,12 +8,16 @@ import {
   getExecutionOrder,
   getIncomingEdges,
   getResolvedWorkflowImageReferences,
+  getWorkflowTrimOutputSeconds,
+  getWorkflowUtilityClipEdges,
   isRunnableNode,
+  isWorkflowUtilityNode,
   normalizeNodeData,
   type ImageGenerateNodeData,
   type MotionGenerateNodeData,
   type VideoGenerateNodeData,
   type VideoInputNodeData,
+  type VideoTrimNodeData,
   type WorkflowCanvasEdge,
   type WorkflowCanvasGraph,
   type WorkflowCanvasNode,
@@ -60,7 +64,7 @@ function shotsTotalSeconds(data: VideoGenerateNodeData) {
  * the length the upload recorded, or the length the video step before it is set
  * to make. The runner measures the file itself when the step starts.
  */
-function expectedClipSeconds(graph: WorkflowCanvasGraph, clipEdge: WorkflowCanvasEdge | undefined): number | null {
+function expectedClipSeconds(graph: WorkflowCanvasGraph, clipEdge: WorkflowCanvasEdge | undefined, depth = 0): number | null {
   const source = clipEdge ? graph.nodes.find((candidate) => candidate.id === clipEdge.source) : undefined;
   if (source?.type === 'video-input') {
     const seconds = (normalizeNodeData('video-input', source.data as Partial<WorkflowNodeData>) as VideoInputNodeData).durationSeconds;
@@ -70,6 +74,12 @@ function expectedClipSeconds(graph: WorkflowCanvasGraph, clipEdge: WorkflowCanva
     const data = normalizeNodeData('video-generate', source.data as Partial<WorkflowNodeData>) as VideoGenerateNodeData;
     const seconds = data.isMultiShot ? shotsTotalSeconds(data) : data.duration;
     return seconds > 0 ? seconds : null;
+  }
+  if (source?.type === 'video-trim' && depth < 8) {
+    // A trim's length is known before it runs: its range, or the rest of a clip of known length.
+    const data = normalizeNodeData('video-trim', source.data as Partial<WorkflowNodeData>) as VideoTrimNodeData;
+    const [clipEdge] = getWorkflowUtilityClipEdges(graph, source.id);
+    return getWorkflowTrimOutputSeconds(data, expectedClipSeconds(graph, clipEdge, depth + 1));
   }
   return null;
 }
@@ -85,7 +95,8 @@ function expectedMotionClipSeconds(graph: WorkflowCanvasGraph, node: WorkflowCan
  * the steps before it have not made yet.
  */
 export function planWorkflowStepPrice(graph: WorkflowCanvasGraph, node: WorkflowCanvasNode): WorkflowStepPricePlan {
-  if (!isRunnableNode(node)) return { kind: 'free' };
+  // A utility step runs on the server with no provider: free (owner, 2026-12-01).
+  if (!isRunnableNode(node) || isWorkflowUtilityNode(node)) return { kind: 'free' };
   const catalogSettings = isRecord(node.data.catalogSettings) ? node.data.catalogSettings : {};
 
   if (node.type === 'image-generate') {
