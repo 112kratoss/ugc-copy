@@ -337,7 +337,12 @@ export function HomeSideMenu({
         >
           <ScrollView
             keyboardShouldPersistTaps="never"
-            showsVerticalScrollIndicator={false}
+            // Where the rows can run on under the pinned button, the platform's
+            // scrollbar says they scroll: on a short window a row can end
+            // exactly at the button, with nothing cut to show there is more.
+            // Android keeps it drawn while there is anything to scroll.
+            showsVerticalScrollIndicator={pinnedAccountButton}
+            persistentScrollbar={pinnedAccountButton}
             contentContainerStyle={{
               flexGrow: 1,
               gap: 16,
@@ -488,7 +493,15 @@ export function HomeSideMenu({
             {pinnedAccountButton ? null : accountButton}
           </ScrollView>
           {pinnedAccountButton ? (
-            <View style={{ paddingHorizontal: 16, paddingBottom: bottomInset + 16 }}>
+            <View
+              style={{
+                paddingHorizontal: 16,
+                paddingTop: 12,
+                paddingBottom: bottomInset + 16,
+                borderTopWidth: 1,
+                borderTopColor: theme.colors.borderSubtle,
+              }}
+            >
               {accountButton}
             </View>
           ) : null}

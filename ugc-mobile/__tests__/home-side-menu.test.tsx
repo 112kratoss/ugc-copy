@@ -372,12 +372,6 @@ describe('HomeSideMenu unread updates dot', () => {
   });
 });
 
-/**
- * Review of #974: a new row opening a root Stack screen, left off
- * `MENU_SCREENS_ARRIVING_IN_PLACE`, would push it with the default animation
- * and bring Home back between the menu and the screen. Every row is pressed
- * here, and each root Stack screen one opens must arrive in place.
- */
 describe('HomeSideMenu on a wide window', () => {
   const phone = { width: 390, height: 844, scale: 3, fontScale: 1 };
   // Each render here prints react-test-renderer's deprecation notice and nothing
@@ -416,6 +410,7 @@ describe('HomeSideMenu on a wide window', () => {
     // The spacer that pushes the button to the foot of a tall window is still there.
     expect(scroll.findAll((node) => String(node.type) === 'view' && (node.props.style as { flex?: number })?.flex === 1)).not.toHaveLength(0);
     expect(scroll.props.contentContainerStyle).toMatchObject({ paddingTop: 24 + 12, paddingBottom: 24 + 16 });
+    expect(scroll.props).toMatchObject({ showsVerticalScrollIndicator: false, persistentScrollbar: false });
     renderer.act(() => tree.unmount());
   });
 
@@ -429,9 +424,12 @@ describe('HomeSideMenu on a wide window', () => {
     // The drawer itself clears the status bar, so nothing scrolls under the clock.
     const drawer = tree.root.find((node) => String(node.type) === 'view' && node.props.accessibilityViewIsModal === true);
     expect(drawer.props.style).toMatchObject({ paddingTop: 24 });
-    // The footer clears the bottom inset, where the scroll used to.
+    // The footer clears the bottom inset, where the scroll used to, under a hairline.
     const footer = drawer.findAll((node) => String(node.type) === 'view' && (node.props.style as { paddingBottom?: number })?.paddingBottom === 24 + 16);
     expect(footer).toHaveLength(1);
+    expect(footer[0].props.style).toMatchObject({ paddingTop: 12, borderTopWidth: 1 });
+    // A row can end exactly at the hairline, so the scrollbar says the rows scroll.
+    expect(scroll.props).toMatchObject({ showsVerticalScrollIndicator: true, persistentScrollbar: true });
     renderer.act(() => tree.unmount());
   });
 
@@ -445,6 +443,12 @@ describe('HomeSideMenu on a wide window', () => {
   });
 });
 
+/**
+ * Review of #974: a new row opening a root Stack screen, left off
+ * `MENU_SCREENS_ARRIVING_IN_PLACE`, would push it with the default animation
+ * and bring Home back between the menu and the screen. Every row is pressed
+ * here, and each root Stack screen one opens must arrive in place.
+ */
 describe('HomeSideMenu rows and the screens that arrive in place', () => {
   const appDir = path.join(__dirname, '..', 'app');
   /** A root Stack screen, other than Sign in's full-screen modal: what must arrive in place. */

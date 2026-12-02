@@ -353,7 +353,7 @@ Keep generating and publishing visibly different.
 
 Home's menu button opens a drawer (`components/home-side-menu.tsx`) with Invite & Earn, Recipe Sales, Unlocked recipes, Settings, and Help & Support. Templates left it, and the creators' toolbar, on 2026-11-28: no template is published, so it only ever opened "No templates yet"; its screens stay for links into them. Secondary destinations belong there or behind Profile, not in the dock.
 
-On a phone the drawer is one scroll with Sign in or Sign out at its end. On a foldable or a tablet that button is a footer pinned under the rows, and the rows scroll between it and the status bar: held sideways a tablet is too short for the whole drawer, which cut the button in half at rest and scrolled the brand under the clock (Phase 0, 2026-12-01). On an 800dp-tall window the rows then fit without scrolling.
+On a phone the drawer is one scroll with Sign in or Sign out at its end. On a foldable or a tablet that button is a footer pinned under the rows, below a hairline, and the rows scroll between it and the status bar: held sideways a tablet is too short for the whole drawer, which cut the button in half at rest and scrolled the brand under the clock (Phase 0, 2026-12-01). There the last row runs under the footer (on a tablet held sideways, 800dp, Help & Support; on an unfolded foldable held sideways, 701dp, Settings too), so the drawer keeps the platform's scrollbar in view (`persistentScrollbar` on Android) to say the rows scroll: a row can end exactly at the hairline, with nothing cut to show there is more.
 
 ### Stack screens
 
@@ -474,7 +474,7 @@ Button copy uses verbs ("Generate image", "Publish post", "Save", "Remix"). A ba
 These describe the app as of 0.1.6; each screen's `hig-*` test pins the details.
 
 **The readable column** (foldables and tablets plan, 2026-12-02; `useReadableColumn` in `lib/use-readable-column.ts`, the rules in `lib/readable-column.ts`). On a foldable or a tablet a screen of rows and fields sits in one centred column at most 640pt wide (`READABLE_COLUMN_MAX_WIDTH`), so a label stays near its chevron and a field near its button. A phone's window is the column, so a phone draws every screen as it always has.
-- The column is padding, never a narrower view: the screen adds the hook's `inset` to its own side padding, so its scroll view still spans the window (a drag in the margin scrolls it, as beside UIKit's readable content guide, which React Native does not expose), and nothing remounts when a fold or a turn changes the window's class.
+- A scroll view is never made narrower for it: the screen adds the hook's `inset` to its content's side padding, so the scroll view still spans the window (a drag in the margin scrolls it, as beside UIKit's readable content guide, which React Native does not expose), and nothing remounts when a fold or a turn changes the window's class. A block inside the content that would otherwise span the window is held to the column by a margin or a maximum width (Home's shelf, Profile's header over its full-width grid).
 - `Screen` takes it, so Settings, Invite and every page built on `Screen` follow. Credits, Alerts, Help & Support (its tabs, the chat and its composer, Updates and Roadmap), Edit profile, the post composer and the Create workspace add it themselves.
 - Bars keep the window's width, as navigation bars and toolbars do: the native headers, Edit profile's and the composer's header bars, a footer's border and fill. The buttons in a footer sit in the column (the composer's Next and Publish, Create's Generate bar, the composer's Undo offer), so no button stretches across a tablet.
 - Anything a screen sizes from the window takes the column's `width` instead: Credits' pack cards, a support photo's widest.
@@ -504,8 +504,9 @@ Rules:
 - **On a foldable or a tablet the feed is one centred column** (`homeFeedColumn` in `lib/readable-column.ts`; foldables and tablets plan, 2026-12-02). A phone draws Home as it always has: its page is the window, 430pt at most, from the left edge.
   - A wider window centres that same 430pt page: the top bar, the shelf, the lanes, the cards, the skeleton and the empty and error states share its edges, so a card's byline, ⋮ and actions stay over its picture.
   - The shelf keeps to the column, as the web's does from 40rem: a phone's row, two cards and a sliver, scrolling within the column rather than out to the window's edges.
-  - The column stays 430 and does not widen with the window: a picture is as wide as the column, so a wider one would change every card's height at each fold and unfold, and Home's ranked lanes do not keep the reader's post through that (`maintainVisibleContentPosition` is off there). At 430 a turn between two wide windows changes no card. This is the owner's "cap and centre" (2026-11-07, the web's Post Library: images symmetrical, never cropped to a sliver).
-  - A picture is no taller than 80% of a wide window's height (`feedMediaMaxHeight`): past that its frame keeps its shape, narrower, centred under the byline (`capMediaFrame`), never cropped further. It binds on short wide windows, a phone held sideways (411dp tall) among them; a tablet or an unfolded foldable never reaches it at 430.
+  - The column stays 430 and does not widen with the window: a picture is as wide as the column, so a wider one would change every card's height at each fold and unfold, and Home's ranked lanes do not keep the reader's post through that (`maintainVisibleContentPosition` is off there). At 430 a turn between two tablet or foldable windows changes no card, and a fold changes them by the 5% it always did. This is the owner's "cap and centre" (2026-11-07, the web's Post Library: images symmetrical, never cropped to a sliver).
+  - A picture is no taller than 80% of a wide window's height (`feedMediaMaxHeight`): past that its frame keeps its shape, narrower, centred under the byline (`capMediaFrame`), never cropped further. It binds only on short wide windows; a tablet or an unfolded foldable never reaches it at 430.
+  - **Known limit:** a phone held sideways is such a window (411dp tall), so turning one shortens its tall pictures (a 4:5 one from 466 to 329) and, with nothing re-anchoring the list, a reader ten posts down lands two or three posts further on; turning it upright puts them back. It ends when phones stay upright (the plan's decision 1, its lock parked in `experiments/android-large-screen-activity/`); keeping the place through the turn would need a re-anchor like Explore's rule 4.
 
 ### Explore
 
@@ -676,7 +677,7 @@ Create is a prompt-first single page for Image, Video and Motion, not a wizard.
 
 Buying and restoring show loading, success and error states. On a foldable or a tablet the page sits in the readable column (above), and the pack carousel's cards are sized from the column, as they are from the window on a phone.
 
-**Credit History** (`app/credit-history.tsx`, from the balance card's Credit history row and from Profile's Credits card) lists every credit in and out, newest first, for a guest and an account alike: signed amounts, rows that are not buttons, load more, pull to refresh, and the words of the web's `/credits`.
+**Credit History** (`app/credit-history.tsx`, from the balance card's Credit history row and from Profile's Credits card) lists every credit in and out, newest first, for a guest and an account alike: signed amounts, rows that are not buttons, load more, pull to refresh, and the words of the web's `/credits`. On a foldable or a tablet its list sits in the readable column, as Credits does.
 
 ### Settings
 

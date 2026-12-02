@@ -128,12 +128,53 @@ describe('screens in the readable column', () => {
     'components/edit-profile-screen.tsx',
     'app/post/new.tsx',
     'components/media-creation-screen.tsx',
+    'app/credit-history.tsx',
   ];
 
   it('reads the column from the hook, never from a width compared by hand', () => {
     for (const file of SCREENS) {
       expect(source(file), file).toContain('useReadableColumn()');
     }
+  });
+
+  // Reading the hook is not enough: each padding that holds a screen's content
+  // must add the inset, or the screen still stretches on a tablet.
+  it.each([
+    ['app/(tabs)/studio.tsx', ['paddingHorizontal: horizontalPadding + column.inset,']],
+    ['components/support-hub-updates.tsx', ['paddingHorizontal: appTheme.spacing.screen + column.inset,']],
+    ['components/support-hub-roadmap.tsx', ['paddingHorizontal: appTheme.spacing.screen + column.inset,']],
+    ['components/edit-profile-screen.tsx', ['paddingHorizontal: horizontalPadding + column.inset,']],
+    ['app/credit-history.tsx', ['paddingHorizontal: appTheme.spacing.screen + column.inset,']],
+    ['app/support.tsx', [
+      // The tabs, the empty thread, the thread and its composer, the jump button.
+      'paddingHorizontal: appTheme.spacing.screen + column.inset,',
+      "padding: appTheme.spacing.screen, paddingHorizontal: appTheme.spacing.screen + column.inset,",
+      'const threadPadding = appTheme.spacing.compact + 4 + column.inset;',
+      'contentContainerStyle={{ paddingHorizontal: threadPadding,',
+      'right: appTheme.spacing.screen + column.inset,',
+    ]],
+    ['app/post/new.tsx', [
+      // The form, the Undo offer, the footer's buttons, and both load failures.
+      'paddingHorizontal: horizontalPadding + column.inset,',
+      '<ComposerUndoBar entry={shownUndoEntry} columnInset={column.inset}',
+      'marginHorizontal: appTheme.spacing.screen + columnInset,',
+      'columnInset={column.inset}',
+      'paddingHorizontal: 16 + columnInset,',
+    ]],
+  ])('pads %s by the column', (file, lines) => {
+    const text = source(file);
+    for (const line of lines) expect(text, `${file}: ${line}`).toContain(line);
+  });
+
+  it("keeps both of the composer's load failures in the column", () => {
+    const composer = source('app/post/new.tsx');
+    expect(composer.match(/gap: 12, padding: 24, paddingHorizontal: 24 \+ column\.inset \}\}>/g)).toHaveLength(2);
+    // The two load failures, which draw a card and buttons; the spinners centre themselves.
+    expect(composer).not.toMatch(/colors\.background, justifyContent: 'center', gap: 12, padding: 24 \}\}>/);
+  });
+
+  it('pads the thread and its composer alike', () => {
+    expect(source('app/support.tsx').match(/paddingHorizontal: threadPadding,/g)).toHaveLength(2);
   });
 
   it('pads Screen by the column, so Settings, Invite and every page on it follow', () => {

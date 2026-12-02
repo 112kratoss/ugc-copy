@@ -9,14 +9,17 @@ import { readableColumnMaxWidth, windowClassFor } from './window-class';
  * centre" (2026-11-07: images symmetrical, never cropped to a sliver at tablet
  * widths), is the same rule.
  *
- * The column is made by padding, never by a narrower view. The scroll view
- * keeps the whole window, so a drag in the margin still scrolls it, as a drag
- * beside a readable column does in UIKit (`readableContentGuide`, which React
- * Native does not expose), and a compact window is padded exactly as it always
- * was: every answer here gives a compact window today's numbers, so a phone
- * draws as it always has. Nothing switches views between window classes, so a
- * fold, an unfold or a turn re-lays the same views out and never remounts a
- * field, a list or an open sheet.
+ * A scroll view is never made narrower for it: its content is padded by the
+ * column's margin, so the scroll view keeps the whole window and a drag in the
+ * margin still scrolls it, as a drag beside a readable column does in UIKit
+ * (`readableContentGuide`, which React Native does not expose). A block inside
+ * that content which would otherwise span the window is held to the column by a
+ * margin or a maximum width instead (Home's shelf, a profile's header over a
+ * grid that spans the window). A compact window gets exactly the padding it
+ * always had: every answer here gives a compact window today's numbers, so a
+ * phone draws as it always has. Nothing switches views between window classes,
+ * so a fold, an unfold or a turn re-lays the same views out and never remounts
+ * a field, a list or an open sheet.
  */
 
 /**
@@ -46,8 +49,18 @@ export function readableColumnInset(windowWidth: number): number {
  * then change height at every fold and unfold (430 against a phone's 411 is a 5%
  * change; 640 would be 55%). Home's ranked lanes run with FlashList's
  * `maintainVisibleContentPosition` off, so a change that large moves the reader
- * off their post. At 430 a turn between two wide windows changes nothing, and a
- * fold changes no more than it did before.
+ * off their post. At 430 a turn between two tablet or foldable windows changes
+ * no card, and a fold changes them no more than it did before (about 5%, from a
+ * phone narrower than 430).
+ *
+ * The one turn that does is a phone's: held sideways it is a wide window only
+ * about 411 tall, where the picture cap below shortens a 4:5 picture from 466
+ * to 329. Nothing re-anchors the list, so a reader ten posts down lands two or
+ * three posts further on, and is put back when the phone turns upright again.
+ * Phones are to stay upright (the plan's decision 1; the lock is parked in
+ * `experiments/android-large-screen-activity/` for the next store build), which
+ * ends it; keeping the place through the turn would take a re-anchor of the
+ * list like Explore's rule 4 (`lib/keyed-masonry-layouts.ts`).
  */
 export const HOME_FEED_COLUMN_MAX_WIDTH = 430;
 
@@ -77,6 +90,9 @@ export const WIDE_WINDOW_MEDIA_HEIGHT_SHARE = 0.8;
  * window, which keeps the phone's own clamp. On a wide window, 80% of the
  * window's height, so no picture is taller than the window: a phone held
  * sideways is a wide window 411dp tall, where Home drew pictures 490dp tall.
+ * In Home's 430 column it binds only on such short wide windows; a tablet or a
+ * foldable never reaches it (see `HOME_FEED_COLUMN_MAX_WIDTH` for what it does
+ * to a phone's turn).
  */
 export function feedMediaMaxHeight(windowWidth: number, windowHeight: number): number | null {
   if (windowClassFor(windowWidth) === 'compact') return null;

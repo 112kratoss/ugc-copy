@@ -3219,7 +3219,7 @@ function NewPostComposer() {
 
   if (isEditMode && (postQuery.isError || (postQuery.isSuccess && !postQuery.data?.post))) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.background, justifyContent: 'center', gap: 12, padding: 24 }}>
+      <View style={{ flex: 1, backgroundColor: theme.colors.background, justifyContent: 'center', gap: 12, padding: 24, paddingHorizontal: 24 + column.inset }}>
         <StatusBlock tone="danger" title="Could not load this post" body="Nothing has been changed. Check your connection, then try again." />
         <SecondaryButton label="Retry post" onPress={() => void postQuery.refetch()} />
         <SecondaryButton label="Back to profile" onPress={() => router.replace('/(tabs)/profile?tab=posts' as never)} />
@@ -3238,7 +3238,7 @@ function NewPostComposer() {
 
   if (generationId && (generationsQuery.isError || (generationsQuery.isSuccess && !explicitGeneration))) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.background, justifyContent: 'center', gap: 12, padding: 24 }}>
+      <View style={{ flex: 1, backgroundColor: theme.colors.background, justifyContent: 'center', gap: 12, padding: 24, paddingHorizontal: 24 + column.inset }}>
         <StatusBlock tone="danger" title="Could not load this creation" body="Open the creation from your library and try publishing it again." />
         <SecondaryButton label="Retry creation" onPress={() => void generationsQuery.refetch()} />
         <SecondaryButton label="Back to creations" onPress={() => router.replace('/(tabs)/profile?tab=creations' as never)} />
