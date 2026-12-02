@@ -93,6 +93,29 @@ it('exposes the shared invalid diagnostics timestamp as a typed API error', asyn
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+it.each(['windowReport', 'reportWithoutWindow'] as const)(
+  'sends the shared playback metrics %s unchanged, with no session token',
+  async (fixtureName) => {
+    const operation = mobileApiOperationsV1.operations.reportPlaybackMetrics;
+    const fixture = operation[fixtureName];
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://magicbooklet.test' + operation.path);
+      expect(init?.method).toBe(operation.method);
+      expect(new Headers(init?.headers).get('Authorization')).toBeNull();
+      expect(JSON.parse(String(init?.body))).toEqual(fixture.request);
+      return new Response(null, { status: fixture.status });
+    });
+    const api = createApiClient({
+      baseUrl: 'https://magicbooklet.test',
+      getAccessToken: async () => 'token-1',
+      fetcher: fetcher as unknown as typeof fetch,
+    });
+
+    await api.reportPlaybackMetrics(fixture.request as Parameters<MagicbookletApiClient['reportPlaybackMetrics']>[0]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  },
+);
+
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,

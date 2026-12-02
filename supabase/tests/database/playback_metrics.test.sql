@@ -7,7 +7,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(12);
+select plan(22);
 
 select has_table('public', 'playback_metrics', 'playback metrics have a table');
 select has_view('public', 'playback_metrics_daily', 'playback metrics have a daily view');
@@ -88,6 +88,72 @@ select is(
     where day = '2026-09-19 00:00:00+00' and platform = 'ios' and network = 'cellular' and surface = 'feed' and start_kind = 'cold'),
   0.6667::numeric,
   'the daily view reports stalls per start'
+);
+
+-- The window a session started in (20261201214956): nullable for the builds
+-- that send none, one of three classes, and stored with whether it changed or
+-- not at all.
+
+select col_type_is('public', 'playback_metrics', 'window_class', 'text', 'playback metrics record the window class as text');
+select col_type_is('public', 'playback_metrics', 'window_changed', 'boolean', 'playback metrics record whether the window changed');
+select col_is_null('public', 'playback_metrics', 'window_class', 'a build that sends no window class still stores its row');
+select col_is_null('public', 'playback_metrics', 'window_changed', 'a build that sends no window change still stores its row');
+
+select throws_ok(
+  $$ insert into public.playback_metrics
+       (session_id, platform, os_version, network, span_ms, surface, start_kind, starts, start_total_ms, start_max_ms, stalls, stall_total_ms, stall_max_ms, window_class, window_changed)
+     values ('abcdefgh-1234', 'android', '16', 'wifi', 1000, 'feed', 'cold', 1, 100, 100, 0, 0, 0, 'large', false) $$,
+  '23514',
+  null,
+  'a window class outside compact, medium and expanded is refused'
+);
+
+select throws_ok(
+  $$ insert into public.playback_metrics
+       (session_id, platform, os_version, network, span_ms, surface, start_kind, starts, start_total_ms, start_max_ms, stalls, stall_total_ms, stall_max_ms, window_class)
+     values ('abcdefgh-1234', 'android', '16', 'wifi', 1000, 'feed', 'cold', 1, 100, 100, 0, 0, 0, 'medium') $$,
+  '23514',
+  null,
+  'a window class without whether it changed is refused'
+);
+
+select throws_ok(
+  $$ insert into public.playback_metrics
+       (session_id, platform, os_version, network, span_ms, surface, start_kind, starts, start_total_ms, start_max_ms, stalls, stall_total_ms, stall_max_ms, window_changed)
+     values ('abcdefgh-1234', 'android', '16', 'wifi', 1000, 'feed', 'cold', 1, 100, 100, 0, 0, 0, true) $$,
+  '23514',
+  null,
+  'whether the window changed without its class is refused'
+);
+
+insert into public.playback_metrics
+  (received_at, session_id, platform, os_version, network, span_ms, surface, start_kind, starts, start_total_ms, start_max_ms, start_samples, stalls, stall_total_ms, stall_max_ms, window_class, window_changed)
+values
+  ('2026-12-02 10:00:00+00', 'session-dddd', 'android', '16', 'wifi', 60000, 'feed', 'cold', 1, 100, 100, '{100}', 0, 0, 0, 'compact', false),
+  ('2026-12-02 11:00:00+00', 'session-eeee', 'android', '16', 'wifi', 60000, 'feed', 'cold', 1, 300, 300, '{300}', 0, 0, 0, 'expanded', true),
+  ('2026-12-02 12:00:00+00', 'session-ffff', 'android', '15', 'wifi', 60000, 'feed', 'cold', 1, 200, 200, '{200}', 0, 0, 0, null, null);
+
+select is(
+  (select array_agg(window_class || ':' || coalesce(window_changed::text, 'null') order by session_id)
+     from public.playback_metrics where session_id in ('session-dddd', 'session-eeee')),
+  array['compact:false', 'expanded:true'],
+  'a session''s window class and whether it changed are stored as sent'
+);
+
+select is(
+  (select sessions from public.playback_metrics_daily
+    where day = '2026-12-02 00:00:00+00' and platform = 'android' and network = 'wifi' and surface = 'feed' and start_kind = 'cold'),
+  3::bigint,
+  'the daily view keeps its grain: sessions in every window class, and none, pool into one row'
+);
+
+select is(
+  (select array_agg(column_name::text order by ordinal_position)
+     from information_schema.columns
+    where table_schema = 'public' and table_name = 'playback_metrics_daily'),
+  array['day', 'platform', 'network', 'surface', 'start_kind', 'sessions', 'starts', 'start_mean_ms', 'start_max_ms',
+        'start_p50_ms', 'start_p95_ms', 'stalls', 'stalls_per_start', 'stall_total_ms', 'stall_max_ms'],
+  'the daily view''s columns are unchanged'
 );
 
 select * from finish();
