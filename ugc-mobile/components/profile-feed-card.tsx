@@ -1,4 +1,4 @@
-import { ArchiveRestore, FileText, Globe, ImageOff, Images, LockKeyhole, MessageCircle, Repeat2, Wand2 } from 'lucide-react-native';
+import { ArchiveRestore, FileText, Globe, ImageOff, Images, Link2, LockKeyhole, MessageCircle, Repeat2, Wand2 } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { memo } from 'react';
 import { Text, View } from 'react-native';
@@ -184,8 +184,9 @@ function profileActionIcon(
   if (id === 'restore') return <ArchiveRestore size={appTheme.icon.default} color={colors.success} />;
   if (id === 'visibility') {
     // The icon reports where the post (or the creation's linked post) sits now.
-    const isPrivate = visibility === 'private' || visibility === 'unlisted';
-    return isPrivate
+    // Shared by link is neither locked nor on show: it gets the link's own mark.
+    if (visibility === 'unlisted') return <Link2 size={appTheme.icon.default} color={colors.warning} />;
+    return visibility === 'private'
       ? <LockKeyhole size={appTheme.icon.default} color={colors.warning} />
       : <Globe size={appTheme.icon.default} color={colors.success} />;
   }

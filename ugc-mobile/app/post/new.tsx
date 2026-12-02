@@ -175,6 +175,7 @@ import {
   getDefaultResourceDraft,
   MAX_MADE_WITH_ROWS,
 } from '@/lib/post-new-view-model';
+import { POST_VISIBILITY_CHOICES, POST_VISIBILITY_WORDS } from '@/lib/post-publish-policy/post-visibility';
 import { homeModelLabel } from '@/lib/home-feed-view-model';
 import {
   COMPOSER_UNDO_WINDOW_MS,
@@ -1049,7 +1050,7 @@ function PostPublishSummary({
       ? selectedGeneration.output_url
       : null)
     || null;
-  const visibilityLabel = draft.visibility === 'public' ? 'Public' : 'Private';
+  const visibilityLabel = POST_VISIBILITY_WORDS[draft.visibility].shortLabel;
   const resourceLabel = draft.resource.accessMode === 'paid'
     ? `Paid recipe · ${formatCreditAmount(getPostComposerPriceTokens(draft.resource))} credits`
     : draft.resource.accessMode === 'free'
@@ -1481,7 +1482,7 @@ function PostComposerFooter({
   onPublish: () => void;
 }) {
   const theme = useAppTheme();
-  const visibilityLabel = visibility === 'public' ? 'Public' : 'Private';
+  const visibilityLabel = POST_VISIBILITY_WORDS[visibility].shortLabel;
   const submitLabel = getPostComposerSubmitLabel({ visibility, isEditMode, isPending: loading });
   return (
     <View
@@ -1538,10 +1539,9 @@ function VisibilitySheet({
   onChange: (value: PostComposerDraft['visibility']) => void;
 }) {
   const theme = useAppTheme();
-  const options: Array<{ id: PostComposerDraft['visibility']; label: string; body: string }> = [
-    { id: 'public', label: 'Public', body: 'Visible in Explore and your profile.' },
-    { id: 'private', label: 'Private', body: 'Only you can see it in Studio.' },
-  ];
+  // Public, shared by link, private: widest first, in the words the web's menu says.
+  const options: Array<{ id: PostComposerDraft['visibility']; label: string; body: string }> =
+    POST_VISIBILITY_CHOICES.map((id) => ({ id, label: POST_VISIBILITY_WORDS[id].label, body: POST_VISIBILITY_WORDS[id].hint }));
   const drag = useSheetDismissDrag({ onDismiss: onClose, visible });
   const reducedMotion = useReducedMotion();
   return (
@@ -2688,8 +2688,8 @@ function NewPostComposer() {
             ? [createMadeWithRow({ toolLabel: post.sourceTool, toolSlug: post.sourceToolSlug || '' })]
             : [createMadeWithRow()],
         category: post.category || 'image',
-        // An old unlisted post opens as the private post its save stores. Share
-        // on a post that is not public opens it here to publish it, and only a
+        // A post opens as it is stored, shared by link included. Share on a
+        // private post opens it here to publish it, and only a
         // public result is shared: left on Private, a save dropped the share.
         visibility: shareAfterPublish ? 'public' : getComposerVisibility(post.visibility),
         isNsfw: post.isNsfw === true,
@@ -3038,7 +3038,9 @@ function NewPostComposer() {
             ? 'Your post is now live in your profile.'
             : context?.submittedDraft.resource.accessMode !== 'none'
               ? 'Your post is saved. Its recipe stays a draft until the post is public.'
-              : 'Your post is saved to your profile.',
+              : context?.submittedDraft.visibility === 'unlisted'
+                ? 'Your post is saved. Anyone with the link can open it.'
+                : 'Your post is saved to your profile.',
       });
       const targetPostId = response.postId || postId;
       if (!isEditMode) {

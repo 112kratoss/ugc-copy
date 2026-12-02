@@ -1284,20 +1284,32 @@ describe('mobile external post composer', () => {
     expect(findPressableByAccessibilityLabel(tree.root, 'Visibility: Private')).toBeTruthy();
   });
 
-  // A post is public or private (product decisions 2026-10-17, item 12).
-  it('offers Public and Private only', async () => {
+  // A post is public, shared by link or private (owner, 2026-12-02), in the
+  // words the web's menu says.
+  it('offers Public, Anyone with the link and Private', async () => {
     const tree = await renderScreen();
     renderer.act(() => findPressableByText(tree.root, 'Next').props.onPress());
     renderer.act(() => findPressableByAccessibilityLabel(tree.root, 'Visibility: Public').props.onPress());
 
     const text = collectText(tree.root);
-    expect(text).toContain('Visible in Explore and your profile.');
-    expect(text).toContain('Only you can see it in Studio.');
+    expect(text).toContain('In Explore and the feed.');
+    expect(text).toContain('Anyone with the link');
+    expect(text).toContain('Not in Explore or the feed. People with the link can view and remix it.');
+    expect(text).toContain('Only you.');
     expect(text).not.toContain('Unlisted');
-    expect(text).not.toContain('Only people with the link can open it.');
   });
 
-  it('opens an old unlisted post as Private', async () => {
+  it('shares a new post by link once that is chosen', async () => {
+    const tree = await renderScreen();
+    renderer.act(() => findPressableByText(tree.root, 'Next').props.onPress());
+    renderer.act(() => findPressableByAccessibilityLabel(tree.root, 'Visibility: Public').props.onPress());
+    renderer.act(() => findPressableByText(tree.root, 'Anyone with the link').props.onPress());
+
+    expect(findPressableByAccessibilityLabel(tree.root, 'Visibility: Link only')).toBeTruthy();
+    expect(findPressableByAccessibilityLabel(tree.root, 'Share by link')).toBeTruthy();
+  });
+
+  it('opens a post shared by link as one', async () => {
     paramsState.params = { postId: 'post-unlisted' };
     postEditState.post = {
       id: 'post-unlisted',
@@ -1319,7 +1331,7 @@ describe('mobile external post composer', () => {
     const tree = await renderScreen();
     renderer.act(() => findPressableByText(tree.root, 'Next').props.onPress());
 
-    expect(findPressableByAccessibilityLabel(tree.root, 'Visibility: Private')).toBeTruthy();
+    expect(findPressableByAccessibilityLabel(tree.root, 'Visibility: Link only')).toBeTruthy();
     expect(collectText(tree.root)).not.toContain('Unlisted');
   });
 
@@ -1358,7 +1370,7 @@ describe('mobile external post composer', () => {
     expect(cardLines('Media 3')).toEqual(['Media 3', 'Street.png']);
   });
 
-  it('restores a draft an older build saved as unlisted as Private', async () => {
+  it('restores a draft saved as shared by link as one', async () => {
     paramsState.params = {};
     storageState.values.set('magicbooklet.post.drafts.v1', JSON.stringify({
       'user-123:new': {
@@ -1377,8 +1389,8 @@ describe('mobile external post composer', () => {
     expect(collectText(tree.root)).toContain('Draft restored');
     renderer.act(() => findPressableByText(tree.root, 'Next').props.onPress());
 
-    expect(findPressableByAccessibilityLabel(tree.root, 'Visibility: Private')).toBeTruthy();
-    expect(findPressableByAccessibilityLabel(tree.root, 'Save private')).toBeTruthy();
+    expect(findPressableByAccessibilityLabel(tree.root, 'Visibility: Link only')).toBeTruthy();
+    expect(findPressableByAccessibilityLabel(tree.root, 'Share by link')).toBeTruthy();
   });
 
   it('routes a successful post back to the profile Posts tab', async () => {

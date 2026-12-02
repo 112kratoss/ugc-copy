@@ -36,6 +36,7 @@ import {
   recipeKeepsPromptPrivate,
   suggestCreationPostTitle,
 } from '@/lib/post-publish-policy/post-publish-policy';
+import type { PostVisibilityChoice } from '@/lib/post-publish-policy/post-visibility';
 // One rule with the server and the web composer: the exact prompt's item, the
 // lock, and which saved inputs a creation's recipe is offered (#677's review).
 import {
@@ -62,20 +63,17 @@ import {
 export type PostComposerMode = 'text' | 'upload' | 'creation';
 export type PostComposerProofMode = 'media' | 'text';
 /**
- * A post is public or private. Unlisted was dropped (product decisions
- * 2026-10-17): the server stores a requested unlisted as private, so the
- * composer never offers it and reads an old one as private
- * (`getComposerVisibility`).
+ * A post is public, shared by link ("Anyone with the link", stored as
+ * `unlisted`; owner, 2026-12-02) or private.
  */
-export type PostComposerVisibility = 'public' | 'private';
+export type PostComposerVisibility = PostVisibilityChoice;
 
 /**
- * The composer's visibility for a stored or saved value: an old unlisted post,
- * or a draft an older build saved as unlisted, opens as private, which is what
- * its next save stores. No value keeps the composer's public default.
+ * The composer's visibility for a stored or saved value: each as it is stored.
+ * No value, or one it does not know, keeps the composer's public default.
  */
 export function getComposerVisibility(visibility: string | null | undefined): PostComposerVisibility {
-  return visibility === 'private' || visibility === 'unlisted' ? 'private' : 'public';
+  return visibility === 'private' || visibility === 'unlisted' ? visibility : 'public';
 }
 
 export type PostComposerCategory = ShowcaseFeedItem['category'];
@@ -2279,6 +2277,10 @@ export function getPostComposerSubmitLabel(params: {
 
   if (params.visibility === 'private') {
     return 'Save private';
+  }
+
+  if (params.visibility === 'unlisted') {
+    return 'Share by link';
   }
 
   return 'Publish public';

@@ -2,6 +2,7 @@ import type { CreatorToolId, GenerationListItem, OwnerPostListItem, PostResource
 
 import { withAppleZoom, type AppleZoomOpen } from './apple-zoom';
 import { getCreationAvailability, type CreationAvailability } from './creation-library';
+import type { CreationPostTitleSource } from './creation-share-link';
 import { readGenerationSetup, type GenerationSetupEntry } from './generation-setup/generation-setup';
 import { readRemixCredit, withoutBlockedRemixCredit, type RemixCredit } from './remix-credit/remix-credit';
 import {
@@ -197,6 +198,12 @@ export interface ImmersivePreviewItem {
   ownerPostBundle?: OwnerPostListItem['bundle'] | null;
   linkedPostPath?: string | null;
   linkedPostOwnerPath?: string | null;
+  /**
+   * A creation's own title and what the composer suggests one from, for the
+   * post Share link makes of it (`lib/creation-share-link.ts`). `title` above
+   * falls back to the prompt, so it cannot say whether the creation has one.
+   */
+  postTitleSource?: CreationPostTitleSource | null;
   archivedAt?: string | null;
   /**
    * The generation's own run state. Carried because a slide with no media has
@@ -937,6 +944,13 @@ function generationToImmersiveItem(
     linkedPostDetailsLoaded: Boolean(linkedPost),
     linkedPostPath,
     linkedPostOwnerPath,
+    postTitleSource: {
+      title: item.title?.trim() || null,
+      prompt: item.prompt ?? null,
+      model: item.model ?? null,
+      category: item.category ?? null,
+      creationMode: item.creationMode ?? null,
+    },
     archivedAt: item.archived_at ?? null,
     runStatus: item.status ?? null,
     availability,
@@ -1032,7 +1046,10 @@ function getGenerationAvailableActions(
 
   if (!linkedPostId) {
     // Only a succeeded run's result can be posted (`showcase-publish-service.ts`).
-    return [...(templateRun?.endedAs ? [] : ['publish']), ...library, ...tail];
+    // Share link makes a post shared by link in one press (owner, 2026-12-02);
+    // a template's result is posted from its run, as on the web.
+    const toPost = templateRun?.endedAs ? [] : ['publish', ...(templateRun ? [] : ['share-link'])];
+    return [...toPost, ...library, ...tail];
   }
 
   // The linked post gets the same three-state control as a post of its own;
