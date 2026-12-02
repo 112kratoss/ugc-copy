@@ -837,10 +837,11 @@ export async function publishGenerationToShowcaseForRoute({
     ? effectiveResourceBundle
     : frozenSoldBundleForRepublish;
   // The creation's remix terms (owner, 2026-11-05: paid stays paid), read where
-  // the post goes public or a caller asks for the prompt on the post. A read that
-  // fails refuses, so a paid prompt never goes out free by accident.
+  // the post goes on show (public, or shared by link) or a caller asks for the
+  // prompt on the post. A read that fails refuses, so a paid prompt never goes
+  // out free by accident.
   let remixTerms: Awaited<ReturnType<typeof loadRemixRecipeTerms>> | null = null;
-  if (!recipeLocked && (effectiveVisibility === 'public' || requestBody.exposePromptPublic === true)) {
+  if (!recipeLocked && (shouldExposePost || requestBody.exposePromptPublic === true)) {
     try {
       remixTerms = await resolvedDependencies.loadRemixRecipeTerms(adminSupabase, generationId);
     } catch (error) {
@@ -968,9 +969,14 @@ export async function publishGenerationToShowcaseForRoute({
   const recipeForTitle = effectiveHasResourceBundlePayload
     ? effectiveResourceBundle
     : existingPost?.resourceBundle ?? frozenSoldBundleForRepublish;
+  // A version of someone's paid recipe shared by link goes out with no live
+  // recipe to hold its prompt back (a recipe is a draft off a public post, and
+  // such a post has no Remix: `remix-access.ts`), so its terms keep the prompt
+  // out of the title as a paid recipe would.
+  const paidVersionSharedByLink = effectiveVisibility === 'unlisted' && remixTerms?.mode === 'paid';
   const resolvedTitle = titleForRecipePost({
     title: titleAsGiven,
-    promptPrivate: recipeKeepsPromptPrivate(recipeForTitle?.accessMode),
+    promptPrivate: recipeKeepsPromptPrivate(recipeForTitle?.accessMode) || paidVersionSharedByLink,
     source: {
       prompt: generation.prompt,
       model: generation.model,

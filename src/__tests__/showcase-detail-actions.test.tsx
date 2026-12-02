@@ -86,10 +86,9 @@ describe('ShowcaseDetailActions owner tools', () => {
     clearOwnerPageEditsForTests();
   });
 
-  // A post is public or private since 2026-10-17 (decision 12). A page drawn
-  // for a post saved as unlisted before then reads it as private, and making
-  // it public keeps the viewer on the post, refreshed.
-  it('offers the same public or private menu as Studio and refreshes after a public change', async () => {
+  // A post shared by link reads as "Anyone with the link" (owner, 2026-12-02),
+  // and making it public keeps the viewer on the post, refreshed.
+  it('offers the same three-state menu as Studio and refreshes after a public change', async () => {
     clientMocks.requestPostVisibilityChange.mockResolvedValue({
       visibility: 'public',
       ownerPath: '/post/post-1/edit',
@@ -98,11 +97,11 @@ describe('ShowcaseDetailActions owner tools', () => {
     });
     await renderReadyOwnerTools({ visibility: 'unlisted', bundle: { accessMode: 'paid', status: 'draft', salesCount: 0 } });
 
-    const trigger = screen.getByRole('button', { name: 'Visibility of Sunset study: Private' });
+    const trigger = screen.getByRole('button', { name: 'Visibility of Sunset study: Anyone with the link' });
     fireEvent.click(trigger);
     const menu = await screen.findByRole('menu');
-    expect(within(menu).queryByRole('menuitemradio', { name: /unlisted/i })).not.toBeInTheDocument();
-    fireEvent.click(within(menu).getByRole('menuitemradio', { name: /public/i }));
+    expect(within(menu).getByRole('menuitemradio', { name: /anyone with the link/i })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: /^public/i }));
 
     await waitFor(() => {
       expect(clientMocks.requestPostVisibilityChange).toHaveBeenCalledWith({

@@ -42,6 +42,7 @@ import {
 } from '@/lib/generation-preview-info';
 import { toUsablePreviewSize } from '@/lib/preview-dimensions';
 import { loadPublicGenerationSetupCatalog, publicPostGenerationSetup } from '@/lib/public-generation-setup';
+import { isPostRemixClosedByPaidTerms } from '@/lib/remix-access';
 import {
   MAGICBOOKLET_SOURCE_KIND,
   normalizeShowcaseSourceKind,
@@ -2159,7 +2160,17 @@ export async function getShowcaseFeedItemById(options: {
 
   // Comments are public-only on the server; the client reads this to hide them.
   const visibility = (row as { visibility?: string | null }).visibility === 'unlisted' ? 'unlisted' : 'public';
-  return { ...sanitizedItem, visibility };
+  // A post shared by link offers no Remix the gate would refuse (the post page's rule,
+  // `getPublicPostDetail`): its paid recipe is never live, and a version of a paid recipe
+  // is remixed only through one. Asked on link-only reads that would offer it, for
+  // anyone but its creator.
+  const closedByPaidTerms = visibility === 'unlisted'
+    && sanitizedItem.remixCapability !== 'none'
+    && viewerUserId !== row.user_id
+    && await isPostRemixClosedByPaidTerms(adminSupabase, { postId: row.id, generationId: row.generation_id ?? null });
+  return closedByPaidTerms
+    ? { ...sanitizedItem, visibility, canRemix: false, remixCapability: 'none', remixTarget: null }
+    : { ...sanitizedItem, visibility };
 }
 
 /**

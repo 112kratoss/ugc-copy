@@ -54,12 +54,18 @@ describe('link-only posts stay out of every list', () => {
     ]);
   });
 
-  it('each of them names the post, or the creation, it reads', () => {
+  // By the post's own id, never its creation's: the link is what lets someone in,
+  // and a creation's id can be learned elsewhere. The saved list is the one read by
+  // either, of what its own viewer saved.
+  it('each of them names the post it reads, by the post’s own id', () => {
     for (const [file, chains] of readsByFile) {
       for (const chain of chains) {
         expect(chain, `${file}: an unlisted read must name its post`).toMatch(
-          /\.eq\('id',|\.eq\('generation_id',|\.in\(saveSource === 'post' \? 'id' : 'generation_id',/,
+          /\.eq\('id',|\.in\(saveSource === 'post' \? 'id' : 'generation_id',/,
         );
+        if (file !== 'lib/showcase-saved-media-service.ts') {
+          expect(chain, `${file}: an unlisted read by a creation's id`).not.toContain("'generation_id'");
+        }
       }
     }
   });

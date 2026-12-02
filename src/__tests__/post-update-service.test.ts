@@ -530,6 +530,28 @@ describe('updateOwnerPostForRoute', () => {
       }));
     });
 
+    // Listed nowhere, so held to none of the listing rules (a claimed handle and
+    // a name, a title that is no placeholder, a recipe fit for the marketplace):
+    // the safety checks are the ones a post shared by link keeps.
+    it('holds a post shared by link to no listing rule', async () => {
+      const { client } = createSupabaseMock({ bundle: null });
+      const dependencies = {
+        ...createDependencies(),
+        getMarketplaceQualityErrorForPostBundle: vi.fn(async () => 'Finish your creator profile before posting publicly: choose a custom handle and add your display name.'),
+      };
+
+      const result = await updateOwnerPostForRoute({
+        adminSupabase: client,
+        ownerUserId: 'user-1',
+        postId: 'post-1',
+        body: { visibility: 'unlisted' },
+        dependencies,
+      });
+
+      expect(result).toMatchObject({ ok: true, body: { visibility: 'unlisted' } });
+      expect(dependencies.getMarketplaceQualityErrorForPostBundle).not.toHaveBeenCalled();
+    });
+
     it('keeps a post stored unlisted as it is on a save that names no visibility', async () => {
       const { client } = createSupabaseMock({
         post: {
@@ -4860,6 +4882,27 @@ describe('a title cut from the prompt of a post with a paid recipe', () => {
       const refusal = mobileApiContract.endpoints.updatePost.errors.remixRecipeStaysFree;
       expect(result).toEqual({ ok: false, status: refusal.status, body: refusal.response });
       expect(refusal.response).toEqual({ error: REMIX_RECIPE_STAYS_FREE, code: REMIX_RECIPE_STAYS_FREE_CODE, field: 'resourceBundle' });
+    });
+
+    // Shared by link (owner, 2026-12-02) it is listed nowhere and has no Remix
+    // (`remix-access.ts`), so its terms ask for no recipe: they keep the paid
+    // prompt out of its title instead.
+    it('lets a version of a paid recipe be shared by link with no recipe, its title clear of the prompt', async () => {
+      const { result, dependencies } = await saveRemix(null, { visibility: 'unlisted' }, 'paid', { title: fromPrompt });
+
+      expect(result).toMatchObject({ ok: true });
+      expect(dependencies.updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        patch: expect.objectContaining({ visibility: 'unlisted', title: 'Image recipe' }),
+      }));
+    });
+
+    it('keeps the title of a remix of a free recipe shared by link', async () => {
+      const { result, dependencies } = await saveRemix(null, { visibility: 'unlisted' }, 'free', { title: fromPrompt });
+
+      expect(result).toMatchObject({ ok: true });
+      expect(dependencies.updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        patch: expect.not.objectContaining({ title: 'Image recipe' }),
+      }));
     });
 
     it('lets a version of a paid recipe go public with the paid recipe it stored', async () => {

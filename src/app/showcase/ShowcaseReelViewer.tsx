@@ -1081,7 +1081,7 @@ export default function ShowcaseReelViewer({
   const remixIsLocked = remixNeedsUnlock && !hasReelUnlockAccess && !holdsRecipe;
   // Nothing to pay for: Remix takes the recipe itself and carries on.
   const remixTakesFreeRecipe = remixIsLocked && isFreeUnlock;
-  // Unlisted posts take no comments (the server reads public posts only).
+  // A post shared by link takes no comments (the server reads public posts only).
   const canComment = item.visibility !== 'unlisted';
   const commentsAreOpen = canComment && commentsItemId === item.id;
   const commentCount = commentCounts[item.id] ?? item.commentCount;

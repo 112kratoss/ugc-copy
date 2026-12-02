@@ -18,6 +18,7 @@ import {
 } from '@/lib/post-lifecycle-policy';
 import type { ProfileApiResponse } from '@/lib/profile';
 import type { SignedInUser } from '@/lib/public-identity';
+import { POST_VISIBILITY_WORDS } from '../../ugc-mobile/lib/post-publish-policy/post-visibility';
 
 import { pushToast, requestConfirmation, requestPublicIdentity } from './feedback-state';
 
@@ -79,9 +80,9 @@ export interface UsePostLifecycleOptions {
 }
 
 const VISIBILITY_TOAST: Record<PostVisibility, string> = {
-  public: 'Post is public.',
-  unlisted: 'Post is unlisted. Only people with the link can see it.',
-  private: 'Post is private.',
+  public: POST_VISIBILITY_WORDS.public.changed,
+  unlisted: POST_VISIBILITY_WORDS.unlisted.changed,
+  private: POST_VISIBILITY_WORDS.private.changed,
 };
 
 function describeError(error: unknown, fallback: string): string {

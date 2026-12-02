@@ -955,7 +955,7 @@ export default function TemplateRunClient({ runId }: { runId: string }) {
                       title={postedResult.visibility === 'public'
                         ? 'Published to Explore'
                         : postedResult.visibility === 'unlisted'
-                          ? 'Saved as an unlisted post'
+                          ? 'Shared by link'
                           : 'Saved as a private post'}
                       body={postedResult.visibility === 'public'
                         ? 'Your final template result is now visible in Explore.'

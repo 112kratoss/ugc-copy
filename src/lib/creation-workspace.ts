@@ -12,7 +12,7 @@ type CreationWorkspaceState =
 export type CreationWorkspacePublishBadge =
   | 'Not published'
   | 'Public'
-  | 'Unlisted'
+  | 'Link only'
   | 'Private'
   | 'Archived';
 
@@ -237,7 +237,7 @@ function getPublishBadge(linkedPost: CreationWorkspaceResolvedPost | null): Crea
   }
 
   if (linkedPost.visibility === 'unlisted') {
-    return 'Unlisted';
+    return 'Link only';
   }
 
   if (linkedPost.visibility === 'private') {
@@ -626,9 +626,9 @@ export function moveStudioPostTotals(
 
 /**
  * The Post Library's visibility filters, with their numbers. Which filters
- * there are follows `counts`, what the loaded pages hold: a post is public or
- * private since 2026-10-17 (decision 12), so Unlisted is a filter only while a
- * post saved as one is left, or while it is the one chosen. The number each
+ * there are follows `counts`, what the loaded pages hold: Link only (a post
+ * shared as "Anyone with the link", stored `unlisted`) is a filter only while
+ * such a post is left, or while it is the one chosen. The number each
  * shows is its total from `totals` (`getStudioPostCounts`), and none where the
  * total is unknown.
  */
@@ -640,7 +640,7 @@ export function getStudioPostFilters(
   const names: Record<StudioPostFilter, string> = {
     all: 'All',
     public: 'Public',
-    unlisted: 'Unlisted',
+    unlisted: 'Link only',
     private: 'Private',
     archived: 'Archived',
   };

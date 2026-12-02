@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { resolvePostRemixCapability } from '@/lib/post-resource-bundles';
-import { resolveRemixAccess, type RemixAccessGeneration } from '@/lib/remix-access';
+import { paidTermsCloseRemix, resolveRemixAccess, type RemixAccessGeneration } from '@/lib/remix-access';
 
 type Row = Record<string, unknown>;
 
@@ -926,5 +926,24 @@ describe('resolveRemixAccess for a link-only post', () => {
     const tables = { tables: { posts: [EXPOSED_POST] } };
 
     await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+});
+
+/** The gate's paid rule, which the post page and the app's read of one post ask as well. */
+describe('paidTermsCloseRemix', () => {
+  const recipe = (access_mode: string, status: string, retired_at: string | null = null) => ({ access_mode, status, retired_at });
+
+  it.each([
+    ['no recipe, an ordinary creation', null, null, false],
+    ['a free recipe still a draft', recipe('free', 'draft'), null, false],
+    ['a paid recipe still a draft', recipe('paid', 'draft'), null, true],
+    ['a paid recipe that is live', recipe('paid', 'published'), null, false],
+    ['a paid recipe its creator took down', recipe('paid', 'retired', '2026-11-30T00:00:00.000Z'), null, false],
+    ['a version of a paid recipe with no recipe', null, 'paid', true],
+    ['a version of a paid recipe under a free one', recipe('free', 'published'), 'paid', true],
+    ['a version of a paid recipe under a live paid one', recipe('paid', 'published'), 'paid', false],
+    ['a version of a free recipe', null, 'free', false],
+  ])('%s', (_label, postBundle, remixRecipeMode, closed) => {
+    expect(paidTermsCloseRemix(postBundle, remixRecipeMode)).toBe(closed);
   });
 });

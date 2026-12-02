@@ -4,7 +4,7 @@ import { readJsonResponse } from '@/lib/read-json-response';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { Archive, CheckCircle2, ChevronDown, ChevronUp, Clock, Copy, Download, ExternalLink, Eye, Film, Flag, Globe, ImageIcon, Loader2, PencilLine, RotateCcw, Trash2, UserRound, Volume2, Wand2, Zap } from 'lucide-react';
+import { Archive, CheckCircle2, ChevronDown, ChevronUp, Clock, Copy, Download, ExternalLink, Eye, Film, Flag, Globe, ImageIcon, Link2, Loader2, PencilLine, RotateCcw, Trash2, UserRound, Volume2, Wand2, Zap } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import { Button } from '@/components/DesignSystem';
 import MediaDetailsPreviewModal, {
@@ -87,6 +87,14 @@ import {
 import UnlockLibrary from './UnlockLibrary';
 import { SHARE_SOURCE_QUERY_PARAM, buildShowcaseDetailPath, supportsPublicCreationSharing } from '@/lib/share';
 import { withSharersInvite } from '@/lib/share-client';
+import { CreationShareLinkError, requestCreationShareLink } from '@/lib/creation-share-link-client';
+import { getCreationPostTitleSuggestion, readCreationTitleSource } from '@/lib/creation-post-title';
+import {
+  SHARE_CREATION_LINK_COPIED,
+  SHARE_CREATION_LINK_FAILED,
+  SHARE_CREATION_LINK_LABEL,
+  SHARE_CREATION_LINK_MADE,
+} from '../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 import { uploadMediaToTemporaryStorage } from '@/lib/temporary-media-upload';
 import UnavailableMediaNote from '@/components/UnavailableMediaNote';
 import IntentLink from '@/components/IntentLink';
@@ -835,6 +843,8 @@ export default function CreationsPage() {
     const scrolledToGenerationRef = useRef<string | null>(null);
     const [restoreTarget, setRestoreTarget] = useState<Generation | null>(null);
     const [restoringGenerationId, setRestoringGenerationId] = useState<string | null>(null);
+    // One "Share link" at a time: a second press while the post is being made would make nothing new.
+    const sharingLinkGenerationIdRef = useRef<string | null>(null);
     const restoreInputRef = useRef<HTMLInputElement>(null);
     const postsRef = useRef<OwnerPost[]>([]);
     const profileRef = useRef<ProfileApiResponse | null>(null);
@@ -1731,6 +1741,50 @@ export default function CreationsPage() {
         }
     };
 
+    /**
+     * "Share link" on a creation with no post (owner, 2026-12-02): one press makes a post of it
+     * shared by link, under the title the composer would suggest, and copies the link. The card
+     * then reads Link only, with the visibility menu and "Copy post link" a posted creation has.
+     */
+    const handleShareCreationLink = async (generation: Generation) => {
+        if (!session?.access_token) {
+            redirectToSignIn();
+            return;
+        }
+        if (sharingLinkGenerationIdRef.current) {
+            return;
+        }
+        sharingLinkGenerationIdRef.current = generation.id;
+        try {
+            const suggestion = getCreationPostTitleSuggestion(generation.title, readCreationTitleSource(generation), false);
+            const { showcasePath } = await requestCreationShareLink({
+                generationId: generation.id,
+                title: suggestion?.title,
+                accessToken: session.access_token,
+            });
+            const target = new URL(showcasePath, window.location.origin);
+            target.searchParams.set(SHARE_SOURCE_QUERY_PARAM, 'my-creations');
+            // The post is made either way. A browser that wants a fresh press for the clipboard
+            // (the request spent this one) is told where the link now is.
+            let copied = true;
+            try {
+                await navigator.clipboard.writeText(withSharersInvite(target.toString()));
+            } catch {
+                copied = false;
+            }
+            pushToast({ tone: 'success', message: copied ? SHARE_CREATION_LINK_COPIED : SHARE_CREATION_LINK_MADE });
+            await fetchCreations();
+        } catch (error) {
+            console.error('Failed to share a creation by link:', error);
+            pushToast({
+                tone: 'error',
+                message: error instanceof CreationShareLinkError ? error.message : SHARE_CREATION_LINK_FAILED,
+            });
+        } finally {
+            sharingLinkGenerationIdRef.current = null;
+        }
+    };
+
     const handleGenerationArchive = async (generationId: string) => {
         if (!session?.access_token) {
             redirectToSignIn();
@@ -2368,7 +2422,7 @@ export default function CreationsPage() {
         switch (badge) {
             case 'Public':
                 return 'sky';
-            case 'Unlisted':
+            case 'Link only':
                 return 'violet';
             case 'Archived':
                 return 'muted';
@@ -2600,7 +2654,7 @@ export default function CreationsPage() {
                 {activeView === 'posts' && !isLoading && posts.length > 0 && (
                     <div role="group" aria-label="Filter posts by visibility" className="mb-8 flex flex-wrap gap-2">
                         {/* A number only where it is a total, as the header's (getStudioPostCounts);
-                            Unlisted only while a post saved as one is left (getStudioPostFilters). */}
+                            Link only while a post shared by link is loaded (getStudioPostFilters). */}
                         {getStudioPostFilters(loadedPostCounts, postVisibilityFilter, postCounts.filterTotals)
                             .map((tab) => (
                             // A filter is a refinement of the current section, so it
@@ -2830,6 +2884,15 @@ export default function CreationsPage() {
                                 const isGenerationDetailLoading = generationDetailLoadingId === gen.id;
                                 const cardTitle = getPreviewTitle(gen);
                                 const overflowItems: StudioOverflowMenuItem[] = [];
+                                // An unposted creation that could be posted from here: one press shares it by link.
+                                if (hasPrimaryAction && primaryIsPublish && !isTemplateResult) {
+                                    overflowItems.push({
+                                        key: 'share-link',
+                                        label: SHARE_CREATION_LINK_LABEL,
+                                        icon: <Link2 className="h-4 w-4" />,
+                                        onSelect: () => void handleShareCreationLink(gen),
+                                    });
+                                }
                                 if (canCopyLinkedPost && linkedPostPublicPath) {
                                     overflowItems.push({
                                         key: 'copy-link',

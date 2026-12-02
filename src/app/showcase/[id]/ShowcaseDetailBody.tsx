@@ -23,6 +23,7 @@ import RemixCreditLine from '@/app/showcase/RemixCreditLine';
 import { usePostViewOnScreen } from '@/app/showcase/post-view-reporter';
 
 import { postViewCountLabels } from '../../../../ugc-mobile/lib/view-count/view-count';
+import { POST_VISIBILITY_WORDS } from '../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 
 import PostGenerationSetupLine from './PostGenerationSetupLine';
 import PostRelativeTime from './PostRelativeTime';
@@ -538,7 +539,7 @@ export default function ShowcaseDetailBody({
                   {visibility === 'unlisted' ? (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span>Unlisted</span>
+                      <span title={POST_VISIBILITY_WORDS.unlisted.label}>{POST_VISIBILITY_WORDS.unlisted.shortLabel}</span>
                     </>
                   ) : null}
                   {isNsfwCovered ? null : (

@@ -2420,6 +2420,31 @@ describe('a title cut from the prompt of a post with a paid recipe', () => {
     return { result, published: dependencies.publishGenerationPostWithResourceBundleAtomically };
   }
 
+  // Shared by link ("Anyone with the link", owner 2026-12-02), a version of someone's
+  // paid recipe goes out with no recipe to hold its prompt back, so its terms do.
+  it('keeps a paid recipe’s prompt out of the title of a version shared by link', async () => {
+    const paidTerms = vi.fn(async () => ({ mode: 'paid' as const, bundleId: 'bundle-original', originGenerationId: 'gen-original' }));
+    const { result, published } = await publish(
+      { title: fromPrompt, visibility: 'unlisted' },
+      { loadRemixRecipeTerms: paidTerms },
+    );
+
+    expect(result).toMatchObject({ ok: true });
+    expect(paidTerms).toHaveBeenCalled();
+    expect(published).toHaveBeenCalledWith(expect.objectContaining({
+      post: expect.objectContaining({ title: 'Image recipe', visibility: 'unlisted', prompt: null }),
+    }));
+  });
+
+  it('keeps the title of a creation shared by link that is no version of a paid recipe', async () => {
+    const { result, published } = await publish({ title: fromPrompt, visibility: 'unlisted' });
+
+    expect(result).toMatchObject({ ok: true });
+    expect(published).toHaveBeenCalledWith(expect.objectContaining({
+      post: expect.objectContaining({ title: fromPrompt, visibility: 'unlisted' }),
+    }));
+  });
+
   it('stores it as the recipe’s kind title, on the post and on the creation', async () => {
     const { result, published } = await publish({ title: fromPrompt, resourceBundle: paidRecipe() });
 

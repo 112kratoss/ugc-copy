@@ -1665,7 +1665,14 @@ export async function updateOwnerPostForRoute({
     // made public since this one read the post, so it is checked as a public
     // save unless it says private: the safety check, a remix's recipe terms and
     // the marketplace quality gate below. The composers always name one.
-    const checkedAsPublic = requestedVisibility !== 'private';
+    //
+    // A save that asks for a post shared by link ("Anyone with the link", owner
+    // 2026-12-02) is on show to whoever holds the link, so it keeps the safety
+    // check; it is listed nowhere and its recipe stays a draft, so the listing
+    // rules (a remix's recipe terms, the marketplace quality gate with its
+    // claimed handle and name) wait until it goes public.
+    const checkedAsShown = requestedVisibility !== 'private';
+    const checkedAsPublic = checkedAsShown && requestedVisibility !== 'unlisted';
 
     const nextCategory =
       post.post_format === 'text'
@@ -1721,9 +1728,13 @@ export async function updateOwnerPostForRoute({
     // 2026-10-29). The recipe this save leaves on the post counts: the one it
     // sends, else the stored one, which a visibility change republishes with the
     // post. A post with no creation has no prompt of its own to cut a title from.
+    // A version of someone's paid recipe shared by link has no live recipe to
+    // hold its prompt back, so its terms keep the prompt out of the title, as
+    // publish does (`paidVersionSharedByLink` there).
     const promptPrivateAfterSave = recipeKeepsPromptPrivate(hasResourceBundlePayload
       ? resourceBundle?.accessMode
-      : liveBundle?.access_mode);
+      : liveBundle?.access_mode)
+      || (nextVisibility === 'unlisted' && post.remix_recipe_mode === 'paid');
     let nextTitle = titleAsGiven;
     if (promptPrivateAfterSave && titleAsGiven && post.generation_id) {
       let titleSource: CreationTitleSource | null = null;
@@ -1783,7 +1794,7 @@ export async function updateOwnerPostForRoute({
         return { ok: false, status: 400, body: remixTermsRefusal };
       }
     }
-    const safetyViolation = checkedAsPublic
+    const safetyViolation = checkedAsShown
       ? getPublicUgcSafetyViolation({
           title: nextTitle,
           description: nextDescription,

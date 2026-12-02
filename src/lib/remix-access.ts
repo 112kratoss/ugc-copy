@@ -161,6 +161,49 @@ async function loadPostBundle(
   return data as RemixBundleRow | null;
 }
 
+/**
+ * Whether paid terms close a post's Remix to everyone but its creator: a paid
+ * recipe on it that is not live yet (neither published nor retired), or a
+ * creation that is a version of someone's paid recipe with no live paid recipe
+ * on its post. The gate's rule, kept in one place for the post page to ask too.
+ */
+export function paidTermsCloseRemix(
+  postBundle: Pick<RemixBundleRow, 'access_mode' | 'status' | 'retired_at'> | null,
+  remixRecipeMode: string | null | undefined,
+): boolean {
+  const paidRecipeNotLive = postBundle?.access_mode === 'paid'
+    && postBundle.status !== 'published'
+    && postBundle.status !== 'retired'
+    && !postBundle.retired_at;
+  const livePaidRecipe = postBundle?.status === 'published' && postBundle.access_mode === 'paid';
+  const paidVersionWithoutLivePaidRecipe = remixRecipeMode === 'paid' && !livePaidRecipe;
+  return paidRecipeNotLive || paidVersionWithoutLivePaidRecipe;
+}
+
+/**
+ * The same question for a post page: would the gate refuse a remix of this post
+ * on its paid terms? Asked of a post shared by link, where it is the standing
+ * state (a recipe is published only on a public post), so the page offers no
+ * Remix that would answer "not found". A read that fails reads as closed.
+ */
+export async function isPostRemixClosedByPaidTerms(
+  adminSupabase: SupabaseClient,
+  input: { postId: string; generationId: string | null },
+): Promise<boolean> {
+  if (!input.generationId) return false;
+  try {
+    const [postBundle, { data, error }] = await Promise.all([
+      loadPostBundle(adminSupabase, input.postId),
+      adminSupabase.from('generations').select('remix_recipe_mode').eq('id', input.generationId).maybeSingle(),
+    ]);
+    if (error) throw error;
+    return paidTermsCloseRemix(postBundle, (data as { remix_recipe_mode?: string | null } | null)?.remix_recipe_mode);
+  } catch (error) {
+    logBackendError('failed_to_read_paid_terms_for_post_remix', { error });
+    return true;
+  }
+}
+
 async function hasPurchasedBundle(
   adminSupabase: SupabaseClient,
   bundleId: string,
@@ -348,13 +391,7 @@ export async function resolveRemixAccess({
   // down after people bought it (retired) is their choice to stop selling, as
   // no recipe is. And a version of someone's paid recipe is remixed only through
   // a paid recipe live on its post, never as an open post.
-  const paidRecipeNotLive = postBundle?.access_mode === 'paid'
-    && postBundle.status !== 'published'
-    && postBundle.status !== 'retired'
-    && !postBundle.retired_at;
-  const paidVersionWithoutLivePaidRecipe = generation.remix_recipe_mode === 'paid'
-    && bundle?.access_mode !== 'paid';
-  if (paidRecipeNotLive || paidVersionWithoutLivePaidRecipe) {
+  if (paidTermsCloseRemix(postBundle, generation.remix_recipe_mode)) {
     return NOT_FOUND;
   }
   const viewerHasPurchased = bundle
