@@ -113,7 +113,7 @@ Notes on the table:
   - `expo-modules-core` got scene-aware geometry;
   - `expo-video` fixed fullscreen rotation asking the wrong scene for its geometry (#48316) and native controls not appearing on iOS 27 (#50486);
   - the release post covers the iPhone Duo.
-- **SDK 57 plus `enableSceneSupport` stays the fallback** if SDK 58's expo-router change (4.6) turns out to block the release.
+- **SDK 57 plus `enableSceneSupport` stays the fallback** if SDK 58's expo-router change (4.6) turns out to block the release. It needs `expo-build-properties`, which the app doesn't have yet, and on SDK 57 Expo's built-in scene delegate is used: no `SceneDelegate.swift` is generated.
 
 **Why not wait for SDK 59:** it is canary only, with no date, and would land too close to April.
 
@@ -135,6 +135,8 @@ The jump is three SDKs (55 to 58) and five React Native minors (0.83 to 0.88) in
 | `expo-video` | ~55.0.21 | ~58.0.14 |
 | `expo-notifications` | ~55.0.27 | ~58.1.10 |
 | `expo-updates` / `expo-dev-client` | ~55.0.33 / ~55.0.41 | ~58.0.23 / ~58.0.22 |
+
+**Also moving:** `@expo/ui` (the native menu) and `expo-observe` move with the SDK. In SDK 58 `Host` top-aligns its content on iOS, so check the native menu.
 
 **Packages that stay:**
 - **`@shopify/flash-list`** stays on 2.3.2. SDK 58.1 accepts `~2.3.2`, so its `expo.install.exclude` hold can go.
@@ -172,7 +174,7 @@ The jump is three SDKs (55 to 58) and five React Native minors (0.83 to 0.88) in
 
 ### 4.3 `ugc-mobile/patches/`
 
-There are 13 files. Each is named for the version it patches, so `patch-package` stops on every one until it is re-cut or removed.
+There are 13 files, each named for the version it patches. `patch-package` runs here without `--error-on-warn`, so a 55.x patch that still applies to 58 only prints a warning and lands; the install fails only when a patch no longer applies. Re-cut or delete every patch in the bump commit itself: the 55.x expo-notifications patch, for one, could otherwise land on top of Expo's own fix.
 
 | Patch | Platform | What it does | On SDK 58 |
 |---|---|---|---|
@@ -280,11 +282,10 @@ From a scan of 563 non-test `.ts` and `.tsx` files:
 
 ### 4.7 Tests and CI
 
-- **17 mobile test files pin versions or patch names**, and fail on the bump by design:
+- **18 mobile test files pin versions, patch names or upstream sources**, and fail on the bump by design:
   - `android-config`
   - `android-fullscreen-waiting-clip`
   - `android-large-screen-activity`
-  - `android-physical-profile`
   - `android-remote-video-still`
   - `android-scroll-clamp-patch`
   - `android-video-view-touch-end`
@@ -295,15 +296,15 @@ From a scan of 563 non-test `.ts` and `.tsx` files:
   - `ios-light-video-view`
   - `ios-notification-delegates-lock`
   - `ios-video-cache-patch`
-  - `native-preview-playback-hook`
   - `production-release-readiness`
-  - `recoverable-video-preview-android-fullscreen`
+  - `appearance-native-config` (expects `expo-navigation-bar` ~55)
+  - `ios-hermes-source-map-plugin`, `android-light-player-view` and `video-player-cache-coverage` (they read upstream source files in `node_modules`)
 - **Quality's mobile job** runs:
   - `expo install --check` and expo-doctor, both offline;
   - `expo prebuild --clean` and `expo export`;
   - the advisory fingerprint comparison.
 - **Expo's live version list** (`scripts/expo-live-versions.mjs --gate`) gates the PR that raises the app version. Run the check online once at the upgrade.
-- **The store workflow** pins `eas-cli@21.2.0`. Confirm it builds SDK 58 on the Xcode 27 image, or bump it.
+- **The store workflow** pins `eas-cli@21.2.0`, and `eas.json` pins `cli.version` to `21.2.0` too. Confirm it builds SDK 58 on the Xcode 27 image, or bump both together: a mismatch makes the store build refuse to run.
 - **Pin the iOS image in `eas.json`**, for example `macos-tahoe-26.6-xcode-27.2`, so the Xcode version is chosen rather than a default.
 
 ### 4.8 The dev Mac
@@ -372,7 +373,7 @@ The sequence keeps these rules:
 0. **Decisions** (section 7).
 1. **Android 0.1.10 ships on SDK 55** when Play's review clears, with the experiments still parked. This plan doesn't change it (decision 3).
 2. **Upgrade branch, not merged.** Use `mobile/expo-sdk-58`, in a worktree.
-   - **The bump.** In `ugc-mobile`, run `./node_modules/.bin/expo install expo@~58.1.0 --fix` online. The Bash guard blocks the `npx` form.
+   - **The bump.** `react-native` is in `expo.install.exclude` (`ugc-mobile/package.json`, and `DURABLE` in `expo-install-exclude.test.ts`), so `--fix` alone leaves it on 0.83.10. Take it out of the exclude list for the bump (or install `react-native@0.88.1` explicitly), run `./node_modules/.bin/expo install expo@~58.1.0 --fix` online in `ugc-mobile`, then put the exclusion back for the new pin. The Bash guard blocks the `npx` form.
    - **Its checks.** The offline check, expo-doctor and `scripts/verify-ota-target.mjs --set-aside`.
    - **JavaScript.** The changes in 4.6, with the `fetch` opt-out.
    - **Native.**
@@ -406,7 +407,7 @@ The sequence keeps these rules:
      - background and foreground;
      - an update applied to the new binary;
      - Hermes memory.
-5. **Review.** The diff is over 300 lines and touches the release pipeline, so AGENTS.md counts it as risky. Use one fresh-context Opus reviewer (owner, 2026-11-04), unless the owner asks for `max`.
+5. **Review.** The diff is far over 300 lines, so AGENTS.md calls for `/code-review max` (it does not count the release pipeline itself as risky). The owner's 2026-11-04 rule asks for a single reviewer instead, so ask the owner which applies before the review starts.
 6. **Release.**
    - **Version.** Bump to 0.1.11, with the `ota-targets.json` entries in the commit that ships.
    - **Merge** on the owner's word.
