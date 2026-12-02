@@ -20,24 +20,6 @@
 
 export const UNKNOWN_PROVIDER_FAILURE = 'Unknown error';
 
-/**
- * A run whose result the results check could not judge in time
- * (`GENERATION_OUTPUT_CHECK_LAST_IMPORT_ATTEMPT`): never shown unchecked, so it
- * is not kept. Unlike a block, the same run may well pass when asked again.
- */
-export const GENERATION_OUTPUT_UNCHECKED_MESSAGE =
-  'Magic Booklet couldn’t check this creation in time, so it wasn’t kept. Try again in a moment.';
-
-/**
- * A run whose result the results check blocked (`generation-output-check`). Kept
- * here, beside the provider refusals, so a creator page reads it as one that the
- * same run meets again. Like them it leaves the credits to the creator pages,
- * which already say they are back.
- */
-export const GENERATION_OUTPUT_BLOCKED_MESSAGE =
-  'Magic Booklet can’t show this creation: our check found nudity, see-through clothing or sexual content in it, '
-  + 'which we don’t make. Change your prompt or picture and try again.';
-
 type ProviderFailureRule = {
   readonly patterns: readonly RegExp[];
   readonly message: string;
@@ -74,12 +56,6 @@ const PROVIDER_FAILURE_RULES: readonly ProviderFailureRule[] = [
       /safety system/i,
     ],
     message: 'This model’s safety check blocked this creation. Change your prompt or picture and try again.',
-    retryable: false,
-  },
-  {
-    // Our own results check, stored in its own words: no provider says this.
-    patterns: [],
-    message: GENERATION_OUTPUT_BLOCKED_MESSAGE,
     retryable: false,
   },
 ];

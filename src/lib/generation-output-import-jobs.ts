@@ -19,8 +19,6 @@ export type GenerationOutputImportJob = {
   provider_completed_at: string | null;
   status: 'pending' | 'processing' | 'succeeded' | 'failed' | 'cancelled';
   attempt_count: number;
-  /** What the last try failed with; the results check reads its own record of a block here. */
-  last_error?: string | null;
 };
 
 export async function enqueueGenerationOutputImportJob(params: {

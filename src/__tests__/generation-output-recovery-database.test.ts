@@ -17,11 +17,6 @@ vi.mock('@/lib/provider-fetch', async (original) => ({
   fetchWithProviderRetry: (...args: unknown[]) => provider.fetch(...args),
 }));
 vi.mock('@/lib/completed-remix-notification', () => ({ notifyCompletedRemix: vi.fn() }));
-// The results check sends each render to Kie for a verdict; here it lets every render through.
-vi.mock('@/lib/generation-output-check', async (original) => ({
-  ...await original<typeof import('@/lib/generation-output-check')>(),
-  checkGenerationOutput: vi.fn(async () => ({ outcome: 'allowed' as const })),
-}));
 
 const connectionString = process.env.SUPABASE_TEST_DB_URL;
 describe.skipIf(!connectionString)('generation output recovery with real queue and settlement SQL', () => {

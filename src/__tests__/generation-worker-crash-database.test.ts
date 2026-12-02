@@ -33,12 +33,6 @@ vi.mock('@/lib/generation-video-preview', () => ({
 vi.mock('@/lib/generation-media-preview', () => ({
   createGenerationImagePreviewFromFile: vi.fn().mockResolvedValue(null),
 }));
-// The results check sends each render to Kie for a verdict, an outside service
-// like the media transport above. Here it lets every render through.
-vi.mock('@/lib/generation-output-check', async (original) => ({
-  ...(await original<typeof import('@/lib/generation-output-check')>()),
-  checkGenerationOutput: vi.fn(async () => ({ outcome: 'allowed' as const })),
-}));
 
 vi.mock('@/lib/provider-admission', async (original) => ({
   ...(await original<typeof import('@/lib/provider-admission')>()),
