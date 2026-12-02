@@ -107,10 +107,14 @@ export function buildSearchPostPin(
 /** The shape a text post's plate is drawn at in the masonry: a little taller than wide. */
 export const SEARCH_TEXT_PIN_ASPECT_RATIO = 0.8;
 
-/** The height a pin's picture takes at a column's width. */
-export function searchPostPinMediaHeight(pin: SearchPostPin, columnWidth: number): number {
+/**
+ * The height a pin's picture takes at a column's width, no taller than
+ * `maxHeight` (a phone's 320 unless given; `searchPostMaxMediaHeight` in
+ * `lib/search-post-grid.ts` gives a wider window's).
+ */
+export function searchPostPinMediaHeight(pin: SearchPostPin, columnWidth: number, maxHeight?: number): number {
   if (!pin.card) return Math.round(columnWidth / SEARCH_TEXT_PIN_ASPECT_RATIO);
-  return getShowcaseMediaHeight(pin.card, columnWidth);
+  return getShowcaseMediaHeight(pin.card, columnWidth, undefined, maxHeight);
 }
 
 // The lines under a pin's picture, as `components/search-post-masonry.tsx`
