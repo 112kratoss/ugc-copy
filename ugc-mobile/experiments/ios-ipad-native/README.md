@@ -1,6 +1,12 @@
+> **Graduated on 2026-12-03** on `mobile/expo-sdk-58` (Track C3 of `archive/foldables-and-tablets-2026-12-01/production-plan-2026-12-02.md` in the parent folder), for iOS store build 0.1.11. `app.json` now has `ios.supportsTablet: true` and all four orientations under `UISupportedInterfaceOrientations~ipad`; iPhones stay portrait, and `UIRequiresFullScreen` stays off. `app-json-changes.json`, which held the edits, is gone, so "How to apply" below is history.
+>
+> - **Shipping still waits on the owner's condition for D5:** Track B passing on the iPad Air 11-inch (M3) and iPad Pro 13-inch simulators (C5), then the 13-inch screenshot set (Track D). From the first version on the store it cannot be undone (below).
+> - **Point 3 below is answered by SDK 58.** Its prebuild generates `SceneDelegate.swift` and a `UIApplicationSceneManifest`, with `UIApplicationSupportsMultipleScenes` false: one window, which iPadOS 26 can still resize.
+> - **Not yet built or run.** Nothing native was built for C3.
+
 # iPad as a native app
 
-Status: **planned and parked (2026-12-02). Not yet built or run.** This is Phase 2 of the foldables and tablets plan (`archive/foldables-and-tablets-2026-12-01/` in the parent folder). The owner gave full permission for the plan on 2026-12-02. It is decision 2 there, recommended once Phase 1 passes on the iPad Air 11-inch.
+Status (before graduating): **planned and parked (2026-12-02). Not yet built or run.** This is Phase 2 of the foldables and tablets plan (`archive/foldables-and-tablets-2026-12-01/` in the parent folder). The owner gave full permission for the plan on 2026-12-02. It is decision 2 there, recommended once Phase 1 passes on the iPad Air 11-inch.
 
 Today the app is iPhone-only (`ios.supportsTablet: false`, portrait only), and an iPad runs it in a compatibility window. That window is what Apple's reviewer has seen on an iPad Air 11-inch (M3). The edits in `app-json-changes.json` make it an iPad app.
 
