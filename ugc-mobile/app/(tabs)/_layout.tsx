@@ -6,6 +6,7 @@ import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanima
 import { screenErrorLayout } from '@/components/app-error-boundary';
 import { MagicTabBar } from '@/components/magic-tab-bar';
 import { useReducedMotion } from '@/lib/motion';
+import { tabRouteCoversNavigation, tabSceneMarginLeft } from '@/lib/app-shell-layout';
 import { AppShellProvider } from '@/lib/app-shell-provider';
 import { useAppTheme } from '@/lib/theme-context';
 import { useAppShell } from '@/lib/use-content-frame';
@@ -60,27 +61,31 @@ function ShellTabs() {
       backBehavior="history"
       tabBar={(props) => (
         // Keep one stable tab-bar tree across route fades; MagicTabBar owns
-        // invisibility and inertness while the focused creator workspace is up.
+        // invisibility and inertness while a route that covers the navigation
+        // (the creator workspace) is up.
         <MagicTabBar
           {...props}
-          hidden={props.state.routes[props.state.index]?.name === 'creator'}
+          hidden={tabRouteCoversNavigation(props.state.routes[props.state.index]?.name)}
         />
       )}
-      screenOptions={({ route }) => ({
-        // Android changes content immediately; the custom dock provides the
-        // transition feedback without making the page wait for a fade.
-        animation: reducedMotion ? 'none' : Platform.OS === 'android' ? 'none' : 'fade',
-        headerShown: false,
-        headerStyle: { backgroundColor: theme.colors.background },
-        headerTintColor: theme.colors.text,
+      screenOptions={({ route }) => {
         // A tab screen beside the rail or the sidebar starts where they end, laid
-        // out once for its frame at a fold, a turn or a fold of the sidebar.
-        // Create covers the navigation (`CoversNavigation`) and keeps the
-        // window, and the dock takes nothing from the side.
-        sceneStyle: shell.navigationWidth > 0 && route.name !== 'creator'
-          ? { backgroundColor: theme.colors.background, marginLeft: shell.navigationWidth }
-          : { backgroundColor: theme.colors.background },
-      })}>
+        // out once for its frame at a fold, a turn or a fold of the sidebar. A
+        // route that covers the navigation (`TAB_ROUTES_COVERING_NAVIGATION`,
+        // Create) keeps the window, and the dock takes nothing from the side.
+        const marginLeft = tabSceneMarginLeft(shell, route.name);
+        return {
+          // Android changes content immediately; the custom dock provides the
+          // transition feedback without making the page wait for a fade.
+          animation: reducedMotion ? 'none' : Platform.OS === 'android' ? 'none' : 'fade',
+          headerShown: false,
+          headerStyle: { backgroundColor: theme.colors.background },
+          headerTintColor: theme.colors.text,
+          sceneStyle: marginLeft > 0
+            ? { backgroundColor: theme.colors.background, marginLeft }
+            : { backgroundColor: theme.colors.background },
+        };
+      }}>
       <Tabs.Screen
         name="index"
         options={{

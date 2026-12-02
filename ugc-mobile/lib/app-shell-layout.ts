@@ -141,6 +141,31 @@ export function appShellFor(window: WindowSize, options: AppShellOptions = {}): 
   };
 }
 
+/**
+ * The tab routes that cover the navigation (the plan's decision D3): Create.
+ * One list, read by the three places a covering route needs: the tabs layout
+ * keeps its scene the whole window (`tabSceneMarginLeft`) and hides the
+ * navigation over it (`MagicTabBar`'s `hidden`), and the frame guard
+ * (`__tests__/tab-screens-read-content-frame.test.ts`) holds exactly these
+ * routes to drawing `CoversNavigation`, under which they lay out for the
+ * window. A route added here and not there, or there and not here, fails it.
+ */
+export const TAB_ROUTES_COVERING_NAVIGATION: readonly string[] = ['creator'];
+
+/** Whether this tab route covers the navigation (`TAB_ROUTES_COVERING_NAVIGATION`). */
+export function tabRouteCoversNavigation(route: string | undefined): boolean {
+  return route !== undefined && TAB_ROUTES_COVERING_NAVIGATION.includes(route);
+}
+
+/**
+ * Where a tab route's scene starts from the window's left: where the rail or
+ * the sidebar ends, the inset it runs under included. A covering route keeps
+ * the window, and the dock takes nothing from the side.
+ */
+export function tabSceneMarginLeft(shell: AppShellLayout, route: string | undefined): number {
+  return tabRouteCoversNavigation(route) ? 0 : shell.navigationWidth;
+}
+
 /** The room kept free under a tab screen's content for what the navigation draws over it. */
 export interface TabContentBottomRoom {
   /**

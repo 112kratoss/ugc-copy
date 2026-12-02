@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, normalize, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { TAB_ROUTES_COVERING_NAVIGATION } from '../lib/app-shell-layout';
+
 /**
  * Tab screens are laid out in the content frame, never in the window
  * (foldables and tablets plan, W0). From W1 a rail or a sidebar takes width
@@ -28,6 +30,13 @@ const TAB_ROUTES = readdirSync(join(ROOT, TAB_DIR))
   .map((file) => `${TAB_DIR}/${file}`);
 
 /**
+ * The tab routes that cover the navigation: the list the tabs layout reads to
+ * keep their scene the window and hide the navigation over them
+ * (`TAB_ROUTES_COVERING_NAVIGATION`, `lib/app-shell-layout.ts`).
+ */
+const COVERING_ROUTES = TAB_ROUTES_COVERING_NAVIGATION.map((route) => `${TAB_DIR}/${route}.tsx`);
+
+/**
  * Modules a tab screen reaches that are drawn over the whole window, or that
  * ask a question about the window and not about the room a tab screen has.
  * Their reads of the window are theirs by meaning, and what they import is
@@ -45,11 +54,11 @@ const WINDOW_SURFACES: {
     file: 'lib/use-content-frame.tsx',
     why: 'The source of the frame: it reads the window and takes the navigation from it (`appShellFor`), and is the window outside the tabs.',
   },
-  {
-    file: 'app/(tabs)/creator.tsx',
-    why: 'Create covers the navigation (decision D3): the route draws `CoversNavigation`, under which every frame read is the window.',
-    coversNavigation: true,
-  },
+  ...COVERING_ROUTES.map((file) => ({
+    file,
+    why: 'Covers the navigation (decision D3, `TAB_ROUTES_COVERING_NAVIGATION`): the route draws `CoversNavigation`, under which every frame read is the window, and the tabs layout keeps its scene the window.',
+    coversNavigation: true as const,
+  })),
   {
     file: 'components/media-creation-screen.tsx',
     why: 'Create covers the navigation: drawn only under `CoversNavigation` on the Create tab and on pushed creator routes.',
@@ -462,6 +471,17 @@ describe('tab screens read the content frame', () => {
         expect(windowSizeReads(read(entry.file)).length, `${entry.file} reads the window`).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('has the routes on the covering list, and only those, draw CoversNavigation', () => {
+    // The tabs layout keeps a listed route's scene the window and hides the
+    // navigation over it (`__tests__/tabs-layout-scenes.test.tsx`). A route
+    // drawing `CoversNavigation` off the list would lay out for the window in
+    // a scene beside the rail; one on the list without it, for a frame the
+    // rail no longer takes from it.
+    for (const file of COVERING_ROUTES) expect(TAB_ROUTES).toContain(file);
+    const drawing = TAB_ROUTES.filter((file) => /<CoversNavigation>/.test(withoutComments(read(file))));
+    expect(drawing.sort()).toEqual([...COVERING_ROUTES].sort());
   });
 
   it('draws a covering surface on a tab only under the route that covers the navigation', () => {

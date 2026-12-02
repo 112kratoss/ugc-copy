@@ -21,9 +21,11 @@ export const AppShellContext = createContext<AppShellLayout | null>(null);
  * window and `useAppShell()` the dock's shell of it. So a screen drawn both on a
  * tab and on a pushed route (Create's creators, also at `create/[tool]`) lays
  * out the same in both, and none of it is centred in room the rail would leave.
- * `app/(tabs)/_layout.tsx` keeps a covering route's scene the whole window and
- * hides the navigation over it; `__tests__/tab-screens-read-content-frame.test.ts`
- * holds the Create route to drawing this.
+ * A tab route that draws this is on `TAB_ROUTES_COVERING_NAVIGATION`
+ * (`lib/app-shell-layout.ts`), the list `app/(tabs)/_layout.tsx` reads to keep
+ * the route's scene the whole window and hide the navigation over it;
+ * `__tests__/tab-screens-read-content-frame.test.ts` holds the routes that draw
+ * this and the list to each other.
  */
 export function CoversNavigation({ children }: { children: ReactNode }) {
   return <AppShellContext.Provider value={null}>{children}</AppShellContext.Provider>;
