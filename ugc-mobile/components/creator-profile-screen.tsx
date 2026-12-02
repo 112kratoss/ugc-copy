@@ -6,7 +6,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Stack, router } from 'expo-router';
 import { ChevronRight, ExternalLink, Globe, Heart, ImageIcon, Layers3, Lock, MapPin, MoreVertical, Pencil, Play, Repeat2 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Linking, Platform, Pressable, Share, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -53,6 +53,9 @@ import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
 import { env } from '@/lib/env';
 import { formatCompactCount } from '@/lib/home-view-model';
 import { MediaZoomSourceView, MediaZoomSurface, useMediaZoomSource } from '@/components/media-zoom';
+import { CREATOR_GRID_GAP, creatorGridLayout } from '@/lib/profile-grid-layout';
+import { readableColumnMaxWidth } from '@/lib/window-class';
+import { installKeyedMasonryLayouts } from '@/lib/keyed-masonry-layouts';
 import { mediaItemAspectRatio, showcaseMediaZoomPreview } from '@/lib/media-zoom-transition';
 import { buildImmersiveShowcaseItems, showcaseFeedItemOpenHref } from '@/lib/immersive-preview-view-model';
 import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
@@ -84,13 +87,17 @@ const CREATOR_PROFILE_PAGES: ProfilePageAdapter<CreatorProfileResponse, Showcase
     return Number.isFinite(parsed) ? parsed : 0;
   },
 };
-const GRID_GAP = 10;
 const LOAD_MORE_COOLDOWN_MS = 800;
 /** A grid tile's picture is 4:5 across the tile, over a caption block at least this tall (`CreatorPostTile`). */
 const TILE_PICTURE_ASPECT = 1.25;
 /** Where a text tile's writing starts when a recipe chip sits in its top corner. */
 const TEXT_PLATE_TOP_UNDER_CHIP = 44;
 const TILE_CAPTION_MIN_HEIGHT = 92;
+
+// Rule 5 of lib/keyed-masonry-layouts.ts keeps the grid's place through a fold,
+// an unfold or a turn. Metro evaluates a module only when it is first used, so
+// the patch is installed with this screen, not left to Explore's first visit.
+installKeyedMasonryLayouts();
 
 type CreatorTool = CreatorProfileStats['toolsUsed'][number];
 type CreatorListItem =
@@ -107,10 +114,13 @@ type CreatorListItem =
  * the header, under the key it keeps once the page is read, so it is filled
  * in rather than drawn again, and tile-shaped stand-ins until the posts come.
  */
-const OPENING_LIST_ITEMS: CreatorListItem[] = [
-  { kind: 'header', key: 'header' },
-  ...Array.from({ length: 6 }, (_, index) => ({ kind: 'placeholder' as const, key: `placeholder:${index}`, index })),
-];
+function openingListItems(columns: number): CreatorListItem[] {
+  // Three rows of stand-ins: six in a phone's two columns.
+  return [
+    { kind: 'header', key: 'header' },
+    ...Array.from({ length: columns * 3 }, (_, index) => ({ kind: 'placeholder' as const, key: `placeholder:${index}`, index })),
+  ];
+}
 
 export function CreatorProfileScreen({
   initialTab = 'creations',
@@ -146,9 +156,18 @@ export function CreatorProfileScreen({
   const requestNextPageRef = useRef<() => void>(() => undefined);
   const { askAgainIn, cancel: cancelAskAgain } = useAskAgainAfterCooldown(requestNextPageRef);
   const bottomInset = resolvedBottomInset(insets.bottom);
-  const contentWidth = Math.min(width, 430);
-  const horizontalPadding = contentWidth < 390 ? 14 : 16;
-  const tileWidth = Math.floor((contentWidth - horizontalPadding * 2 - GRID_GAP) / 2);
+  // Two columns on a phone's page, as always; more across a wider window, each
+  // tile about a phone's (`lib/profile-grid-layout.ts`). A change of columns
+  // keeps the reader's place through FlashList's own
+  // `maintainVisibleContentPosition`, which this list leaves on, with rule 5 of
+  // `lib/keyed-masonry-layouts.ts` drawing the tiles where its correction lands.
+  const { columns, listPadding: horizontalPadding, tileWidth, listMaxWidth } = creatorGridLayout(width);
+  // The header, the tabs and the rows that read across sit in the readable
+  // column of a wider window, centred over the grid.
+  const readableWidth = readableColumnMaxWidth(width);
+  const readable = (node: ReactElement) => (readableWidth === null ? node : (
+    <View style={{ width: '100%', maxWidth: readableWidth, alignSelf: 'center' }}>{node}</View>
+  ));
   const queryKey = useMemo(() => creatorProfileGridQueryKey(username), [username]);
   // The reel opened on this page reads the same query, so the page size and
   // the key come from one place: two sizes would leave a gap at a refetch.
@@ -175,7 +194,7 @@ export function CreatorProfileScreen({
   const blockedByViewer = Boolean(data?.viewer.blockedByViewer);
   const listItems = useMemo<CreatorListItem[]>(() => {
     // Not read yet: the tabs, their counts and the posts wait for the read.
-    if (!hasPage) return OPENING_LIST_ITEMS;
+    if (!hasPage) return openingListItems(columns);
     // Someone the viewer blocked: who they are and the way to undo it, and
     // none of their work (the server sends none).
     if (blockedByViewer) return [{ kind: 'header', key: 'header' }, { kind: 'blocked', key: 'blocked' }];
@@ -189,7 +208,7 @@ export function CreatorProfileScreen({
       { kind: 'tabs', key: 'tabs' },
       ...(content.length ? content : [{ kind: 'empty', key: 'empty', tab: activeTab } as const]),
     ];
-  }, [activeTab, blockedByViewer, currentTabItems, data?.stats?.toolsUsed, hasPage]);
+  }, [activeTab, blockedByViewer, columns, currentTabItems, data?.stats?.toolsUsed, hasPage]);
 
   // Coming back to the screen, or following, refreshes the first page and
   // merges it over the cached pages (the profile dashboard's pattern, audit
@@ -527,7 +546,7 @@ export function CreatorProfileScreen({
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         <Stack.Screen options={{ title: 'Creator' }} />
         {ownBar ? <CreatorTopBar topInset={topInset} /> : null}
-        <CreatorProfileSkeleton />
+        <CreatorProfileSkeleton columns={columns} readableMaxWidth={readableWidth} />
       </View>
     );
   }
@@ -545,7 +564,7 @@ export function CreatorProfileScreen({
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         <Stack.Screen options={{ title: 'Creator' }} />
         {ownBar ? <CreatorTopBar topInset={topInset} /> : null}
-        <View style={{ flex: 1, paddingTop: 16, paddingHorizontal: 16, gap: appTheme.spacing.gap }}>
+        <View style={{ flex: 1, paddingTop: 16, paddingHorizontal: 16, gap: appTheme.spacing.gap, ...(readableWidth === null ? null : { width: '100%', maxWidth: readableWidth + 32, alignSelf: 'center' }) }}>
         <StatusBlock
           tone={notFound ? 'neutral' : 'danger'}
           title={failure.title}
@@ -567,7 +586,7 @@ export function CreatorProfileScreen({
     if (item.kind === 'header') {
       return (
         <View style={{ paddingBottom: 14 }}>
-          <CreatorHeader
+          {readable(<CreatorHeader
             data={data ?? null}
             followError={followError}
             isFollowLoading={followMutation.isPending}
@@ -578,7 +597,7 @@ export function CreatorProfileScreen({
             safetyMenu={safetyMenu}
             onShareProfile={handleShareProfile}
             socialLinks={socialLinks}
-          />
+          />)}
         </View>
       );
     }
@@ -592,7 +611,7 @@ export function CreatorProfileScreen({
           accessible={announces}
           accessibilityRole={announces ? 'progressbar' : undefined}
           accessibilityLabel={announces ? 'Loading posts' : ''}
-          style={{ paddingHorizontal: GRID_GAP / 2, paddingBottom: GRID_GAP }}
+          style={{ paddingHorizontal: CREATOR_GRID_GAP / 2, paddingBottom: CREATOR_GRID_GAP }}
         >
           <SkeletonBone width={tileWidth} height={tilePictureHeight + TILE_CAPTION_MIN_HEIGHT} radius={appTheme.radii.lg} />
         </View>
@@ -602,18 +621,18 @@ export function CreatorProfileScreen({
       if (!data) return null;
       return (
         <View style={{ backgroundColor: theme.colors.background, paddingBottom: 12 }}>
-          <CreatorTabs activeTab={activeTab} data={data} onChange={setActiveTab} />
+          {readable(<CreatorTabs activeTab={activeTab} data={data} onChange={setActiveTab} />)}
         </View>
       );
     }
     if (item.kind === 'tool') {
-      return <CreatorToolRow tool={item.tool} />;
+      return readable(<CreatorToolRow tool={item.tool} />);
     }
     if (item.kind === 'blocked') {
-      return <CreatorBlockedPanel onUnblock={handleUnblockUser} unblocking={unblocking} username={headerProfile.username} />;
+      return readable(<CreatorBlockedPanel onUnblock={handleUnblockUser} unblocking={unblocking} username={headerProfile.username} />);
     }
     if (item.kind === 'empty') {
-      return (
+      return readable(
         <EmptyState
           icon={item.tab === 'unlocks' ? <Lock size={appTheme.icon.hero} color={theme.colors.faint} /> : item.tab === 'tools' ? <Layers3 size={appTheme.icon.hero} color={theme.colors.faint} /> : <ImageIcon size={appTheme.icon.hero} color={theme.colors.faint} />}
           title={item.tab === 'unlocks' ? 'No recipes yet' : item.tab === 'tools' ? 'No tagged tools yet' : 'No posts yet'}
@@ -627,7 +646,7 @@ export function CreatorProfileScreen({
     }
 
     return (
-      <View style={{ paddingHorizontal: GRID_GAP / 2, paddingBottom: GRID_GAP }}>
+      <View style={{ paddingHorizontal: CREATOR_GRID_GAP / 2, paddingBottom: CREATOR_GRID_GAP }}>
         <CreatorPostTile
           activeVideoPreview={isFocused && activeVideoItemId === item.item.id}
           item={item.item}
@@ -655,7 +674,7 @@ export function CreatorProfileScreen({
         extraData={`${activeTab}:${activeVideoItemId ?? ''}:${isFocused}`}
         getItemType={(item) => item.kind}
         keyExtractor={(item) => item.key}
-        numColumns={2}
+        numColumns={columns}
         onContentSizeChange={keepScrollWithinContent}
         onEndReached={requestNextPage}
         // Two screens of runway: a third of one ran out under a fling on the
@@ -664,7 +683,7 @@ export function CreatorProfileScreen({
         onRefresh={handleRefresh}
         onViewableItemsChanged={onViewableItemsChanged}
         overrideItemLayout={(layout, item) => {
-          if (item.kind !== 'post' && item.kind !== 'placeholder') layout.span = 2;
+          if (item.kind !== 'post' && item.kind !== 'placeholder') layout.span = columns;
         }}
         refreshing={pullRefreshing}
         renderItem={renderItem}
@@ -672,7 +691,7 @@ export function CreatorProfileScreen({
         // The tabs stick; a blocked creator's page has none, nor a page not read yet.
         stickyHeaderIndices={blockedByViewer || !hasPage ? undefined : [1]}
         viewabilityConfig={viewabilityConfig}
-        style={{ flex: 1, width: '100%', maxWidth: 430, alignSelf: 'center', backgroundColor: theme.colors.background }}
+        style={{ flex: 1, width: '100%', maxWidth: listMaxWidth ?? undefined, alignSelf: 'center', backgroundColor: theme.colors.background }}
         contentContainerStyle={{
           paddingTop: 12,
           paddingHorizontal: horizontalPadding,

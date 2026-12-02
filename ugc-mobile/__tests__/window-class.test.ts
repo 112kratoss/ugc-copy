@@ -4,6 +4,8 @@ import {
   adaptiveGridColumns,
   EXPANDED_WINDOW_MIN_WIDTH,
   MEDIUM_WINDOW_MIN_WIDTH,
+  READABLE_COLUMN_MAX_WIDTH,
+  readableColumnMaxWidth,
   windowClassFor,
   type AdaptiveGrid,
 } from '../lib/window-class';
@@ -49,6 +51,16 @@ describe('adaptiveGridColumns', () => {
     expect(adaptiveGridColumns(1024, grid)).toBe(5);
     expect(adaptiveGridColumns(1280, grid)).toBe(6);
     expect(adaptiveGridColumns(3000, grid)).toBe(6);
+  });
+
+  it('never caps the readable column of a compact window, and caps every wider one at 640', () => {
+    expect(READABLE_COLUMN_MAX_WIDTH).toBe(640);
+    for (let width = 0; width < MEDIUM_WINDOW_MIN_WIDTH; width += 1) {
+      expect(readableColumnMaxWidth(width)).toBeNull();
+    }
+    for (const width of [600, 701, 800, 840, 1280, 2000]) {
+      expect(readableColumnMaxWidth(width)).toBe(640);
+    }
   });
 
   it('only ever adds columns as the window widens', () => {

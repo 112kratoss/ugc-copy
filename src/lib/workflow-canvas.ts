@@ -45,7 +45,10 @@ export type WorkflowNodeKind =
   | 'sound-effects-generate'
   | 'approval-gate'
   | 'note'
-  | 'group';
+  | 'group'
+  // Utility steps (plan §3.5): cut media on the server with ffmpeg, free.
+  | 'video-frame'
+  | 'video-trim';
 
 export type WorkflowHandleType =
   | 'text'
@@ -310,6 +313,46 @@ export interface GroupNodeData extends BaseWorkflowNodeData {
   color: string;
 }
 
+/**
+ * Where a frame step takes its picture: the clip's first frame, its last (the last frame of one
+ * clip as the next clip's start frame chains them), or the one shown `atSeconds` into it.
+ */
+export type WorkflowFramePosition = 'first' | 'last' | 'at';
+
+/** A utility step: one picture of a clip, made on the server with ffmpeg (media-edit.ts). */
+export interface VideoFrameNodeData extends BaseWorkflowNodeData {
+  position: WorkflowFramePosition;
+  atSeconds: number;
+}
+
+/** A utility step: the part of a clip from `startSeconds` to `endSeconds`, or to its end when null. */
+export interface VideoTrimNodeData extends BaseWorkflowNodeData {
+  startSeconds: number;
+  endSeconds: number | null;
+}
+
+/**
+ * The utility steps. They run inside the run worker, on the server, with no provider and no
+ * credits (owner, 2026-12-01: free, with caps), and published canvas templates refuse them.
+ */
+export const WORKFLOW_UTILITY_NODE_KINDS = ['video-frame', 'video-trim'] as const;
+export type WorkflowUtilityNodeKind = typeof WORKFLOW_UTILITY_NODE_KINDS[number];
+
+/**
+ * The longest clip a utility step takes (owner, 2026-12-01). `MEDIA_EDIT_MAX_INPUT_SECONDS`
+ * (media-edit.ts) is what the server holds a run to; this is what the canvas says before one,
+ * and workflow-utility-steps.test.ts holds the two equal.
+ */
+export const WORKFLOW_UTILITY_MAX_INPUT_SECONDS = 60;
+
+export function isWorkflowUtilityNodeKind(value: unknown): value is WorkflowUtilityNodeKind {
+  return (WORKFLOW_UTILITY_NODE_KINDS as readonly string[]).includes(String(value));
+}
+
+export function isWorkflowUtilityNode(node: Pick<WorkflowCanvasNode, 'type'>): boolean {
+  return isWorkflowUtilityNodeKind(node.type);
+}
+
 export type WorkflowNodeData =
   | TextInputNodeData
   | NoteNodeData
@@ -323,7 +366,9 @@ export type WorkflowNodeData =
   | MusicGenerateNodeData
   | SoundEffectsGenerateNodeData
   | ApprovalGateNodeData
-  | GroupNodeData;
+  | GroupNodeData
+  | VideoFrameNodeData
+  | VideoTrimNodeData;
 
 export type WorkflowCanvasNode = Node<WorkflowNodeData, WorkflowNodeKind>;
 export type WorkflowCanvasEdge = Edge;
@@ -499,6 +544,14 @@ const WORKFLOW_NODE_HANDLE_SCHEMAS: Record<WorkflowNodeKind, WorkflowNodeHandleS
     inputs: ['image', 'video'],
     outputs: ['image', 'video'],
   },
+  'video-frame': {
+    inputs: ['video'],
+    outputs: ['image'],
+  },
+  'video-trim': {
+    inputs: ['video'],
+    outputs: ['video'],
+  },
 };
 
 const EMPTY_RUN_STATE: WorkflowNodeRunState = {
@@ -663,6 +716,11 @@ function createNodeData(type: WorkflowNodeKind): WorkflowNodeData {
       return { title: 'Note', subtitle: 'Canvas note', text: 'Use this space for instructions, references, or team context.', runState: createNodeRunState() };
     case 'group':
       return { title: 'Group', subtitle: 'Visual grouping', color: 'amber', runState: createNodeRunState() };
+    case 'video-frame':
+      // The last frame by default: the one that starts the next clip of a chain.
+      return { title: 'Take a frame', subtitle: 'From a clip', position: 'last', atSeconds: 0, runState: createNodeRunState() };
+    case 'video-trim':
+      return { title: 'Trim', subtitle: 'Part of a clip', startSeconds: 0, endSeconds: null, runState: createNodeRunState() };
   }
 }
 
@@ -1298,7 +1356,38 @@ export function normalizeNodeData(type: WorkflowNodeKind, data?: Partial<Workflo
       };
     case 'group':
       return { ...(base as GroupNodeData), ...assistantMetadata, title, subtitle, color: typeof (data as GroupNodeData | undefined)?.color === 'string' ? (data as GroupNodeData).color : (base as GroupNodeData).color, runState };
+    case 'video-frame': {
+      const frame = data as Partial<VideoFrameNodeData> | undefined;
+      return {
+        ...(base as VideoFrameNodeData),
+        ...assistantMetadata,
+        title,
+        subtitle,
+        position: frame?.position === 'first' || frame?.position === 'at' ? frame.position : 'last',
+        atSeconds: normalizeUtilitySeconds(frame?.atSeconds) ?? 0,
+        runState,
+      };
+    }
+    case 'video-trim': {
+      const trim = data as Partial<VideoTrimNodeData> | undefined;
+      const endSeconds = normalizeUtilitySeconds(trim?.endSeconds);
+      return {
+        ...(base as VideoTrimNodeData),
+        ...assistantMetadata,
+        title,
+        subtitle,
+        startSeconds: normalizeUtilitySeconds(trim?.startSeconds) ?? 0,
+        endSeconds: endSeconds !== null && endSeconds > 0 ? endSeconds : null,
+        runState,
+      };
+    }
   }
+}
+
+/** A time into a clip as a utility step keeps it: whole milliseconds, never negative; null for anything else. */
+function normalizeUtilitySeconds(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return Math.round(value * 1000) / 1000;
 }
 
 function normalizeWorkflowTemplateInputConfig(
@@ -1699,11 +1788,14 @@ function getLegacyLanguageCode(data: VoiceoverGenerateNodeData | undefined): str
 }
 
 function isWorkflowNodeKind(value: unknown): value is WorkflowNodeKind {
-  return ['text-input', 'image-input', 'video-input', 'audio-input', 'image-generate', 'video-generate', 'motion-generate', 'voiceover-generate', 'music-generate', 'sound-effects-generate', 'approval-gate', 'note', 'group'].includes(String(value));
+  return ['text-input', 'image-input', 'video-input', 'audio-input', 'image-generate', 'video-generate', 'motion-generate', 'voiceover-generate', 'music-generate', 'sound-effects-generate', 'approval-gate', 'note', 'group'].includes(String(value))
+    || isWorkflowUtilityNodeKind(value);
 }
 
+/** A step that makes something when it runs: a generator, or a utility step that cuts media. */
 export function isRunnableNode(node: WorkflowCanvasNode): boolean {
-  return node.type === 'image-generate' || node.type === 'video-generate' || node.type === 'motion-generate' || node.type === 'voiceover-generate' || node.type === 'music-generate' || node.type === 'sound-effects-generate';
+  return node.type === 'image-generate' || node.type === 'video-generate' || node.type === 'motion-generate' || node.type === 'voiceover-generate' || node.type === 'music-generate' || node.type === 'sound-effects-generate'
+    || isWorkflowUtilityNode(node);
 }
 
 export function isApprovalGateNode(node: WorkflowCanvasNode): node is WorkflowCanvasNode & { data: ApprovalGateNodeData } {
@@ -2085,7 +2177,14 @@ type WorkflowCapabilityIssueCode =
   | 'too-many-references'
   | 'duration-too-long-for-run'
   | 'unknown-element-handles'
-  | 'missing-shot-prompts';
+  | 'missing-shot-prompts'
+  // A utility step's: its clip, and its settings against the clip's length when the canvas knows it.
+  | 'clip-required'
+  | 'too-many-clips'
+  | 'clip-too-long'
+  | 'frame-past-clip-end'
+  | 'trim-ends-before-start'
+  | 'trim-past-clip-end';
 
 interface WorkflowCapabilityIssue {
   code: WorkflowCapabilityIssueCode;
@@ -2595,9 +2694,60 @@ export function getResolvedWorkflowVideoReferences(
     });
 }
 
-function getKnownWorkflowSourceVideoDurationSeconds(node: WorkflowCanvasNode | undefined): number | null {
+/** How far back through trims and checkpoints a clip's length is followed. */
+const KNOWN_CLIP_LENGTH_MAX_DEPTH = 8;
+
+/**
+ * A trim's output length when the canvas can tell it: its range (cut short by a clip of known
+ * length), or the rest of a clip of known length when it keeps the clip to its end.
+ */
+export function getWorkflowTrimOutputSeconds(
+  data: Pick<VideoTrimNodeData, 'startSeconds' | 'endSeconds'>,
+  clipSeconds: number | null,
+): number | null {
+  const end = data.endSeconds === null
+    ? clipSeconds
+    : clipSeconds === null ? data.endSeconds : Math.min(data.endSeconds, clipSeconds);
+  return end !== null && end > data.startSeconds ? Math.round((end - data.startSeconds) * 1000) / 1000 : null;
+}
+
+/** The one clip a utility step takes, by its edge into the step's `video` point. */
+export function getWorkflowUtilityClipEdges(graph: WorkflowCanvasGraph, nodeId: string): WorkflowCanvasEdge[] {
+  return getIncomingEdges(graph, nodeId).filter((edge) => edge.targetHandle === 'video');
+}
+
+/**
+ * The length of the clip a node puts out, when the canvas knows it before a run. With the graph
+ * in hand a trim's is followed back to its clip; a checkpoint's only when `throughCheckpoints`
+ * says so, as a utility step reads its clip: the generators' clip checks have always read a
+ * clip through a checkpoint as one of unknown length, and published templates are held to that.
+ */
+function getKnownWorkflowSourceVideoDurationSeconds(
+  node: WorkflowCanvasNode | undefined,
+  graph?: WorkflowCanvasGraph,
+  depth = 0,
+  options: { throughCheckpoints?: boolean } = {},
+): number | null {
   if (!node) {
     return null;
+  }
+
+  if (graph && depth < KNOWN_CLIP_LENGTH_MAX_DEPTH) {
+    if (node.type === 'video-trim') {
+      const data = normalizeNodeData('video-trim', node.data as Partial<WorkflowNodeData>) as VideoTrimNodeData;
+      const [clipEdge] = getWorkflowUtilityClipEdges(graph, node.id);
+      // A trim's length is its clip's, through a checkpoint too: no published template has one.
+      const clipSeconds = clipEdge
+        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, clipEdge.source), graph, depth + 1, { throughCheckpoints: true })
+        : null;
+      return getWorkflowTrimOutputSeconds(data, clipSeconds);
+    }
+    if (node.type === 'approval-gate' && options.throughCheckpoints) {
+      const passed = getIncomingEdges(graph, node.id).find((edge) => edge.targetHandle === 'video');
+      return passed
+        ? getKnownWorkflowSourceVideoDurationSeconds(getNodeById(graph, passed.source), graph, depth + 1, options)
+        : null;
+    }
   }
 
   if (node.type === 'video-generate') {
@@ -2677,6 +2827,64 @@ function findDuplicateHandles(handles: string[]): string[] {
   return Array.from(counts.entries())
     .filter(([, count]) => count > 1)
     .map(([handle]) => handle);
+}
+
+function formatClipSeconds(seconds: number): string {
+  return `${Math.round(seconds * 10) / 10} s`;
+}
+
+/**
+ * What a frame or trim step's run would refuse, said before it runs: a clip to work on, and
+ * one only; a clip longer than the cap; a time or a range outside a clip whose length the canvas
+ * knows. The server holds the run to the same rules with the clip's measured length
+ * (workflow-utility-steps.ts), so a length the canvas does not know is checked there.
+ */
+function inspectWorkflowUtilityStep(graph: WorkflowCanvasGraph, node: WorkflowCanvasNode): WorkflowCapabilityIssue[] {
+  const title = node.data.title || (node.type === 'video-frame' ? 'Take a frame' : 'Trim');
+  const clipEdges = getWorkflowUtilityClipEdges(graph, node.id);
+  if (clipEdges.length === 0) {
+    return [{ code: 'clip-required', message: `${title} needs a clip. Connect a video to it.` }];
+  }
+  if (clipEdges.length > 1) {
+    return [{ code: 'too-many-clips', message: `${title} takes one clip. Remove the extra connections.` }];
+  }
+
+  const source = getNodeById(graph, clipEdges[0]!.source);
+  const clipSeconds = getKnownWorkflowSourceVideoDurationSeconds(source, graph, 0, { throughCheckpoints: true });
+  const issues: WorkflowCapabilityIssue[] = [];
+  if (clipSeconds !== null && clipSeconds > WORKFLOW_UTILITY_MAX_INPUT_SECONDS) {
+    issues.push({
+      code: 'clip-too-long',
+      message: `Clips of up to ${WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s can be edited; ${source?.data.title || 'this clip'} is ${formatClipSeconds(clipSeconds)}.`,
+    });
+  }
+
+  if (node.type === 'video-frame') {
+    const data = normalizeNodeData('video-frame', node.data as Partial<WorkflowNodeData>) as VideoFrameNodeData;
+    if (data.position === 'at' && clipSeconds !== null && data.atSeconds >= clipSeconds) {
+      issues.push({
+        code: 'frame-past-clip-end',
+        message: `The clip is ${formatClipSeconds(clipSeconds)} long. Pick a time inside it.`,
+      });
+    }
+    return issues;
+  }
+
+  const data = normalizeNodeData('video-trim', node.data as Partial<WorkflowNodeData>) as VideoTrimNodeData;
+  if (data.endSeconds !== null && data.endSeconds <= data.startSeconds) {
+    issues.push({ code: 'trim-ends-before-start', message: 'The trim has to end after it starts.' });
+  } else if (clipSeconds !== null && data.startSeconds >= clipSeconds) {
+    issues.push({
+      code: 'trim-past-clip-end',
+      message: `The clip is ${formatClipSeconds(clipSeconds)} long. Start the trim inside it.`,
+    });
+  } else if (clipSeconds !== null && data.endSeconds !== null && data.endSeconds > clipSeconds) {
+    issues.push({
+      code: 'trim-past-clip-end',
+      message: `The clip is ${formatClipSeconds(clipSeconds)} long. End the trim inside it, or leave the end empty to keep the rest.`,
+    });
+  }
+  return issues;
 }
 
 export function inspectWorkflowNodeCapabilities(
@@ -3019,7 +3227,7 @@ export function inspectWorkflowNodeCapabilities(
         // A motion step's clip is as long as its own reference clip, which only its run
         // measures, so it is left out here rather than guessed; the quote measures every file.
         .filter((source) => source?.type !== 'motion-generate')
-        .map((source) => getKnownWorkflowSourceVideoDurationSeconds(source))
+        .map((source) => getKnownWorkflowSourceVideoDurationSeconds(source, graph))
         .filter((duration): duration is number => typeof duration === 'number' && duration > 0)
         .reduce((total, duration) => total + duration, 0);
       if (referenceVideoSeconds > referenceVideoSecondsCap) {
@@ -3163,7 +3371,7 @@ export function inspectWorkflowNodeCapabilities(
       }
 
       const sourceNode = getNodeById(graph, edge.source);
-      const durationSeconds = getKnownWorkflowSourceVideoDurationSeconds(sourceNode);
+      const durationSeconds = getKnownWorkflowSourceVideoDurationSeconds(sourceNode, graph);
       if (typeof durationSeconds !== 'number' || durationSeconds <= model.maxDuration) {
         continue;
       }
@@ -3174,6 +3382,10 @@ export function inspectWorkflowNodeCapabilities(
       });
       break;
     }
+  }
+
+  if (isWorkflowUtilityNode(node)) {
+    issues.push(...inspectWorkflowUtilityStep(graph, node));
   }
 
   return {
@@ -3279,6 +3491,17 @@ export function validateWorkflowConnectionForGraph(params: {
         valid: false,
         message: `This approval checkpoint passes through ${approval.mediaKind} output only.`,
       };
+    }
+  }
+
+  // A utility step works on one clip.
+  if (isWorkflowUtilityNode(targetNode)) {
+    const title = targetNode.data.title || (targetNode.type === 'video-frame' ? 'Take a frame' : 'Trim');
+    if (sourceHandle !== 'video' || targetHandle !== 'video') {
+      return { valid: false, message: `${title} works on a clip. Connect a video output to it.` };
+    }
+    if (getWorkflowUtilityClipEdges(graph, targetNode.id).length >= 1) {
+      return { valid: false, message: `${title} takes one clip. Remove the one it has to connect another.` };
     }
   }
 

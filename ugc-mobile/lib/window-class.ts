@@ -68,3 +68,20 @@ export function adaptiveGridColumns(windowWidth: number, grid: AdaptiveGrid): nu
   const fitted = Math.round((windowWidth - grid.insetWidth) / grid.cellWidth);
   return Math.min(grid.max, Math.max(grid.compact + 1, fitted));
 }
+
+/**
+ * The widest the readable column is drawn: text, cards and controls that a
+ * person reads across (Profile's header, a creator page's header), centred in a
+ * wider window rather than stretched across it. About a phone held sideways, so
+ * a line keeps a phone's length (owner's rule for the web's Post Library,
+ * 2026-11-07, carried to the app).
+ */
+export const READABLE_COLUMN_MAX_WIDTH = 640;
+
+/**
+ * How wide the readable column may be in this window, or null where nothing
+ * caps it: a compact window draws edge to edge as a phone always has.
+ */
+export function readableColumnMaxWidth(windowWidth: number): number | null {
+  return windowClassFor(windowWidth) === 'compact' ? null : READABLE_COLUMN_MAX_WIDTH;
+}

@@ -63,6 +63,11 @@ describe('ffmpeg serverless configuration', () => {
       // Prepare converts an audio track Seedance would not take (reference-track-conversion).
       '/api/seedance-assets',
       '/api/showcase/publish',
+      // Every route that advances a workflow run cuts a canvas utility step's clip there.
+      '/api/workflow-canvases/*/run',
+      '/api/workflow-canvases/*/runs/*/approval-steps/*/approve',
+      '/api/webhooks/kie',
+      '/api/cron/workflow-run-steps',
     ]) {
       expect(nextConfig).toContain(`"${route}": [...FFMPEG_TRACE, ...SHARP_TRACE]`);
     }

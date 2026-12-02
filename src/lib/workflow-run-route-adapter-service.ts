@@ -73,6 +73,8 @@ function createWorkflowRunResponse(result: WorkflowRunRouteResult) {
 }
 
 function scheduleWorkflowFastPathWorker(dependencies: ReturnType<typeof resolveDependencies>) {
+  // after() runs in this request's function, which began before the request was answered.
+  const invocationStartedAtMs = Date.now();
   dependencies.scheduleWorker(async () => {
     try {
       await dependencies.processWorkflowRunStepJobs({
@@ -80,6 +82,7 @@ function scheduleWorkflowFastPathWorker(dependencies: ReturnType<typeof resolveD
         lockedBy: `workflow-route-${randomUUID()}`,
         limit: 1,
         concurrency: 1,
+        invocationStartedAtMs,
       });
     } catch (error) {
       // The job is already durable. A failed fast-path drain is safe: the

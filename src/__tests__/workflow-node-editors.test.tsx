@@ -7,6 +7,7 @@ import { buildGenerationModelCatalog } from '@/lib/generation-model-catalog';
 import { WorkflowCanvasInspector } from '@/app/create-workflow/WorkflowNodeEditors';
 import { PROMPT_ENHANCEMENT_COST_CREDITS } from '../../ugc-mobile/lib/model-catalog/protocol';
 import {
+  createCanvasEdge,
   createStarterGraph,
   createWorkflowNode,
   normalizeNodeData,
@@ -162,6 +163,59 @@ function renderInteractiveInspector(
     uploadAsset,
   };
 }
+
+describe('WorkflowNodeEditors: utility steps', () => {
+  it('sets which frame a frame step takes, and asks for a time only for one at a time', () => {
+    renderInteractiveInspector(createWorkflowNode('video-frame', { x: 0, y: 0 }));
+
+    const frame = screen.getByRole('combobox', { name: 'Frame' });
+    expect(frame).toHaveValue('last');
+    expect(screen.queryByRole('spinbutton', { name: 'Time into the clip (seconds)' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Free\. Works on clips of up to 60 s\./)).toBeInTheDocument();
+    expect(screen.getByText('Cost: Free')).toBeInTheDocument();
+    expect(screen.queryByText(/Generation ID/)).not.toBeInTheDocument();
+
+    fireEvent.change(frame, { target: { value: 'at' } });
+    const time = screen.getByRole('spinbutton', { name: 'Time into the clip (seconds)' });
+    fireEvent.change(time, { target: { value: '2.5' } });
+    expect(time).toHaveValue(2.5);
+  });
+
+  it('says in its settings what would stop its run, against the clip’s known length', () => {
+    const clip = createWorkflowNode('video-input', { x: 0, y: 0 });
+    const trim = createWorkflowNode('video-trim', { x: 300, y: 0 });
+    const graph = {
+      ...createStarterGraph(),
+      nodes: [
+        { ...clip, data: { ...clip.data, storagePath: 'generated_videos/user-1/workflow-input-1-clip.mp4', durationSeconds: 6 } },
+        { ...trim, data: { ...trim.data, startSeconds: 1, endSeconds: 9 } },
+      ],
+      edges: [createCanvasEdge(clip.id, 'video', trim.id, 'video')],
+    } as WorkflowCanvasGraph;
+    renderInteractiveInspector(graph, { selectedNodeId: trim.id });
+
+    expect(screen.getByRole('status')).toHaveTextContent('The clip is 6 s long. End the trim inside it, or leave the end empty to keep the rest.');
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'End (seconds)' }), { target: { value: '5' } });
+    expect(screen.queryByText(/The clip is 6 s long/)).not.toBeInTheDocument();
+  });
+
+  it('keeps a trim to the clip’s end until an end is asked for', () => {
+    renderInteractiveInspector(createWorkflowNode('video-trim', { x: 0, y: 0 }));
+
+    const start = screen.getByRole('spinbutton', { name: 'Start (seconds)' });
+    const toTheEnd = screen.getByRole('checkbox', { name: 'Keep to the end of the clip' });
+    expect(toTheEnd).toBeChecked();
+    expect(screen.queryByRole('spinbutton', { name: 'End (seconds)' })).not.toBeInTheDocument();
+
+    fireEvent.change(start, { target: { value: '1.5' } });
+    fireEvent.click(toTheEnd);
+    // An end five seconds on from the start, to adjust.
+    expect(screen.getByRole('spinbutton', { name: 'End (seconds)' })).toHaveValue(6.5);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Keep to the end of the clip' }));
+    expect(screen.queryByRole('spinbutton', { name: 'End (seconds)' })).not.toBeInTheDocument();
+  });
+});
 
 describe('WorkflowNodeEditors', () => {
   beforeEach(() => {

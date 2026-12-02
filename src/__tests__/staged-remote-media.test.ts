@@ -43,6 +43,15 @@ const stage = () =>
 const permissionsSupported =
   process.platform !== 'win32' && process.getuid?.() !== 0;
 
+describe('staged remote media size', () => {
+  it('asks for a file of known size to be held to it', async () => {
+    const media = await stageAllowlistedRemoteMedia({ url: 'https://fixture.invalid/media', kind: 'image', maxBytes: 21 });
+    expect(fixture.open).toHaveBeenCalledWith(expect.objectContaining({ maxBytes: 21 }));
+    expect(await readFile(media.filePath, 'utf8')).toBe('isolated staged bytes');
+    await media.cleanup();
+  });
+});
+
 describe('staged remote media lifetime', () => {
   it('keeps bytes available until explicit cleanup and cleans only its own directory', async () => {
     const first = await stage(),
