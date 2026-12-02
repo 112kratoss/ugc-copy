@@ -118,17 +118,23 @@ export function buildMediaEditProbeArgs(inputPath: string, kind: 'video' | 'audi
 }
 
 /**
- * The rotation a video stream is shown at, from its own block of ffmpeg's description (its side
- * data, indented under it, before the next stream or section): never from a metadata value,
- * whose continuation lines start with ": ".
+ * The rotation a video stream is shown at, from its own block of ffmpeg's description (indented
+ * under it, before the next stream or section). Its display matrix in the side data comes first,
+ * since that is what ffmpeg turns the picture by; the `rotate` tag older builds give its metadata
+ * is read only when there is no matrix. ffmpeg-static ships different builds by platform (6.0 for
+ * Apple silicon, 6.1.1 for Linux, as of b6.1.1), so either is read, at any indent inside the block.
+ * Never from a metadata value: a value's own continuation lines start with ": ".
  */
 function readVideoStreamRotation(afterStreamLine: string): number | null {
+  let tagged: number | null = null;
   for (const line of afterStreamLine.split(/\r?\n/).slice(1)) {
     if (!/^ {4}/.test(line)) break;
-    const rotation = /^ {6}displaymatrix: rotation of (-?\d+(?:\.\d+)?) degrees\s*$/.exec(line);
-    if (rotation) return Number(rotation[1]);
+    const matrix = /^ {4,}displaymatrix: rotation of (-?\d+(?:\.\d+)?) degrees\s*$/.exec(line);
+    if (matrix) return Number(matrix[1]);
+    const tag = /^ {4,}rotate\s*: (-?\d+(?:\.\d+)?)\s*$/.exec(line);
+    if (tag && tagged === null) tagged = Number(tag[1]);
   }
-  return null;
+  return tagged;
 }
 
 function isQuarterTurned(rotation: number | null): boolean {
