@@ -129,6 +129,8 @@ function renderRail(item: ImmersivePreviewItem, handlers: { onUnlockRemix?: () =
     tree = renderer.create(
       <ReelSlideChrome
         item={item}
+        width={390}
+        height={844}
         topInset={0}
         bottomInset={0}
         pageIndex={0}

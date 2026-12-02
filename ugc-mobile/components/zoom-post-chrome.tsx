@@ -1,7 +1,7 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Volume2, VolumeX } from 'lucide-react-native';
 import { useEffect } from 'react';
-import { View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { setZoomPostPreparer } from '@/components/media-zoom';
@@ -75,6 +75,8 @@ export function ZoomPostChrome({ post, controls = true }: {
   controls?: boolean;
 }) {
   const insets = useSafeAreaInsets();
+  // The reel's slides are the window's size, and so is the page this draws on.
+  const { width, height, fontScale } = useWindowDimensions();
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
   const { user } = useAuth();
@@ -99,6 +101,9 @@ export function ZoomPostChrome({ post, controls = true }: {
     <>
       <ReelSlideChrome
         item={post}
+        width={width}
+        height={height}
+        fontScale={fontScale}
         topInset={topInset}
         bottomInset={bottomInset}
         pageIndex={0}
