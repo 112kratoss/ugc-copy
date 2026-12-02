@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import { CreationShareLinkError, requestCreationShareLink } from '@/lib/creation-share-link-client';
 
 function answer(status: number, body: unknown) {
@@ -37,6 +38,22 @@ describe('requestCreationShareLink', () => {
       title: 'Lantern at dusk',
       shareInputMediaForRemix: false,
     });
+  });
+
+  // The app's Share link sends and reads the same (`ugc-mobile/lib/creation-share-link.ts`).
+  it('sends and reads what the shared contract documents', async () => {
+    const documented = mobileApiContract.endpoints.publishGeneration.sharedByLink;
+    const fetchImpl = vi.fn(async () => answer(200, documented.response));
+
+    const result = await requestCreationShareLink({
+      generationId: documented.request.generationId,
+      title: documented.request.title,
+      accessToken: 'token',
+      fetchImpl,
+    });
+
+    expect(JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toEqual(documented.request);
+    expect(result).toEqual({ postId: documented.response.postId, showcasePath: documented.response.showcasePath });
   });
 
   it('sends no title where there is none to suggest, and builds the path from the post', async () => {

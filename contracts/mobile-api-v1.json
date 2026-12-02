@@ -3549,6 +3549,26 @@
         ],
         "referencesNotCopied": 0
       },
+      "sharedByLink": {
+        "rule": "\"Share link\" on a creation with no post (owner, 2026-12-02). visibility \"unlisted\" makes a post shared by link (\"Anyone with the link\"): in no feed, search, profile or sitemap, opened by its own post id by whoever holds the link, who may remix it while its creator allows remixes. The request carries no recipe, no inputs and no allowRemixes, so no recipe is asked for. A client hands out a link only for an answer whose visibility is \"unlisted\".",
+        "request": {
+          "generationId": "generation-1",
+          "visibility": "unlisted",
+          "title": "Lantern at dusk",
+          "shareInputMediaForRemix": false
+        },
+        "response": {
+          "success": true,
+          "isPublic": false,
+          "visibility": "unlisted",
+          "postId": "post-1",
+          "showcasePath": "/showcase/post-1",
+          "ownerPath": "/post/post-1/edit",
+          "resourceBundlePath": "/showcase/post-1#recipe",
+          "resourceBundleStatus": null,
+          "message": "Anyone with the link can see this post"
+        }
+      },
       "errors": {
         "recipeTitleTooShort": {
           "status": 400,

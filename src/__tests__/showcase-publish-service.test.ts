@@ -948,6 +948,8 @@ describe('publishGenerationToShowcaseForRoute', () => {
         message: 'Anyone with the link can see this post',
       },
     });
+    // What both clients' Share link reads, by the shared contract's example.
+    expect(result.ok && result.body).toEqual(mobileApiContract.endpoints.publishGeneration.sharedByLink.response);
     expect(publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
       generationUpdate: expect.objectContaining({
         is_public: false,
