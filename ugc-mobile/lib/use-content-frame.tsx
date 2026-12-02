@@ -23,11 +23,27 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
 }
 
 /**
+ * Says that what it draws covers the tabs' navigation, as Create does: the
+ * plan's decision D3 has the reel, Create, the composer and every pushed screen
+ * cover the rail and the sidebar as they cover the dock. Everything under it is
+ * laid out in the window, as outside the tabs: `useContentFrame()` answers the
+ * window and `useAppShell()` the dock's shell of it. So a screen drawn both on a
+ * tab and on a pushed route (Create's creators, also at `create/[tool]`) lays
+ * out the same in both, and none of it is centred in room the rail would leave.
+ * `app/(tabs)/_layout.tsx` keeps a covering route's scene the whole window and
+ * hides the navigation over it; `__tests__/tab-screens-read-content-frame.test.ts`
+ * holds the Create route to drawing this.
+ */
+export function CoversNavigation({ children }: { children: ReactNode }) {
+  return <AppShellContext.Provider value={null}>{children}</AppShellContext.Provider>;
+}
+
+/**
  * The shell around the screen being drawn. Inside the tabs, the tabs'. Outside
  * them (a pushed screen, the reel, a sheet, or a tab screen drawn alone in a
- * test) nothing is at the screen's side, and the answer is the dock's: the
- * whole window. A component drawn both inside and outside the tabs gets the
- * right answer from this alone.
+ * test), and under `CoversNavigation`, nothing is at the screen's side, and the
+ * answer is the dock's: the whole window. A component drawn both inside and
+ * outside the tabs gets the right answer from this alone.
  */
 export function useAppShell(): AppShellLayout {
   const shell = useContext(AppShellContext);
