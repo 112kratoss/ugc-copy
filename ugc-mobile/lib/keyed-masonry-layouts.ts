@@ -45,6 +45,18 @@ import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/Recyc
  *    width grow or shrink with the tiles' width, as a picture's does, so tiles
  *    measured but not drawn now are placed about where their next measurement
  *    will put them (FlashList estimates the tiles it never measured again).
+ *    The post kept is the reader's: the one the last change kept, for as long
+ *    as its tile still starts where that change put it on screen, so a fold
+ *    back after an unfold, or a tablet turned and turned back, returns to it.
+ *    Picked afresh each time, the post at the top was often another: unfolded,
+ *    other posts start on screen above the kept one or level with it, and the
+ *    highest of them was kept, the first of a row on a tie (on the Pixel 9a
+ *    emulator, a fold back put the reader's post 824 px lower, 2026-12-02).
+ *    Where the post starts on screen, not the list's offset, tells the reader's
+ *    scroll from the list's own: the hook's corrections, made as the tiles drawn
+ *    at the new width are measured, move the offset and leave the post where it
+ *    is; a drag, a fling or the app's own scroll moves the post, and the next
+ *    change picks the post at the top again.
  *    One case still shows a frame or two short: a change to fewer columns with
  *    the reader near the end of the loaded grid. The grid grows taller, and
  *    Android applies the native scroll before the taller content of the same
@@ -150,9 +162,21 @@ type ListState = {
    * padding), as seen when a change found the reader down there.
    */
   tail: number;
+  /**
+   * The post the last change of the window's width kept in place, by key, and
+   * where on screen its tile was kept: the reader's post while it is still
+   * there (rule 4).
+   */
+  resizeAnchor?: { key: string; top: number };
 };
 
 const LEFT_LAYOUTS_KEPT = 400;
+
+/**
+ * How far a tile, or the list, may lie from where it was left for the reader to
+ * count as not having moved it: a native list reports its offset in whole pixels.
+ */
+const UNMOVED_WITHIN = 2;
 
 /** What a change of the window's width did to keep the reader's place (rule 4 above). */
 export type KeyedMasonryResize = {
@@ -304,6 +328,7 @@ function followPosts(manager: ManagerInternals) {
     left: sameFeed ? previous.left : new Map(),
     lastLeaving: sameFeed ? previous.lastLeaving : undefined,
     tail: sameFeed ? previous.tail : 0,
+    resizeAnchor: sameFeed ? previous.resizeAnchor : undefined,
   };
   stateByManager.set(manager, state);
   if (!layoutManager) return;
@@ -403,7 +428,7 @@ function followPosts(manager: ManagerInternals) {
     && leaving.size === 0
     && arriving.length === returning.keys.size
     && arriving.every((key) => returning.keys.has(key))
-    && Math.abs(offsetBefore - returning.offsetAfter) < 2
+    && Math.abs(offsetBefore - returning.offsetAfter) < UNMOVED_WITHIN
   ) {
     // The posts that just left are back and the reader has not moved (Undo):
     // the list goes back to where it was, whatever stopped it short then (the
@@ -438,11 +463,40 @@ function followPosts(manager: ManagerInternals) {
 type ResizeStart = { anchorIndex: number; anchorTop: number; offsetBefore: number; startBefore: number };
 
 /**
+ * The post the last change of width kept, while the reader has not scrolled
+ * since: its tile still starts where that change put it on screen. -1 when
+ * there is none, it has left the data, or it has moved.
+ */
+function stillKeptPost(state: ListState | undefined, layouts: Layout[], top: number) {
+  if (!state?.resizeAnchor) return -1;
+  const { key, top: keptAt } = state.resizeAnchor;
+  const index = state.keys.indexOf(key);
+  const layout = index >= 0 ? layouts[index] : undefined;
+  if (!layout || Math.abs(layout.y - top - keptAt) >= UNMOVED_WITHIN) return -1;
+  return index;
+}
+
+/** The highest tile that starts on the screen; else the highest not wholly above it, a tile taller than the screen. */
+function topOfScreenPost(layouts: Layout[], top: number, bottom: number) {
+  let anchorIndex = -1;
+  let overlapping = -1;
+  layouts.forEach((layout, index) => {
+    if (!layout || layout.y + layout.height <= top) return;
+    if (overlapping < 0 || layout.y < layouts[overlapping].y) overlapping = index;
+    if (layout.y >= top && layout.y < bottom && (anchorIndex < 0 || layout.y < layouts[anchorIndex].y)) {
+      anchorIndex = index;
+    }
+  });
+  // A tile mostly above the screen could end wholly above it at a narrower width.
+  return anchorIndex >= 0 ? anchorIndex : overlapping;
+}
+
+/**
  * Before FlashList takes a new window size (rule 4): when a named feed's tiles
- * are about to change width, notes the post at the top of the screen (the
- * highest tile that starts on it; else the highest not wholly above it, a tile
- * taller than the screen) and scales every remembered height by the tiles' new
- * width over their old. Null when the width and the columns stay.
+ * are about to change width, notes the reader's post (the one the last change
+ * kept, while it is still where that change put it; else the post at the top of
+ * the screen) and scales every remembered height by the tiles' new width over
+ * their old. Null when the width and the columns stay.
  */
 function startResize(manager: ManagerInternals, windowSize: unknown): ResizeStart | null {
   const layoutManager = manager.layoutManager;
@@ -456,17 +510,8 @@ function startResize(manager: ManagerInternals, windowSize: unknown): ResizeStar
 
   const top = manager.engagedIndicesTracker.scrollOffset;
   const bottom = top + layoutManager.windowSize.height;
-  let anchorIndex = -1;
-  let overlapping = -1;
-  layouts.forEach((layout, index) => {
-    if (!layout || layout.y + layout.height <= top) return;
-    if (overlapping < 0 || layout.y < layouts[overlapping].y) overlapping = index;
-    if (layout.y >= top && layout.y < bottom && (anchorIndex < 0 || layout.y < layouts[anchorIndex].y)) {
-      anchorIndex = index;
-    }
-  });
-  // A tile mostly above the screen could end wholly above it at a narrower width.
-  if (anchorIndex < 0) anchorIndex = overlapping;
+  const kept = stillKeptPost(stateByManager.get(manager), layouts, top);
+  const anchorIndex = kept >= 0 ? kept : topOfScreenPost(layouts, top, bottom);
 
   const from = layoutManager.boundedSize / layoutManager.maxColumns;
   const to = width / columns;
@@ -500,8 +545,10 @@ function finishResize(manager: ManagerInternals, resize: ResizeStart) {
   if (resize.offsetBefore <= resize.startBefore + 0.5) {
     // At the top, or above it (an iPhone holding its refresh control open): the
     // list stays there against the header as it is now, which may be taller or
-    // shorter at the new width. The native list does not move, so nothing is owed.
+    // shorter at the new width. The native list does not move, so nothing is owed,
+    // and no post is kept.
     manager.engagedIndicesTracker.scrollOffset = start + (resize.offsetBefore - resize.startBefore);
+    if (state) state.resizeAnchor = undefined;
     return;
   }
   const end = Math.max(
@@ -515,6 +562,8 @@ function finishResize(manager: ManagerInternals, resize: ResizeStart) {
     anchorTop: resize.anchorTop,
   });
   manager.engagedIndicesTracker.scrollOffset = offset;
+  const key = state?.keys[resize.anchorIndex];
+  if (state) state.resizeAnchor = key === undefined ? undefined : { key, top: resize.anchorTop };
 }
 
 type GridResizeStart = {

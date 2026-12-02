@@ -66,6 +66,53 @@ function keptPost(device: Device, before: Map<string, { y: number }>, offsetBefo
   return { id, top: resize!.anchorTop };
 }
 
+type Size = { width: number; height: number };
+
+/**
+ * The post rule 4 picks when it has none of its own: the highest tile that
+ * starts on the screen, the lowest index on a tie. Where it starts on screen.
+ */
+function highestStartingOnScreen(device: Device, windowHeight: number) {
+  let found: { id: string; y: number } | null = null;
+  device.layouts().forEach((layout, id) => {
+    const at = layout.y - device.offset();
+    if (at < 0 || at >= windowHeight) return;
+    if (!found || layout.y < found.y) found = { id, y: layout.y };
+  });
+  const post = found as { id: string; y: number } | null;
+  if (!post) throw new Error('no tile starts on the screen');
+  return { id: post.id, onScreen: post.y - device.offset() };
+}
+
+/**
+ * What the app's hook does after a change of width (`useKeyedMasonryPlace`):
+ * brings the native list to where the kept post's tile starts `top` below the
+ * top of the screen, and again at each size the content reports, as the tiles
+ * that scroll draws are measured and move the post.
+ */
+function followPost(device: Device, id: string, top: number) {
+  for (let pass = 0; pass < 5; pass += 1) {
+    const target = device.layoutOf(id).y - top;
+    if (Math.abs(device.offset() - target) < 0.5) return;
+    device.scrollTo(target);
+  }
+}
+
+/**
+ * A change of width as the app makes it: FlashList takes the new width and
+ * moves the list's offset (rule 4), then the hook follows the post kept. The
+ * post kept and where on screen, or null when nothing was kept (a list at its
+ * top stays there).
+ */
+function changeWidth(device: Device, window: Size, columns: number, header = 0) {
+  device.resize(window, columns, header);
+  const resize = takeKeyedMasonryResize(device.tiles());
+  if (!resize) return null;
+  const id = device.tiles()[resize.anchorIndex].id;
+  followPost(device, id, resize.anchorTop);
+  return { id, top: resize.anchorTop };
+}
+
 afterEach(() => {
   installKeyedMasonryLayouts();
 });
@@ -118,16 +165,20 @@ describe('a named feed through a change of the window’s width', () => {
     const device = createMasonryListDevice(shapedDeviceTiles(240), asFeed('explore'));
     device.scrollTo(3000);
     let height = DEVICE_WINDOW.height;
+    const keptIds = new Set<string>();
     steps.forEach(([window, columns]) => {
       const layoutsBefore = device.layouts();
       const offsetBefore = device.offset();
       device.resize(window, columns);
       const kept = keptPost(device, layoutsBefore, offsetBefore, height);
+      keptIds.add(kept.id);
       expect(device.holesAt(device.offset())).toBe(0);
-      device.scrollTo(device.layoutOf(kept.id).y - kept.top);
+      followPost(device, kept.id, kept.top);
       expect(onScreen(device, kept.id)).toBeCloseTo(kept.top, 3);
       height = window.height;
     });
+    // The reader never scrolled: every change kept the one post.
+    expect([...keptIds]).toHaveLength(1);
     expect(device.undrawn()).toBe(0);
   });
 
@@ -172,5 +223,89 @@ describe('a named feed through a change of the window’s width', () => {
     // Its stored layout was 3 columns wide: it comes back at a column of two.
     const index = device.tiles().findIndex((tile) => tile.id === hidden.id);
     expect(device.manager.getLayout(index).width).toBeCloseTo(DEVICE_WINDOW.width / 2, 3);
+  });
+});
+
+describe('the reader’s post through a change of width and back', () => {
+  it('comes back to its place after an unfold and a fold, though it shared a row with two posts unfolded (Pixel 9a, 2026-12-02)', () => {
+    // Explore on the emulator: one drag in, the first two posts partly above
+    // the screen and the third the highest tile starting on it.
+    const header = 120;
+    const device = createMasonryListDevice(shapedDeviceTiles(120), asFeed('explore'));
+    device.resize(DEVICE_WINDOW, 2, header);
+    const third = device.tiles()[2].id;
+    device.scrollTo(device.layoutOf(third).y - 100);
+    expect(highestStartingOnScreen(device, DEVICE_WINDOW.height)).toEqual({ id: third, onScreen: 100 });
+    const offsetBefore = device.offset();
+
+    expect(changeWidth(device, UNFOLDED, 3, header)).toEqual({ id: third, top: 100 });
+    // Three columns: the first three posts start on one row, level on screen.
+    expect(device.layoutOf(device.tiles()[0].id).y).toBe(device.layoutOf(third).y);
+
+    // Folded back with the list untouched, it is the reader's post that is kept,
+    // not the first post of that row (which put it 824 px lower on the emulator).
+    expect(changeWidth(device, DEVICE_WINDOW, 2, header)).toEqual({ id: third, top: 100 });
+    expect(onScreen(device, third)).toBeCloseTo(100, 3);
+    expect(device.offset()).toBeCloseTo(offsetBefore, 3);
+  });
+
+  it('comes back to its place after an unfold and a fold, wherever in the grid the reader is', () => {
+    const device = createMasonryListDevice(shapedDeviceTiles(240), asFeed('explore'));
+    const lost: string[] = [];
+    for (let at = 2400; at <= 3600; at += 60) {
+      // The reader's own scroll: the next change of width picks the post afresh.
+      device.scrollTo(at);
+      const reader = highestStartingOnScreen(device, DEVICE_WINDOW.height);
+      const unfolded = changeWidth(device, UNFOLDED, 3);
+      const folded = changeWidth(device, DEVICE_WINDOW, 2);
+      const now = onScreen(device, reader.id);
+      if (unfolded?.id !== reader.id || folded?.id !== reader.id || Math.abs(now - reader.onScreen) > 0.5) {
+        lost.push(`at ${at}: ${reader.id} at ${reader.onScreen}, kept ${unfolded?.id} then ${folded?.id}, back at ${Math.round(now)}`);
+      }
+    }
+    expect(lost).toEqual([]);
+  });
+
+  it('comes back to its place after a tablet is turned sideways and upright again', () => {
+    const device = createMasonryListDevice(shapedDeviceTiles(360), asFeed('explore'));
+    device.scrollTo(1200);
+    changeWidth(device, TABLET_UPRIGHT, 4);
+    const lost: string[] = [];
+    for (let at = 3000; at <= 4200; at += 60) {
+      device.scrollTo(at);
+      const reader = highestStartingOnScreen(device, TABLET_UPRIGHT.height);
+      const sideways = changeWidth(device, TABLET_SIDEWAYS, 6);
+      const upright = changeWidth(device, TABLET_UPRIGHT, 4);
+      const now = onScreen(device, reader.id);
+      if (sideways?.id !== reader.id || upright?.id !== reader.id || Math.abs(now - reader.onScreen) > 0.5) {
+        lost.push(`at ${at}: ${reader.id} at ${reader.onScreen}, kept ${sideways?.id} then ${upright?.id}, back at ${Math.round(now)}`);
+      }
+    }
+    expect(lost).toEqual([]);
+  });
+
+  it('is picked afresh, as before, once the reader has scrolled since the last change of width', () => {
+    const device = createMasonryListDevice(shapedDeviceTiles(240), asFeed('explore'));
+    device.scrollTo(3000);
+    const unfolded = changeWidth(device, UNFOLDED, 3)!;
+    device.scrollTo(device.offset() - 300);
+    const fresh = highestStartingOnScreen(device, UNFOLDED.height);
+    expect(fresh.id).not.toBe(unfolded.id);
+    expect(changeWidth(device, DEVICE_WINDOW, 2)).toEqual({ id: fresh.id, top: fresh.onScreen });
+  });
+
+  it('changes nothing on a phone that never changes width', () => {
+    const device = createMasonryListDevice(shapedDeviceTiles(160), asFeed('explore'));
+    device.scrollTo(2400);
+    const layoutsBefore = device.layouts();
+    // FlashList takes the window again at its layout passes; the width and the columns stay.
+    device.resize(DEVICE_WINDOW, 2);
+    device.resize(DEVICE_WINDOW, 2);
+    expect(device.offset()).toBe(2400);
+    expect(takeKeyedMasonryResize(device.tiles())).toBeNull();
+    expect(device.layouts()).toEqual(layoutsBefore);
+    // The first change of width it does see picks the post as before.
+    const reader = highestStartingOnScreen(device, DEVICE_WINDOW.height);
+    expect(changeWidth(device, UNFOLDED, 3)).toEqual({ id: reader.id, top: reader.onScreen });
   });
 });
