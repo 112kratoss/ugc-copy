@@ -1,6 +1,7 @@
 import {
   inspectWorkflowNodeDependencies,
   isRunnableNode,
+  isWorkflowUtilityNode,
   type WorkflowCanvasGraph,
   type WorkflowCanvasNode,
   type WorkflowNodeDependencyState,
@@ -95,11 +96,11 @@ export function getNodeLabel(nodes: WorkflowCanvasGraph['nodes'], nodeId: string
 }
 
 export function getNodePreviewKind(nodeType: WorkflowNodeKind): PreviewMediaKind {
-  if (nodeType === 'image-input' || nodeType === 'image-generate' || nodeType === 'approval-gate') {
+  if (nodeType === 'image-input' || nodeType === 'image-generate' || nodeType === 'approval-gate' || nodeType === 'video-frame') {
     return 'image';
   }
 
-  if (nodeType === 'video-input' || nodeType === 'video-generate' || nodeType === 'motion-generate') {
+  if (nodeType === 'video-input' || nodeType === 'video-generate' || nodeType === 'motion-generate' || nodeType === 'video-trim') {
     return 'video';
   }
 
@@ -119,6 +120,8 @@ export function formatWorkflowRunPrice(price: WorkflowRunPrice | null): { label:
   if (!price) return { label: null, note: null };
   if (price.status === 'pending') return { label: 'Calculating…', note: null };
   if (price.status === 'unavailable') return { label: 'Cost unavailable', note: price.reason };
+  // A run of utility steps only (a frame, a trim) costs nothing (owner, 2026-12-01).
+  if (price.costCredits === 0) return { label: 'Free', note: null };
   const credits = `${price.costCredits} ${price.costCredits === 1 ? 'credit' : 'credits'}`;
   return price.approximate
     ? { label: `about ${credits}`, note: 'A step with a reference clip is charged for the clip’s measured length.' }
@@ -140,9 +143,11 @@ export function getNodeRunAffordance({
 
   const creditParts = [
     typeof credits === 'number' ? `${credits} credits available` : null,
-    typeof node.data.runState.cost === 'number'
-      ? `Last run ${node.data.runState.cost} credits`
-      : 'Cost varies by model',
+    isWorkflowUtilityNode(node)
+      ? 'Free'
+      : typeof node.data.runState.cost === 'number'
+        ? `Last run ${node.data.runState.cost} credits`
+        : 'Cost varies by model',
   ].filter(Boolean);
   const creditLabel = creditParts.length > 0 ? creditParts.join(' • ') : null;
 

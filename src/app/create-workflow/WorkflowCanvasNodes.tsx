@@ -26,13 +26,16 @@ import {
 } from '@xyflow/react';
 import {
   Clapperboard,
+  Download,
   FileText,
   Image as ImageIcon,
+  ImageDown,
   MessageSquareText,
   Mic,
   Music,
   Play,
   Plus,
+  Scissors,
   ShieldCheck,
   Trash2,
   Video,
@@ -40,7 +43,7 @@ import {
   Wand2,
 } from 'lucide-react';
 
-import { getDisplayMediaUrl } from '@/lib/media-urls';
+import { buildMediaProxyUrl, getDisplayMediaUrl, getStoredMediaLocation } from '@/lib/media-urls';
 import { WorkflowOutputThumbnail, useWorkflowOutputGenerationId } from './WorkflowOutputThumbnails';
 import {
   IMAGE_MODELS,
@@ -59,8 +62,10 @@ import type {
   NoteNodeData,
   SoundEffectsGenerateNodeData,
   TextInputNodeData,
+  VideoFrameNodeData,
   VideoGenerateNodeData,
   VideoInputNodeData,
+  VideoTrimNodeData,
   VoiceoverGenerateNodeData,
   WorkflowCanvasEdge,
   WorkflowCanvasNode,
@@ -68,7 +73,13 @@ import type {
   WorkflowNodeData,
   WorkflowNodeKind,
 } from '@/lib/workflow-canvas';
-import { WORKFLOW_SUBJECTS_VIDEO_MODEL, getWorkflowVideoStepInputSides, isSeedance2VideoModel, normalizeNodeData } from '@/lib/workflow-canvas';
+import {
+  WORKFLOW_SUBJECTS_VIDEO_MODEL,
+  WORKFLOW_UTILITY_MAX_INPUT_SECONDS,
+  getWorkflowVideoStepInputSides,
+  isSeedance2VideoModel,
+  normalizeNodeData,
+} from '@/lib/workflow-canvas';
 import type {
   PreviewMediaKind,
   PreviewMediaState,
@@ -91,6 +102,8 @@ export const WORKFLOW_NODE_LIBRARY: WorkflowNodeLibraryItem[] = [
   { type: 'motion-generate', label: 'Motion', icon: <Wand2 className="h-4 w-4" /> },
   { type: 'voiceover-generate', label: 'Voiceover', icon: <Mic className="h-4 w-4" /> },
   { type: 'sound-effects-generate', label: 'Sound FX', icon: <Volume2 className="h-4 w-4" /> },
+  { type: 'video-frame', label: 'Frame', icon: <ImageDown className="h-4 w-4" /> },
+  { type: 'video-trim', label: 'Trim', icon: <Scissors className="h-4 w-4" /> },
   { type: 'note', label: 'Note', icon: <MessageSquareText className="h-4 w-4" /> },
   { type: 'group', label: 'Group', icon: <Plus className="h-4 w-4" /> },
 ];
@@ -1234,6 +1247,138 @@ const SoundEffectsGenerateNode = memo(function SoundEffectsGenerateNode({ data, 
   );
 });
 
+function formatUtilitySeconds(seconds: number): string {
+  return `${Math.round(seconds * 10) / 10} s`;
+}
+
+/** What a frame step takes, in a line: "Last frame", "First frame", "Frame at 2.5 s". */
+export function getVideoFrameNodeSummary(data: Pick<VideoFrameNodeData, 'position' | 'atSeconds'>): string {
+  if (data.position === 'first') return 'First frame';
+  if (data.position === 'at') return `Frame at ${formatUtilitySeconds(data.atSeconds)}`;
+  return 'Last frame';
+}
+
+/** What a trim keeps, in a line: "1 s → 4 s (3 s)", "From 1.5 s to the end", "The whole clip". */
+export function getVideoTrimNodeSummary(data: Pick<VideoTrimNodeData, 'startSeconds' | 'endSeconds'>): string {
+  if (data.endSeconds === null) {
+    return data.startSeconds > 0 ? `From ${formatUtilitySeconds(data.startSeconds)} to the end` : 'The whole clip';
+  }
+  const length = Math.max(0, data.endSeconds - data.startSeconds);
+  return `${formatUtilitySeconds(data.startSeconds)} → ${formatUtilitySeconds(data.endSeconds)} (${formatUtilitySeconds(length)})`;
+}
+
+/**
+ * A utility step's output, offered for download (owner, 2026-12-01: it stays on the canvas with
+ * a download until step 8 puts it in Creations). The file is in the account's own folder, and
+ * the media route hands it over as an attachment.
+ */
+function UtilityOutputDownload({ outputUrl, filename, label }: { outputUrl: string; filename: string; label: string }) {
+  const location = getStoredMediaLocation(outputUrl);
+  if (!location) return null;
+  return (
+    <a
+      href={buildMediaProxyUrl(location.bucket, location.filePath, { download: true, filename })}
+      download={filename}
+      aria-label={label}
+      className="nodrag nopan mt-3 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-zinc-200 transition hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
+      onClick={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <Download aria-hidden="true" className="h-3.5 w-3.5" />
+      Download
+    </a>
+  );
+}
+
+const VideoFrameNode = memo(function VideoFrameNode({ data, dragging }: NodeProps) {
+  const typed = data as unknown as RuntimeWorkflowNodeData<VideoFrameNodeData>;
+  const runtime = getWorkflowNodeRuntimeData(typed);
+  const outputUrl = typed.runState.outputUrl;
+  const previewUrl = outputUrl ? getDisplayMediaUrl(outputUrl) : null;
+
+  return (
+    <NodeShell
+      dragging={dragging}
+      icon={<ImageDown className="h-4 w-4" />}
+      title={typed.title}
+      subtitle={typed.subtitle}
+      status={typed.runState.status}
+      runtime={runtime}
+      minHeight={previewUrl ? undefined : 120}
+      preview={previewUrl ? (
+        <PreviewMediaLink href={previewUrl} label="Open frame" kind="image" disabled={dragging}>
+          <Image
+            unoptimized
+            src={previewUrl}
+            alt=""
+            width={640}
+            height={224}
+            className={`h-28 w-full rounded-xl border border-white/10 object-cover ${dragging ? '' : 'transition group-hover:scale-[1.02]'}`}
+          />
+        </PreviewMediaLink>
+      ) : undefined}
+    >
+      <InputHandleLabel label="CLIP" top={38} />
+      <TargetHandle id="video" top={38} />
+      <SourceHandle id="image" top={86} />
+      <div className="mt-3 grid gap-2 text-[11px] text-zinc-400">
+        <div>{getVideoFrameNodeSummary(typed)}</div>
+        <div>Free • clips up to {WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s</div>
+        {runtime?.capabilityValidation?.issues[0] ? (
+          <div className="text-rose-300">{runtime.capabilityValidation.issues[0].message}</div>
+        ) : null}
+      </div>
+      {outputUrl && !dragging ? <UtilityOutputDownload outputUrl={outputUrl} filename="frame.jpg" label="Download the frame" /> : null}
+    </NodeShell>
+  );
+});
+
+const VideoTrimNode = memo(function VideoTrimNode({ data, dragging }: NodeProps) {
+  const typed = data as unknown as RuntimeWorkflowNodeData<VideoTrimNodeData>;
+  const runtime = getWorkflowNodeRuntimeData(typed);
+  const outputUrl = typed.runState.outputUrl;
+  const previewUrl = outputUrl ? getDisplayMediaUrl(outputUrl) : null;
+
+  return (
+    <NodeShell
+      dragging={dragging}
+      icon={<Scissors className="h-4 w-4" />}
+      title={typed.title}
+      subtitle={typed.subtitle}
+      status={typed.runState.status}
+      runtime={runtime}
+      minHeight={previewUrl ? undefined : 120}
+      preview={previewUrl ? (
+        <PreviewMediaLink href={previewUrl} label="Open trimmed clip" kind="video" disabled={dragging}>
+          <span className="relative flex h-28 w-full items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/40 text-zinc-200">
+            {dragging ? null : (
+              <video src={previewUrl} preload="metadata" muted playsInline className="absolute inset-0 h-full w-full object-cover" />
+            )}
+            <span className="relative inline-flex items-center gap-2 rounded-full bg-black/70 px-3 py-2 text-xs font-medium">
+              <Play aria-hidden="true" className="h-4 w-4" /> Open video
+            </span>
+          </span>
+        </PreviewMediaLink>
+      ) : undefined}
+    >
+      <InputHandleLabel label="CLIP" top={38} />
+      <TargetHandle id="video" top={38} />
+      <SourceHandle id="video" top={86} />
+      <div className="mt-3 grid gap-2 text-[11px] text-zinc-400">
+        <div>{getVideoTrimNodeSummary(typed)}</div>
+        <div>Free • clips up to {WORKFLOW_UTILITY_MAX_INPUT_SECONDS} s</div>
+        {runtime?.capabilityValidation?.issues[0] ? (
+          <div className="text-rose-300">{runtime.capabilityValidation.issues[0].message}</div>
+        ) : null}
+      </div>
+      {outputUrl && !dragging ? <UtilityOutputDownload outputUrl={outputUrl} filename="trim.mp4" label="Download the trimmed clip" /> : null}
+    </NodeShell>
+  );
+});
+
 const ApprovalGateNode = memo(function ApprovalGateNode({ data, dragging }: NodeProps) {
   const typed = data as unknown as RuntimeWorkflowNodeData<ApprovalGateNodeData>;
   const generationId = useWorkflowOutputGenerationId(typed.runState.generationId, typed.runState.outputUrl);
@@ -1439,6 +1584,8 @@ export const workflowCanvasNodeTypes = {
   'approval-gate': ApprovalGateNode,
   note: NoteNode,
   group: GroupNode,
+  'video-frame': VideoFrameNode,
+  'video-trim': VideoTrimNode,
 };
 
 export const workflowCanvasEdgeTypes = {

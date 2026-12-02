@@ -55,6 +55,13 @@ export const FFMPEG_REQUIRED_ROUTE_MANIFESTS = [
   'app/api/seedance-assets/route.js.nft.json',
   'app/api/showcase/publish/route.js.nft.json',
   'app/api/templates/[id]/publish/route.js.nft.json',
+  // Every route that advances a workflow run, where a canvas utility step is cut
+  // (workflow-utility-steps.ts): the run start's and a checkpoint approval's fast
+  // path, the Kie callback, and the run-steps cron.
+  'app/api/workflow-canvases/[id]/run/route.js.nft.json',
+  'app/api/workflow-canvases/[id]/runs/[runId]/approval-steps/[stepId]/approve/route.js.nft.json',
+  'app/api/webhooks/kie/route.js.nft.json',
+  'app/api/cron/workflow-run-steps/route.js.nft.json',
 ];
 
 export function traceContainsFfmpeg(files) {
