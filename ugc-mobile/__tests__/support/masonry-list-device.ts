@@ -44,6 +44,9 @@ export function createMasonryListDevice(
   // The window and the columns change only with `resize`, as a fold or a turn changes them.
   let windowSize = { ...DEVICE_WINDOW };
   let columns = 2;
+  // The header above the first tile, as the last `resize` gave it. The native
+  // list's offset counts it; the list's own (`offset`) starts at the first tile.
+  let header = 0;
   const props = () => ({
     data,
     masonry: true,
@@ -141,7 +144,7 @@ export function createMasonryListDevice(
         const from = offset();
         const next = to > from ? Math.min(to, from + stepSize) : Math.max(to, from - stepSize);
         moved += movesDuring(() => {
-          manager.updateScrollOffset(next, { x: 0, y: next > from ? 1 : -1 });
+          manager.updateScrollOffset(next + header, { x: 0, y: next > from ? 1 : -1 });
         }, next - from);
       }
       return moved;
@@ -149,7 +152,7 @@ export function createMasonryListDevice(
     /** The reader scrolls until the grid ends, as far as a scroll view lets them. */
     scrollToEnd() {
       for (let pass = 0; pass < 50; pass += 1) {
-        const end = manager.getMaxScrollOffset();
+        const end = manager.getMaxScrollOffset() - header;
         if (Math.abs(end - offset()) < 0.5) return;
         this.scrollTo(end);
       }
@@ -178,6 +181,7 @@ export function createMasonryListDevice(
     resize(next: { width: number; height: number }, nextColumns: number, firstItemOffset = 0) {
       windowSize = { ...next };
       columns = nextColumns;
+      header = firstItemOffset;
       manager.updateProps(props() as never);
       manager.updateLayoutParams(windowSize, firstItemOffset);
       settle();
