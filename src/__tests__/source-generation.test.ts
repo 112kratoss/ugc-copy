@@ -476,6 +476,9 @@ describe('remix credit', () => {
  * "Anyone with the link" (owner, 2026-12-02). A link-only post's creation is
  * not public, so the start asks the remix gate about its post. A start carries
  * no post id, and hands nothing over: it credits the post and tells its creator.
+ * A refusal is a public source's refusal: the create page sends its URL's id
+ * even after Remix refused, so the run starts as an ordinary one (PR 1020's
+ * review). Only a creation with no link-only post answers 400, as before.
  */
 describe('a link-only source', () => {
   const LINK_ONLY_SOURCE = { ...PUBLIC_SOURCE, is_public: false };
@@ -483,35 +486,48 @@ describe('a link-only source', () => {
 
   function start(rows: Parameters<typeof createSupabaseMock>[0] = {}, caller = REGISTERED) {
     const { supabase } = createSupabaseMock({ generation: LINK_ONLY_SOURCE, posts: [LINK_ONLY_POST], ...rows });
-    return resolveSourceGenerationId(supabase, 'user-1', SOURCE_ID, caller);
+    return resolveSourceGenerationId(supabase, caller === GUEST ? 'guest-1' : 'user-1', SOURCE_ID, caller);
   }
-
-  const refused = { name: 'SourceGenerationValidationError', status: 400 };
 
   it('credits a run from someone else’s link-only post', async () => {
     await expect(start()).resolves.toBe(SOURCE_ID);
   });
 
+  it('refuses the start from a post made private, as from any creation that is not the caller’s to see', async () => {
+    await expect(start({ posts: [{ ...LINK_ONLY_POST, visibility: 'private' }] }))
+      .rejects.toMatchObject({ name: 'SourceGenerationValidationError', status: 400 });
+  });
+
+  it('refuses the start from a creation with no post at all', async () => {
+    await expect(start({ posts: [] })).rejects.toMatchObject({ name: 'SourceGenerationValidationError', status: 400 });
+  });
+
   it.each([
-    ['made private', { visibility: 'private' }],
-    ['archived', { archived_at: '2026-12-02T10:00:00.000Z' }],
-    ['held for review', { review_status: 'hidden' }],
-    ['with remixes turned off', { remixes_allowed: false }],
-  ])('refuses the start from one %s, as from any creation that is not the caller’s to see', async (_label, change) => {
-    await expect(start({ posts: [{ ...LINK_ONLY_POST, ...change }] })).rejects.toMatchObject(refused);
+    ['archived', { posts: [{ ...LINK_ONLY_POST, archived_at: '2026-12-02T10:00:00.000Z' }] }],
+    ['held for review', { posts: [{ ...LINK_ONLY_POST, review_status: 'hidden' }] }],
+    ['with remixes turned off', { posts: [{ ...LINK_ONLY_POST, remixes_allowed: false }] }],
+    ['whose creator blocked the caller', { blocks: [{ blocker_user_id: 'other-user', blocked_user_id: 'user-1' }] }],
+  ])('records no remix of one %s, and starts the run as an ordinary one', async (_label, rows) => {
+    await expect(start(rows)).resolves.toBeNull();
+    expect(logBackendErrorMock).not.toHaveBeenCalled();
   });
 
-  it('refuses the start when there is a block between the two', async () => {
-    await expect(start({ blocks: [{ blocker_user_id: 'other-user', blocked_user_id: 'user-1' }] }))
-      .rejects.toMatchObject(refused);
+  it('records no remix for a guest, whom Remix serves only its own creations, and starts an ordinary run', async () => {
+    await expect(start({}, GUEST)).resolves.toBeNull();
+    expect(logBackendErrorMock).not.toHaveBeenCalled();
   });
 
-  it('refuses a guest, whom Remix serves only its own creations', async () => {
-    await expect(start({}, GUEST)).rejects.toMatchObject(refused);
+  it('refuses the start of a refused remix whose paid recipe the caller holds: paid stays paid', async () => {
+    await expect(start({ posts: [{ ...LINK_ONLY_POST, remixes_allowed: false }], boughtPaid: true }))
+      .rejects.toMatchObject({ status: 409, message: REMIX_SOURCE_NO_LONGER_REMIXABLE });
   });
 
   it('fails the start when the post cannot be read, rather than crediting or refusing by guess', async () => {
     await expect(start({ failingReads: { posts: { message: 'timeout' } } }))
       .rejects.toMatchObject({ name: 'SourceGenerationValidationError', status: 500 });
+  });
+
+  it('records no remix when its block check fails, which counts as a block', async () => {
+    await expect(start({ failingReads: { user_blocks: { message: 'timeout' } } })).resolves.toBeNull();
   });
 });
