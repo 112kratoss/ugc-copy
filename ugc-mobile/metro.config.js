@@ -1,7 +1,22 @@
 const path = require('node:path');
 const { getDefaultConfig } = require('expo/metro-config');
 
+// React Native's own fetch stays the global `fetch` (owner, 2026-12-02: one
+// change fewer in the SDK 58 build). Since SDK 56 Expo installs expo/fetch in
+// its place unless EXPO_PUBLIC_USE_RN_FETCH is '1' or 'true'
+// (expo/src/winter/runtime.native.ts), and babel-preset-expo inlines that one
+// variable into node_modules from the environment of the process transforming
+// them (expo/expo#46982). Set here, before Metro starts its workers, it is the
+// same in every bundle Metro makes - a dev client's, the one embedded in a
+// store build, an update's export - with no .env file, whatever the shell
+// says. Metro keys its transform cache without environment values, so the
+// choice joins the key below. Taking expo/fetch later is a JavaScript-only
+// change to this value; __tests__/react-native-fetch.test.ts guards it.
+const USE_RN_FETCH = '1';
+process.env.EXPO_PUBLIC_USE_RN_FETCH = USE_RN_FETCH;
+
 const config = getDefaultConfig(__dirname);
+config.cacheVersion = `${config.cacheVersion}+rn-fetch-${USE_RN_FETCH}`;
 
 // Evaluate a module the first time one of its bindings is used, not the moment
 // the file importing it loads. Expo ships this off; React Native's own template
