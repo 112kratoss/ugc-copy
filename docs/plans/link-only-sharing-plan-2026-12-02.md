@@ -3,7 +3,8 @@
 Status 2026-12-03: built on branch `link-only-sharing`, pushed as PR 1020 on the owner's word ("Push and open PR"),
 reviewed once and its findings fixed or answered (section 6); not merged. The owner accepted D1 to D8 as recommended ("Accept all eight") and then said "Start building"; D9 was built
 as yes, as said before the start. D5 is not built (section 6). What was built, what differs from this plan and what
-is left is section 6; sections 1 to 5 are the plan as it was written.
+is left is section 6; sections 1 to 5 are the plan as it was written. A follow-up of 2026-12-03, on branch
+`link-only-source-post-id`, has a run start name its post (section 6, "Follow-up: a run start names its post").
 
 ## 1. What this is
 
@@ -181,15 +182,14 @@ the end of this section.
   terms sees no Remix on their own post page. They can still restore it from Studio.
 - Agents' `publish_post` makes no link-only post (D7). Since the review an agent reads one as `link_only` and can
   make it public or private.
-- **A run start is asked by the creation, not the post.** The remix entry points (`/api/remix-source`,
+- **A run start was asked by the creation, not the post** (closed by the follow-up of 2026-12-03, below: a start
+  now names its post). As PR 1020 shipped it: the remix entry points (`/api/remix-source`,
   `/api/showcase/remix`) and the page address answer a link-only post only to its post id, as planned. A start
-  request carries only `sourceGenerationId`, so the start gate and the two imports it runs ask by the creation
+  request carried only `sourceGenerationId`, so the start gate and the two imports it runs asked by the creation
   (`linkOnlyAccess: 'creation-id'`). The creation's id is told only by the post, to whoever holds the link, and no
   public payload carries it (the owner library strips `source_generation_id`, and a remix handed a creator's
   inputs is told an input's creation only while that creation is public), so it is the link at one remove.
-  What it does not follow is a link the creator ended by deleting the post and sharing the creation again: an
-  earlier holder who kept the creation id could still start a credited run from it. Closing that means a
-  `sourcePostId` on the three start routes, both creators and the contract; not built.
+  What it did not follow is a link the creator ended by deleting the post and sharing the creation again.
 - **Installed apps before the OTA read a link-only post as private.** Their visibility menu shows Private ticked
   with the link live, and an edit saved from their composer sends `private` and ends the link. The app's half
   ships as an OTA straight after the web release, which is when this ends for every 0.1.9 and 0.1.10 install.
@@ -220,7 +220,7 @@ seven gaps:
 |---|---|---|
 | 1 | The agent tools read a link-only post as private: `publish_post` with `visibility: private` answered "already published (private) … Nothing was changed" with the link open. | Fixed. `agent-post-read.ts` has the state `link_only` and the visibility `unlisted`; a repeat that asks for private or public changes it, and the unchanged answer says how to end the link. |
 | 2 | Installed apps from before the OTA show Private for a link-only post, and their composer's save ends the link. | Answered: a known limit above, closed by the OTA that follows the web release. |
-| 3 | A run start accepts a creation id alone, against this plan's step 2. | Answered: a known limit above. The plan's sentence holds for the remix entry points and the page address, not for a start. |
+| 3 | A run start accepts a creation id alone, against this plan's step 2. | Answered: a known limit above. The plan's sentence holds for the remix entry points and the page address, not for a start. Closed by the follow-up of 2026-12-03 (below): a start names its post. |
 | 4 | A refused link-only source failed the run (400) where a public source's refusal starts an ordinary run. | Fixed in `source-generation.ts`: a creation with a link-only post is a source as a public one is. Only a creation with no link-only post answers 400. |
 | 5 | The list guard matched one spelling of a filter. | Fixed: `link-only-posts-stay-out-of-lists.test.ts` reads every filter on `visibility` and names the three files whose filter is not `public` or `private` alone. |
 | 6 | pgTAP never moved a public post to link-only, nor read one as a client role. | Answered: both are proven in `generation_exposure_follows_post.test.sql` (section 3) and `client_rls_boundaries.test.sql` (no client grant on either table); the link-only file now says so. |
@@ -257,7 +257,7 @@ findings, each fixed or answered (tests first):
 | 2 | A creation archived by its creator or removed by an operator stayed remixable behind its link-only post. | Fixed: the gate reads the creation (`archived_at`, `moderation_removed_at`) and refuses both; a read that fails throws. |
 | 3 | "Share link" rewrote a post the creation already had. | Fixed: the request carries `onlyIfUnposted`; an existing post is answered 409 `CREATION_ALREADY_POSTED` with its id, its stored visibility and its link where it is on show, and nothing is written. Both clients hand out that link. |
 | 4 | Save was offered on a link-only post and always refused (404). | Fixed: the web page, the web reel and the app offer no Save on one, except to take back a save made while the post was public. |
-| 5 | A link-only creation's shared input files can be copied with the creation id and owner id. | Answered: the accepted limit of the run start (asked by the creation, not the post) reaches the input import too. Make private closes it; it stays open only to a former link holder after the post is deleted and the same creation shared by link again. Closing it is `sourcePostId` on the start routes, both creators and the contract: the owner's open decision. |
+| 5 | A link-only creation's shared input files can be copied with the creation id and owner id. | Answered: the accepted limit of the run start (asked by the creation, not the post) reaches the input import too. Make private closes it; it stays open only to a former link holder after the post is deleted and the same creation shared by link again. Closing it is `sourcePostId` on the start routes, both creators and the contract: the owner's open decision. **Closed in the follow-up of 2026-12-03 (below):** the start and both input imports ask by the post id the request names. |
 | 6 | The Saved list kept a post that went link-only. | Fixed: Saved reads public posts only. The save stays and shows again when the post is public. |
 | 7 | Recipe copies a Remix hands over were refused at Generate. | Fixed: `generation-reference-copy-import.ts` asks the gate as a reuse by creation id. |
 | 8 | Android: Share link put an untitled creation's whole prompt in the share message. | Fixed: the sheet is given the link alone (`creationShareLinkSheetContent`). |
@@ -298,9 +298,86 @@ public-only; a mature link-only post closed to remix; Share link answering the l
 - No device check of the app half (Android first, then iPhone): it needs this server change live. It now also
   covers the max review's app changes: no Save on a link-only post, the link mark on profile tiles, the share
   sheet from the composer for a post saved as link only, and Share link on a creation that already has a post.
-- The owner's open decision: `sourcePostId` at the run start and the input import (finding 5 above).
+- ~~The owner's open decision: `sourcePostId` at the run start and the input import (finding 5 above).~~ Decided
+  and built on 2026-12-03 as a follow-up PR (section below); it lands before the app's OTA.
 - Merge, the live check with two accounts, the OTA (after the web release), each on the owner's word, and this
   file's move to `docs/archive/`.
 - D5 as a phase of its own.
+
+### Follow-up: a run start names its post (2026-12-03)
+
+The owner's open decision from the max review (finding 5, and the "asked by the creation" limit above), decided
+the same day: "i dont want to keep the work waiting .so i think we can proceed", and "you can start new session if
+need". Built on branch `link-only-source-post-id`, cut from `link-only-sharing` at `d2516c66a`, as a small PR of
+its own that lands before the app's OTA. PR 1020 merges as it is.
+
+**Rule.** A run started from a remix sends `sourcePostId`, the post the remix was opened from, beside
+`sourceGenerationId`. For an original shared by link the start, its remix credit and both input imports (the
+shared inputs and the original's own result) ask by that post id: it must be the post the creation is shared by
+now. No post id, another post's id, or the id of a link its creator has ended all answer 400 in the one sentence
+a private or missing original gets (`SOURCE_NOT_FOUND`), so the answer does not say whether the creation exists.
+A public original is unchanged with or without the field, the owner is never refused, and a guest is treated as
+before.
+
+**Built.**
+
+- Server: `readSourcePostId` (a uuid or nothing) on the unified start and the three per-kind start services;
+  `resolveSourceGenerationId` compares it with the creation's link-only post before the gate is asked;
+  `resolveRemixAccess` takes `sourcePostId`, which opens only a link-only post it names and says nothing of a
+  public one. The imports run inside the start request, so the one body field serves all three and no stored
+  record was needed. `linkOnlyAccess: 'creation-id'` is gone from the start and both input imports. One caller
+  keeps asking by the creation, renamed `'purchase'`: the recipe-copy reuse (`generation-reference-copy-import.ts`),
+  which hands nothing over without the viewer's purchase row and may have no post to name (max review finding 7).
+- Website: the three creators add it from their URL's `remixPost` (`remixSourcePostField` in
+  `remix-source-client.ts`). Every way into a remix of someone else's post already carried `remixPost`: the post
+  page and the reel through `POST /api/showcase/remix`'s redirect, Home's shelf and "Start from a post", the
+  sign-in return, and the top-up's way back. Studio's Remix of the creator's own creation has no post and needs
+  none.
+- App: the creator adds it from the route its remix session is opened by (`remixSourcePostField` in
+  `ugc-mobile/lib/remix-source-link.ts`, at Generate in `media-creation-screen.tsx`). Every app entry builds that
+  route through `getNativeRemixCreateHref`, which carries `remixPost`: the reel and Home (`showcaseRemixCreateHref`,
+  `launchShowcaseRemix`), the profile grid, Home's shelf, a deep link (`app/create/[tool].tsx`) and the way back
+  from sign-in (`creatorReturnPath`). A saved remix draft is stored under its post and creation
+  (`remixDraftScope`), so a reopened one is read back under the same route and sends the same post id; a start
+  kept for a retry replays its stored request, post id included.
+- Contract: `startGeneration.sharedByLink` (the request with `sourcePostId`, and the refusal), read by both
+  suites. The three per-kind entries say only that a start there is retired (410) and reads nothing.
+
+**An installed app from before this change** sends no `sourcePostId`, so its remix of a post shared by link is
+refused at Generate. It shows the server's sentence as sent: "We can’t start from this original. It may be
+private or deleted. If it was shared with you by link, open the link at magicbooklet.com to remix it, or update
+the app and try again." Nothing is held or charged. Its remixes of public posts are unchanged. This lasts from
+the web release of this change until the OTA that carries the app's half.
+
+**Where it differs from the brief, and choices the owner has not decided in words.**
+
+- A link holder who names the right post but whose remix the gate refuses (remixes switched off, a block, the
+  post archived or held, a mature post, a creation withdrawn) still gets an ordinary run with no credit and no
+  files, as for a public original (finding 4 of PR 1020's first review, kept); a paid recipe's buyer still
+  gets 409. Only a start that does not name the current post answers 400.
+- One sentence for every original that cannot be started from, written for the old app's case as well.
+- A run carrying a file of a second link-only original (a different post than the one it names) is refused that
+  file. Runs of workflows, templates and agents send no `sourcePostId`, so they take no credit and no files from
+  a link-only original; public originals are unchanged for them.
+
+**Tests** (each new case failed before its change): the gate, the start and both imports for a former link
+holder (refused), the current one (passes), a public original with and without the field, the owner and a guest
+(`remix-access`, `source-generation`, `generation-input-media-import`, `generation-services`, the four start
+services, the unified route); the website's helper and its three creators; the app's helper, a rendered Generate
+from a fresh remix and from a reopened saved remix; both contract suites; and an E2E case in
+`link-only-sharing.spec.ts`: Remix on the link-only post page, then Generate in the image creator, whose start
+names the creation and the post.
+
+**Local gate** (2026-12-03 12:19 to 12:35, on `e24de8146` plus this section's commit): lint, typecheck,
+typecheck:scripts, typecheck:tests, the perf self-tests, the app suite (569 files, 8,954 tests) and the app's
+typecheck passed. The web suite failed one test of 21,286, `generate-image-route.test.ts`, which pinned the old
+refusal's words ("Source generation"); brought to the new sentence and the whole web suite run again: 1,485
+files, 21,286 tests passed, none failed. E2E `link-only-sharing.spec.ts`: 5 of 5 on Playwright's own server.
+
+**Not verified.** The app's half on a device: what it changes is the body of a Generate request, and the dev
+clients hold a real account on production, where a Generate spends credits, so it is proven by the app's
+rendered screen tests only and joins the device check above once the server change is live. pgTAP and the
+migration replay were not run (Docker is down on this Mac); this change has no migration. The whole E2E suite
+is CI's. Not pushed: the push, the PR and the `max` review of the diff wait for the owner's word.
 
 Evidence: `archive/link-only-sharing-2026-12/` beside the repository (screenshots and the local gate's logs).

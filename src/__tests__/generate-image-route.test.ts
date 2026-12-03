@@ -612,7 +612,8 @@ describe('/api/generate-image route', () => {
 
     const data = await response.json();
     expect(response.status).toBe(400);
-    expect(data.error).toContain('Source generation');
+    // The one sentence every original that cannot be started from gets (`SOURCE_NOT_FOUND`).
+    expect(data.error).toContain('We can’t start from this original.');
     expect(currentSupabaseMock.inserts).toHaveLength(0);
   });
 

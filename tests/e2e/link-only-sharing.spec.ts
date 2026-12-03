@@ -299,4 +299,93 @@ test.describe('the page of a post shared by link', () => {
     await page.waitForURL((url) => `${url.pathname}${url.search}` === REMIX_PAGE, { timeout: 90_000, waitUntil: 'commit' });
     expect(calls).toEqual([`POST remix ${JSON.stringify({ postId: linkOnlyPost.post.id })}`]);
   });
+
+  // Owner, 2026-12-03: the run the remix starts names the post as well as the creation, since the
+  // server starts from an original shared by link for its post id alone.
+  test('the run that Remix starts names the post beside its creation', async ({ page, context }) => {
+    const GENERATION = linkOnlyPost.post.generation_id;
+    const POST = linkOnlyPost.post.id;
+    const REMIX_PAGE = `/create-image?remix=${GENERATION}&remixPost=${POST}`;
+    const PROMPT = 'A harbour at first light, fishing boats, mist over still water.';
+    type Run = { kind?: string; modelId?: string; catalogRevision?: string; settings?: Record<string, unknown> };
+    const quote = (run: Run) => ({
+      modelId: run.modelId ?? 'unknown',
+      catalogRevision: run.catalogRevision ?? 'unknown',
+      normalizedSettings: run.settings ?? {},
+      costCredits: 8,
+    });
+    const starts: Array<Record<string, unknown>> = [];
+    let remixPressed = false;
+    await signInAsLinkHolder(context);
+    // Anything not answered here goes on to the dev server without the made-up session's token
+    // (the model catalog, which the creator needs).
+    await page.route('**/api/**', (route) => {
+      const headers = { ...route.request().headers() };
+      delete headers.authorization;
+      return route.continue({ headers });
+    });
+    await page.route('**/api/generation-models/quote', (route) => route.fulfill({ json: quote(route.request().postDataJSON() as Run) }));
+    await page.route('**/api/generation-models/quotes', (route) => {
+      const { quotes } = route.request().postDataJSON() as { quotes: Run[] };
+      return route.fulfill({ json: { quotes: quotes.map((run) => ({ ok: true, quote: quote(run) })) } });
+    });
+    await page.route('**/api/showcase/remix', (route) => {
+      remixPressed = true;
+      return route.fulfill({ json: { success: true, redirectTo: REMIX_PAGE } });
+    });
+    await page.route('**/api/remix-source?**', (route) => route.fulfill({
+      json: {
+        generation: { id: GENERATION, title: linkOnlyPost.post.title, prompt: PROMPT, category: 'image', model: 'nano-banana-2' },
+        result: { mediaType: 'image', url: null },
+        inputs: {},
+        workflowSettings: { model: 'nano-banana-2', aspectRatio: '1:1', resolution: '1K' },
+        restoreIssues: [],
+      },
+    }));
+    await page.route(`**/api/showcase/posts/${POST}`, (route) => route.fulfill({
+      json: {
+        success: true,
+        item: { id: POST, title: linkOnlyPost.post.title, creator: { id: 'creator-harbour', username: 'harbour', name: 'Harbour', avatar: null } },
+      },
+    }));
+    await page.route('**/api/generations**', (route) => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: { generations: [] } });
+      starts.push(route.request().postDataJSON() as Record<string, unknown>);
+      return route.fulfill({
+        json: {
+          success: true,
+          predictionId: 'pred-e2e',
+          generationId: 'gen-e2e',
+          status: 'processing',
+          remainingCredits: 17,
+          cost: 8,
+          catalogRevision: 'e2e',
+          modelId: 'nano-banana-2',
+        },
+      });
+    });
+    await page.route('**/api/generate-image?id=**', (route) => route.fulfill({ json: { status: 'processing', timing: null } }));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(POST_PAGE);
+
+    await expect(page.getByRole('heading', { level: 1, name: linkOnlyPost.post.title })).toBeVisible(COLD_PAGE);
+    const remix = page.getByRole('button', { name: 'Remix', exact: true });
+    await expect(page.getByRole('link', { name: /^Sign in/ })).toHaveCount(0, COLD_PAGE);
+    // A press before the page's script has taken the row over is dropped: repeated until answered.
+    await expect(async () => {
+      if (!remixPressed) await remix.click({ timeout: 2_000 });
+      expect(remixPressed).toBe(true);
+    }).toPass({ timeout: 45_000 });
+    await page.waitForURL((url) => `${url.pathname}${url.search}` === REMIX_PAGE, { timeout: 90_000, waitUntil: 'commit' });
+
+    // The original's prompt is on the form, so the remix was read; Generate is the page's own
+    // script's sign, enabled once its quote is in.
+    await expect(page.getByRole('textbox', { name: 'Prompt' })).toHaveValue(PROMPT, { timeout: 90_000 });
+    const generate = page.getByRole('button', { name: 'Generate · 8 credits' });
+    await expect(generate).toBeEnabled(COLD_PAGE);
+    await generate.click();
+
+    await expect.poll(() => starts.length, COLD_PAGE).toBe(1);
+    expect(starts[0]).toMatchObject({ kind: 'image', sourceGenerationId: GENERATION, sourcePostId: POST });
+  });
 });
