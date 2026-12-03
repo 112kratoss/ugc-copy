@@ -54,10 +54,12 @@ export const SHOWCASE_GRID_PADDING = 8;
  * S24). Beside the navigation that is three unfolded (a frame of 621), and on
  * a tablet three upright and five sideways, the sidebar open or folded (frames
  * of 584 and 720, 1064 and 1200): a fold widens the pins and never deals the
- * masonry's posts into other columns. A smaller cell would add a column at the
- * fold, but would draw pins under 180 just past each added column. 216 rather
- * than 220 gives the frames a camera cutout narrows a column more: four of 182
- * on a phone held sideways (777) where 220 drew three of 246 (W3).
+ * masonry's posts into other columns. Upright, a fourth column at 720 would
+ * draw pins of 168, under the 180 floor; sideways, a cell of 215 (the lowest
+ * that keeps that floor) would give 1200 six pins of 189, but the count would
+ * then change as the sidebar folds. 216 rather than 220 gives the frames a
+ * camera cutout narrows a column more: four of 182 on a phone held sideways
+ * (777) where 220 drew three of 246 (W3).
  */
 export const SHOWCASE_GRID: AdaptiveGrid = {
   compact: 2,

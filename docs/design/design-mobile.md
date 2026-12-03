@@ -374,7 +374,7 @@ Tab screens are laid out in the **content frame**, the room the navigation leave
   - Alerts and Credits: the readable column, centred.
   - Skeletons, empty and error states, pull to refresh, the sticky headers and the floating notices (the undo notice, the new-posts pill) are laid out in the frame too, so nothing is drawn under the rail. A screen's room at its foot is `tabContentBottomRoom`.
 - **Columns beside the sidebar, open and folded.** Folding the sidebar widens the frame by 136pt: 584 to 720 on a tablet held upright, 1064 to 1200 held sideways.
-  - Explore keeps its count through the fold (three upright, five sideways), and its pins widen. The masonry places each post in a column by height, so a new count would move every post. Between frames of 731 and 767, no whole count keeps a pin within 180 to 230.
+  - Explore keeps its count through the fold (three upright, five sideways), and its pins widen. The masonry places each post in a column by height, so a new count would move every post. Upright, a fourth column at 720 would draw pins of 168, under the 180 floor. Sideways, a cell of 215 would give 1200 six pins of 189, but the count would then change as the sidebar folds.
   - Profile takes a column more (four to five upright, seven to eight sideways), keeping tiles of 130 to 140. Its grid keeps its order through a change of columns.
   - `__tests__/content-frame-rules.test.ts` holds both, and the frames a camera cutout insets: 777 beside a phone's rail held sideways, 989 and 1125 beside the emulator's tablet sidebar.
 
