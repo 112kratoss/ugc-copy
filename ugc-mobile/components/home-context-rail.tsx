@@ -118,7 +118,7 @@ export function HomeContextRail({
     [library.data]
   );
   const workspace = homeRailWorkspace({ ownerId, items, isError: library.isError });
-  const catalog = useHomeRailModels(api);
+  const catalog = useHomeRailModels(api, isFocused);
   const models = homeRailModels(catalog);
   const blocks = homeRailBlocks({
     signUp: signUpNeededToCreate({ credits, hasUser: Boolean(user) }),

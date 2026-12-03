@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useSyncExternalStore } from 'react';
 
 import type { createApiClient } from './api-client';
+import { subscribeToAppForeground } from './app-foreground';
 import type { HomeRailCatalogStatus } from './home-context-rail-view-model';
 import {
   ModelCatalogSession,
@@ -30,6 +31,8 @@ import type { ModelCatalogKind, ModelCatalogSummary } from './model-catalog/prot
 const KINDS: readonly ModelCatalogKind[] = ['image', 'video', 'motion'];
 /** A kind is paged until the server says there is no more; this bounds a server that never does. */
 const MAX_PAGES_PER_KIND = 4;
+/** A read that ended in a failure is read on no sooner than this after it, however often Home is shown. */
+export const HOME_RAIL_MODELS_HEAL_SPACING_MS = 30_000;
 
 export interface HomeRailModelsSnapshot {
   status: HomeRailCatalogStatus;
@@ -53,6 +56,8 @@ export class HomeRailModelsReader {
   private starting: Promise<void> | null = null;
   private settled = false;
   private paging = false;
+  private reading = false;
+  private readEndedAt = 0;
   private snapshot: HomeRailModelsSnapshot = { status: 'loading', summaries: [] };
   private listeners = new Set<() => void>();
 
@@ -79,13 +84,30 @@ export class HomeRailModelsReader {
   /** After a failure: the revision again, then what is still missing. */
   retry = (): Promise<void> => this.read(() => this.session.retry());
 
+  /**
+   * The rail shown again or the app back: a read that ended in a failure (the
+   * revision, or a kind's page while the others loaded) is read on, so what
+   * loaded is not the catalog for the app's life. What is drawn stays drawn
+   * meanwhile. Nothing is asked while a read is going, after one that ended
+   * well, or within the spacing of the last one's end.
+   */
+  heal = (): Promise<void> => {
+    if (!this.starting) return this.start();
+    if (this.reading || !this.session.getSnapshot().error) return Promise.resolve();
+    if (Date.now() - this.readEndedAt < HOME_RAIL_MODELS_HEAL_SPACING_MS) return Promise.resolve();
+    return this.retry();
+  };
+
   private async read(revision: () => Promise<void>) {
+    this.reading = true;
     try {
       await revision();
       // The stored copy stands when the revision could not be read: paging
       // would fail the same way.
       if (!this.session.getSnapshot().error) await this.pageWhatIsMissing();
     } finally {
+      this.reading = false;
+      this.readEndedAt = Date.now();
       this.settled = true;
       this.publish();
     }
@@ -142,12 +164,22 @@ export function homeRailModelsReaderFor(api: CatalogApi): HomeRailModelsReader {
   return shared.reader;
 }
 
-/** The rail's models and a retry, read once per api client for the app's life. */
-export function useHomeRailModels(api: CatalogApi): HomeRailModelsSnapshot & { retry: () => void } {
+/**
+ * The rail's models and a retry, read once per api client, and read on where
+ * a read failed when Home is shown again (`focused`) or the app comes back.
+ */
+export function useHomeRailModels(api: CatalogApi, focused: boolean): HomeRailModelsSnapshot & { retry: () => void } {
   const reader = homeRailModelsReaderFor(api);
   const snapshot = useSyncExternalStore(reader.subscribe, reader.getSnapshot, reader.getSnapshot);
   useEffect(() => {
     void reader.start();
   }, [reader]);
+  useEffect(() => {
+    if (!focused) return;
+    void reader.heal();
+    return subscribeToAppForeground((foreground) => {
+      if (foreground) void reader.heal();
+    });
+  }, [focused, reader]);
   return { ...snapshot, retry: () => void reader.retry() };
 }

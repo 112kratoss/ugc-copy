@@ -1,9 +1,20 @@
+(global as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+import React from 'react';
+import renderer from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
 const asyncStorage = vi.hoisted(() => ({ getItem: vi.fn(), setItem: vi.fn() }));
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: asyncStorage }));
+const foreground = vi.hoisted(() => ({ listeners: new Set<(foreground: boolean) => void>() }));
+vi.mock('../lib/app-foreground', () => ({
+  subscribeToAppForeground: (listener: (foreground: boolean) => void) => {
+    foreground.listeners.add(listener);
+    return () => foreground.listeners.delete(listener);
+  },
+}));
 
-import { HomeRailModelsReader, homeRailModelsReaderFor } from '../lib/home-rail-models';
+import { HomeRailModelsReader, homeRailModelsReaderFor, useHomeRailModels } from '../lib/home-rail-models';
 import type { CatalogTransport } from '../lib/model-catalog/session';
 import type { ModelCatalogKind, ModelCatalogSummary } from '../lib/model-catalog/protocol';
 
@@ -155,6 +166,110 @@ describe("the rail's models reader", () => {
     await empty.retry();
     expect(empty.getSnapshot().status).toBe('ready');
     expect(ids(empty)).toHaveLength(4);
+  });
+
+  // #1025's review, finding 6: a read that failed part-way (one kind's page)
+  // left what loaded as the catalog for the app's life.
+  it('reads on where a read failed when the rail is shown again, spaced, drawing what loaded meanwhile', async () => {
+    let videoFails = true;
+    const request = server();
+    const flaky = vi.fn<CatalogTransport>(async (path, etag) => {
+      if (videoFails && path.includes('kind=video')) throw new Error('Network request failed');
+      return request(path, etag);
+    });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    try {
+      const reader = new HomeRailModelsReader(flaky, phone(null));
+      await reader.start();
+      expect(ids(reader)).toEqual(['image-a', 'image-b', 'motion-a']);
+      expect(reader.getSnapshot().status).toBe('ready');
+
+      // Shown again at once: nothing is asked inside the spacing.
+      videoFails = false;
+      const asked = flaky.mock.calls.length;
+      await reader.heal();
+      expect(flaky.mock.calls.length).toBe(asked);
+
+      clock.mockReturnValue(1_030_000);
+      await reader.heal();
+      expect(ids(reader)).toEqual(['image-a', 'image-b', 'motion-a', 'video-a']);
+      expect(pageKinds(flaky).slice(-1)).toEqual(['video']);
+
+      // Whole now: being shown again later asks nothing.
+      clock.mockReturnValue(1_120_000);
+      const whole = flaky.mock.calls.length;
+      await reader.heal();
+      expect(flaky.mock.calls.length).toBe(whole);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('reads on from nothing, and asks nothing on a heal while a read is going', async () => {
+    let online = false;
+    const request = server();
+    const flaky = vi.fn<CatalogTransport>(async (path, etag) => {
+      if (!online) throw new Error('Network request failed');
+      return request(path, etag);
+    });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(2_000_000);
+    try {
+      const reader = new HomeRailModelsReader(flaky, phone(null));
+      const starting = reader.start();
+      await reader.heal();
+      await starting;
+      expect(flaky).toHaveBeenCalledTimes(1);
+      expect(reader.getSnapshot()).toEqual({ status: 'unavailable', summaries: [] });
+
+      online = true;
+      clock.mockReturnValue(2_030_000);
+      await reader.heal();
+      expect(reader.getSnapshot().status).toBe('ready');
+      expect(ids(reader)).toHaveLength(4);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('is told to read on when Home is shown again or the app comes back, and only then', async () => {
+    const api = { fetchModelCatalogCurrent: vi.fn(), fetchModelCatalogPage: vi.fn() };
+    const reader = homeRailModelsReaderFor(api);
+    const start = vi.spyOn(reader, 'start').mockResolvedValue(undefined);
+    const heal = vi.spyOn(reader, 'heal').mockResolvedValue(undefined);
+    const comeBack = (to: boolean) => {
+      for (const listener of foreground.listeners) listener(to);
+    };
+    function Rail({ focused }: { focused: boolean }) {
+      useHomeRailModels(api, focused);
+      return null;
+    }
+
+    let tree!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      tree = renderer.create(React.createElement(Rail, { focused: false }));
+    });
+    expect(start).toHaveBeenCalledTimes(1);
+    comeBack(true);
+    expect(heal).not.toHaveBeenCalled();
+
+    await renderer.act(async () => {
+      tree.update(React.createElement(Rail, { focused: true }));
+    });
+    expect(heal).toHaveBeenCalledTimes(1);
+    comeBack(false);
+    comeBack(true);
+    expect(heal).toHaveBeenCalledTimes(2);
+
+    await renderer.act(async () => {
+      tree.update(React.createElement(Rail, { focused: false }));
+    });
+    comeBack(true);
+    expect(heal).toHaveBeenCalledTimes(2);
+    expect(start).toHaveBeenCalledTimes(1);
+    await renderer.act(async () => {
+      tree.unmount();
+    });
+    expect(foreground.listeners.size).toBe(0);
   });
 
   it('starts once however often a rail mounts, and tells its readers when it changes', async () => {
