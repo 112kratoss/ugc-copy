@@ -47,6 +47,16 @@ describe('PostVisibilityMenu', () => {
     expect(onChange).toHaveBeenLastCalledWith('unlisted');
   });
 
+  it('names a post shared by link in two words on the small trigger, and in full on the large one', () => {
+    // A Studio card's linked-post box is about 200px wide: spelled out, the name lay over the
+    // box's label and title (owner, 2026-12-03). The accessible name stays whole on both.
+    const view = render(<PostVisibilityMenu value="unlisted" onChange={vi.fn()} label="Visibility of Sunset" size="sm" />);
+    expect(screen.getByRole('button', { name: 'Visibility of Sunset: Anyone with the link' })).toHaveTextContent(/^Link only$/);
+
+    view.rerender(<PostVisibilityMenu value="unlisted" onChange={vi.fn()} label="Visibility of Sunset" />);
+    expect(screen.getByRole('button', { name: 'Visibility of Sunset: Anyone with the link' })).toHaveTextContent(/^Anyone with the link$/);
+  });
+
   it('reports a new choice, closes, and does nothing for the current one', async () => {
     const onChange = vi.fn();
     render(<PostVisibilityMenu value="public" onChange={onChange} />);

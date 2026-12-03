@@ -24,11 +24,14 @@ const OPTION_ICON: Record<PostVisibility, typeof Globe> = {
 export const POST_VISIBILITY_OPTIONS: ReadonlyArray<{
   value: PostVisibility;
   label: string;
+  /** The name where there is room for two words: the small trigger on a Studio card. */
+  shortLabel: string;
   hint: string;
   Icon: typeof Globe;
 }> = POST_VISIBILITY_CHOICES.map((value) => ({
   value,
   label: POST_VISIBILITY_WORDS[value].label,
+  shortLabel: POST_VISIBILITY_WORDS[value].shortLabel,
   hint: POST_VISIBILITY_WORDS[value].hint,
   Icon: OPTION_ICON[value],
 }));
@@ -172,7 +175,10 @@ export default function PostVisibilityMenu({
         ) : (
           <CurrentIcon className="h-4 w-4" aria-hidden="true" />
         )}
-        <span>{current.label}</span>
+        {/* The small trigger sits in a Studio card's linked-post box, about 200px wide: spelled
+            out, "Anyone with the link" lay over the box's label and title (owner, 2026-12-03).
+            Its accessible name and the menu keep the whole name. */}
+        <span className="whitespace-nowrap">{size === 'sm' ? current.shortLabel : current.label}</span>
         <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
       </button>
 
