@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -400,7 +401,39 @@ end
     expect(script).toContain('REACT_NATIVE_XCODE_SCRIPT=');
     expect(script).toContain('\"$REACT_NATIVE_XCODE_SCRIPT\"');
     expect(script).not.toContain(unsafeInvocation);
+    expect(spawnSync('sh', ['-n'], { input: script }).status).toBe(0);
     expect(() => setPathSafeIosBundleScript(project)).not.toThrow();
+  });
+
+  it("leaves Expo SDK 58's bundle script as it is, since it quotes the path itself", () => {
+    // The last line of the phase in expo-template-bare-minimum 58.0.37. Swapping the backticks
+    // inside its quotes left `"REACT_NATIVE_XCODE_SCRIPT=…` and a dangling quote, so every iOS
+    // build stopped in this phase (C5, 2026-12-04).
+    const quotedInvocation =
+      '"`\"$NODE_BINARY\" --print \"require(\'path\').dirname(require.resolve(\'react-native/package.json\')) + \'/scripts/react-native-xcode.sh\'\"`"';
+    const original = `before\n${quotedInvocation}\nafter\n`;
+    const project = {
+      hash: {
+        project: {
+          objects: {
+            PBXShellScriptBuildPhase: {
+              phase: {
+                name: JSON.stringify('Bundle React Native code and images'),
+                shellScript: JSON.stringify(original),
+              },
+            },
+          },
+        },
+      },
+    };
+
+    setPathSafeIosBundleScript(project);
+    const script = JSON.parse(
+      project.hash.project.objects.PBXShellScriptBuildPhase.phase.shellScript
+    );
+
+    expect(script).toBe(original);
+    expect(spawnSync('sh', ['-n'], { input: script }).status).toBe(0);
   });
 
   it('registers verified app links on iOS and Android', () => {
