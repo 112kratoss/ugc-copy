@@ -97,7 +97,9 @@ async function handleShowcasePostDetailGET(
     }
 
     return NextResponse.json({ success: true, item }, {
-      headers: createApiResponseHeaders(request, getViewerAwareApiCacheControl(hasAuthorizationHeader), {
+      // A post shared by link is in no shared cache: making it private is how its link is taken
+      // back, and a cached copy would go on answering a signed-out reader for minutes.
+      headers: createApiResponseHeaders(request, getViewerAwareApiCacheControl(hasAuthorizationHeader || item.visibility === 'unlisted'), {
         vary: ['Authorization', 'x-vercel-ip-country'],
       }),
     });

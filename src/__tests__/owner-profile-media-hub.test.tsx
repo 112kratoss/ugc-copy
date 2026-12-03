@@ -564,6 +564,16 @@ describe('OwnerProfileMediaHub', () => {
       expect(screen.getByRole('dialog', { name: /public post showcase reel/i })).toHaveTextContent('Reel views: 1234');
     });
 
+    // The stored word is never shown: the pickers call it "Anyone with the link" (review finding 14).
+    it('calls a post shared by link "link only" on its card', async () => {
+      servePosts([{ ...publicPost, id: 'post-unlisted', title: 'Lantern', visibility: 'unlisted' }]);
+      render(<OwnerProfileMediaHub creator={{ id: 'owner-1', username: 'owner', name: 'Owner', avatar: null }} />);
+
+      const card = await screen.findByRole('button', { name: 'Open Lantern' });
+      expect(card).toHaveTextContent(/link only · /i);
+      expect(card).not.toHaveTextContent(/unlisted/i);
+    });
+
     it('draws none at 0, on a post that is not public, or on one taken down, whatever it holds', async () => {
       servePosts([
         { ...publicPost, id: 'post-zero', title: 'Zero post', viewCount: 0 },

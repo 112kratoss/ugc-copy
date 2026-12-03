@@ -155,6 +155,7 @@ import {
   type OwnSourceRecipe,
   type RemixRecipeMode,
 } from '../../../../ugc-mobile/lib/creation-recipe/creation-recipe';
+import { POST_VISIBILITY_WORDS } from '../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 import ComposerMediaLightbox, { getComposerMediaLabel } from './ComposerMediaLightbox';
 import CreationInputStrip from './CreationInputStrip';
 import ResourceCardEditorDialog from './ResourceCardEditorDialog';
@@ -4732,7 +4733,7 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
                             : 'Post published'}
                     </div>
                     <div className="rounded-full border border-emerald-300/20 bg-black/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-50">
-                      {createdPost.visibility}
+                      {POST_VISIBILITY_WORDS[createdPost.visibility].shortLabel}
                     </div>
                   </div>
                   <p className="mt-2 text-sm leading-6 text-emerald-50/90">

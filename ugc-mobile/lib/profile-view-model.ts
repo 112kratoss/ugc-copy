@@ -24,6 +24,7 @@ import { formatCompactCount, formatRelativeTime } from './home-view-model';
 import { currentInviteShareCode } from './invite-share-code-state';
 import { withInviteShareCode } from './invite-share-link/invite-share-link';
 import { mediaItemAspectRatio } from './media-zoom-transition';
+import { POST_VISIBILITY_WORDS } from './post-publish-policy/post-visibility';
 import { FREE_RECIPE_LABEL, UNKNOWN_AMOUNT_LABEL, formatUnlockCreditPrice } from './pricing';
 import { postViewCountLabels, type ViewCountLabels } from './view-count/view-count';
 
@@ -541,9 +542,12 @@ export function generationToProfileMediaCard(item: GenerationListItem): ProfileM
     linkedPostLabel: item.linked_post_id
       ? item.linked_post_archived_at
         ? 'Archived post'
-        : item.linked_post_visibility
-          ? `${capitalize(item.linked_post_visibility)} post`
-          : 'Linked post'
+        : item.linked_post_visibility === 'unlisted'
+          // As the viewer's chip says it (`getViewerStateChip`): never the stored word.
+          ? 'Link-only post'
+          : item.linked_post_visibility
+            ? `${capitalize(item.linked_post_visibility)} post`
+            : 'Linked post'
       : 'Not posted',
     countLabel: '0',
     // A creation's views are its linked post's (post view counts): the owner
@@ -781,6 +785,8 @@ function getProfilePreviewState({
 
 function postVisibilityLabel(visibility: string | null | undefined) {
   if (!visibility) return 'Private';
+  // "Anyone with the link" in the pickers; the stored word is never shown.
+  if (visibility === 'unlisted') return POST_VISIBILITY_WORDS.unlisted.shortLabel;
   return capitalize(visibility);
 }
 

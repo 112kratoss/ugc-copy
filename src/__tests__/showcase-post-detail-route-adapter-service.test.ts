@@ -36,6 +36,24 @@ function createUserClient(userId: string | null = 'viewer-1') {
 }
 
 describe('showcase post detail route adapter service', () => {
+  // "Make private" is how a link is taken back: a signed-out reader's copy in the shared cache
+  // would go on answering it for up to six minutes (review finding 12, 2026-12-03).
+  it('keeps a post shared by link out of the shared cache, signed out too', async () => {
+    const response = await getShowcasePostDetailRouteResponse({
+      request: createRequest({ 'x-vercel-ip-country': 'IN' }),
+      context: createContext(),
+      dependencies: {
+        createServiceClient: vi.fn(() => ({}) as SupabaseClient),
+        createUserClient: vi.fn(),
+        getShowcaseFeedItemById: vi.fn(async () => ({ id: 'post-1', title: 'Hook frame', visibility: 'unlisted' })) as unknown as typeof getShowcaseFeedItemById,
+        withProviderFetchRequestId: mockRequestIdPassthrough(),
+      },
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+  });
+
   it('serves anonymous showcase post detail with shared cache headers', async () => {
     const createUserClientMock = vi.fn();
     const getShowcaseFeedItemByIdMock = vi.fn(async () => ({
