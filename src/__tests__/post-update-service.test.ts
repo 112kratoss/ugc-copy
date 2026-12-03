@@ -4909,6 +4909,48 @@ describe('a title cut from the prompt of a post with a paid recipe', () => {
       }));
     });
 
+    // Decision D5 (2026-12-04): a post shared by link puts its recipe on offer,
+    // so a recipe it carries keeps the terms a public post's does.
+    it('refuses to share a version of a paid recipe by link with a free recipe', async () => {
+      const { result, dependencies } = await saveRemix(
+        null,
+        { visibility: 'unlisted', resourceBundle: { ...composerRecipe(), accessMode: 'free' } },
+        'paid',
+      );
+
+      expect(result).toMatchObject({ ok: false, status: 400, body: { code: REMIX_RECIPE_MUST_BE_PAID_CODE } });
+      expect(dependencies.updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+    });
+
+    it('refuses to share it by link with the free recipe it stored', async () => {
+      const { result } = await saveRemix(storedRecipeRow(composerRecipe()), { visibility: 'unlisted' }, 'paid');
+
+      expect(result).toMatchObject({ ok: false, status: 400, body: { code: REMIX_RECIPE_MUST_BE_PAID_CODE } });
+    });
+
+    it('refuses to sell a remix of a free recipe by link', async () => {
+      const { result } = await saveRemix(null, { visibility: 'unlisted', resourceBundle: paidRecipe() }, 'free');
+
+      expect(result).toMatchObject({ ok: false, status: 400, body: { code: REMIX_RECIPE_STAYS_FREE_CODE } });
+    });
+
+    it('shares a version of a paid recipe by link with the paid recipe it stored', async () => {
+      const { result } = await saveRemix(storedPaidRecipe(), { visibility: 'unlisted' }, 'paid');
+
+      expect(result).toMatchObject({ ok: true });
+    });
+
+    it('saves an edit that leaves the recipe alone on a link-only post that already breaks its terms', async () => {
+      const { result } = await saveRemix(
+        storedRecipeRow(composerRecipe()),
+        { visibility: 'unlisted', description: 'Warmer light, same lantern.' },
+        'paid',
+        { visibility: 'unlisted' },
+      );
+
+      expect(result).toMatchObject({ ok: true });
+    });
+
     it('lets a version of a paid recipe go public with the paid recipe it stored', async () => {
       const { result } = await saveRemix(storedPaidRecipe(), { visibility: 'public' }, 'paid');
 

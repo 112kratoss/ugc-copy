@@ -3296,7 +3296,7 @@ describe('a remix\'s recipe terms', () => {
   const publish = (
     accessMode: 'none' | 'free' | 'paid',
     loadRemixRecipeTerms: ShowcasePublishServiceDependencies['loadRemixRecipeTerms'],
-    visibility: 'public' | 'private' = 'public',
+    visibility: 'public' | 'unlisted' | 'private' = 'public',
   ) => {
     const publishGenerationPostWithResourceBundleAtomically = vi.fn(async () => {
       throw new Error('stopped after the checks');
@@ -3346,6 +3346,38 @@ describe('a remix\'s recipe terms', () => {
 
     expect(await run).toMatchObject({ ok: false, status: 400, body: { error: 'quality checked' } });
     expect(loadRemixRecipeTerms).toHaveBeenCalledWith(expect.anything(), 'gen-remix');
+  });
+
+  // Decision D5 (2026-12-04): a post shared by link puts its recipe on offer,
+  // so a recipe it carries keeps the terms; with none it is held to nothing
+  // (it has no Remix until a paid recipe is live on it).
+  it('refuses a remix of a paid recipe shared by link with a free recipe', async () => {
+    const { run, publishGenerationPostWithResourceBundleAtomically } = publish('free', terms('paid'), 'unlisted');
+
+    expect(await run).toMatchObject({ ok: false, status: 400, body: { code: REMIX_RECIPE_MUST_BE_PAID_CODE } });
+    expect(publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+  });
+
+  it('refuses to sell a remix of a free recipe by link', async () => {
+    const { run } = publish('paid', terms('free'), 'unlisted');
+
+    expect(await run).toMatchObject({ ok: false, status: 400, body: { code: REMIX_RECIPE_STAYS_FREE_CODE } });
+  });
+
+  it.each([
+    ['paid', 'paid'],
+    ['paid', 'none'],
+    ['free', 'free'],
+    ['free', 'none'],
+  ] as const)('shares a %s remix by link with a %s recipe', async (mode, accessMode) => {
+    const { run } = publish(accessMode, terms(mode), 'unlisted');
+
+    // Whatever this fixture's later steps answer, the terms refused nothing.
+    const result = await run.catch(() => null);
+    const code = (result as { body?: { code?: string } } | null)?.body?.code;
+    expect([REMIX_RECIPE_MUST_BE_PAID_CODE, REMIX_RECIPE_STAYS_FREE_CODE]).not.toContain(code);
+    // And no listing rule was asked of it.
+    expect((result as { body?: { error?: string } } | null)?.body?.error).not.toBe('quality checked');
   });
 
   it('holds a private post to nothing yet: its recipe is a draft until it goes public', async () => {

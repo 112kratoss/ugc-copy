@@ -104,6 +104,7 @@ describe('post resource bundle route adapter service', () => {
     expect(getPostResourceBundleDetailByPostId).toHaveBeenCalledWith('post-1', {
       viewerUserId: 'viewer-1',
       countryCode: 'IN',
+      reachedByPostId: true,
     });
     expect(isMarketplaceCreatorBlockedForViewer).toHaveBeenCalledWith('viewer-1', 'creator-1');
   });

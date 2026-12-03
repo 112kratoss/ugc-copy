@@ -45,6 +45,10 @@ describe('link-only posts stay out of every list', () => {
     expect([...readsByFile.keys()].sort()).toEqual([
       // The remixes of a post: the post whose remixes they are, by its id.
       'lib/post-remixes-service.ts',
+      // The recipe of one post, for someone whose request named that post (decision D5):
+      // `readPostOnShowByLink`, which `link-only-recipes-stay-out-of-lists.test.ts` holds
+      // to the detail read alone.
+      'lib/post-resource-bundles-server.ts',
       // The post page: its detail and the id a share link resolves to.
       'lib/public-posts.ts',
       // The app's read of one post, by id.

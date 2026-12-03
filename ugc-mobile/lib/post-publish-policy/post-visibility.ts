@@ -48,6 +48,12 @@ export function readPostVisibilityChoice(value: unknown): PostVisibilityChoice {
   return value === 'public' || value === 'unlisted' ? value : 'private';
 }
 
+/**
+ * What both composers say of a recipe on a post shared by link (decision D5,
+ * 2026-12-04): whoever holds the link unlocks it, and no list carries it.
+ */
+export const LINK_ONLY_RECIPE_NOTICE = 'People with the link can unlock this recipe. It stays out of the marketplace.';
+
 /** "Share link" on a creation that has no post yet: one tap makes a link-only post of it. */
 export const SHARE_CREATION_LINK_LABEL = 'Share link';
 export const SHARE_CREATION_LINK_HINT = 'Makes a link anyone can open and remix. Not in Explore or the feed.';

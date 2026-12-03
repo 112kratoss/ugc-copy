@@ -70,36 +70,42 @@ export function getPostLifecycleConfirmation(
       };
 
     case 'visibility': {
-      // The one visibility change with a cost worth a pause is taking a post
-      // with a listed recipe off public: the recipe leaves the marketplace
-      // for as long as the post is not public. It comes back on its own when
-      // the post does, so the cost is the time away, not the listing itself.
-      // Every other transition is reversible in place or fails loudly (going
-      // public runs the quality gate), so it stays one click.
-      const leavingPublic = post.visibility === 'public' && action.next !== 'public';
-      if (!leavingPublic || post.bundle?.status !== 'published') {
+      // A visibility change worth a pause is one that takes a recipe on offer
+      // off somewhere it sells from. Off public, it leaves the marketplace for
+      // as long as the post is not public, and comes back on its own when the
+      // post does: the cost is the time away. To private from a post shared by
+      // link, nobody new can unlock it and the link stops working. Every other
+      // transition is reversible in place or fails loudly (going public runs
+      // the quality gate), so it stays one click.
+      if (post.bundle?.status !== 'published' || action.next === post.visibility) {
         return null;
       }
-      const recipeLeaves = `Its recipe comes off the marketplace until the post is public again${
-        hasUnlocks(post.bundle) ? '; buyers keep their unlock' : ''
-      }.`;
-      if (action.next === 'unlisted') {
-        // Shared by link ("Anyone with the link", owner 2026-12-02). A paid recipe
-        // guards the prompt only while it is live, so while it is not, the post
-        // has no Remix for anyone but its creator (`remix-access.ts`).
+      const buyersKeep = hasUnlocks(post.bundle) ? '; buyers keep their unlock' : '';
+      const recipeLeaves = `Its recipe comes off the marketplace until the post is public again${buyersKeep}.`;
+      if (post.visibility === 'public' && action.next === 'unlisted') {
+        // Shared by link ("Anyone with the link", owner 2026-12-02). Its recipe
+        // stays on offer from the link (decision D5, 2026-12-04), in no list.
         return {
           title: 'Share this post by link only?',
-          message: post.bundle.accessMode === 'paid'
-            ? `${recipeLeaves} People with the link can view the post, but not remix it, while its paid recipe is off.`
-            : recipeLeaves,
+          message: `${recipeLeaves} People with the link can still unlock it.`,
           confirmLabel: 'Share by link only',
         };
       }
-      return {
-        title: 'Make this post private?',
-        message: recipeLeaves,
-        confirmLabel: 'Make private',
-      };
+      if (post.visibility === 'public' && action.next === 'private') {
+        return {
+          title: 'Make this post private?',
+          message: recipeLeaves,
+          confirmLabel: 'Make private',
+        };
+      }
+      if (post.visibility === 'unlisted' && action.next === 'private') {
+        return {
+          title: 'Make this post private?',
+          message: `Its link stops working, and its recipe cannot be unlocked until you share the post again${buyersKeep}.`,
+          confirmLabel: 'Make private',
+        };
+      }
+      return null;
     }
   }
 }

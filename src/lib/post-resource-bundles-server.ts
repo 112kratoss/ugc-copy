@@ -26,6 +26,7 @@ import {
   resolvePostMediaUrl,
   type PostMediaRow,
 } from '@/lib/posts-server';
+import { linkOnlyCreationLendsInputs } from '@/lib/remix-access';
 import { getCreatorDisplayName } from '@/lib/profile';
 import { sanitizePublicPostContent } from '@/lib/post-public-content';
 import { loadBlockedCreatorIds } from '@/lib/moderation-service';
@@ -151,8 +152,14 @@ import {
  *             their post must not retract what someone bought. Moderation state
  *             is still enforced: a hidden post stops resolving for everyone.
  * 'owner'   — the creator: no filtering at all.
+ * 'link'    — someone who reached the recipe by its post's own id (decision D5,
+ *             2026-12-04): as 'public', and a post shared by link ("Anyone with
+ *             the link", stored `unlisted`) resolves too. Only
+ *             `getPostResourceBundleDetailByPostId` reads with it, and only for
+ *             a caller whose request named the post (`reachedByPostId`): no list
+ *             may, or a link-only recipe would be listed.
  */
-type LinkedPostScope = 'public' | 'entitled' | 'owner';
+type LinkedPostScope = 'public' | 'entitled' | 'owner' | 'link';
 
 const BUNDLE_ROW_SELECT =
   'id, post_id, owner_user_id, legacy_asset_id, access_mode, status, title, summary, preview_text, prompt_text, notes_markdown, workflow_share_url, workflow_snapshot, attachments, allow_remix, resource_sections, resource_items, price_usd_cents, sales_count, free_unlock_count, earnings_usd_cents, retired_at, created_at, updated_at';
@@ -241,7 +248,7 @@ interface GenerationRecipePostRow extends LinkedPostRow {
 /** What the gates on a creation's saved inputs read of its post. */
 type GenerationRecipeGatePostRow = Pick<
   GenerationRecipePostRow,
-  'user_id' | 'generation_id' | 'visibility' | 'archived_at' | 'review_status' | 'source_kind'
+  'id' | 'user_id' | 'generation_id' | 'visibility' | 'archived_at' | 'review_status' | 'source_kind'
 >;
 
 interface GenerationRecipeRow {
@@ -1635,11 +1642,20 @@ async function passesGenerationRecipeInputGates(
 ): Promise<boolean> {
   // A reader who bought a since-deleted post keeps reading through its
   // tombstone; everyone else needs the post on a public surface.
-  return isGenerationRecipeInputPost(post, generation.id, { entitled: reader.boughtTombstonedPost })
-    && canViewGenerationRecipeInputs(generation, reader)
-    // Awaited: a pending answer is truthy, and would let any account's
-    // generation through.
-    && await isGenerationRecipeInputGeneration(adminSupabase, post, generation);
+  if (!isGenerationRecipeInputPost(post, generation.id, { entitled: reader.boughtTombstonedPost })) {
+    return false;
+  }
+  // The third gate. A post shared by link has a creation that is never public,
+  // so its recipe's holders would get none of the inputs they unlocked (D5,
+  // 2026-12-04): there the question `is_public` answers is asked directly, as
+  // the remix gate asks it. The first gate has already held the post to being
+  // on show (not archived, visible in review).
+  const inputsShown = canViewGenerationRecipeInputs(generation, reader)
+    || (post.visibility === 'unlisted'
+      && await linkOnlyCreationLendsInputs(adminSupabase, { postId: post.id, generationId: generation.id }));
+  // Awaited: a pending answer is truthy, and would let any account's
+  // generation through.
+  return inputsShown && await isGenerationRecipeInputGeneration(adminSupabase, post, generation);
 }
 
 /**
@@ -2303,9 +2319,27 @@ function toSellerSummary(
   };
 }
 
+/**
+ * The one post a link holder's recipe read names, on show: public, or shared by
+ * link (decision D5, 2026-12-04), live and visible in review. By the post's own
+ * id, never a list (`link-only-posts-stay-out-of-lists.test.ts`).
+ */
+function readPostOnShowByLink(adminSupabase: SupabaseClient, postId: string): PromiseLike<LinkedPostQueryResult> {
+  return adminSupabase
+    .from('posts')
+    .select(
+      'id, user_id, generation_id, title, body, category, post_format, visibility, archived_at, tombstoned_at, review_status, '
+      + 'showcase_asset_path, output_url, source_kind, source_tool, source_tool_slug, save_count, remix_count, share_visit_count, remixes_allowed',
+    )
+    .eq('id', postId)
+    .in('visibility', ['public', 'unlisted'])
+    .is('archived_at', null)
+    .eq('review_status', 'visible') as unknown as PromiseLike<LinkedPostQueryResult>;
+}
+
 async function loadLinkedPostMap(
   postIds: string[],
-  scope: LinkedPostScope = 'public',
+  requestedScope: LinkedPostScope = 'public',
   includeMediaPreviews = false,
   throwOnReadError = false,
 ): Promise<Map<string, LinkedPostRead>> {
@@ -2313,6 +2347,13 @@ async function loadLinkedPostMap(
   if (uniquePostIds.length === 0) {
     return new Map<string, LinkedPostRead>();
   }
+  // By link is one post, the one the request named: never a page of them.
+  if (requestedScope === 'link' && uniquePostIds.length !== 1) {
+    return new Map<string, LinkedPostRead>();
+  }
+  // Every read below is the public one for a link holder too; the read that
+  // also takes a post shared by link is the first, and it names its post.
+  const scope: Exclude<LinkedPostScope, 'link'> = requestedScope === 'link' ? 'public' : requestedScope;
 
   const adminSupabase = createServiceClient();
   const buildPostQuery = (includeTombstone: boolean) => {
@@ -2353,7 +2394,9 @@ async function loadLinkedPostMap(
     return query;
   };
 
-  let result: LinkedPostQueryResult = await buildPostQuery(true);
+  let result: LinkedPostQueryResult = requestedScope === 'link'
+    ? await readPostOnShowByLink(adminSupabase, uniquePostIds[0])
+    : await buildPostQuery(true);
 
   // tombstoned_at ships with the bundle-revisions migration. On a database that
   // predates it, asking for the column fails the whole lookup, which would make
@@ -3616,6 +3659,17 @@ export async function getPostResourceBundleDetailByPostId(
      * detail only to decide access (a buy, a file, a remix) passes false.
      */
     countLockedReferences?: boolean;
+    /**
+     * The caller's own request named this post by its id: the post page, the
+     * post's recipe route, a buy from it. That is what reaches a recipe on a
+     * post shared by link (decision D5, 2026-12-04): a link-only post answers
+     * only to its post id, and so does its recipe. Off by default, and never
+     * set by a caller that got the post id from a recipe id, an asset id or a
+     * creation id (the marketplace's detail route, a list): for those a
+     * link-only recipe is answered as none, as before D5.
+     * `link-only-recipe-reach-guard.test.ts` names the callers that may set it.
+     */
+    reachedByPostId?: boolean;
   }
 ): Promise<PostResourceBundleDetail | null> {
   const {
@@ -3625,6 +3679,7 @@ export async function getPostResourceBundleDetailByPostId(
     isNsfw,
     entitledPurchase = false,
     countLockedReferences = true,
+    reachedByPostId = false,
   } = options ?? {};
   const selectBundle = (selectColumns: string) =>
     adminSupabase
@@ -3702,11 +3757,15 @@ export async function getPostResourceBundleDetailByPostId(
   // A buyer keeps reading through a delisting, an archive and a tombstone; the
   // 'entitled' scope still enforces moderation state, so a take-down retracts
   // the unlock for everyone.
+  // Anyone else reads it from a post on show: a public one, or, for a caller
+  // whose request named the post, one shared by link.
   const postScope: LinkedPostScope = viewerIsOwner
     ? 'owner'
     : viewerHasPurchased
       ? 'entitled'
-      : 'public';
+      : reachedByPostId
+        ? 'link'
+        : 'public';
   // The payload as stored, the creator's own `allowRemix` switch included:
   // the editor round-trips it, and it alone decides whether the creation's
   // inputs go to the people who unlock the recipe. Whether the recipe comes

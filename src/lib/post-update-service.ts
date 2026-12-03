@@ -1668,9 +1668,10 @@ export async function updateOwnerPostForRoute({
     //
     // A save that asks for a post shared by link ("Anyone with the link", owner
     // 2026-12-02) is on show to whoever holds the link, so it keeps the safety
-    // check; it is listed nowhere and its recipe stays a draft, so the listing
-    // rules (a remix's recipe terms, the marketplace quality gate with its
-    // claimed handle and name) wait until it goes public.
+    // check; it is listed nowhere, so the listing rules (the marketplace
+    // quality gate with its claimed handle and name) wait until it goes public.
+    // Its recipe is on offer from the link (decision D5, 2026-12-04), so a
+    // recipe it carries keeps a remix's recipe terms, below.
     const checkedAsShown = requestedVisibility !== 'private';
     const checkedAsPublic = checkedAsShown && requestedVisibility !== 'unlisted';
 
@@ -1785,10 +1786,22 @@ export async function updateOwnerPostForRoute({
     // breaks them (made before this rule) is not refused, and Remix and free
     // claims stay closed on such a post meanwhile (remix-access.ts and the free
     // unlock).
-    if (checkedAsPublic && (hasResourceBundlePayload || post.visibility !== 'public')) {
+    //
+    // A save that shares the post by link puts its recipe on offer too
+    // (decision D5, 2026-12-04), so a recipe it carries is held the same way:
+    // no free recipe on a version of a paid one, no paid recipe on a remix of
+    // a free one. With no recipe it is held to nothing: a version of a paid
+    // recipe may be shown by link, and has no Remix until a paid recipe is
+    // live on it (`paidTermsCloseRemix`).
+    const recipeAccessOnSave = hasResourceBundlePayload ? resourceBundle?.accessMode : liveBundle?.access_mode;
+    const termsHeldAsPublic = checkedAsPublic && (hasResourceBundlePayload || post.visibility !== 'public');
+    const termsHeldByLink = requestedVisibility === 'unlisted'
+      && (hasResourceBundlePayload || post.visibility !== 'unlisted')
+      && (recipeAccessOnSave === 'free' || recipeAccessOnSave === 'paid');
+    if (termsHeldAsPublic || termsHeldByLink) {
       const remixTermsRefusal = getRemixRecipeTermsRefusalBody(
         { mode: isRemixRecipeMode(post.remix_recipe_mode) ? post.remix_recipe_mode : null },
-        hasResourceBundlePayload ? resourceBundle?.accessMode : liveBundle?.access_mode,
+        recipeAccessOnSave,
       );
       if (remixTermsRefusal) {
         return { ok: false, status: 400, body: remixTermsRefusal };

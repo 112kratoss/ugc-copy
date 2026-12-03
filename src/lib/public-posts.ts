@@ -469,6 +469,9 @@ export async function getPublicPostDetail(
     getPostResourceBundleDetailByPostId(row.id, {
       viewerUserId,
       countryCode,
+      // The row was read by its own post id (`fetchPublicPostRow`), which is the
+      // only way a post shared by link is found, so its recipe is reached too (D5).
+      reachedByPostId: true,
       // The row already says, so the bundle read need not ask posts again.
       ...(row.is_nsfw === undefined ? {} : { isNsfw: row.is_nsfw === true }),
       ...(options?.countLockedRecipeReferences === false ? { countLockedReferences: false } : {}),
@@ -520,13 +523,14 @@ export async function getPublicPostDetail(
         }
       : null,
   });
-  // A post shared by link has no live recipe (one is published only on a public
-  // post), so a paid one on it, or a creation that is a version of someone's paid
-  // recipe, leaves the remix gate refusing everyone but its creator. So does a mature
-  // mark (the recipe would hand the result over past the reveal) and a creation
-  // archived or removed. The page asks the gate's own rule and offers no Remix there.
-  // Two small reads, on link-only pages that would otherwise offer one, never on a
-  // public post's.
+  // A post shared by link offers no Remix the gate would refuse. Its recipe is on
+  // offer from the link as a public post's is (D5, 2026-12-04), so paid terms close
+  // it only where they close a public post: a paid recipe not on offer, or a version
+  // of someone's paid recipe with no paid recipe live on its own post. A mature mark
+  // closes it (the recipe would hand the result over past the reveal), and so does a
+  // creation archived or removed. The page asks the gate's own rule. Two small
+  // reads, on link-only pages that would otherwise offer one, never on a public
+  // post's.
   const closedByPaidTerms = row.visibility === 'unlisted'
     && openRemix.capability !== 'none'
     && viewerUserId !== row.user_id

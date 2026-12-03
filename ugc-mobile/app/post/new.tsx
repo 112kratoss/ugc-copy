@@ -3036,10 +3036,12 @@ function NewPostComposer() {
           ? 'Your post has been updated.'
           : context?.submittedDraft.visibility === 'public'
             ? 'Your post is now live in your profile.'
-            : context?.submittedDraft.resource.accessMode !== 'none'
-              ? 'Your post is saved. Its recipe stays a draft until the post is public.'
-              : context?.submittedDraft.visibility === 'unlisted'
-                ? 'Your post is saved. Anyone with the link can open it.'
+            : context?.submittedDraft.visibility === 'unlisted'
+              ? context.submittedDraft.resource.accessMode !== 'none'
+                ? 'Your post is saved. Anyone with the link can open it and unlock its recipe.'
+                : 'Your post is saved. Anyone with the link can open it.'
+              : context?.submittedDraft.resource.accessMode !== 'none'
+                ? 'Your post is saved. Its recipe stays a draft until the post is public or shared by link.'
                 : 'Your post is saved to your profile.',
       });
       const targetPostId = response.postId || postId;

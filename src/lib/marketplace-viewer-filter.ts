@@ -139,7 +139,15 @@ export async function isPostResourceBundleBuyWithheld(
 ): Promise<boolean> {
   const detail = await (dependencies.getPostResourceBundleDetailByPostId ?? getPostResourceBundleDetailByPostId)(
     postId,
-    { viewerUserId: buyerUserId, adminSupabase, entitledPurchase: true, countLockedReferences: false },
+    {
+      viewerUserId: buyerUserId,
+      adminSupabase,
+      entitledPurchase: true,
+      countLockedReferences: false,
+      // Every buy names its post: the three buy routes are `/api/posts/<id>/resource-bundle/...`.
+      // So a recipe on a post shared by link can be bought from that link (D5), and from nowhere else.
+      reachedByPostId: true,
+    },
   );
   if (!detail) return true;
   if (detail.viewerIsOwner) return false;

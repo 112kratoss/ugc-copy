@@ -40,6 +40,7 @@ describe('getPostResourceBundleForRoute', () => {
     expect(getDetailByPostId).toHaveBeenCalledWith('post-1', {
       viewerUserId: 'viewer-1',
       countryCode: 'IN',
+      reachedByPostId: true,
     });
   });
 });

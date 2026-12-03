@@ -11,6 +11,8 @@ export type PostResourceBundleRouteResult =
   | {
       ok: true;
       body: PostResourceBundleRouteBody;
+      /** The recipe's post is shared by link: the answer is stored nowhere, as the post's is not. */
+      sharedByLink?: true;
     }
   | {
       ok: false;
@@ -46,6 +48,9 @@ export async function getPostResourceBundleForRoute({
   const detail = await getDetailByPostId(postId, {
     viewerUserId,
     countryCode,
+    // `/api/posts/<id>/resource-bundle`: the request names the post, which is what
+    // reaches a recipe on a post shared by link (D5).
+    reachedByPostId: true,
   });
 
   if (!detail) {
@@ -58,5 +63,6 @@ export async function getPostResourceBundleForRoute({
       success: true,
       bundle: detail,
     },
+    ...(detail.post?.visibility === 'unlisted' ? { sharedByLink: true as const } : {}),
   };
 }

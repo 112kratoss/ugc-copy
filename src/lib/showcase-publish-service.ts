@@ -931,11 +931,21 @@ export async function publishGenerationToShowcaseForRoute({
   // The recipe that travels with the post is the one this request sends, else
   // the stored one a visibility change republishes. A private post keeps its
   // recipe as a draft and is held to this when it goes public.
-  if (effectiveVisibility === 'public' && remixTerms) {
+  //
+  // A post shared by link puts its recipe on offer too (decision D5,
+  // 2026-12-04), so the recipe it carries keeps the same terms: no free recipe
+  // on a version of a paid one, no paid recipe on a remix of a free one. With
+  // no recipe it is held to nothing: a version of a paid recipe may be shown
+  // by link, and has no Remix until a paid recipe is live on it
+  // (`paidTermsCloseRemix`).
+  if ((effectiveVisibility === 'public' || effectiveVisibility === 'unlisted') && remixTerms) {
     const recipeGoingPublic = effectiveHasResourceBundlePayload
       ? effectiveResourceBundle
       : existingPost?.resourceBundle ?? frozenSoldBundleForRepublish;
-    const remixTermsRefusal = getRemixRecipeTermsRefusalBody(remixTerms, recipeGoingPublic?.accessMode);
+    const carriesRecipe = recipeGoingPublic?.accessMode === 'free' || recipeGoingPublic?.accessMode === 'paid';
+    const remixTermsRefusal = effectiveVisibility === 'public' || carriesRecipe
+      ? getRemixRecipeTermsRefusalBody(remixTerms, recipeGoingPublic?.accessMode)
+      : null;
     if (remixTermsRefusal) {
       return { ok: false, status: 400, body: remixTermsRefusal };
     }
@@ -981,10 +991,9 @@ export async function publishGenerationToShowcaseForRoute({
   const recipeForTitle = effectiveHasResourceBundlePayload
     ? effectiveResourceBundle
     : existingPost?.resourceBundle ?? frozenSoldBundleForRepublish;
-  // A version of someone's paid recipe shared by link goes out with no live
-  // recipe to hold its prompt back (a recipe is a draft off a public post, and
-  // such a post has no Remix: `remix-access.ts`), so its terms keep the prompt
-  // out of the title as a paid recipe would.
+  // A version of someone's paid recipe may be shared by link with no recipe to
+  // hold its prompt back (such a post has no Remix: `remix-access.ts`), so its
+  // terms keep the prompt out of the title as a paid recipe would.
   const paidVersionSharedByLink = effectiveVisibility === 'unlisted' && remixTerms?.mode === 'paid';
   const resolvedTitle = titleForRecipePost({
     title: titleAsGiven,

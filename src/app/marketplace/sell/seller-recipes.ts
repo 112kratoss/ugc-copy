@@ -86,6 +86,10 @@ export type SellerRecipeTone = 'neutral' | 'warning' | 'danger';
  * - `unlisted`: unlocked from its post (checkout asks only that the recipe is
  *   published on a public, visible post), but the listing check keeps it out
  *   of the marketplace, and says why.
+ * - `link-only`: its post is shared by link (decision D5, 2026-12-04), so the
+ *   people who hold the link unlock it there and no list carries it. The
+ *   listing check is not run on it until the post is public, so it names no
+ *   issue.
  * - `not-live`: nobody can unlock it. Every cause is named: the database makes
  *   a recipe on a private or archived post a draft
  *   (`posts_sync_resource_bundle_exposure`), so "Draft" alone would hide that
@@ -98,6 +102,7 @@ export type SellerRecipeTone = 'neutral' | 'warning' | 'danger';
 export type SellerRecipeState =
   | { kind: 'live' }
   | { kind: 'unlisted'; label: string; tone: SellerRecipeTone; issue: string }
+  | { kind: 'link-only'; label: string; tone: SellerRecipeTone }
   | { kind: 'not-live'; label: string; tone: SellerRecipeTone; issue?: string; draftOnly: boolean }
   | { kind: 'removed'; label: string; tone: SellerRecipeTone }
   | { kind: 'ended'; label: string; tone: SellerRecipeTone };
@@ -110,6 +115,7 @@ export function getSellerRecipeState(recipe: SellerRecipe): SellerRecipeState {
   if (recipe.retiredAt) return { kind: 'removed', label: 'Removed · buyers keep access', tone: 'neutral' };
 
   const causes: Array<{ label: string; tone: SellerRecipeTone }> = [];
+  let sharedByLink = false;
   if (recipe.status !== 'published') causes.push({ label: 'Draft', tone: 'warning' });
   if (!post) {
     causes.push({ label: 'Post unavailable', tone: 'danger' });
@@ -121,9 +127,12 @@ export function getSellerRecipeState(recipe: SellerRecipe): SellerRecipeState {
     else if (review === 'flagged') causes.push({ label: 'Flagged for review', tone: 'warning' });
     else if (review !== 'visible') causes.push({ label: 'In review', tone: 'warning' });
     if (post.archivedAt) causes.push({ label: 'Archived post', tone: 'neutral' });
-    // A recipe is on sale from a public post alone: one shared by link is said to be that, not private.
-    else if (post.visibility === 'unlisted') causes.push({ label: 'Link-only post', tone: 'neutral' });
-    else if (post.visibility !== 'public') causes.push({ label: 'Private post', tone: 'neutral' });
+    // A post shared by link sells its published recipe from the link; a draft
+    // on one is named with its post, which is not called private.
+    else if (post.visibility === 'unlisted') {
+      if (recipe.status === 'published') sharedByLink = true;
+      else causes.push({ label: 'Link-only post', tone: 'neutral' });
+    } else if (post.visibility !== 'public') causes.push({ label: 'Private post', tone: 'neutral' });
   }
   // The listing check's first issue says what to fix, whatever else holds.
   const issue = recipe.quality && !recipe.quality.eligible
@@ -143,13 +152,14 @@ export function getSellerRecipeState(recipe: SellerRecipe): SellerRecipeState {
       draftOnly: causes.length === 1 && recipe.status !== 'published',
     };
   }
+  if (sharedByLink) return { kind: 'link-only', label: 'Link only · not in the marketplace', tone: 'neutral' };
   if (issue) return { kind: 'unlisted', label: 'Not in the marketplace', tone: 'warning', issue };
   return { kind: 'live' };
 }
 
 /** Whether buyers can unlock the recipe now, from its post. */
 export function isSellerRecipeOnSale(state: SellerRecipeState): boolean {
-  return state.kind === 'live' || state.kind === 'unlisted';
+  return state.kind === 'live' || state.kind === 'unlisted' || state.kind === 'link-only';
 }
 
 /** The post's title, which is what the marketplace calls the recipe, else the recipe's own. */
