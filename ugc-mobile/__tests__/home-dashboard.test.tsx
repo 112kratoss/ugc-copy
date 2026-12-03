@@ -529,16 +529,21 @@ function renderHome() {
 }
 
 /** Home in the tabs' shell at this window: beside the rail or the sidebar from 600pt (`appShellFor`). */
+function homeElementIn(window: WindowSize) {
+  return (
+    <AppShellContext.Provider value={appShellFor(window)}>
+      <HomeDashboard />
+    </AppShellContext.Provider>
+  );
+}
+
 function renderHomeIn(window: WindowSize) {
   const list = { recomputeViewableItems: vi.fn(), scrollToOffset: vi.fn() };
   let tree: renderer.ReactTestRenderer | undefined;
   renderer.act(() => {
-    tree = renderer.create(
-      <AppShellContext.Provider value={appShellFor(window)}>
-        <HomeDashboard />
-      </AppShellContext.Provider>,
-      { createNodeMock: (element) => (String(element.type) === 'flash-list' ? list : null) },
-    );
+    tree = renderer.create(homeElementIn(window), {
+      createNodeMock: (element) => (String(element.type) === 'flash-list' ? list : null),
+    });
   });
   return { tree: tree!, list };
 }
@@ -2240,6 +2245,13 @@ describe('Home screen', () => {
     expect(rail.bottomPadding).toBeGreaterThan(0);
     let header = renderHeader(tree);
 
+    // The renders line stays in the column until the rail lists the running
+    // runs: while its library loads, or after it failed, nothing else on Home
+    // says a render is going (#1025's review, finding 5).
+    expect(hostProps(header, 'home-shelf').activeRenders).toBe(2);
+    renderer.act(() => header.unmount());
+    renderer.act(() => rail.onListsRunsChange(true));
+    header = renderHeader(tree);
     expect(hostProps(header, 'home-shelf').activeRenders).toBe(0);
     expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in for 25 free credits' })).toHaveLength(0);
     // No balance in its place: a guest with nothing to spend has none.
@@ -2258,6 +2270,16 @@ describe('Home screen', () => {
     expect(header.root.find((node) => String(node.type) === 'view' && node.props.collapsable === false).props.style)
       .toEqual({ marginLeft: 317, marginRight: 317 });
     expect(floating()).toMatchObject({ left: 0, right: 0 });
+    renderer.act(() => header.unmount());
+
+    // The rail's last word is not kept past its pane: a frame turned to one pane
+    // hands the line back to the shelf at once.
+    renderer.act(() => rail.onDrawnChange(true));
+    renderer.act(() => {
+      tree.update(homeElementIn({ width: 800, height: 1280 }));
+    });
+    header = renderHeader(tree);
+    expect(hostProps(header, 'home-shelf').activeRenders).toBe(2);
 
     renderer.act(() => header.unmount());
     renderer.act(() => tree.unmount());

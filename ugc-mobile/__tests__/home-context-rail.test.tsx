@@ -108,10 +108,11 @@ const MODELS = [summary('img', 'image', 0), summary('vid-new', 'video', 3, 'New'
 
 let client: QueryClient;
 const drawn = vi.fn();
+const listsRuns = vi.fn();
 
 const railElement = () => (
   <QueryClientProvider client={client}>
-    <HomeContextRail topInset={24} bottomPadding={120} onDrawnChange={drawn} />
+    <HomeContextRail topInset={24} bottomPadding={120} onDrawnChange={drawn} onListsRunsChange={listsRuns} />
   </QueryClientProvider>
 );
 
@@ -153,6 +154,7 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   routerPush.mockReset();
   drawn.mockReset();
+  listsRuns.mockReset();
   catalog.retry.mockReset();
   catalog.status = 'ready';
   catalog.summaries = MODELS;
@@ -197,6 +199,8 @@ describe("Home's context rail, signed in", () => {
     // A creation draws its poster, never its source; one without a poster draws a plate.
     expect(byType(tree, 'stable-image').map((node) => node.props.url)).toEqual(['https://example.test/made-1-poster.webp']);
     expect(drawn).toHaveBeenLastCalledWith(true);
+    // Its running rows say what the shelf's renders line said, so Home drops the line.
+    expect(listsRuns).toHaveBeenLastCalledWith(true);
   });
 
   it("reads Profile's library under Profile's key, so neither asks twice", async () => {
@@ -224,6 +228,7 @@ describe("Home's context rail, signed in", () => {
     expect(labels).toContain('Image, Finished');
     expect(labels).not.toContain('Video, rendering, started 5 min ago');
     expect(labels).not.toContain('Video, queued 5 min ago');
+    expect(listsRuns).toHaveBeenLastCalledWith(false);
 
     // A render of Home that leaves the count where it was reads nothing.
     await rerenderRail(tree);
@@ -313,6 +318,9 @@ describe("Home's context rail, signed in", () => {
 
     const tree = await renderRail();
     expect(byType(tree, 'secondary-button').map((node) => node.props.label)).toEqual(['Try again']);
+    // A library that could not load lists no runs, so the shelf keeps its renders line.
+    expect(listsRuns).toHaveBeenLastCalledWith(false);
+    expect(listsRuns).not.toHaveBeenCalledWith(true);
     expect(byType(tree, 'view').filter((node) => node.props.accessibilityLabel === 'Loading models')).toHaveLength(1);
 
     fail = false;

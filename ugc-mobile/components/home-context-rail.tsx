@@ -86,6 +86,7 @@ export function HomeContextRail({
   topInset,
   bottomPadding,
   onDrawnChange,
+  onListsRunsChange,
 }: {
   /** Where the column's content starts: the rail's first card lines up with the top bar. */
   topInset: number;
@@ -93,6 +94,11 @@ export function HomeContextRail({
   bottomPadding: number;
   /** Whether the rail has a block to draw: with none Home centres its column as in one pane. */
   onDrawnChange: (drawn: boolean) => void;
+  /**
+   * Whether the rail lists running runs: until it does (its library loading,
+   * failed, or read before the run began) Home's shelf keeps its renders line.
+   */
+  onListsRunsChange: (listsRuns: boolean) => void;
 }) {
   const { user, isGuest, identityUserId, api, credits } = useAuth();
   const welcomePromise = useWelcomePromise();
@@ -150,6 +156,10 @@ export function HomeContextRail({
   useEffect(() => {
     onDrawnChange(drawn);
   }, [drawn, onDrawnChange]);
+  const listsRuns = workspace.state === 'ready' && workspace.running.length > 0;
+  useEffect(() => {
+    onListsRunsChange(listsRuns);
+  }, [listsRuns, onListsRunsChange]);
 
   if (!drawn) return null;
   return (

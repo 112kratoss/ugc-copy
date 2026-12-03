@@ -200,6 +200,11 @@ export function HomeDashboard() {
   // it counts as drawn, so the column does not move when its blocks arrive.
   const [railDrawn, setRailDrawn] = useState(true);
   const railShown = panes.panes === 2 && railDrawn;
+  // Whether the drawn rail lists the running runs, as it last said. Until it
+  // does, the shelf keeps its renders line: nothing else on Home says a render
+  // is going while the rail's library loads or has failed.
+  const [railListsRunsSaid, setRailListsRuns] = useState(false);
+  const railListsRuns = railShown && railListsRunsSaid;
   const place = homeColumnPlace(column, width, panes, railDrawn);
   const pageWidth = column.width;
   const isCompact = pageWidth < 390;
@@ -1415,8 +1420,8 @@ export function HomeDashboard() {
                 signsInFirst={!user}
                 horizontalPadding={horizontalPadding}
                 contentWidth={contentWidth}
-                // Beside the rail its running rows say this, so the shelf keeps its subtitle.
-                activeRenders={railShown ? 0 : activeGenerationCount}
+                // Once the rail's running rows say this, the shelf keeps its subtitle.
+                activeRenders={railListsRuns ? 0 : activeGenerationCount}
                 pendingId={remixingItemId}
                 shelfInView={shelfInView}
                 // One remix at a time: a second tap while the first is opening
@@ -1510,6 +1515,7 @@ export function HomeDashboard() {
             topInset={topInset}
             bottomPadding={tabBarRoom.contentBottomPadding + 24}
             onDrawnChange={setRailDrawn}
+            onListsRunsChange={setRailListsRuns}
           />
         </View>
       ) : null}
