@@ -9,6 +9,7 @@ import {
 import * as bundleRouteAdapter from '@/lib/post-resource-bundle-route-adapter-service';
 import type { PostResourceBundleDetail } from '@/lib/post-resource-bundles-server';
 import { postRecipeReadPath } from '@/lib/post-recipe-read';
+import mobileApiContract from '../../contracts/mobile-api-v1.json';
 
 function createUserClient(userId: string | null = 'user-1') {
   return {
@@ -196,6 +197,32 @@ describe('post resource bundle route adapter service', () => {
       viewerUserId: null,
       countryCode: 'IN',
       getDetailByPostId: expect.any(Function),
+    });
+  });
+
+  // Decision D5: the recipe of a post shared by link names a post that is in no
+  // list, so a visitor's answer is never kept by a shared cache either.
+  it("never lets the edge keep a visitor's answer for a recipe whose post is shared by link", async () => {
+    const documented = mobileApiContract.endpoints.getPostResourceBundle.responseVariants.sharedByLink;
+    const getPostResourceBundleForRoute = vi.fn(async () => ({
+      ok: true as const,
+      body: { success: true, bundle: { id: 'bundle-link', ...documented.bundle } },
+      sharedByLink: true as const,
+    }));
+
+    const response = await getPostResourceBundleRouteResponse({
+      request: new Request('http://localhost/api/posts/post-link/resource-bundle', {
+        headers: { 'x-vercel-ip-country': 'IN' },
+      }),
+      context: createContext('post-link'),
+      dependencies: { createUserClient: vi.fn(() => createUserClient(null)), getPostResourceBundleForRoute },
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe(documented.cacheControl);
+    expect(documented.cacheControl).toBe('private, no-store');
+    await expect(response.json()).resolves.toMatchObject({
+      bundle: { viewerCanAccess: false, resources: null, post: { visibility: 'unlisted' } },
     });
   });
 

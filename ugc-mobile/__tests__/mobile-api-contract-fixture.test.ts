@@ -1208,6 +1208,44 @@ describe('mobile shared API v1 contract fixture', () => {
     );
   });
 
+  // Decision D5 (owner, 2026-12-02 and 2026-12-04): a recipe on a post shared by link is in no
+  // list, so the read by its recipe id answers not found, and the app reaches it as it reaches any
+  // recipe with no listing: by its post's id, which the link holder's screen has.
+  it('reads a link-only post\u2019s recipe by its post id, locked, after the read by recipe id finds none', async () => {
+    const detailEndpoint = contract.endpoints.getMarketplaceResourceDetail;
+    const postEndpoint = mobileApiContract.endpoints.getPostResourceBundle;
+    const documented = postEndpoint.responseVariants.sharedByLink;
+    const answer = { success: true, bundle: { ...postEndpoint.response.bundle, ...documented.bundle } };
+    const asked: string[] = [];
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      asked.push(url.pathname);
+      if (matchesPathTemplate(detailEndpoint.path, url.pathname)) {
+        return jsonResponse({ error: 'Not found' }, 404);
+      }
+      expect(matchesPathTemplate(postEndpoint.path, url.pathname)).toBe(true);
+      return jsonResponse(answer);
+    });
+    const api = createApiClient({
+      baseUrl: 'https://magicbooklet.test',
+      getAccessToken: async () => 'token-1',
+      fetcher: fetcher as unknown as typeof fetch,
+    });
+
+    const read = await api.getMarketplaceResourceDetail('resource-link', { postId: 'post-link' });
+
+    expect(asked).toEqual(['/api/marketplace/resources/resource-link', '/api/posts/post-link/resource-bundle']);
+    expect(read.bundle).toMatchObject({
+      accessMode: 'paid',
+      priceUsdCents: 900,
+      resources: null,
+      viewerCanAccess: false,
+      viewerHasPurchased: false,
+    });
+    expect(documented.cacheControl).toBe('private, no-store');
+    expect(documented.bundle.post.visibility).toBe('unlisted');
+  });
+
   // Feed ranking v4, §4: what Home now reports, built the way Home builds it,
   // is the batch the contract pins and the server's parser takes
   // (`src/__tests__/mobile-api-contract-fixture.test.ts`).

@@ -5173,6 +5173,24 @@
           "viewerHasPurchased": true,
           "viewerCanAccess": true
         }
+      },
+      "responseVariants": {
+        "sharedByLink": {
+          "rule": "A recipe on a post shared by link (\"Anyone with the link\", decision D5, owner 2026-12-02 and 2026-12-04) is read here by its post's id by whoever holds the link, signed in or not, in the shape and with the locked fields a public post's recipe has, and is unlocked through the same three routes. It is in no marketplace, search, storefront or feed, and the marketplace's read by a recipe id answers it as not found. Its answer is private, no-store for every reader. Once its post is private or archived the read is 404 for everyone but its owner and its buyers, who keep what they bought.",
+          "cacheControl": "private, no-store",
+          "bundle": {
+            "accessMode": "paid",
+            "priceUsdCents": 900,
+            "status": "published",
+            "resources": null,
+            "viewerIsOwner": false,
+            "viewerHasPurchased": false,
+            "viewerCanAccess": false,
+            "post": {
+              "visibility": "unlisted"
+            }
+          }
+        }
       }
     },
     "unlockFreeBundle": {
