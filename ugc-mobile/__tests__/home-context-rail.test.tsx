@@ -143,6 +143,9 @@ const byType = (tree: renderer.ReactTestRenderer, type: string) => tree.root.fin
 const headings = (tree: renderer.ReactTestRenderer) => byType(tree, 'text')
   .filter((node) => node.props.accessibilityRole === 'header')
   .map((node) => node.props.children);
+const spokenHeadings = (tree: renderer.ReactTestRenderer) => byType(tree, 'text')
+  .filter((node) => node.props.accessibilityRole === 'header')
+  .map((node) => node.props.accessibilityLabel);
 const pressables = (tree: renderer.ReactTestRenderer) => byType(tree, 'pressable');
 const pressable = (tree: renderer.ReactTestRenderer, label: string) => {
   const found = pressables(tree).find((node) => node.props.accessibilityLabel === label);
@@ -179,15 +182,21 @@ describe("Home's context rail, signed in", () => {
     });
   });
 
-  it('lists the running runs, the newest creations and the models, in that order, in a labelled region', async () => {
+  it('lists the running runs, the newest creations and the models, in that order, named where the rail is entered', async () => {
     const tree = await renderRail();
 
     const region = tree.root.find((node) => node.props.testID === 'home-context-rail');
-    expect(region.props.role).toBe('region');
-    expect(region.props.accessibilityLabel).toBe(HOME_CONTEXT_RAIL_LABEL);
     // The status bar's tap is the feed's.
     expect(region.props.scrollsToTop).toBe(false);
     expect(headings(tree)).toEqual(['Your creations', 'What’s new']);
+    // Neither reader speaks a scroll view's label (React Native gives `region`
+    // no trait on iOS, and the view is no element), so the rail's name is said
+    // with its first heading, the first thing a reader meets in it (#1025's
+    // review, finding 7). The scroll view keeps none, or TalkBack would stop on
+    // it as well.
+    expect(region.props.accessibilityLabel).toBeUndefined();
+    expect(region.props.role).toBeUndefined();
+    expect(spokenHeadings(tree)).toEqual([`${HOME_CONTEXT_RAIL_LABEL}, Your creations`, undefined]);
     expect(pressables(tree).map((node) => node.props.accessibilityLabel)).toEqual([
       'See all',
       'Video, rendering, started 5 min ago',
@@ -359,6 +368,7 @@ describe("Home's context rail, signed out", () => {
     const tree = await renderRail();
 
     expect(headings(tree)).toEqual(['Join free and get 25 credits', 'What’s new']);
+    expect(spokenHeadings(tree)).toEqual([`${HOME_CONTEXT_RAIL_LABEL}, Join free and get 25 credits`, undefined]);
     const signIn = byType(tree, 'primary-button')[0];
     expect(signIn.props.label).toBe('Sign in');
     expect(signIn.props.accessibilityLabel).toBe('Sign in for 25 free credits');
@@ -399,5 +409,6 @@ describe("Home's context rail, signed out", () => {
     const tree = await renderRail();
 
     expect(headings(tree)).toEqual(['What’s new']);
+    expect(spokenHeadings(tree)).toEqual([`${HOME_CONTEXT_RAIL_LABEL}, What’s new`]);
   });
 });

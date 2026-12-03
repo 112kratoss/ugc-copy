@@ -75,7 +75,7 @@ const MODEL_ROW_HEIGHT = 56;
 const KIND_LABELS: Record<ModelCatalogKind, string> = { image: 'Image', video: 'Video', motion: 'Motion' };
 const KIND_ICONS = { image: ImageIcon, video: Play, motion: Rocket } as const;
 
-/** What reads the rail as a whole: Home's region after the feed. */
+/** The rail's name, said with its first heading where a reader enters it after the feed. */
 export const HOME_CONTEXT_RAIL_LABEL = 'Beside the feed';
 
 function openCreations() {
@@ -203,8 +203,10 @@ export function HomeContextRailView({
   return (
     <ScrollView
       testID="home-context-rail"
-      role="region"
-      accessibilityLabel={HOME_CONTEXT_RAIL_LABEL}
+      // No label here: React Native gives `region` no trait on iOS, VoiceOver
+      // speaks no label of a view that is not an element, and on Android a
+      // labelled scroll view is one more stop. The rail's name is said with its
+      // first heading instead (`spokenTitle`).
       // The status bar's tap scrolls the feed (iOS takes the one scroll view that asks).
       scrollsToTop={false}
       // The default written out, as Home's list writes it: neither pane holds a field.
@@ -215,13 +217,23 @@ export function HomeContextRailView({
       contentContainerStyle={{ paddingTop: topInset + 10, paddingBottom: bottomPadding, gap: appTheme.spacing.screen }}
       style={{ flex: 1 }}
     >
-      {blocks.map((block) => {
-        if (block === 'sign-up') return <SignUpCard key={block} promiseWelcomeCredits={promiseWelcomeCredits} />;
-        if (block === 'workspace') return <WorkspaceCard key={block} workspace={workspace} asOf={asOf} onRetry={onRetryWorkspace} />;
-        return <ModelsCard key={block} models={models} onRetry={onRetryModels} />;
+      {blocks.map((block, index) => {
+        const first = index === 0;
+        if (block === 'sign-up') return <SignUpCard key={block} first={first} promiseWelcomeCredits={promiseWelcomeCredits} />;
+        if (block === 'workspace') return <WorkspaceCard key={block} first={first} workspace={workspace} asOf={asOf} onRetry={onRetryWorkspace} />;
+        return <ModelsCard key={block} first={first} models={models} onRetry={onRetryModels} />;
       })}
     </ScrollView>
   );
+}
+
+/**
+ * What a screen reader says for a block's heading: the first one carries the
+ * rail's name, so it is said where a reader enters the rail (after the feed in
+ * reading order) and with the heading a reader's rotor lands on.
+ */
+function spokenTitle(title: string, first: boolean) {
+  return first ? `${HOME_CONTEXT_RAIL_LABEL}, ${title}` : undefined;
 }
 
 /**
@@ -229,11 +241,12 @@ export function HomeContextRailView({
  * beside the feed: the same rule (`signUpNeededToCreate`), the same promise
  * (`lib/welcome-promise.ts`) and the same sheet.
  */
-function SignUpCard({ promiseWelcomeCredits }: { promiseWelcomeCredits: boolean }) {
+function SignUpCard({ first, promiseWelcomeCredits }: { first: boolean; promiseWelcomeCredits: boolean }) {
+  const title = promiseWelcomeCredits ? 'Join free and get 25 credits' : 'Sign in to create';
   return (
     <Card>
-      <AppText heading variant="cardTitle">
-        {promiseWelcomeCredits ? 'Join free and get 25 credits' : 'Sign in to create'}
+      <AppText heading variant="cardTitle" accessibilityLabel={spokenTitle(title, first)}>
+        {title}
       </AppText>
       <AppText variant="bodySm" color="muted">
         Make images, videos and motion clips, follow your renders as they finish, and keep everything you make in one place.
@@ -257,7 +270,7 @@ function SignUpCard({ promiseWelcomeCredits }: { promiseWelcomeCredits: boolean 
  */
 const HEADING_ROW_MARGIN = -(MIN_HIT_TARGET_PT - appTheme.type.cardTitle.lineHeight) / 2;
 
-function BlockHeading({ title, action }: { title: string; action?: { label: string; hint: string; onPress: () => void } }) {
+function BlockHeading({ title, first, action }: { title: string; first: boolean; action?: { label: string; hint: string; onPress: () => void } }) {
   const theme = useAppTheme();
   return (
     <View
@@ -270,7 +283,9 @@ function BlockHeading({ title, action }: { title: string; action?: { label: stri
         gap: appTheme.spacing.compact,
       }}
     >
-      <AppText heading variant="cardTitle" numberOfLines={1} style={{ flexShrink: 1 }}>{title}</AppText>
+      <AppText heading variant="cardTitle" numberOfLines={1} accessibilityLabel={spokenTitle(title, first)} style={{ flexShrink: 1 }}>
+        {title}
+      </AppText>
       {action ? (
         <Pressable
           accessibilityRole="button"
@@ -304,11 +319,12 @@ function BlockError({ body, onRetry }: { body: string; onRetry: () => void }) {
 }
 
 /** The creator's own work: runs still rendering, then the newest creations. Each opens what it opens on Profile. */
-function WorkspaceCard({ workspace, asOf, onRetry }: { workspace: HomeRailWorkspace; asOf: number; onRetry: () => void }) {
+function WorkspaceCard({ first, workspace, asOf, onRetry }: { first: boolean; workspace: HomeRailWorkspace; asOf: number; onRetry: () => void }) {
   return (
     <Card>
       <BlockHeading
         title="Your creations"
+        first={first}
         action={workspace.state === 'ready'
           ? { label: 'See all', hint: 'Opens your creations', onPress: openCreations }
           : undefined}
@@ -437,10 +453,10 @@ function CreationTile({ card }: { card: ProfileMediaCard }) {
 }
 
 /** The web rail's model news: New models first, each opening its creator with it chosen. */
-function ModelsCard({ models, onRetry }: { models: HomeRailModels; onRetry: () => void }) {
+function ModelsCard({ first, models, onRetry }: { first: boolean; models: HomeRailModels; onRetry: () => void }) {
   return (
     <Card>
-      <BlockHeading title={models.state === 'ready' ? models.heading : 'Models'} />
+      <BlockHeading title={models.state === 'ready' ? models.heading : 'Models'} first={first} />
       {models.state === 'loading' ? (
         <View accessibilityRole="progressbar" accessibilityLabel="Loading models" style={{ gap: appTheme.spacing.compact }}>
           {[0, 1, 2].map((row) => (
