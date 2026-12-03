@@ -62,10 +62,12 @@ const CARD_PADDING = appTheme.spacing.card;
 const CARD_INNER_WIDTH = HOME_CONTEXT_RAIL_WIDTH - 2 - CARD_PADDING * 2;
 /**
  * Profile's grid in small, the grid a tile opens onto: its columns are what
- * Profile's rule gives a page the card's width (`profileGridLayout`), which,
- * narrower than any phone, is a phone's three. The tiles share the card's width.
+ * Profile's rule gives a page the card's width (`profileGridLayout`). The card
+ * is narrower than any phone in every window the rail is drawn in, so its class
+ * is a phone's, named here rather than read from the width, and its grid is a
+ * phone's three. The tiles share the card's width.
  */
-const TILE_COLUMNS = profileGridLayout(CARD_INNER_WIDTH).columns;
+const TILE_COLUMNS = profileGridLayout(CARD_INNER_WIDTH, 'compact').columns;
 const TILE_WIDTH = Math.floor((CARD_INNER_WIDTH - PROFILE_GALLERY_GAP * (TILE_COLUMNS - 1)) / TILE_COLUMNS);
 const TILE_HEIGHT = Math.round(TILE_WIDTH / PROFILE_GALLERY_ASPECT_RATIO);
 const MODEL_ROW_HEIGHT = 56;
