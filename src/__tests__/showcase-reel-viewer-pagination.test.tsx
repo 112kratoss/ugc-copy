@@ -2135,6 +2135,15 @@ describe('ShowcaseReelViewer pagination', () => {
       expect(screen.queryByRole('button', { name: /comments on campaign frame/i })).not.toBeInTheDocument();
     });
 
+    it('offers no Save on an unlisted post, and keeps a save already made so it can be taken back', () => {
+      const item = createShowcaseItem({ visibility: 'unlisted' });
+      const { rerender } = render(<ShowcaseReelViewer {...reelProps({ items: [item] })} />);
+      expect(screen.queryByRole('button', { name: /save campaign frame/i })).not.toBeInTheDocument();
+
+      rerender(<ShowcaseReelViewer {...reelProps({ items: [item], savedItemIds: new Set([item.id]) })} />);
+      expect(screen.getByRole('button', { name: /remove save from campaign frame/i })).toBeInTheDocument();
+    });
+
     it('closes the thread when the reel moves on', () => {
       const props = reelProps({
         items: [

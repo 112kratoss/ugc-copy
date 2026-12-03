@@ -10,6 +10,8 @@ import {
   type SaveShowcasePostOptions,
 } from '../lib/api-client';
 import { isCreationLibraryMember } from '../lib/creation-library';
+import { shareCreationByLink } from '../lib/creation-share-link';
+import { POST_VISIBILITY_CHOICES, POST_VISIBILITY_WORDS, readPostVisibilityChoice } from '../lib/post-publish-policy/post-visibility';
 import {
   SEARCH_FILTER_PARAMS,
   SEARCH_PROBE_PARAM,
@@ -41,6 +43,7 @@ import { postViewCountLabels, viewCountLabels, VIEW_COUNT_TOTAL_LABEL } from '..
 import { buildShowcaseFeedEventRequest } from '../lib/showcase-feed-events';
 import { getShowcaseRemixAccess } from '../lib/showcase-remix-access';
 import type {
+  CreatePostResponse,
   InsufficientCreditsResponse,
   ShowcaseFeedEventRequest,
   ShowcaseFeedEventType,
@@ -49,6 +52,7 @@ import type {
 import { getShowcaseViewerImageUrl } from '../lib/showcase-media';
 import { generationStartRefusalCode, isAmbiguousGenerationStartFailure } from '../lib/generation-attempts';
 import type { CatalogGenerationRequest } from '../lib/generation-model-catalog';
+import { remixSourcePostField } from '../lib/remix-source-link';
 import { describeRestoreOutcome, restoreLandedPurchase } from '../lib/pricing-view-model';
 import { capturePendingReferral, readReferralProgram } from '../lib/referral-attribution';
 
@@ -163,6 +167,53 @@ function withAbsoluteMediaRoutes(value: unknown, base: string): unknown {
   }
   return value;
 }
+
+// Owner, 2026-12-02: "Share link" on a creation with no post. The web's half
+// sends and reads the same (`src/lib/creation-share-link-client.ts`).
+it('shares a creation by link with the request and the answer the contract documents', async () => {
+  const documented = mobileApiContract.endpoints.publishGeneration.sharedByLink;
+  const publishGeneration = vi.fn(async () => documented.response as unknown as CreatePostResponse);
+
+  const made = await shareCreationByLink({
+    api: { publishGeneration },
+    generationId: documented.request.generationId,
+    titleSource: { title: documented.request.title, prompt: null, model: null, category: null, creationMode: null },
+  });
+
+  expect(publishGeneration).toHaveBeenCalledWith(documented.request);
+  expect(made).toEqual({ postId: documented.response.postId, showcasePath: documented.response.showcasePath });
+  // The answer is one the app's own client reads: a link is handed out for `unlisted` alone.
+  expect(documented.response.visibility).toBe('unlisted');
+});
+
+// Review finding 15 (PR 1020): the answers a post shared by link gets, as the app reads them.
+it('reads a post shared by link as the contract pins it: no comments, no new save, no views, Remix on', async () => {
+  const { item } = await clientForEndpoint('getShowcasePost').getShowcasePost('post-1');
+  const shared = mobileApiContract.endpoints.getShowcasePost.responseVariants.sharedByLink.item;
+  const [reelItem] = buildImmersiveShowcaseItems('showcase-feed', [{ ...item, ...shared } as typeof item]);
+
+  expect(reelItem.canComment).toBe(false);
+  expect(reelItem.canSave).toBe(false);
+  expect(reelItem.availableActions).not.toContain('save');
+  expect(reelItem.availableActions).not.toContain('comment');
+  expect(reelItem.viewLabels).toBeNull();
+  expect(shared).toMatchObject({ canRemix: true, remixCapability: 'public' });
+});
+
+it('names the visibility a create, an update and the owner reads answer for a post shared by link', () => {
+  const { createPost, updatePost, listOwnerPosts, getOwnerPost } = mobileApiContract.endpoints;
+  for (const answer of [createPost.sharedByLink.response, updatePost.sharedByLink.response]) {
+    expect(readPostVisibilityChoice(answer.visibility)).toBe('unlisted');
+    expect(answer.showcasePath).toBe(`/showcase/${answer.postId}`);
+  }
+  expect(listOwnerPosts.visibilityValues).toEqual([...POST_VISIBILITY_CHOICES]);
+  expect(getOwnerPost.visibilityValues).toEqual([...POST_VISIBILITY_CHOICES]);
+  // Each has words of its own, and the stored one is never among them.
+  const names = POST_VISIBILITY_CHOICES.map((choice) => POST_VISIBILITY_WORDS[choice].shortLabel);
+  expect(names).toEqual(['Public', 'Link only', 'Private']);
+  const post = listOwnerPosts.response.posts[0] as unknown as Parameters<typeof ownerPostToProfileMediaCard>[0];
+  expect(ownerPostToProfileMediaCard({ ...post, visibility: 'unlisted' }).visibilityLabel).toBe('Link only');
+});
 
 // #677's review: the composers learn what a creation's save put into its
 // recipe beside what they sent, and offer only the saved inputs its copy takes.
@@ -1587,6 +1638,43 @@ it('sends the start the fixture documents, with its quote’s price, and reads t
   }
 });
 
+
+// Owner, 2026-12-03: a run started from a remix names the post the remix was opened from
+// (`sourcePostId`), and an original shared by link starts for that post id alone. A refusal is
+// final, never taken for a lost answer, and the app says the server's own sentence.
+it('sends the post a remix was opened from with its start, and reads the refusal the fixture pins', async () => {
+  const endpoint = mobileApiContract.endpoints.startGeneration;
+  const shared = endpoint.sharedByLink;
+  const { sourcePostId, ...run } = shared.request;
+  // What the creator adds to a remix's run, and what it leaves off any other.
+  expect(remixSourcePostField(run.sourceGenerationId, sourcePostId)).toEqual({ sourcePostId });
+  expect(remixSourcePostField(endpoint.request.sourceGenerationId, sourcePostId)).toEqual({});
+
+  const asked: unknown[] = [];
+  const answering = (status: number, body: unknown) => createApiClient({
+    baseUrl: 'https://magicbooklet.test',
+    getAccessToken: async () => 'token-1',
+    clientInfo: { appVersion: '1.0.0', apiVersion: 1, catalogSchemaVersion: 2 },
+    fetcher: vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      asked.push(JSON.parse(String(init?.body)));
+      return jsonResponse(body, status);
+    }) as unknown as typeof fetch,
+  });
+  const request = { ...run, ...remixSourcePostField(run.sourceGenerationId, sourcePostId) } as CatalogGenerationRequest;
+
+  await expect(answering(200, endpoint.response).startGeneration!(request, 'image:contract-2')).resolves.toEqual(endpoint.response);
+  expect(asked).toEqual([shared.request]);
+
+  const error = await answering(shared.refused.status, shared.refused.response)
+    .startGeneration!(request, 'image:contract-3').catch((caught: unknown) => caught);
+  expect(error).toMatchObject({ status: shared.refused.status, message: shared.refused.response.error });
+  expect(isAmbiguousGenerationStartFailure(error)).toBe(false);
+  expect(generationStartRefusalCode(error)).toBe(shared.refused.response.code);
+
+  for (const key of ['startImageGeneration', 'startVideoGeneration', 'startMotionGeneration'] as const) {
+    expect(mobileApiContract.endpoints[key].sharedByLink.startsOn).toBe('startGeneration');
+  }
+});
 
 it.each(['updateProfile', 'validateProfile'] as const)('preserves %s invalid-payload errors', async (operation) => {
   const failure = mobileApiContract.profileInvalidPayload;

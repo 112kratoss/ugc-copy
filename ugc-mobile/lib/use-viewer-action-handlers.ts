@@ -1,9 +1,13 @@
 import { useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { AccessibilityInfo, Linking } from 'react-native';
+import { useRef } from 'react';
+import { AccessibilityInfo, Linking, Platform, Share } from 'react-native';
 
 import type { createApiClient, MagicbookletApiClient } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
+import { creationShareLinkSheetInput, shareCreationByLink } from '@/lib/creation-share-link';
+import { env } from '@/lib/env';
+import { shareLinkContent } from '@/lib/share-sheet-content';
 import { openSignUpSheet } from './join-navigation';
 import { showActionSheet } from '@/lib/action-sheet';
 import { setCachedCreatorProfileBlocked } from '@/lib/creator-profile-view-model';
@@ -26,7 +30,13 @@ import type { OwnerPostsResponse } from '@/lib/types';
 import { takeOffHomeShelf } from '@/lib/home-shelf-cache';
 import { adjustProfileStats, creationStatsDelta, invalidateProfileStats } from '@/lib/profile-stats';
 import { creatorFollowStateQueryKey } from '@/lib/use-creator-follow';
-import { getDeleteCreationConfirmation, getViewerSafetyActions, isViewerOwnGeneration } from '@/lib/viewer-actions';
+import {
+  buildShareUrl,
+  getDeleteCreationConfirmation,
+  getViewerSafetyActions,
+  getViewerShareSourceSurface,
+  isViewerOwnGeneration,
+} from '@/lib/viewer-actions';
 import {
   applyGenerationArchiveToCaches,
   refreshViewerMediaCaches,
@@ -271,6 +281,38 @@ export function useViewerActionHandlers({
     await invalidateProfileStats(queryClient, viewerId);
   };
 
+  // "Share link" on a creation with no post (owner, 2026-12-02): one press makes
+  // a post of it shared by link and hands the link to the share sheet. The
+  // library is read again first, so the card under the sheet already reads Link
+  // only, with the visibility menu and Share a posted creation has. A share
+  // sheet put away is no failure: the post is made and its link is on the card.
+  const sharingLinkRef = useRef(false);
+  const shareCreationLink = async () => {
+    if (sharingLinkRef.current) return;
+    sharingLinkRef.current = true;
+    let shared: Awaited<ReturnType<typeof shareCreationByLink>> | null = null;
+    await shareCreationByLink({ api, generationId: item.id, titleSource: item.postTitleSource })
+      .then((made) => { shared = made; })
+      .catch((error: unknown) => {
+        haptic.error();
+        showErrorDialog('Could not make a link', error);
+      });
+    const made = shared as Awaited<ReturnType<typeof shareCreationByLink>> | null;
+    if (!made) {
+      sharingLinkRef.current = false;
+      return;
+    }
+    haptic.success();
+    // The guard holds until the card reads posted: let go before the refresh, a second press in
+    // that gap asked for a second Share link of a creation that by then had its post.
+    // (A promise chain, not try…finally, which React Compiler skips the whole hook for.)
+    await Promise.resolve(refreshMedia())
+      .then(() => invalidateProfileStats(queryClient, viewerId))
+      .finally(() => { sharingLinkRef.current = false; });
+    const url = buildShareUrl(env.siteUrl, made.showcasePath, getViewerShareSourceSurface(item.source));
+    await Share.share(shareLinkContent(creationShareLinkSheetInput(url), Platform.OS)).catch(() => null);
+  };
+
   const updateVisibility = async (post: PostLifecyclePost, visibility: 'public' | 'unlisted' | 'private') => {
     const outcome = await changePostVisibility({ api, post, visibility });
     if (outcome === 'done') {
@@ -361,6 +403,15 @@ export function useViewerActionHandlers({
     }
     if (action === 'publish') {
       router.push({ pathname: '/post/new', params: { generationId: item.id } } as never);
+      return;
+    }
+    if (action === 'share-link' && item.sourceType === 'generation') {
+      // A post is an account's: a guest is asked to sign up, as for Save.
+      if (!user) {
+        openSignUpSheet(router, authReturnTo);
+        return;
+      }
+      void shareCreationLink();
       return;
     }
     if (action === 'edit-post') {

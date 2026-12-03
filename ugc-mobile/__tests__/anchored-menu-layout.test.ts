@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { MENU_ANCHOR_GAP, placeAnchoredMenu, type MenuRect } from '../lib/anchored-menu-layout';
+import { MENU_ANCHOR_GAP, placeAnchoredMenu, placeMenuBeside, type MenuRect } from '../lib/anchored-menu-layout';
 
 // A Pixel 9a in dp (411 x 923), less its status bar (55), its navigation bar
 // (24) and the menu's 8dp margin.
@@ -122,5 +122,68 @@ describe('where a menu sits beside its button', () => {
       }
     }
     expect(adrift).toEqual([]);
+  });
+});
+
+// The create menu beside the rail and the sidebar (foldables and tablets plan,
+// W3): the Create control stands at the head of the navigation, and its menu
+// opens beside the navigation, not over it, level with the control.
+describe('where a menu opened from the side navigation sits', () => {
+  // A 701 × 841 window beside the 80pt rail, less a 24pt status bar and an 8pt
+  // margin; the Create control as the rail draws it, its disc's height.
+  const rail = { left: 80 + MENU_ANCHOR_GAP * 2, top: 32, right: 693, bottom: 833 };
+  const railCreate: MenuRect = { x: 12, y: 40, width: 56, height: 56 };
+  // 1280 × 800 beside the 216pt sidebar, whose Create control is a whole row.
+  const sidebar = { left: 216 + MENU_ANCHOR_GAP * 2, top: 32, right: 1272, bottom: 792 };
+  const sidebarCreate: MenuRect = { x: 12, y: 96, width: 192, height: 56 };
+  const panel = { width: 360, height: 276 };
+
+  it('opens beside the rail, its top level with the control, growing from the control', () => {
+    expect(placeMenuBeside({ anchor: railCreate, panel, bounds: rail })).toEqual({
+      left: rail.left,
+      top: railCreate.y,
+      // On the panel's leading edge, level with the control's centre.
+      origin: { x: 0, y: 28 },
+    });
+  });
+
+  it('opens beside the sidebar, never over the row that opened it', () => {
+    const placement = placeMenuBeside({ anchor: sidebarCreate, panel, bounds: sidebar });
+
+    expect(placement.left).toBe(sidebar.left);
+    expect(placement.left).toBeGreaterThan(sidebarCreate.x + sidebarCreate.width);
+    expect(placement.top).toBe(sidebarCreate.y);
+    expect(placement.origin).toEqual({ x: 0, y: 28 });
+  });
+
+  it('slides up to stay on a short window, and still spans the control', () => {
+    // A phone held sideways: 923 × 411, the control lower in its column.
+    const short = { left: 88, top: 32, right: 915, bottom: 403 };
+    const anchor: MenuRect = { x: 12, y: 200, width: 56, height: 56 };
+    const placement = placeMenuBeside({ anchor, panel, bounds: short });
+
+    expect(placement.top).toBe(short.bottom - panel.height);
+    expect(placement.top).toBeLessThanOrEqual(anchor.y + anchor.height / 2);
+    expect(placement.origin).toEqual({ x: 0, y: anchor.y + 28 - placement.top });
+  });
+
+  it('never leaves its area, never covers its control, and always spans its centre', () => {
+    const faults: string[] = [];
+    for (const size of [{ width: 280, height: 200 }, panel, { width: 360, height: 371 }]) {
+      for (const [bounds, width] of [[rail, 56], [sidebar, 192]] as const) {
+        for (let y = bounds.top - 28; y <= bounds.bottom - 28; y += 13) {
+          const anchor: MenuRect = { x: 12, y, width, height: 56 };
+          const { left, top, origin } = placeMenuBeside({ anchor, panel: size, bounds });
+          const centre = y + 28;
+          const fault = left < bounds.left || left + size.width > bounds.right
+            || top < bounds.top || top + size.height > bounds.bottom
+            || left < anchor.x + anchor.width
+            || centre < top || centre > top + size.height
+            || origin.x !== 0 || origin.y !== centre - top;
+          if (fault) faults.push(`${size.width}x${size.height}, control at ${y}: ${left},${top}`);
+        }
+      }
+    }
+    expect(faults).toEqual([]);
   });
 });

@@ -6,7 +6,7 @@ const getUserMock = vi.fn();
 const userFromMock = vi.fn();
 const serviceRpcMock = vi.fn();
 const createServiceClientMock = vi.fn();
-const findPublicPostReferenceByIdOrGenerationIdMock = vi.fn();
+const findRemixablePostReferenceByIdOrGenerationIdMock = vi.fn();
 const notifyPostSocialActivityMock = vi.fn();
 let rateLimitAllowed = true;
 
@@ -15,8 +15,8 @@ vi.mock('@supabase/supabase-js', () => ({
 }));
 
 vi.mock('@/lib/posts-server', () => ({
-  findPublicPostReferenceByIdOrGenerationId: (id: string) =>
-    findPublicPostReferenceByIdOrGenerationIdMock(id),
+  findRemixablePostReferenceByIdOrGenerationId: (id: string) =>
+    findRemixablePostReferenceByIdOrGenerationIdMock(id),
   isMissingPostResourceBundlesSchemaError: () => false,
 }));
 
@@ -193,8 +193,8 @@ describe('/api/showcase/remix route', () => {
         };
       },
     });
-    findPublicPostReferenceByIdOrGenerationIdMock.mockReset();
-    findPublicPostReferenceByIdOrGenerationIdMock.mockResolvedValue({
+    findRemixablePostReferenceByIdOrGenerationIdMock.mockReset();
+    findRemixablePostReferenceByIdOrGenerationIdMock.mockResolvedValue({
       id: 'post-1',
       generation_id: 'gen-1',
       user_id: 'creator-1',
@@ -256,7 +256,7 @@ describe('/api/showcase/remix route', () => {
       p_window_seconds: 600,
     });
     expect(jsonMock).not.toHaveBeenCalled();
-    expect(findPublicPostReferenceByIdOrGenerationIdMock).not.toHaveBeenCalled();
+    expect(findRemixablePostReferenceByIdOrGenerationIdMock).not.toHaveBeenCalled();
     expect(userFromMock).not.toHaveBeenCalled();
     expect(notifyPostSocialActivityMock).not.toHaveBeenCalled();
   });

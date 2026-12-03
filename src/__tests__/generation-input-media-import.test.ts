@@ -36,6 +36,7 @@ const EXPOSED_POST = {
   visibility: 'public',
   archived_at: null,
   review_status: 'visible',
+  is_nsfw: false,
 };
 
 const PAID_REMIX_RECIPE = {
@@ -231,6 +232,74 @@ describe('importSharedGenerationInputMedia', () => {
 
   // The review of phase 2, finding 1: the post's "Allow remixes" off stops new remixes only, so a run
   // keeps using the inputs a remix handed the viewer.
+  // "Anyone with the link" (owner, 2026-12-02): a link-only post's creation is not
+  // public, and its creator's shared inputs still go to someone who remixes it. The
+  // run names the post it started from (`sourcePostId`, 2026-12-03): the link is the key.
+  describe('a freely shared input of a link-only post, whose creation is not public', () => {
+    const linkOnlyStub = () => createAdminStub({
+      generationRow: { ...SHARING_GENERATION, is_public: false, archived_at: null, moderation_removed_at: null },
+      postRows: [{ ...EXPOSED_POST, visibility: 'unlisted' }],
+    });
+
+    it('is imported for a run that names the post', async () => {
+      const stub = linkOnlyStub();
+      const result = await importSharedGenerationInputMedia({
+        source: SOURCE_PATH,
+        viewerUserId: VIEWER,
+        sourcePostId: 'post-9',
+        dependencies: createDependencies(stub),
+      });
+
+      expect(result).toMatchObject({ outcome: 'imported', storagePath: `generation_inputs/${DEST_PATH}` });
+    });
+
+    // Someone who once held a link knows the file's path and its creation. The post they held
+    // was deleted and the creation shared again by a new link, which they were never given.
+    it.each([
+      ['names no post', undefined],
+      ['names the post the creation was shared by before', 'post-8'],
+    ])('is refused a run that %s, and nothing is copied', async (_label, sourcePostId) => {
+      const stub = linkOnlyStub();
+      const result = await importSharedGenerationInputMedia({
+        source: SOURCE_PATH,
+        viewerUserId: VIEWER,
+        sourcePostId,
+        dependencies: createDependencies(stub),
+      });
+
+      expect(result).toEqual({ outcome: 'not-eligible' });
+      expect(stub.copy).not.toHaveBeenCalled();
+      expect(stub.createSignedUrl).not.toHaveBeenCalled();
+    });
+  });
+
+  it('imports a public post’s shared input whatever post the run names', async () => {
+    const stub = createAdminStub();
+    const result = await importSharedGenerationInputMedia({
+      source: SOURCE_PATH,
+      viewerUserId: VIEWER,
+      sourcePostId: 'post-8',
+      dependencies: createDependencies(stub),
+    });
+
+    expect(result).toMatchObject({ outcome: 'imported' });
+  });
+
+  it('imports nothing from a creation that is not public and whose post is private', async () => {
+    const stub = createAdminStub({
+      generationRow: { ...SHARING_GENERATION, is_public: false },
+      postRows: [{ ...EXPOSED_POST, visibility: 'private' }],
+    });
+    const result = await importSharedGenerationInputMedia({
+      source: SOURCE_PATH,
+      viewerUserId: VIEWER,
+      dependencies: createDependencies(stub),
+    });
+
+    expect(result).toEqual({ outcome: 'not-eligible' });
+    expect(stub.copy).not.toHaveBeenCalled();
+  });
+
   it('imports a freely shared input after its post’s Allow remixes went off', async () => {
     const stub = createAdminStub({ postRows: [{ ...EXPOSED_POST, remixes_allowed: false }] });
     const result = await importSharedGenerationInputMedia({
@@ -406,7 +475,7 @@ describe('importSharedGenerationInputMedia', () => {
   it.each([
     ['archived', [{ ...EXPOSED_POST, archived_at: '2026-10-28T09:00:00.000Z' }]],
     ['private', [{ ...EXPOSED_POST, visibility: 'private' }]],
-    ['unlisted', [{ ...EXPOSED_POST, visibility: 'unlisted' }]],
+    // An unlisted post is "Anyone with the link" since 2026-12-02 and shares its inputs (above).
     ['hidden by moderation', [{ ...EXPOSED_POST, review_status: 'hidden' }]],
     ['held for review', [{ ...EXPOSED_POST, review_status: 'flagged' }]],
     ['deleted', []],
@@ -802,6 +871,24 @@ describe('resolveRemixResultMedia', () => {
   });
 
   // Ids are uuids: a path that names none is refused as before, not failed as a read that could be retried.
+  it('answers the result of a link-only post, whose creation is not public, to a run that names the post', async () => {
+    const linkOnlyStub = () => resultStub({
+      generationRow: { ...RESULT_GENERATION, is_public: false, archived_at: null, moderation_removed_at: null },
+      postRows: [{ ...VIDEO_POST, visibility: 'unlisted' }],
+    });
+    const ask = (sourcePostId?: string) => resolveRemixResultMedia({
+      source: SHOWCASE_RESULT,
+      viewerUserId: VIEWER,
+      sourcePostId,
+      dependencies: createDependencies(linkOnlyStub()),
+    });
+
+    await expect(ask('post-9')).resolves.toMatchObject({ outcome: 'resolved' });
+    // The creation id alone, or the post it was shared by before, is no key (2026-12-03).
+    await expect(ask()).resolves.toEqual({ outcome: 'not-eligible' });
+    await expect(ask('post-8')).resolves.toEqual({ outcome: 'not-eligible' });
+  });
+
   it('refuses a path whose creation or owner segment is no uuid', async () => {
     const stub = resultStub({ readErrors: { generations: { message: 'invalid input syntax for type uuid: "abc"', code: '22P02' } } });
     await expect(resolveResult(stub, 'https://project.supabase.co/storage/v1/object/public/showcase_media/showcase/abc/x.png'))

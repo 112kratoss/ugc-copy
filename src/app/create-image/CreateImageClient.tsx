@@ -116,6 +116,7 @@ import {
     readRemixInputSlots,
     isRemixResultReference,
     withoutRemixInputSlot,
+    remixSourcePostField,
 } from '@/lib/remix-source-client';
 import { isSignedMediaUrlExpiring } from '@/lib/template-run-stable-media';
 import { useRemixLinkRenewal } from '@/lib/use-remix-link-renewal';
@@ -1934,6 +1935,7 @@ function ImageCreator({
                 settings: generationSettings,
                 inputs,
                 sourceGenerationId: remixId || undefined,
+                ...remixSourcePostField(remixId, remixPostId),
                 catalogRevision: modelCatalog.catalog?.revision ?? '',
             }, quoteState);
             const start: PendingWebStart = {

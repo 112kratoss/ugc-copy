@@ -424,15 +424,11 @@ function normalizeBody(value: unknown): string | null {
     : null;
 }
 
-// Unlisted was dropped (product decision 12, 2026-10-17): a post is public or
-// private. An installed app can still ask for unlisted and a post saved before
-// the decision can still hold it; either way the save stores private.
-function normalizeVisibility(value: unknown): 'public' | 'private' | null {
-  if (value === 'public' || value === 'private') {
-    return value;
-  }
-
-  return value === 'unlisted' ? 'private' : null;
+// Unlisted is "Anyone with the link" (owner, 2026-12-02, undoing product
+// decision 12 of 2026-10-17): asked for, it is stored, and a post that holds it
+// keeps it through a save that names no visibility.
+function normalizeVisibility(value: unknown): ShowcaseVisibility | null {
+  return value === 'public' || value === 'private' || value === 'unlisted' ? value : null;
 }
 
 function resourceBundleUsesMediaScope(value: unknown): boolean {
@@ -1669,7 +1665,14 @@ export async function updateOwnerPostForRoute({
     // made public since this one read the post, so it is checked as a public
     // save unless it says private: the safety check, a remix's recipe terms and
     // the marketplace quality gate below. The composers always name one.
-    const checkedAsPublic = requestedVisibility !== 'private';
+    //
+    // A save that asks for a post shared by link ("Anyone with the link", owner
+    // 2026-12-02) is on show to whoever holds the link, so it keeps the safety
+    // check; it is listed nowhere and its recipe stays a draft, so the listing
+    // rules (a remix's recipe terms, the marketplace quality gate with its
+    // claimed handle and name) wait until it goes public.
+    const checkedAsShown = requestedVisibility !== 'private';
+    const checkedAsPublic = checkedAsShown && requestedVisibility !== 'unlisted';
 
     const nextCategory =
       post.post_format === 'text'
@@ -1725,9 +1728,13 @@ export async function updateOwnerPostForRoute({
     // 2026-10-29). The recipe this save leaves on the post counts: the one it
     // sends, else the stored one, which a visibility change republishes with the
     // post. A post with no creation has no prompt of its own to cut a title from.
+    // A version of someone's paid recipe shared by link has no live recipe to
+    // hold its prompt back, so its terms keep the prompt out of the title, as
+    // publish does (`paidVersionSharedByLink` there).
     const promptPrivateAfterSave = recipeKeepsPromptPrivate(hasResourceBundlePayload
       ? resourceBundle?.accessMode
-      : liveBundle?.access_mode);
+      : liveBundle?.access_mode)
+      || (nextVisibility === 'unlisted' && post.remix_recipe_mode === 'paid');
     let nextTitle = titleAsGiven;
     if (promptPrivateAfterSave && titleAsGiven && post.generation_id) {
       let titleSource: CreationTitleSource | null = null;
@@ -1787,7 +1794,7 @@ export async function updateOwnerPostForRoute({
         return { ok: false, status: 400, body: remixTermsRefusal };
       }
     }
-    const safetyViolation = checkedAsPublic
+    const safetyViolation = checkedAsShown
       ? getPublicUgcSafetyViolation({
           title: nextTitle,
           description: nextDescription,
@@ -1817,7 +1824,8 @@ export async function updateOwnerPostForRoute({
       // value of a key left out, so a save that names neither never puts back what another device
       // changed since this request read the post (a post made private again made public, a covered
       // one uncovered). Both composers send both; a visibility toggle sends its visibility alone.
-      // A post still stored unlisted is moved to private by any save (product decision 12).
+      // An unlisted post ("Anyone with the link", owner 2026-12-02) stays unlisted through a save
+      // that names no visibility.
       ...(typeof body.isNsfw === 'boolean' ? { is_nsfw: body.isNsfw } : {}),
       ...(requestedVisibility !== null || nextVisibility !== post.visibility ? { visibility: nextVisibility } : {}),
       category: nextCategory,

@@ -1084,8 +1084,11 @@ export default function ShowcaseScreen() {
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                 {/* The edge swipe used to be the only way into the workspace
                     menu from here, which Gestures forbids — a shortcut gesture
-                    supplements a control, it never replaces one. */}
-                <WorkspaceMenuButton />
+                    supplements a control, it never replaces one. Beside the
+                    rail or the sidebar the menu is the navigation's, at its
+                    foot (`MagicSideRail`), and the title leads the row from
+                    the gutter. */}
+                {shell.navigation === 'dock' ? <WorkspaceMenuButton /> : null}
                 <Text accessibilityRole="header" selectable style={{ flex: 1, color: theme.colors.text, ...appTheme.type.pageTitle }}>
                   Explore
                 </Text>

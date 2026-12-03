@@ -75,9 +75,13 @@ const PLACES = [
   { route: 'profile', label: 'Profile', Icon: User },
 ] as const;
 
+type Box = [x: number, y: number, width: number, height: number];
+
 function renderRail(
   overrides: Partial<MagicSideRailProps> & { window?: { width: number; height: number }; folded?: boolean; leftInset?: number } = {},
   host: SideMenuStore | null = createSideMenuStore(),
+  /** The Create control's box as the window reads it, for a press that measures it. */
+  createBox: Box | null = null,
 ) {
   const { window = { width: 1280, height: 800 }, folded = false, leftInset = 0, ...props } = overrides;
   const onNavigate = vi.fn();
@@ -99,7 +103,16 @@ function renderRail(
   );
   let tree!: renderer.ReactTestRenderer;
   act(() => {
-    tree = renderer.create(host ? <SideMenuHostContext.Provider value={host}>{element}</SideMenuHostContext.Provider> : element);
+    tree = renderer.create(
+      host ? <SideMenuHostContext.Provider value={host}>{element}</SideMenuHostContext.Provider> : element,
+      {
+        createNodeMock: (node) => (
+          createBox && String(node.type) === 'pressable' && String((node.props as { accessibilityLabel?: string }).accessibilityLabel).startsWith('Open create menu')
+            ? { measureInWindow: (done: (...box: Box) => void) => done(...createBox) }
+            : null
+        ),
+      },
+    );
   });
   return { tree, root: tree.root, onNavigate, onCreate };
 }
@@ -313,6 +326,36 @@ describe('MagicSideRail', () => {
       create.node.props.onPress();
     });
     expect(onCreate).toHaveBeenCalledTimes(1);
+  });
+
+  // Foldables and tablets plan, W3: the create menu opens at the Create
+  // control, beside the navigation (`placeMenuBeside`).
+  it.each([
+    ['the sidebar', { width: 1280, height: 800 }, 0, [12, 96, 192, 52] as Box, 216],
+    ['the rail', { width: 701, height: 841 }, 0, [12, 40, 56, 52] as Box, 80],
+    // A cutout at the left: the navigation runs under it, its controls right of it.
+    ['the rail beside a cutout', { width: 923, height: 411 }, 32, [44, 40, 56, 52] as Box, 112],
+    // Android reads a window from inside its system bars: the box comes back
+    // shifted, and where the navigation ends shifts with it.
+    ['the rail read from inside a bar at the left', { width: 923, height: 411 }, 0, [-36, 16, 56, 52] as Box, 32],
+  ])('hands the create menu the Create control and where %s ends, as the window reads them', (_where, window, leftInset, box, edge) => {
+    const { root, onCreate } = renderRail({ window, leftInset }, createSideMenuStore(), box);
+    act(() => {
+      control(root, 'Open create menu').node.props.onPress();
+    });
+    const [x, y, width, height] = box;
+    expect(onCreate).toHaveBeenCalledWith({ anchor: { x, y, width, height }, edge });
+  });
+
+  it('opens the sheet when the Create control cannot be measured', () => {
+    for (const box of [null, [Number.NaN, 0, 56, 52] as Box, [12, 40, 0, 0] as Box]) {
+      const { root, onCreate } = renderRail({ window: { width: 701, height: 841 } }, createSideMenuStore(), box);
+      act(() => {
+        control(root, 'Open create menu').node.props.onPress();
+      });
+      expect(onCreate).toHaveBeenCalledTimes(1);
+      expect(onCreate).toHaveBeenCalledWith(null);
+    }
   });
 
   it('opens the side menu from its foot', () => {

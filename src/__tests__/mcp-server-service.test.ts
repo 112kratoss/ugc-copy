@@ -1514,6 +1514,37 @@ describe('publish_post', () => {
     expect(open.services.countAgentPublicPublishesSince).toHaveBeenCalledTimes(1);
   });
 
+  // "Anyone with the link" (owner, 2026-12-02) is made on the website and in the app, never by an
+  // agent, but an agent meets such a post. Read as private, a repeat that asked for private was
+  // told "already published (private) … Nothing was changed" with the link still open (PR 1020's review).
+  it('reads a creation\'s link-only post as shared by link, and makes it private or public when asked', async () => {
+    const shared = () => creation({ post: { id: POST_ID, visibility: 'unlisted', state: 'link_only' } });
+    const stored = () => vi.fn(async () => ({ ok: true, post: post({ visibility: 'unlisted', state: 'link_only' }) })) as never;
+
+    const same = harness({ readCreationForPublish: vi.fn(async () => shared()), readPostForAgent: stored() });
+    const again = await tool('publish_post').handle(args, same.context);
+    expect(structured(again)).toMatchObject({ visibility: 'unlisted', state: 'link_only', already_published: true, visibility_changed: false });
+    expect(text(again)).toContain(`already published as post ${POST_ID} (shared by link: anyone with the link can see it, and it is on no list)`);
+    expect(text(again)).toContain('Publish again with visibility public to list it, or private to end the link.');
+    expect(same.services.publishGenerationToShowcaseForRoute).not.toHaveBeenCalled();
+
+    const closing = harness({
+      readCreationForPublish: vi.fn(async () => shared()),
+      readPostForAgent: stored(),
+      publishGenerationToShowcaseForRoute: vi.fn(async () => published({ visibility: 'private', isPublic: false, resourceBundleStatus: null })) as never,
+    });
+    const madePrivate = await tool('publish_post').handle({ ...args, visibility: 'private' }, closing.context);
+    expect(structured(madePrivate)).toMatchObject({ visibility: 'private', state: 'private', already_published: true, visibility_changed: true });
+    expect(text(madePrivate)).toContain('Only the creator sees it.');
+    expect(await publishBody(closing.services)).toEqual({ generationId: GENERATION_ID, visibility: 'private' });
+    expect(closing.services.countAgentPublicPublishesSince).not.toHaveBeenCalled();
+
+    const opening = harness({ readCreationForPublish: vi.fn(async () => shared()), readPostForAgent: stored() });
+    const madePublic = await tool('publish_post').handle({ ...args, visibility: 'public' }, opening.context);
+    expect(structured(madePublic)).toMatchObject({ visibility: 'public', state: 'live', visibility_changed: true });
+    expect(opening.services.countAgentPublicPublishesSince).toHaveBeenCalledTimes(1);
+  });
+
   it('maps the publish service\'s refusals to stable codes with the next step', async () => {
     const cases: Array<[Record<string, unknown>, string, RegExp?]> = [
       // The service's own refusals of another's or a missing creation answer alike, disclosing nothing.
@@ -2012,6 +2043,15 @@ describe('publish_post with uploads', () => {
     const described = await tool('publish_post').handle(args, kept.context);
     expect(structured(described)).toMatchObject({ already_published: true, visibility: 'private', state: 'private', visibility_changed: false });
     expect(text(described)).toContain('Publish again with the same uploads and visibility public to make it public.');
+    // One shared by link on the website is said to be so, and a repeat that asks for private ends the link.
+    const shared = harness({ readPostForAgent: found({ visibility: 'unlisted', state: 'link_only' }) });
+    const link = await tool('publish_post').handle(args, shared.context);
+    expect(structured(link)).toMatchObject({ already_published: true, visibility: 'unlisted', state: 'link_only', visibility_changed: false });
+    expect(text(link)).toContain('(shared by link: anyone with the link can see it, and it is on no list)');
+    expect(text(link)).toContain('Publish again with the same uploads and visibility public to list it, or private to end the link.');
+    const ended = await tool('publish_post').handle({ ...args, visibility: 'private' }, shared.context);
+    expect(shared.services.updateOwnerPostForRoute).toHaveBeenCalledWith(expect.objectContaining({ postId: UPLOAD_POST_ID, body: { visibility: 'private' } }));
+    expect(structured(ended)).toMatchObject({ visibility_changed: true });
     // A post moderation hid is not described as live.
     const hidden = harness({ readPostForAgent: found({ state: 'hidden' }) });
     expect(text(await tool('publish_post').handle(args, hidden.context))).toContain('public, but hidden');

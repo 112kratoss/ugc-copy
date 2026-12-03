@@ -17,7 +17,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { MagicCreateMenu } from '@/components/magic-create-menu';
+import { MagicCreateMenu, type CreateMenuBeside } from '@/components/magic-create-menu';
 import { MagicSideRail } from '@/components/magic-side-rail';
 import { getCreateMenuActionHref, type CreateMenuActionId } from '@/lib/create-menu-view-model';
 import { useAuth } from '@/lib/auth';
@@ -159,16 +159,38 @@ export function MagicTabBar({
   const [createMenuVisible, setCreateMenuVisible] = useState(false);
   const closeCreateMenu = () => setCreateMenuVisible(false);
   const { user, credits } = useAuth();
+  // Beside the rail or the sidebar the menu opens at the Create control
+  // (`MagicCreateMenu`'s `beside`), read as it was pressed, and only in the
+  // shell it was read in: a fold or a turn moves the control, and the open
+  // menu becomes the sheet.
+  const [createMenuAt, setCreateMenuAt] = useState<{
+    beside: CreateMenuBeside;
+    width: number;
+    height: number;
+    navigationWidth: number;
+  } | null>(null);
+  const createMenuBeside = beside
+    && createMenuAt
+    && createMenuAt.width === shell.window.width
+    && createMenuAt.height === shell.window.height
+    && createMenuAt.navigationWidth === shell.navigationWidth
+    ? createMenuAt.beside
+    : null;
   // Create, for a guest with nothing to spend, is the sign-up sheet (owner,
   // 2026-11-08), which comes back to the creator once signed up.
-  const openCreate = () => {
+  const openCreateMenu = (at: CreateMenuBeside | null) => {
     haptic.medium();
     if (signUpNeededToCreate({ credits, hasUser: Boolean(user) })) {
       openSignUpSheet(router, getCreateMenuActionHref('create'));
       return;
     }
+    setCreateMenuAt(at
+      ? { beside: at, width: shell.window.width, height: shell.window.height, navigationWidth: shell.navigationWidth }
+      : null);
     setCreateMenuVisible(true);
   };
+  // The dock's Create: the sheet.
+  const openCreate = () => openCreateMenu(null);
   // A tile opens its screen at the tap, and the menu stays up until that
   // screen is under it (`lib/menu-handoff.ts`). It used to wait for the
   // menu's exit, or a 400 ms fallback, before navigating: Generate reached
@@ -262,6 +284,7 @@ export function MagicTabBar({
           onAction={handleCreateMenuAction}
           horizontalInset={metrics.horizontalPadding}
           bottomInset={metrics.bottomPadding}
+          beside={createMenuBeside}
         />
         <MagicSideRail
           shell={shell}
@@ -273,7 +296,7 @@ export function MagicTabBar({
           createMenuOpen={createMenuOpen}
           generationRing={<GenerationRing size={SIDE_RAIL_CREATE_SIZE} running={runningGenerations > 0} />}
           onNavigate={navigateTo}
-          onCreate={openCreate}
+          onCreate={openCreateMenu}
         />
       </View>
     );

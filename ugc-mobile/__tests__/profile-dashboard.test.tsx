@@ -439,7 +439,7 @@ vi.mock('@tanstack/react-query', () => ({
   },
 }));
 
-import { ProfileDashboard } from '../components/profile-dashboard';
+import { getProfileTileState, ProfileDashboard } from '../components/profile-dashboard';
 import { Reveal } from '../components/reveal';
 import { haptic } from '../lib/haptics';
 import { resetMediaZoomTransitions } from '../lib/media-zoom-transition';
@@ -3635,5 +3635,18 @@ describe('ProfileDashboard tab switch', () => {
     queryState.failedIsLoading = false;
     renderer.act(() => { tree.update(<ProfileDashboard initialTab="Creations" />); });
     expect(risingTiles(tree)).toBe(2);
+  });
+});
+
+// A post shared by link is neither on show to everyone (the globe) nor the owner's alone (the lock).
+describe('a tile of a post shared by link', () => {
+  it('draws the link mark, on a creation and on the post', () => {
+    const card = { label: 'Creation', linkedPostLabel: 'Link-only post' } as unknown as Parameters<typeof getProfileTileState>[0];
+    expect(getProfileTileState(card)).toMatchObject({ label: 'Link-only post', glyph: 'link' });
+    expect(getProfileTileState({ ...card, linkedPostLabel: 'Public post' })).toMatchObject({ glyph: 'globe' });
+
+    const post = { label: 'Post', visibilityLabel: 'Link only' } as unknown as Parameters<typeof getProfileTileState>[0];
+    expect(getProfileTileState(post)).toMatchObject({ label: 'Link only', glyph: 'link' });
+    expect(getProfileTileState({ ...post, visibilityLabel: 'Private' })).toMatchObject({ glyph: 'lock' });
   });
 });

@@ -2150,14 +2150,30 @@ describe('post new view model', () => {
     expect(getPostComposerSubmitLabel({ visibility: 'private', isEditMode: true, isPending: true })).toBe('Saving');
   });
 
-  // A post is public or private (product decisions 2026-10-17, item 12): the
-  // server stores a requested unlisted as private, so the composer opens an
-  // old unlisted post, or a draft an older build saved as unlisted, as private.
-  it('opens an old unlisted post as private and keeps the other two as they are', () => {
-    expect(getComposerVisibility('unlisted')).toBe('private');
+  // A post is public, shared by link or private (owner, 2026-12-02: "Anyone with
+  // the link" is back, stored as `unlisted`), and the composer opens each as stored.
+  it('opens a post as it is stored, and a new one as public', () => {
+    expect(getComposerVisibility('unlisted')).toBe('unlisted');
     expect(getComposerVisibility('private')).toBe('private');
     expect(getComposerVisibility('public')).toBe('public');
     expect(getComposerVisibility(undefined)).toBe('public');
+    expect(getComposerVisibility('anything else')).toBe('public');
+  });
+
+  it('names the button of a post shared by link', () => {
+    expect(getPostComposerSubmitLabel({ visibility: 'unlisted', isEditMode: false, isPending: false })).toBe('Share by link');
+    expect(getPostComposerSubmitLabel({ visibility: 'unlisted', isEditMode: true, isPending: false })).toBe('Save changes');
+  });
+
+  // Listed is public's alone: a post shared by link is held to no listing rule
+  // (the server's `post-update-service`, `showcase-publish-service`), so the
+  // composer asks no recipe-length title of it, and says its recipe waits.
+  it('holds a post shared by link to no listing rule', () => {
+    const draft = { ...getDefaultPostComposerDraft(), title: 'Hi', visibility: 'unlisted' as const };
+    const withRecipe = { ...draft, resource: { ...draft.resource, accessMode: 'free' as const } };
+    expect(isRecipeTitleTooShortToPublish(withRecipe)).toBe(false);
+    expect(isRecipeTitleTooShortToPublish({ ...withRecipe, visibility: 'public' })).toBe(true);
+    expect(getPostComposerPreviewStatusLabel(withRecipe)).toBe('This recipe saves as a draft until the post is public.');
   });
 
   describe('edit payload builder', () => {

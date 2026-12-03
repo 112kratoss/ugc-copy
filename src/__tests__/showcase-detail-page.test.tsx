@@ -3127,30 +3127,30 @@ describe('Showcase detail page', () => {
       const openPost = () => ShowcaseDetailPage({ params: Promise.resolve({ id: POST_ID }) });
       signInAs('user-1');
       const view = render(await openPost());
-      expect(screen.getByText('Unlisted')).toBeInTheDocument();
+      expect(screen.getByText('Link only')).toBeInTheDocument();
       expect(screen.queryByTestId('canonical-post-comments')).not.toBeInTheDocument();
 
       act(() => rememberOwnerPostVisibility(POST_ID, 'public'));
       view.rerender(await openPost());
 
-      expect(screen.queryByText('Unlisted')).not.toBeInTheDocument();
+      expect(screen.queryByText('Link only')).not.toBeInTheDocument();
       expect(screen.getByTestId('canonical-post-comments')).toBeInTheDocument();
       expect(showcaseDetailActionsPropsMock).toHaveBeenLastCalledWith(expect.objectContaining({ visibility: 'public' }));
 
       // Opened again in the same tab, from the router's copy: still as saved.
       view.unmount();
       render(await openPost());
-      expect(screen.queryByText('Unlisted')).not.toBeInTheDocument();
+      expect(screen.queryByText('Link only')).not.toBeInTheDocument();
 
       // Anyone else, in the same tab, gets the page as it was cached.
       cleanup();
       signInAs('user-2');
       render(await openPost());
-      expect(screen.getByText('Unlisted')).toBeInTheDocument();
+      expect(screen.getByText('Link only')).toBeInTheDocument();
       cleanup();
       clientAuth.current = { session: null, user: null };
       render(await openPost());
-      expect(screen.getByText('Unlisted')).toBeInTheDocument();
+      expect(screen.getByText('Link only')).toBeInTheDocument();
     });
 
     it('reads no recipe for a post under its NSFW cover: it comes with the reveal', async () => {

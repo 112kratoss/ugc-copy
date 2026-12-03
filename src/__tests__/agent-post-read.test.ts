@@ -62,6 +62,11 @@ describe('a post as an agent reads it', () => {
   it('derives the post page\'s state: removed before archived before hidden before visibility', () => {
     expect(agentPostState(row())).toBe('live');
     expect(agentPostState(row({ visibility: 'private' }))).toBe('private');
+    // "Anyone with the link" is its own state: the link is live, so it is never read as private
+    // (PR 1020's review: an agent told "private" left the link open and said nothing was changed).
+    expect(agentPostState(row({ visibility: 'unlisted' }))).toBe('link_only');
+    expect(toAgentPostView(row({ visibility: 'unlisted' }), OWNER)).toMatchObject({ visibility: 'unlisted', state: 'link_only' });
+    expect(agentPostState(row({ visibility: 'unlisted', review_status: 'hidden' }))).toBe('hidden');
     expect(agentPostState(row({ review_status: 'hidden' }))).toBe('hidden');
     expect(agentPostState(row({ archived_at: '2026-11-09T11:00:00Z', review_status: 'hidden' }))).toBe('archived');
     expect(agentPostState(row({ tombstoned_at: '2026-11-09T11:00:00Z', archived_at: '2026-11-09T11:00:00Z' }))).toBe('removed');
@@ -95,7 +100,7 @@ describe('a post as an agent reads it', () => {
     expect(toAgentPostView(row({ generation_id: null, post_format: 'text', category: 'text' }), OWNER)).toMatchObject({ generationId: null, source: 'text', format: 'text', category: 'text' });
     expect(toAgentPostView(row({ post_format: undefined }), OWNER).format).toBeNull();
     expect(toAgentPostView(row({ remixes_allowed: null, is_nsfw: true, visibility: 'unlisted' }), OTHER)).toMatchObject({
-      remixesAllowed: true, isNsfw: true, visibility: 'private', state: 'private', isOwn: false,
+      remixesAllowed: true, isNsfw: true, visibility: 'unlisted', state: 'link_only', isOwn: false,
     });
   });
 
@@ -120,7 +125,11 @@ describe('a post as an agent reads it', () => {
     const ownPrivate = admin(row({ visibility: 'private' }));
     expect(await readPostForAgent(ownPrivate.client, { postId: POST_ID, viewerUserId: OWNER })).toMatchObject({ ok: true, post: { state: 'private', isOwn: true } });
 
-    for (const hidden of [row({ visibility: 'private' }), row({ review_status: 'hidden' }), row({ archived_at: 'x' }), row({ tombstoned_at: 'x' })]) {
+    const ownLinkOnly = admin(row({ visibility: 'unlisted' }));
+    expect(await readPostForAgent(ownLinkOnly.client, { postId: POST_ID, viewerUserId: OWNER })).toMatchObject({ ok: true, post: { state: 'link_only', visibility: 'unlisted', isOwn: true } });
+
+    // A link-only post is read by no agent but its owner's: an agent holds no link (D7).
+    for (const hidden of [row({ visibility: 'private' }), row({ visibility: 'unlisted' }), row({ review_status: 'hidden' }), row({ archived_at: 'x' }), row({ tombstoned_at: 'x' })]) {
       expect(await readPostForAgent(admin(hidden).client, { postId: POST_ID, viewerUserId: OTHER })).toEqual({ ok: false, code: 'NOT_FOUND' });
     }
     expect(await readPostForAgent(admin(null).client, { postId: POST_ID, viewerUserId: OWNER })).toEqual({ ok: false, code: 'NOT_FOUND' });

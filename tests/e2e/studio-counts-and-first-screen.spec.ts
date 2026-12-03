@@ -310,7 +310,7 @@ const FIRST_POSTS_PAGE = [
   ...range(22, 9).map((index) => libraryPost(index, 'private')),
   ...range(31, 5).map((index) => libraryPost(index, 'public', true)),
 ];
-// The other 14: 8 public, the one unlisted post left from before 2026-10-17, 2 private and 3
+// The other 14: 8 public, one post shared by link, 2 private and 3
 // archived. The library: 42 posts (30 public, 1 unlisted, 11 private) and 8 archived.
 const SECOND_POSTS_PAGE = [
   ...range(36, 8).map((index) => libraryPost(index, 'public')),
@@ -416,7 +416,7 @@ test.describe("Studio's Post Library with more posts than its first page", () =>
     // Every page loaded: each number is the library's.
     await expect(header(page)).toHaveText('42 POSTS · 8 ARCHIVED');
     expect(await postFilterLabels(page))
-      .toEqual(['All (42)', 'Public (30)', 'Unlisted (1)', 'Private (11)', 'Archived (8)']);
+      .toEqual(['All (42)', 'Public (30)', 'Link only (1)', 'Private (11)', 'Archived (8)']);
 
     // A post archived here moves from one total to the other at once.
     await choosePostAction(page, 'Library post 0', 'Archive post');
@@ -424,7 +424,7 @@ test.describe("Studio's Post Library with more posts than its first page", () =>
     await expect(page.getByText('Post archived. Find it under Archived.')).toBeVisible();
     await expect(header(page)).toHaveText('41 POSTS · 9 ARCHIVED');
     expect(await postFilterLabels(page))
-      .toEqual(['All (41)', 'Public (29)', 'Unlisted (1)', 'Private (11)', 'Archived (9)']);
+      .toEqual(['All (41)', 'Public (29)', 'Link only (1)', 'Private (11)', 'Archived (9)']);
   });
 
   // owner_profile_counts counts the live posts by visibility since 20261117192621, which #860 left
@@ -447,7 +447,7 @@ test.describe("Studio's Post Library with more posts than its first page", () =>
     await expect(page.getByText('Library post 0', { exact: true })).toBeVisible(COLD_PAGE);
 
     await expect(header(page)).toHaveText('42 POSTS · 8 ARCHIVED');
-    // Unlisted is a filter only once a post saved as one is loaded.
+    // Link only is a filter only once a post shared by link is loaded.
     expect(await postFilterLabels(page)).toEqual(['All (42)', 'Public (30)', 'Private (11)', 'Archived (8)']);
 
     // A post archived here moves from its visibility to the archived total at once, pages waiting.
@@ -482,6 +482,6 @@ test.describe("Studio's Post Library with more posts than its first page", () =>
     // The whole library, the deleted post out of it.
     await expect(header(page)).toHaveText('41 POSTS · 8 ARCHIVED');
     expect(await postFilterLabels(page))
-      .toEqual(['All (41)', 'Public (29)', 'Unlisted (1)', 'Private (11)', 'Archived (8)']);
+      .toEqual(['All (41)', 'Public (29)', 'Link only (1)', 'Private (11)', 'Archived (8)']);
   });
 });

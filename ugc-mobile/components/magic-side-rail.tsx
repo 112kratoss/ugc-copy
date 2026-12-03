@@ -1,6 +1,6 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { PanelLeft, Plus } from 'lucide-react-native';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
@@ -13,7 +13,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import type { CreateMenuBeside } from '@/components/magic-create-menu';
 import { WorkspaceSideMenuGlyph, WORKSPACE_SIDE_MENU_LABEL } from '@/components/workspace-side-menu-glyph';
+import type { MenuRect } from '@/lib/anchored-menu-layout';
 import { RAIL_WIDTH, SIDEBAR_WIDTH, type AppShellLayout } from '@/lib/app-shell-layout';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { haptic } from '@/lib/haptics';
@@ -89,7 +91,12 @@ export interface MagicSideRailProps {
   /** The running ring the dock draws around its disc (`GenerationRing`), drawn around this disc. */
   generationRing: ReactNode;
   onNavigate: (route: string) => void;
-  onCreate: () => void;
+  /**
+   * The Create control was pressed: the create menu opens at it, beside the
+   * navigation, from the boxes the window read as it was pressed; null where
+   * the control could not be measured, and the menu is the dock's sheet.
+   */
+  onCreate: (beside: CreateMenuBeside | null) => void;
 }
 
 // Unfolding takes a little longer than folding: an exit is quicker than an
@@ -102,6 +109,35 @@ const SIDEBAR_EASING = Easing.bezier(0.23, 1, 0.32, 1);
 const CONTROL_PRESS_SCALE = appTheme.motion?.scale.pressedControl ?? 0.9;
 const ICON_SIZE = appTheme.icon.feature;
 const RING_ROOM = (SIDE_RAIL_CREATE_SLOT - SIDE_RAIL_CREATE_SIZE) / 2;
+/** How long a press waits for the Create control's measure before opening the sheet: a detached view never answers. */
+const CREATE_MEASURE_WAIT_MS = 32;
+
+type MeasurableView = {
+  measureInWindow?: (callback: (x: number, y: number, width: number, height: number) => void) => void;
+};
+
+/** A view's box as the window reads it, or null where it cannot be read. On Fabric it answers before it returns. */
+function measureInWindowThen(view: MeasurableView | null, done: (box: MenuRect | null) => void) {
+  let answered = false;
+  const answer = (box: MenuRect | null) => {
+    if (answered) return;
+    answered = true;
+    done(box);
+  };
+  if (typeof view?.measureInWindow !== 'function') {
+    answer(null);
+    return;
+  }
+  try {
+    view.measureInWindow((x, y, width, height) => {
+      answer([x, y, width, height].every(Number.isFinite) && width > 0 && height > 0 ? { x, y, width, height } : null);
+    });
+  } catch {
+    answer(null);
+    return;
+  }
+  if (!answered) setTimeout(() => answer(null), CREATE_MEASURE_WAIT_MS);
+}
 
 /**
  * The rail's labels show while the column is narrow and give way first as it
@@ -151,6 +187,15 @@ export function MagicSideRail({
   });
   const railWidth = RAIL_WIDTH + inset;
   const sidebarWidth = SIDEBAR_WIDTH + inset;
+  // The Create control stands at the rail's edge right of the inset, so where
+  // the navigation ends is read from the control's own box, in the space the
+  // window reads boxes in (Android's starts inside its system bars).
+  const createControlLeft = inset + SIDE_RAIL_EDGE;
+  const openCreate = (control: MeasurableView | null) => {
+    measureInWindowThen(control, (box) => {
+      onCreate(box ? { anchor: box, edge: box.x - createControlLeft + shell.navigationWidth } : null);
+    });
+  };
 
   const form = useSharedValue(sidebar ? 1 : 0);
   useEffect(() => {
@@ -209,7 +254,7 @@ export function MagicSideRail({
           ring={generationRing}
           sidebar={sidebar}
           form={form}
-          onPress={onCreate}
+          onPress={openCreate}
         />
         {places.map((place) => (
           <SideRailControl
@@ -312,9 +357,11 @@ function SideRailCreate({
   ring: ReactNode;
   sidebar: boolean;
   form: SharedValue<number>;
-  onPress: () => void;
+  /** Handed the control's own view, which the create menu opens at. */
+  onPress: (control: View | null) => void;
 }) {
   const theme = useAppTheme();
+  const control = useRef<View>(null);
   const press = usePressMotion(false, { scale: CONTROL_PRESS_SCALE });
   const sidebarForm = useSidebarFormStyle(form);
   const discLeft = SIDE_RAIL_ICON_CENTRE - SIDE_RAIL_EDGE - SIDE_RAIL_CREATE_SIZE / 2;
@@ -323,11 +370,14 @@ function SideRailCreate({
   return (
     <View style={{ height: SIDE_RAIL_CREATE_SLOT }}>
       <Pressable
+        ref={control}
+        // Never flattened away: the create menu opens at this view's box.
+        collapsable={false}
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityHint="Choose whether to create media or publish a post"
         accessibilityState={{ expanded: menuOpen, busy }}
-        onPress={onPress}
+        onPress={() => onPress(control.current)}
         onPressIn={press.onPressIn}
         onPressOut={press.onPressOut}
         style={{

@@ -11,6 +11,7 @@ import {
   FilePlus2,
   Flag,
   Info,
+  Link2,
   LockKeyhole,
   MessageCircle,
   MoreHorizontal,
@@ -31,6 +32,7 @@ import { SheetBackdrop, SheetGrabber, SheetPanel, sheetPanelStyle, useSheetDismi
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
 import { ShareGlyph } from '@/lib/platform-glyphs';
+import { SHARE_CREATION_LINK_HINT } from '@/lib/post-publish-policy/post-visibility';
 import { resolvedBottomInset } from '@/lib/safe-area';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
@@ -174,6 +176,7 @@ const VIEWER_ACTION_ICONS: Record<string, LucideIcon> = {
   recreate: Wand2,
   'unlock-remix': LockKeyhole,
   publish: FilePlus2,
+  'share-link': Link2,
   archive: Archive,
   restore: ArchiveRestore,
   'delete-post': Trash2,
@@ -216,6 +219,8 @@ function getViewerActionDescription(action: string, item: ImmersivePreviewItem) 
       return 'Unlock the creator’s recipe and make your own version.';
     case 'publish':
       return 'Turn this creation into a post for your profile.';
+    case 'share-link':
+      return SHARE_CREATION_LINK_HINT;
     case 'archive':
       return 'Move this item out of your active library.';
     case 'restore':

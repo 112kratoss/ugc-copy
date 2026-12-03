@@ -1,0 +1,391 @@
+import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
+
+import linkOnlyPost from './fixtures/link-only-post.json';
+
+// "Anyone with the link" (owner, 2026-12-02; stored `unlisted`): a post in no feed, search or
+// profile, which whoever holds its link opens, and may remix while its creator allows remixes.
+//
+// Three places draw it on the web. Studio gives a creation with no post a one-press "Share link",
+// which makes such a post and copies its link. A post's visibility menu has it as the middle of
+// three choices. And the post page opens for a visitor who was sent the link, says what it is, and
+// offers its Remix, which names the post, since the link is what lets someone in.
+//
+// Studio and the Post Library read their data from the browser, so page.route answers them. The
+// post page reads Supabase on the server: the dev server answers its reads for the post in
+// fixtures/link-only-post.json (support/supabase-server-stub.cjs).
+
+const COLD_PAGE = { timeout: 45_000 };
+test.describe.configure({ timeout: 180_000 });
+
+const LINK_ONLY_HINT = 'Not in Explore or the feed. People with the link can view and remix it.';
+
+function json(route: Route, body: unknown, status = 200) {
+  return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+}
+
+const READY_PROFILE = {
+  id: 'workflow-user',
+  username: 'maya-k',
+  suggestedUsername: 'maya-k',
+  displayName: 'Maya K',
+  bio: null,
+  avatarUrl: null,
+  coverUrl: null,
+  websiteUrl: null,
+  twitterHandle: null,
+  instagramHandle: null,
+  tiktokHandle: null,
+  location: null,
+};
+
+test.describe('Studio and the Post Library', () => {
+  test.beforeEach(async ({ context, page }) => {
+    await context.addCookies([
+      // The bypass only accepts this exact value (see src/lib/e2e-auth.ts).
+      { name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' },
+    ]);
+    await page.route('**/api/profile', (route) => json(route, READY_PROFILE));
+  });
+
+  test.afterEach(async ({ page }) => {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+
+  test('Share link on a creation with no post makes a link-only post and copies its link', async ({ page, context }, testInfo) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://127.0.0.1:3100' });
+    const CREATION = {
+      id: 'gen-e2e-share-link',
+      output_url: 'https://cdn.example.com/e2e/lantern.png',
+      status: 'succeeded',
+      created_at: '2026-12-01T10:00:00.000Z',
+      completed_at: '2026-12-01T10:00:30.000Z',
+      duration: 30,
+      cost: 1,
+      category: 'image',
+      model: 'nano-banana-2',
+      title: 'Lantern at dusk',
+      description: '',
+      prompt: 'A paper lantern at dusk, soft glow, 50mm',
+      origin: 'creation',
+      input_media: [],
+      paywallPrefill: null,
+      linked_post_id: null,
+      archived_at: null,
+    };
+    const published: Array<Record<string, unknown>> = [];
+    await page.route('**/api/posts?**', (route) => json(route, { posts: [] }));
+    // The creation, and once its post is made, the creation with that post.
+    await page.route('**/api/generations?**', (route) => json(route, {
+      generations: [published.length === 0 ? CREATION : {
+        ...CREATION,
+        linked_post_id: 'post-e2e-share-link',
+        linked_post_title: 'Lantern at dusk',
+        linked_post_visibility: 'unlisted',
+        linked_post_archived_at: null,
+      }],
+    }));
+    await page.route('**/api/showcase/publish', (route) => {
+      published.push(route.request().postDataJSON());
+      return json(route, {
+        success: true,
+        postId: 'post-e2e-share-link',
+        showcasePath: '/showcase/post-e2e-share-link',
+        ownerPath: '/post/post-e2e-share-link/edit',
+        resourceBundlePath: null,
+        visibility: 'unlisted',
+        resourceBundleStatus: null,
+      });
+    });
+
+    await page.goto('/creations');
+    const card = page.getByTestId(`creation-card-${CREATION.id}`);
+    // Publish is the page's own script's sign: the card is drawn from the browser's read.
+    await expect(card.getByRole('link', { name: 'Publish' })).toBeVisible(COLD_PAGE);
+    // The menu closes at any scroll, as a fixed menu must (useAnchoredMenu), and the card sits
+    // below the fold: a click that scrolls it into view is followed by that scroll's event, which
+    // would close the menu the click opened. So the scroll is over before the press.
+    const more = card.getByRole('button', { name: 'More actions for Lantern at dusk' });
+    await more.scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await more.click();
+    const menu = page.getByRole('menu', { name: 'More actions for Lantern at dusk' });
+    await expect(menu.getByRole('menuitem', { name: 'Share link' })).toBeVisible();
+    for (const item of await menu.getByRole('menuitem').all()) await expect(item).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: testInfo.outputPath('studio-share-link-menu.png') });
+    await menu.getByRole('menuitem', { name: 'Share link' }).click();
+
+    await expect(page.getByText('Link copied. Anyone with the link can view and remix it.')).toBeVisible();
+    // One request, for a link-only post under the creation's own title, with none of its inputs,
+    // and never over a post the creation already has.
+    expect(published).toEqual([{
+      generationId: CREATION.id,
+      visibility: 'unlisted',
+      title: 'Lantern at dusk',
+      shareInputMediaForRemix: false,
+      onlyIfUnposted: true,
+    }]);
+    const copied = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+    expect(copied.pathname).toBe('/showcase/post-e2e-share-link');
+    // The card is a posted creation's now, and says which kind.
+    await expect(card.getByText('Link only', { exact: true })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('studio-shared-by-link.png') });
+  });
+
+  test('a post’s visibility menu offers the three choices, and sets one shared by link', async ({ page }, testInfo) => {
+    const POST = {
+      id: 'post-e2e-link-menu',
+      generationId: null,
+      visibility: 'private',
+      archivedAt: null,
+      mediaUrl: null,
+      mediaKind: null,
+      mediaItems: [],
+      title: 'Window light study',
+      description: '',
+      prompt: '',
+      body: 'A note on window light, for the people I send it to.',
+      category: 'text',
+      postFormat: 'text',
+      sourceKind: 'manual',
+      sourceTool: null,
+      sourceLabel: 'Magicbooklet',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-01T10:00:00.000Z',
+      publicPath: null,
+      ownerPath: '/post/post-e2e-link-menu/edit',
+      resourcePath: null,
+      canShare: false,
+      bundle: null,
+    };
+    const changes: Array<Record<string, unknown>> = [];
+    await page.route('**/api/generations?**', (route) => json(route, { generations: [], pagination: { hasMore: false, nextCursor: null } }));
+    await page.route('**/api/posts?**', (route) => json(route, { posts: [POST], pageInfo: { hasMore: false, nextOffset: null } }));
+    await page.route(`**/api/posts/${POST.id}`, (route) => {
+      changes.push(route.request().postDataJSON());
+      return json(route, {
+        success: true,
+        postId: POST.id,
+        visibility: 'unlisted',
+        ownerPath: POST.ownerPath,
+        showcasePath: `/showcase/${POST.id}`,
+        resourceBundleStatus: null,
+      });
+    });
+
+    await page.goto('/creations?view=posts');
+    await page.getByRole('button', { name: 'Visibility of Window light study: Private' }).click(COLD_PAGE);
+    const choices = page.getByRole('menuitemradio');
+    await expect(choices).toHaveCount(3);
+    await expect(choices.nth(0)).toContainText('Public');
+    await expect(choices.nth(1)).toContainText('Anyone with the link');
+    await expect(choices.nth(1)).toContainText(LINK_ONLY_HINT);
+    await expect(choices.nth(2)).toContainText('Private');
+    // The card sits low in this window and the menu cannot be scrolled to (a scroll closes it),
+    // so it opens above its trigger: every choice is in the window.
+    for (const index of [0, 1, 2]) await expect(choices.nth(index)).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: testInfo.outputPath('visibility-menu-three-choices.png') });
+    await choices.nth(1).click();
+
+    await expect(page.getByText('Anyone with the link can see this post.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Visibility of Window light study: Anyone with the link' })).toBeVisible();
+    expect(changes).toEqual([expect.objectContaining({ visibility: 'unlisted' })]);
+  });
+});
+
+function base64url(value: string) {
+  return Buffer.from(value).toString('base64url');
+}
+
+// The E2E user (src/lib/e2e-auth.ts) as Supabase's auth describes them to the browser.
+const user = {
+  id: 'workflow-user',
+  aud: 'authenticated',
+  role: 'authenticated',
+  email: 'workflow-user@example.com',
+  is_anonymous: false,
+  app_metadata: { provider: 'email', providers: ['email'] },
+  user_metadata: {},
+  identities: [],
+  created_at: '2026-01-01T00:00:00.000Z',
+  updated_at: '2026-01-01T00:00:00.000Z',
+};
+const EXPIRES_AT = Math.floor(Date.now() / 1000) + 365 * 24 * 3600;
+const session = {
+  access_token: [
+    base64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' })),
+    base64url(JSON.stringify({
+      sub: user.id, aud: 'authenticated', role: 'authenticated', exp: EXPIRES_AT,
+      email: user.email, is_anonymous: false, session_id: 'e2e-session',
+    })),
+    'e2e-signature',
+  ].join('.'),
+  token_type: 'bearer',
+  expires_in: 365 * 24 * 3600,
+  expires_at: EXPIRES_AT,
+  refresh_token: 'e2e-refresh-token',
+  user,
+};
+
+/** Signed in as the E2E user, who is not the post's creator: someone the link was sent to. */
+async function signInAsLinkHolder(context: BrowserContext) {
+  await context.addCookies([{ name: 'e2e-auth', value: 'workflow-user', url: 'http://127.0.0.1:3100' }]);
+  const cookie = `sb-example-auth-token=base64-${base64url(JSON.stringify(session))}`;
+  await context.addInitScript((value) => {
+    document.cookie = `${value}; path=/; SameSite=Lax`;
+  }, cookie);
+  await context.route('https://example.supabase.co/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/auth/v1/user') return route.fulfill({ json: user });
+    if (pathname === '/auth/v1/token') return route.fulfill({ json: session });
+    const single = (route.request().headers().accept ?? '').includes('vnd.pgrst.object');
+    if (pathname === '/rest/v1/profiles') {
+      const row = { display_name: 'E2E Creator', avatar_url: null, credits: 25 };
+      return route.fulfill({ json: single ? row : [row] });
+    }
+    if (pathname.startsWith('/rest/v1/')) return route.fulfill(single ? { status: 406, json: {} } : { json: [] });
+    return route.fulfill({ status: 404, json: {} });
+  });
+}
+
+async function answerNothingElse(page: Page) {
+  await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: { error: 'Not answered offline' } }));
+}
+
+test.describe('the page of a post shared by link', () => {
+  const POST_PAGE = `/showcase/${linkOnlyPost.post.id}`;
+
+  test('opens for a visitor who holds the link, says what it is, and stays out of search engines', async ({ page, context }, testInfo) => {
+    await context.route('https://example.supabase.co/**', (route) => route.fulfill({ status: 401, json: {} }));
+    await answerNothingElse(page);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(POST_PAGE);
+
+    const head = page.getByTestId('canonical-post-head');
+    await expect(head.getByRole('heading', { level: 1, name: linkOnlyPost.post.title })).toBeVisible(COLD_PAGE);
+    const mark = head.getByText('Link only', { exact: true });
+    await expect(mark).toBeVisible();
+    await expect(mark).toHaveAttribute('title', 'Anyone with the link');
+    await expect(page.getByRole('button', { name: 'Remix', exact: true })).toBeVisible();
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
+    await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
+    await page.screenshot({ path: testInfo.outputPath('link-only-post-page.png') });
+  });
+
+  test('its Remix, pressed by someone signed in, names the post the link is of', async ({ page, context }) => {
+    const REMIX_PAGE = `/create-image?remix=${linkOnlyPost.post.generation_id}&remixPost=${linkOnlyPost.post.id}`;
+    const calls: string[] = [];
+    await signInAsLinkHolder(context);
+    await answerNothingElse(page);
+    await page.route('**/api/showcase/remix', (route) => {
+      calls.push(`${route.request().method()} remix ${route.request().postData() ?? ''}`);
+      return route.fulfill({ json: { success: true, redirectTo: REMIX_PAGE } });
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(POST_PAGE);
+
+    await expect(page.getByRole('heading', { level: 1, name: linkOnlyPost.post.title })).toBeVisible(COLD_PAGE);
+    const remix = page.getByRole('button', { name: 'Remix', exact: true });
+    await expect(remix).toBeVisible();
+    // The session reaches the page after its script runs: until then a Remix pressed leads to /login.
+    await expect(page.getByRole('link', { name: /^Sign in/ })).toHaveCount(0, COLD_PAGE);
+    // A press before the page's script has taken the row over is dropped (the fifth gotcha in
+    // .claude/rules/e2e.md), so the click is repeated until the page answers it.
+    await expect(async () => {
+      if (calls.length === 0) await remix.click({ timeout: 2_000 });
+      expect(calls.length).toBeGreaterThan(0);
+    }).toPass({ timeout: 45_000 });
+
+    // The remix page compiles on this first request for it.
+    await page.waitForURL((url) => `${url.pathname}${url.search}` === REMIX_PAGE, { timeout: 90_000, waitUntil: 'commit' });
+    expect(calls).toEqual([`POST remix ${JSON.stringify({ postId: linkOnlyPost.post.id })}`]);
+  });
+
+  // Owner, 2026-12-03: the run the remix starts names the post as well as the creation, since the
+  // server starts from an original shared by link for its post id alone.
+  test('the run that Remix starts names the post beside its creation', async ({ page, context }) => {
+    const GENERATION = linkOnlyPost.post.generation_id;
+    const POST = linkOnlyPost.post.id;
+    const REMIX_PAGE = `/create-image?remix=${GENERATION}&remixPost=${POST}`;
+    const PROMPT = 'A harbour at first light, fishing boats, mist over still water.';
+    type Run = { kind?: string; modelId?: string; catalogRevision?: string; settings?: Record<string, unknown> };
+    const quote = (run: Run) => ({
+      modelId: run.modelId ?? 'unknown',
+      catalogRevision: run.catalogRevision ?? 'unknown',
+      normalizedSettings: run.settings ?? {},
+      costCredits: 8,
+    });
+    const starts: Array<Record<string, unknown>> = [];
+    let remixPressed = false;
+    await signInAsLinkHolder(context);
+    // Anything not answered here goes on to the dev server without the made-up session's token
+    // (the model catalog, which the creator needs).
+    await page.route('**/api/**', (route) => {
+      const headers = { ...route.request().headers() };
+      delete headers.authorization;
+      return route.continue({ headers });
+    });
+    await page.route('**/api/generation-models/quote', (route) => route.fulfill({ json: quote(route.request().postDataJSON() as Run) }));
+    await page.route('**/api/generation-models/quotes', (route) => {
+      const { quotes } = route.request().postDataJSON() as { quotes: Run[] };
+      return route.fulfill({ json: { quotes: quotes.map((run) => ({ ok: true, quote: quote(run) })) } });
+    });
+    await page.route('**/api/showcase/remix', (route) => {
+      remixPressed = true;
+      return route.fulfill({ json: { success: true, redirectTo: REMIX_PAGE } });
+    });
+    await page.route('**/api/remix-source?**', (route) => route.fulfill({
+      json: {
+        generation: { id: GENERATION, title: linkOnlyPost.post.title, prompt: PROMPT, category: 'image', model: 'nano-banana-2' },
+        result: { mediaType: 'image', url: null },
+        inputs: {},
+        workflowSettings: { model: 'nano-banana-2', aspectRatio: '1:1', resolution: '1K' },
+        restoreIssues: [],
+      },
+    }));
+    await page.route(`**/api/showcase/posts/${POST}`, (route) => route.fulfill({
+      json: {
+        success: true,
+        item: { id: POST, title: linkOnlyPost.post.title, creator: { id: 'creator-harbour', username: 'harbour', name: 'Harbour', avatar: null } },
+      },
+    }));
+    await page.route('**/api/generations**', (route) => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: { generations: [] } });
+      starts.push(route.request().postDataJSON() as Record<string, unknown>);
+      return route.fulfill({
+        json: {
+          success: true,
+          predictionId: 'pred-e2e',
+          generationId: 'gen-e2e',
+          status: 'processing',
+          remainingCredits: 17,
+          cost: 8,
+          catalogRevision: 'e2e',
+          modelId: 'nano-banana-2',
+        },
+      });
+    });
+    await page.route('**/api/generate-image?id=**', (route) => route.fulfill({ json: { status: 'processing', timing: null } }));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(POST_PAGE);
+
+    await expect(page.getByRole('heading', { level: 1, name: linkOnlyPost.post.title })).toBeVisible(COLD_PAGE);
+    const remix = page.getByRole('button', { name: 'Remix', exact: true });
+    await expect(page.getByRole('link', { name: /^Sign in/ })).toHaveCount(0, COLD_PAGE);
+    // A press before the page's script has taken the row over is dropped: repeated until answered.
+    await expect(async () => {
+      if (!remixPressed) await remix.click({ timeout: 2_000 });
+      expect(remixPressed).toBe(true);
+    }).toPass({ timeout: 45_000 });
+    await page.waitForURL((url) => `${url.pathname}${url.search}` === REMIX_PAGE, { timeout: 90_000, waitUntil: 'commit' });
+
+    // The original's prompt is on the form, so the remix was read; Generate is the page's own
+    // script's sign, enabled once its quote is in.
+    await expect(page.getByRole('textbox', { name: 'Prompt' })).toHaveValue(PROMPT, { timeout: 90_000 });
+    const generate = page.getByRole('button', { name: 'Generate · 8 credits' });
+    await expect(generate).toBeEnabled(COLD_PAGE);
+    await generate.click();
+
+    await expect.poll(() => starts.length, COLD_PAGE).toBe(1);
+    expect(starts[0]).toMatchObject({ kind: 'image', sourceGenerationId: GENERATION, sourcePostId: POST });
+  });
+});

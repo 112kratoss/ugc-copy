@@ -155,6 +155,7 @@ import {
   type OwnSourceRecipe,
   type RemixRecipeMode,
 } from '../../../../ugc-mobile/lib/creation-recipe/creation-recipe';
+import { POST_VISIBILITY_WORDS } from '../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 import ComposerMediaLightbox, { getComposerMediaLabel } from './ComposerMediaLightbox';
 import CreationInputStrip from './CreationInputStrip';
 import ResourceCardEditorDialog from './ResourceCardEditorDialog';
@@ -216,8 +217,12 @@ const RECIPE_PREVIEW_REQUIRED_ERROR = 'Add a recipe preview.';
 const RECIPE_PREVIEW_QUALITY_ERROR = 'Write a recipe preview of at least 18 characters that says what people get.';
 const RECIPE_PRICE_ERROR = `Paid recipes start at ${POST_RESOURCE_MIN_PAID_PRICE_USD_CENTS} credits, in steps of ${POST_RESOURCE_PRICE_INCREMENT_USD_CENTS}.`;
 
-/** A post is public or private (decision 12, 2026-10-17). */
-type PostVisibility = 'public' | 'private';
+/**
+ * A new post is published public or saved private here. `unlisted` is a post
+ * shared by link ("Anyone with the link", owner 2026-12-02), set from the
+ * visibility menu on the post and in Studio: an edit of one keeps it so.
+ */
+type PostVisibility = 'public' | 'unlisted' | 'private';
 type ProofMode = 'media' | 'text';
 
 /** What the post shows: pictures and clips, or words alone (`switchToTextProof` lets the media go). */
@@ -740,6 +745,7 @@ function formatGeneratedCategory(value: string | null | undefined): PostMediaCat
 
 function getVisibilityStatusLabel(v: PostVisibility): string {
   if (v === 'public') return 'Visible in Explore';
+  if (v === 'unlisted') return 'Shared by link';
   return 'Saved privately in Studio';
 }
 
@@ -770,12 +776,9 @@ function SavedPostLink({
   );
 }
 
-/**
- * A post saved as unlisted before 2026-10-17 opens as private: the server
- * stores a requested unlisted post as private on every save anyway.
- */
+/** The visibility an edit opens on is the post's own, a link-only post's included. */
 function getComposerVisibility(stored: EditablePostDraft['visibility'] | undefined): PostVisibility {
-  return stored === 'unlisted' ? 'private' : stored ?? 'public';
+  return stored ?? 'public';
 }
 
 async function uploadResourceFile(
@@ -3654,7 +3657,11 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
     ? {
         target: savedVisibility,
         label: 'Save changes',
-        detail: savedVisibility === 'public' ? 'Stays visible in Explore.' : 'Stays private in Studio.',
+        detail: savedVisibility === 'public'
+          ? 'Stays visible in Explore.'
+          : savedVisibility === 'unlisted'
+            ? 'Stays shared by link.'
+            : 'Stays private in Studio.',
       }
     : { target: 'public', label: 'Publish public', detail: 'Visible in Explore.' };
   const secondarySubmit: { target: PostVisibility; label: string; detail: string } = !isEditMode
@@ -4726,7 +4733,7 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
                             : 'Post published'}
                     </div>
                     <div className="rounded-full border border-emerald-300/20 bg-black/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-50">
-                      {createdPost.visibility}
+                      {POST_VISIBILITY_WORDS[createdPost.visibility].shortLabel}
                     </div>
                   </div>
                   <p className="mt-2 text-sm leading-6 text-emerald-50/90">

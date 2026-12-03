@@ -121,7 +121,7 @@ describe('resolveCreationWorkspaceCardState', () => {
     ]);
 
     expect(state.state).toBe('published_paid_bundle');
-    expect(state.publishBadge).toBe('Unlisted');
+    expect(state.publishBadge).toBe('Link only');
     expect(state.monetizationKind).toBe('paid');
     expect(state.monetizationPriceUsdCents).toBe(2400);
     expect(state.primaryAction.label).toBe('Manage recipe');
@@ -603,16 +603,16 @@ describe('getStudioPostCounts', () => {
 describe('getStudioPostFilters', () => {
   const labels = (filters: ReturnType<typeof getStudioPostFilters>) => filters.map((filter) => filter.label);
 
-  it('offers Unlisted only while a post saved as one is left, or while it is the one chosen', () => {
+  it('offers Link only only while a post shared by link is left, or while it is the one chosen', () => {
     // A post is public or private since 2026-10-17 (decision 12).
     expect(labels(getStudioPostFilters({ all: 3, public: 2, unlisted: 0, private: 1, archived: 1 }, 'all')))
       .toEqual(['All (3)', 'Public (2)', 'Private (1)', 'Archived (1)']);
     expect(labels(getStudioPostFilters({ all: 3, public: 1, unlisted: 1, private: 1, archived: 0 }, 'all')))
-      .toEqual(['All (3)', 'Public (1)', 'Unlisted (1)', 'Private (1)', 'Archived (0)']);
+      .toEqual(['All (3)', 'Public (1)', 'Link only (1)', 'Private (1)', 'Archived (0)']);
     expect(getStudioPostFilters({ all: 0, public: 0, unlisted: 0, private: 0, archived: 2 }, 'unlisted')).toEqual([
       { key: 'all', label: 'All (0)' },
       { key: 'public', label: 'Public (0)' },
-      { key: 'unlisted', label: 'Unlisted (0)' },
+      { key: 'unlisted', label: 'Link only (0)' },
       { key: 'private', label: 'Private (0)' },
       { key: 'archived', label: 'Archived (2)' },
     ]);

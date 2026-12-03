@@ -16,6 +16,7 @@ import {
   Heart,
   ImageIcon,
   Images,
+  Link2,
   LockKeyhole,
   Pencil,
   Play,
@@ -61,6 +62,7 @@ import {
   PROFILE_MEDIA_EMPTY_BODY,
   PROFILE_MEDIA_TABS,
   generationToProfileMediaCard,
+  profileTileImage,
   getOwnerCreationScopeCounts,
   getOwnerPostScopeCounts,
   getProfileScopeTotal,
@@ -85,6 +87,7 @@ import {
   type ProfilePostsScope,
   type ProfileScopeOption,
 } from '@/lib/profile-view-model';
+import { POST_VISIBILITY_WORDS } from '@/lib/post-publish-policy/post-visibility';
 import { warmImages, type WarmImage } from '@/lib/media-image-warmup';
 import {
   refreshProfileArchivedCreationsHead,
@@ -1978,7 +1981,7 @@ function ProfileSavedFeedOverlay({
 export function getProfileTileState(item: ProfileMediaCard): {
   label: string;
   color: string;
-  glyph: 'globe' | 'lock' | 'sparkles' | 'audio';
+  glyph: 'globe' | 'lock' | 'link' | 'sparkles' | 'audio';
 } {
   if (item.label === 'Creation') {
     if (item.moderationRemoved) {
@@ -1994,6 +1997,10 @@ export function getProfileTileState(item: ProfileMediaCard): {
       return { label: item.badge ?? 'Audio', color: themes.dark.colors.motion, glyph: 'audio' };
     }
     const posted = Boolean(item.linkedPostLabel && item.linkedPostLabel !== 'Not posted');
+    // Shared by link: on show to whoever holds the link, in no list.
+    if (item.linkedPostLabel === 'Link-only post') {
+      return { label: item.linkedPostLabel, color: themes.dark.colors.amber, glyph: 'link' };
+    }
     return posted
       ? { label: item.linkedPostLabel ?? 'Posted', color: themes.dark.colors.success, glyph: 'globe' }
       : { label: 'Not posted', color: themes.dark.colors.motion, glyph: 'sparkles' };
@@ -2004,7 +2011,7 @@ export function getProfileTileState(item: ProfileMediaCard): {
   return {
     label: item.visibilityLabel ?? 'Private',
     color: themes.dark.colors.amber,
-    glyph: 'lock',
+    glyph: item.visibilityLabel === POST_VISIBILITY_WORDS.unlisted.shortLabel ? 'link' : 'lock',
   };
 }
 
@@ -2025,7 +2032,9 @@ function ProfileMinimalMediaOverlay({ item }: { item: ProfileMediaCard }) {
     ? Globe
     : state.glyph === 'lock'
       ? LockKeyhole
-      : state.glyph === 'audio' ? AudioLines : Sparkles;
+      : state.glyph === 'link'
+        ? Link2
+        : state.glyph === 'audio' ? AudioLines : Sparkles;
 
   return (
     <View testID="profile-minimal-overlay" pointerEvents="none" style={{ position: 'absolute', inset: 0 }}>
@@ -2118,24 +2127,6 @@ function ProfileMinimalMediaOverlay({ item }: { item: ProfileMediaCard }) {
       ) : null}
     </View>
   );
-}
-
-/**
- * The picture a tile draws, under the key it is cached by, or null for a tile
- * that draws a plate. `previewState` is the whole answer, so the tile does not
- * second-guess it. It used to fall through to "any image card can paint its own
- * media", which reached past a state that had already decided otherwise: a
- * creation whose poster job failed would pull its full-size original into a grid
- * cell, which is the egress the 720px derivative exists to avoid. Where there is
- * no poster there is a plate.
- */
-function profileTileImage(item: ProfileMediaCard): WarmImage | null {
-  const url = item.previewState === 'videoPoster'
-    ? item.previewUrl
-    : item.previewState === 'image'
-      ? item.previewUrl ?? item.mediaUrl
-      : null;
-  return url ? { url, cacheKey: item.previewCacheKey ?? item.id } : null;
 }
 
 /**

@@ -209,6 +209,12 @@ vi.mock('@/components/feed-undo-notice', () => ({
   FeedUndoNotice: (props: MockProps) => React.createElement('feed-undo-notice', props),
 }));
 
+// The rail has a suite of its own (home-context-rail.test.tsx); here it is
+// where Home mounts it and what Home does with its answer.
+vi.mock('@/components/home-context-rail', () => ({
+  HomeContextRail: (props: MockProps) => React.createElement('home-context-rail', props),
+}));
+
 vi.mock('@/components/feed-feedback-sheet', () => ({
   FeedFeedbackSheet: (props: MockProps) => React.createElement('feed-feedback-sheet', props),
 }));
@@ -409,6 +415,8 @@ vi.mock('@/lib/feed-attention-view-model', async (importOriginal) => {
 });
 
 import { HomeDashboard } from '../components/home-dashboard';
+import { AppShellContext } from '../lib/app-shell-context';
+import { appShellFor, type WindowSize } from '../lib/app-shell-layout';
 import { endWelcomePromise, resetWelcomePromiseForTests } from '../lib/welcome-promise';
 
 // The phone's welcome-credit record is a module singleton: each test starts on a fresh launch.
@@ -514,6 +522,26 @@ function renderHome() {
   let tree: renderer.ReactTestRenderer | undefined;
   renderer.act(() => {
     tree = renderer.create(<HomeDashboard />, {
+      createNodeMock: (element) => (String(element.type) === 'flash-list' ? list : null),
+    });
+  });
+  return { tree: tree!, list };
+}
+
+/** Home in the tabs' shell at this window: beside the rail or the sidebar from 600pt (`appShellFor`). */
+function homeElementIn(window: WindowSize) {
+  return (
+    <AppShellContext.Provider value={appShellFor(window)}>
+      <HomeDashboard />
+    </AppShellContext.Provider>
+  );
+}
+
+function renderHomeIn(window: WindowSize) {
+  const list = { recomputeViewableItems: vi.fn(), scrollToOffset: vi.fn() };
+  let tree: renderer.ReactTestRenderer | undefined;
+  renderer.act(() => {
+    tree = renderer.create(homeElementIn(window), {
       createNodeMock: (element) => (String(element.type) === 'flash-list' ? list : null),
     });
   });
@@ -2161,6 +2189,114 @@ describe('Home screen', () => {
     expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in for 25 free credits' })).toHaveLength(0);
     expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in' }).length).toBeGreaterThan(0);
     expect(JSON.stringify(header.toJSON())).not.toContain('25 free credits');
+
+    renderer.act(() => header.unmount());
+    renderer.act(() => tree.unmount());
+  });
+
+  // Foldables and tablets plan, W3: beside the rail or the sidebar the menu is
+  // the navigation's, at its foot (`MagicSideRail`), so the header does not
+  // offer it a second time. A phone's dock keeps it in the header.
+  it.each([
+    ['the dock, a window under 600pt', { width: 599, height: 900 }, 1],
+    ['the rail, at 701 × 841', { width: 701, height: 841 }, 0],
+    ['the sidebar, at 1280 × 800', { width: 1280, height: 800 }, 0],
+  ] as const)("offers the side menu from Home's header only on %s", (_where, window, menuButtons) => {
+    const { tree } = renderHomeIn(window);
+    const header = renderHeader(tree);
+    const controls = (label: string) => header.root.findAll((node) => (
+      String(node.type) === 'pressable' && node.props.accessibilityLabel === label
+    ));
+
+    expect(controls('Open workspace menu')).toHaveLength(menuButtons);
+    // Search and the balance keep their place at the row's end either way.
+    expect(controls('Search creators, posts, and recipes')).toHaveLength(1);
+    expect(controls('Open credits')).toHaveLength(1);
+
+    renderer.act(() => header.unmount());
+    renderer.act(() => tree.unmount());
+  });
+
+  // Foldables and tablets plan, W2: the context rail stands beside the column
+  // where the frame holds two panes (`homePanes`). A phone and a one-pane frame
+  // never mount it, so they never run its readers.
+  it.each([
+    ['a phone', { width: 411, height: 914 }, false],
+    ['a phone held sideways', { width: 914, height: 411 }, false],
+    ['an unfolded fold', { width: 701, height: 841 }, false],
+    ['a tablet held upright', { width: 800, height: 1280 }, false],
+    ['a tablet held sideways', { width: 1280, height: 800 }, true],
+  ] as const)('mounts the context rail only in two panes: %s', (_where, window, mounted) => {
+    const { tree } = renderHomeIn(window);
+
+    expect(tree.root.findAll((node) => String(node.type) === 'home-context-rail')).toHaveLength(mounted ? 1 : 0);
+
+    renderer.act(() => tree.unmount());
+  });
+
+  it("stands the column at the pair's left edge beside the rail, which takes the sign-up ask and the renders line", () => {
+    authState.user = null;
+    authState.identityUserId = 'guest-1';
+    activeGenerationState.count = 2;
+    // 1280 beside the open sidebar: a frame of 1064, the pair 790 wide from 137.
+    const { tree } = renderHomeIn({ width: 1280, height: 800 });
+    const floating = () => tree.root.find((node) => String(node.type) === 'view' && (node.props.style as { zIndex?: number } | undefined)?.zIndex === 10).props.style;
+    const rail = hostProps(tree, 'home-context-rail');
+    expect(rail.bottomPadding).toBeGreaterThan(0);
+    let header = renderHeader(tree);
+
+    // The renders line stays in the column until the rail lists the running
+    // runs: while its library loads, or after it failed, nothing else on Home
+    // says a render is going (#1025's review, finding 5).
+    expect(hostProps(header, 'home-shelf').activeRenders).toBe(2);
+    renderer.act(() => header.unmount());
+    renderer.act(() => rail.onListsRunsChange(true));
+    header = renderHeader(tree);
+    expect(hostProps(header, 'home-shelf').activeRenders).toBe(0);
+    expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in for 25 free credits' })).toHaveLength(0);
+    // No balance in its place: a guest with nothing to spend has none.
+    expect(header.root.findAllByProps({ accessibilityLabel: 'Open credits' })).toHaveLength(0);
+    const shelfBox = header.root.find((node) => String(node.type) === 'view' && node.props.collapsable === false).props.style;
+    expect(shelfBox).toEqual({ marginLeft: 137, marginRight: 497 });
+    expect(floating()).toMatchObject({ left: 137, right: 497 });
+    renderer.act(() => header.unmount());
+
+    // A rail with nothing to draw: the column is centred as in one pane, and the
+    // ask and the renders line come back to it.
+    renderer.act(() => rail.onDrawnChange(false));
+    header = renderHeader(tree);
+    expect(hostProps(header, 'home-shelf').activeRenders).toBe(2);
+    expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in for 25 free credits' }).length).toBeGreaterThan(0);
+    expect(header.root.find((node) => String(node.type) === 'view' && node.props.collapsable === false).props.style)
+      .toEqual({ marginLeft: 317, marginRight: 317 });
+    expect(floating()).toMatchObject({ left: 0, right: 0 });
+    renderer.act(() => header.unmount());
+
+    // The rail's last word is not kept past its pane: a frame turned to one pane
+    // hands the line back to the shelf at once.
+    renderer.act(() => rail.onDrawnChange(true));
+    renderer.act(() => {
+      tree.update(homeElementIn({ width: 800, height: 1280 }));
+    });
+    header = renderHeader(tree);
+    expect(hostProps(header, 'home-shelf').activeRenders).toBe(2);
+
+    renderer.act(() => header.unmount());
+    renderer.act(() => tree.unmount());
+  });
+
+  it('keeps a one-pane frame as it was: the column centred, the ask in the top bar, the floating pieces over the frame', () => {
+    authState.user = null;
+    authState.identityUserId = 'guest-1';
+    // 800 wide upright beside the sidebar: a frame of 584, the column 77 in from each side.
+    const { tree } = renderHomeIn({ width: 800, height: 1280 });
+    const header = renderHeader(tree);
+
+    expect(header.root.find((node) => String(node.type) === 'view' && node.props.collapsable === false).props.style)
+      .toEqual({ marginLeft: 77, marginRight: 77 });
+    expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in for 25 free credits' }).length).toBeGreaterThan(0);
+    expect(tree.root.find((node) => String(node.type) === 'view' && (node.props.style as { zIndex?: number } | undefined)?.zIndex === 10).props.style)
+      .toMatchObject({ left: 0, right: 0 });
 
     renderer.act(() => header.unmount());
     renderer.act(() => tree.unmount());

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createRemixSourceRows } from '@/__tests__/fixtures/remix-source-rows';
+import { createRemixSourceRows, linkOnlyPostOf, linkOnlySource } from '@/__tests__/fixtures/remix-source-rows';
 import { buildGenerationModelCatalog, CatalogError } from '@/lib/generation-model-catalog';
 import {
   startImageGenerationForRoute,
@@ -27,12 +27,18 @@ function createClientMock({
   sourceGeneration = null,
   rateLimitAllowed = true,
   blocks = [],
+  sharedByLinkPostId,
 }: {
   sourceGeneration?: SourceGenerationRow | null;
   rateLimitAllowed?: boolean;
   blocks?: Array<{ blocker_user_id: string; blocked_user_id: string }>;
+  /** The source's only post is one shared by link, under this id. */
+  sharedByLinkPostId?: string;
 } = {}) {
-  const remixSourceRows = createRemixSourceRows(sourceGeneration, { blocks });
+  const remixSourceRows = createRemixSourceRows(sourceGeneration, {
+    blocks,
+    ...(sourceGeneration && sharedByLinkPostId ? { posts: [linkOnlyPostOf(sourceGeneration, sharedByLinkPostId)] } : {}),
+  });
   const rpc = vi.fn(async (fn: string) => {
     if (fn === 'check_backend_rate_limit') {
       return {
@@ -134,12 +140,14 @@ describe('startImageGenerationForRoute', () => {
     const userClient = createClientMock();
     // The source-generation row is readable only service-role since the
     // 2026-07-26 grant hardening, so the fixture lives on the admin client.
+    // A creation shared by link, which is a source only to a start that names its post: the
+    // source check has to be handed the post the body names, or this start is refused.
     const adminClient = createClientMock({
-      sourceGeneration: {
+      sourceGeneration: linkOnlySource({
         id: '3f8f0c70-9a54-4f6e-8f5a-1c2d3e4f5a6b',
         user_id: 'creator-1',
-        is_public: true,
-      },
+      }),
+      sharedByLinkPostId: '7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d',
     });
 
     const result = await startImageGenerationForRoute({
@@ -155,6 +163,8 @@ describe('startImageGenerationForRoute', () => {
         googleSearch: true,
         imageUrls: ['https://example.com/reference.png'],
         sourceGenerationId: '3f8f0c70-9a54-4f6e-8f5a-1c2d3e4f5a6b',
+        // The post the start came from, as a client sends it.
+        sourcePostId: ' 7A1B2C3D-4E5F-4A6B-8C7D-0E1F2A3B4C5D ',
         catalogRevision,
       },
       userId: 'user-1',
@@ -182,6 +192,8 @@ describe('startImageGenerationForRoute', () => {
       googleSearch: false,
       quotedCostCredits: 8,
       sourceGenerationId: '3f8f0c70-9a54-4f6e-8f5a-1c2d3e4f5a6b',
+      // Read once (`readSourcePostId`) and handed on: the key to a creation shared by link.
+      sourcePostId: '7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d',
     }));
     expect(result).toEqual({
       success: true,

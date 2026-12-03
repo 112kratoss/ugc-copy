@@ -17,7 +17,7 @@ import type { ImageElementDescriptor } from '@/lib/image-elements';
 import type { VideoModelId } from '@/lib/models';
 import type { RemixMediaAssetDescriptor } from '@/lib/remix-source';
 import type { SeedanceAssetCollections } from '@/lib/seedance-assets';
-import { resolveSourceGenerationId } from '@/lib/source-generation';
+import { readSourcePostId, resolveSourceGenerationId } from '@/lib/source-generation';
 
 export type VideoGenerationStartRouteClient = SupabaseClient;
 
@@ -124,11 +124,14 @@ export async function startVideoGenerationForRoute({
     catalogRevision: readOptionalString(body.catalogRevision),
   }, { platform: request.headers.get('x-magicbooklet-client') === 'mobile' ? 'mobile' : 'web' });
 
+  // The post the start says it came from: the key to a creation shared by link, for the remix's
+  // credit here and for the creator's files the run reads (`GenerationMediaSourceOptions`).
+  const sourcePostId = readSourcePostId(body.sourcePostId);
   const sourceGenerationId = await resolveSourceGenerationId(
     adminSupabase,
     userId,
     readOptionalString(body.sourceGenerationId),
-    { callerIsGuest },
+    { callerIsGuest, sourcePostId },
   );
 
   await enforceBackendRateLimit(adminSupabase, {
@@ -190,6 +193,7 @@ export async function startVideoGenerationForRoute({
       quotedCostCredits: quote.costCredits,
       catalogRevision: quote.catalogRevision,
       sourceGenerationId,
+      sourcePostId,
     }),
   });
 

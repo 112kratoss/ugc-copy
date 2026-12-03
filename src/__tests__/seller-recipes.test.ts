@@ -49,6 +49,7 @@ describe('a recipe on the seller page', () => {
     // Review 2: the database makes a recipe on a private or archived post a
     // draft, so "Draft" alone hid that the post is what to fix.
     ['a draft the database made of a recipe on a private post', recipe({ status: 'draft' }, { visibility: 'private' }), 'not-live', 'Draft · Private post', undefined],
+    ['a draft on a post shared by link, which is not called private', recipe({ status: 'draft' }, { visibility: 'unlisted' }), 'not-live', 'Draft · Link-only post', undefined],
     ['a draft on an archived post', recipe({ status: 'draft' }, { archivedAt: '2026-10-02T00:00:00.000Z', visibility: 'private' }), 'not-live', 'Draft · Archived post', undefined],
     ['a draft on a hidden post', recipe({ status: 'draft' }, { reviewStatus: 'hidden' }), 'not-live', 'Draft · Hidden in review', undefined],
     ['a draft the seller left as one', recipe({ status: 'draft' }), 'not-live', 'Draft', undefined],

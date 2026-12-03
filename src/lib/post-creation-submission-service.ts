@@ -309,10 +309,10 @@ function resolveCategory(
 }
 
 function normalizeVisibility(value: string | null): ShowcaseVisibility {
-  // Unlisted was dropped (product decision 12, 2026-10-17): a post is public
-  // or private. Installed apps can still ask for it, and get a private post.
+  // Unlisted is "Anyone with the link" (owner, 2026-12-02, undoing product
+  // decision 12 of 2026-10-17): stored as asked.
   if (value === 'private' || value === 'unlisted') {
-    return 'private';
+    return value;
   }
 
   return 'public';

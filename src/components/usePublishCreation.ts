@@ -44,7 +44,11 @@ import {
  * app does.
  */
 
-/** A post is public or private (decision 12, 2026-10-17); the server answers no other. */
+/**
+ * What this form offers and reads: Public or Private. A post shared by link ("Anyone with the
+ * link", owner 2026-12-02) is made by Share link (`src/lib/creation-share-link-client.ts`) or
+ * in the composer, never here.
+ */
 export type PostVisibility = 'public' | 'private';
 type ProfileLoadState = 'idle' | 'loading' | 'ready' | 'error';
 /**

@@ -3428,9 +3428,9 @@ describe('NewPostClient', () => {
     expect(String(request.body.get('visibility'))).toBe('private');
   });
 
-  // A post is public or private since 2026-10-17 (decision 12): one saved as
-  // unlisted before then opens as the private post the server stores it as.
-  it('publishes a paid post saved as unlisted with Publish public', async () => {
+  // A post shared by link ("Anyone with the link", owner 2026-12-02) is set from
+  // the visibility menu; the composer keeps it so on a save and can publish it.
+  it('publishes a paid post shared by link with Publish publicly', async () => {
     enqueueResponse({
       ok: true,
       json: async () => ({
@@ -3492,7 +3492,7 @@ describe('NewPostClient', () => {
     title: 'Link post',
     description: '',
     prompt: '',
-    body: 'A post from before the change.',
+    body: 'A post shared with a few people.',
     visibility: 'unlisted' as const,
     category: 'text' as const,
     postFormat: 'text' as const,
@@ -3505,28 +3505,28 @@ describe('NewPostClient', () => {
     hasPaidOrders: false,
   };
 
-  it('opens a post saved as unlisted as private, with Public and Private only', () => {
+  it('opens a post shared by link as that, with Save changes and Publish publicly', () => {
     render(<NewPostClient initialPost={postSavedAsUnlisted} />);
 
     expect(screen.getByRole('heading', { name: /update post/i })).toBeInTheDocument();
-    // It is private now: Save changes keeps it so, Publish publicly makes it public.
+    // Save changes keeps it shared by link, Publish publicly makes it public.
     expect(screen.getAllByRole('button', { name: /^save changes/i }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByRole('button', { name: /^publish publicly/i }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.queryByRole('button', { name: /unlisted/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /make public|make private/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/unlisted|shareable by link/i)).not.toBeInTheDocument();
-    expect(screen.getByText('Saved privately in Studio')).toBeInTheDocument();
+    expect(screen.getByText('Shared by link')).toBeInTheDocument();
+    expect(screen.getAllByText('Stays shared by link.').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('Saved privately in Studio')).not.toBeInTheDocument();
   });
 
-  it('saves a post saved as unlisted as private', async () => {
+  it('keeps a post shared by link so on Save changes', async () => {
     enqueueResponse({
       ok: true,
       json: async () => ({
         postId: 'post-unlisted-1',
-        showcasePath: null,
+        showcasePath: '/showcase/post-unlisted-1',
         ownerPath: '/post/post-unlisted-1/edit',
         resourceBundlePath: null,
-        visibility: 'private',
+        visibility: 'unlisted',
         resourceBundleStatus: null,
       }),
     });
@@ -3541,7 +3541,7 @@ describe('NewPostClient', () => {
 
     const call = fetchMock.mock.calls[1];
     const body = JSON.parse(call[1].body);
-    expect(body.visibility).toBe('private');
+    expect(body.visibility).toBe('unlisted');
   });
 
   describe('media upload progress', () => {

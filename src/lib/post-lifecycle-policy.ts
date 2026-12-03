@@ -80,13 +80,25 @@ export function getPostLifecycleConfirmation(
       if (!leavingPublic || post.bundle?.status !== 'published') {
         return null;
       }
-      const label = action.next === 'unlisted' ? 'unlisted' : 'private';
+      const recipeLeaves = `Its recipe comes off the marketplace until the post is public again${
+        hasUnlocks(post.bundle) ? '; buyers keep their unlock' : ''
+      }.`;
+      if (action.next === 'unlisted') {
+        // Shared by link ("Anyone with the link", owner 2026-12-02). A paid recipe
+        // guards the prompt only while it is live, so while it is not, the post
+        // has no Remix for anyone but its creator (`remix-access.ts`).
+        return {
+          title: 'Share this post by link only?',
+          message: post.bundle.accessMode === 'paid'
+            ? `${recipeLeaves} People with the link can view the post, but not remix it, while its paid recipe is off.`
+            : recipeLeaves,
+          confirmLabel: 'Share by link only',
+        };
+      }
       return {
-        title: `Make this post ${label}?`,
-        message: `Its recipe comes off the marketplace until the post is public again${
-          hasUnlocks(post.bundle) ? '; buyers keep their unlock' : ''
-        }.`,
-        confirmLabel: `Make ${label}`,
+        title: 'Make this post private?',
+        message: recipeLeaves,
+        confirmLabel: 'Make private',
       };
     }
   }

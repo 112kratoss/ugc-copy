@@ -199,8 +199,8 @@ async function releasePostCreateClaim(
 
 function readRequestedVisibility(formData: FormData): ShowcaseVisibility {
   const value = formData.get('visibility');
-  // As `preparePostCreationSubmission` reads it: private (or the retired unlisted), else public.
-  return value === 'private' || value === 'unlisted' ? 'private' : 'public';
+  // As `preparePostCreationSubmission` reads it: private or unlisted ("Anyone with the link") as asked, else public.
+  return value === 'private' || value === 'unlisted' ? value : 'public';
 }
 
 function createdPostBody(
@@ -240,7 +240,9 @@ function isClaimLive(claimedAt: string | null, now: number) {
  * promoted by the request holding the key (answered in progress while its claim is live), or is a
  * draft (a failed promotion's, or one its owner made private since): 409 `POST_SAVED_AS_DRAFT` with
  * the post, which the person publishes from their posts. A request for public is never answered ok
- * and private.
+ * and private. A post on show, public or shared by link, is answered with the visibility it has,
+ * whichever of the two the retry asks for: both composers report and open the post by the answer,
+ * and the person changes who sees it from the post, through the update that runs the checks.
  */
 async function answerExistingPostForCreate(
   adminSupabase: SupabaseClient,

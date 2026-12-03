@@ -197,8 +197,8 @@ select is(
 );
 select is(
   (public.owner_profile_counts('c0100001-0000-4000-8000-000000000001'::uuid) ->> 'saved')::int,
-  2,
-  'saved: the friend''s public post and the owner''s own (an unlisted one is stored private); never private, archived, hidden or blocked either way'
+  3,
+  'saved: the friend''s public post, the friend''s post shared by link and the owner''s own; never private, archived, hidden or blocked either way'
 );
 select is(
   (public.owner_profile_counts('c0100006-0000-4000-8000-000000000006'::uuid) ->> 'saved')::int,
@@ -241,14 +241,14 @@ select is(
 );
 select is(
   (public.owner_profile_counts('c0100001-0000-4000-8000-000000000001'::uuid) ->> 'saved')::int,
-  1,
+  2,
   'a save of a post that was since archived stops counting'
 );
 delete from public.user_blocks
 where blocker_user_id = 'c0100001-0000-4000-8000-000000000001'::uuid;
 select is(
   (public.owner_profile_counts('c0100001-0000-4000-8000-000000000001'::uuid) ->> 'saved')::int,
-  2,
+  3,
   'unblocking a creator brings their saved post back'
 );
 update public.generations set archived_at = timezone('utc'::text, now())
@@ -420,9 +420,8 @@ insert into public.posts (id, user_id, visibility, review_status, archived_at, g
 values ('c0700000-0000-4000-8000-000000000003'::uuid, 'c0100008-0000-4000-8000-000000000008'::uuid, 'private', 'visible', null, null, 'text', 'external', 'text', 'kinds private', 'Kinds private');
 select is(pg_temp.visibilities(), '{"public": 2, "unlisted": 0, "private": 1}'::jsonb, 'a private post is under Private');
 
--- One more live post and three archived ones. A post is stored public or
--- private since 20261017144307; two are stored unlisted all the same, with the
--- trigger that relabels a request set aside, as a row written past it would be.
+-- One more live post and three archived ones, two of them shared by link
+-- ("Anyone with the link", stored unlisted as asked since 20261202162302).
 insert into public.posts (id, user_id, visibility, review_status, archived_at, generation_id, category, source_kind, post_format, body, title)
 values
   ('c0700000-0000-4000-8000-000000000004'::uuid, 'c0100008-0000-4000-8000-000000000008'::uuid, 'private', 'visible', null, null, 'text', 'external', 'text', 'kinds unlisted', 'Kinds unlisted'),
@@ -467,13 +466,13 @@ where id = 'c0700000-0000-4000-8000-000000000001'::uuid;
 select is(pg_temp.visibilities(), '{"public": 1, "unlisted": 1, "private": 2}'::jsonb, 'a post made private moves from Public to Private');
 update public.posts set visibility = 'unlisted'
 where id = 'c0700000-0000-4000-8000-000000000002'::uuid;
-select is(pg_temp.visibilities(), '{"public": 0, "unlisted": 1, "private": 3}'::jsonb, 'a post asked to go unlisted is stored private, and counted there');
+select is(pg_temp.visibilities(), '{"public": 0, "unlisted": 2, "private": 2}'::jsonb, 'a post set to shared by link is stored unlisted, and counted there');
 update public.posts set archived_at = timezone('utc'::text, now())
 where id = 'c0700000-0000-4000-8000-000000000004'::uuid;
-select is(pg_temp.visibilities(), '{"public": 0, "unlisted": 0, "private": 3}'::jsonb, 'archiving a post takes it out of its visibility''s count');
+select is(pg_temp.visibilities(), '{"public": 0, "unlisted": 1, "private": 2}'::jsonb, 'archiving a post takes it out of its visibility''s count');
 update public.posts set archived_at = null
 where id = 'c0700000-0000-4000-8000-000000000005'::uuid;
-select is(pg_temp.visibilities(), '{"public": 1, "unlisted": 0, "private": 3}'::jsonb, 'restoring one puts it back under its visibility');
+select is(pg_temp.visibilities(), '{"public": 1, "unlisted": 1, "private": 2}'::jsonb, 'restoring one puts it back under its visibility');
 update public.generations set source_unavailable_at = timezone('utc'::text, now())
 where id = 'c0600000-0000-4000-8000-000000000019'::uuid;
 select is(pg_temp.kinds(), '{"images": 4, "videos": 7, "audio": 5}'::jsonb, 'a finished clip with nothing to draw is under Videos once the plate that says its source is gone is a tile');

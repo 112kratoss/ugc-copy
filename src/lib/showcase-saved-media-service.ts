@@ -176,7 +176,10 @@ export async function getSavedMediaFeedForRoute({
       `id, output_url, showcase_asset_path, prompt, title, body, category, creation_mode, post_format, save_count, view_count, remix_count, comment_count, created_at, user_id, source_kind, source_tool, source_tool_slug, review_status, generation_id, visibility, remixes_allowed, ${POST_REMIX_CREDIT_COLUMNS}`
     )
     .in(saveSource === 'post' ? 'id' : 'generation_id', lookupIds)
-    .in('visibility', ['public', 'unlisted'])
+    // Public posts alone: Saved is a list, and a post shared by link is in none. One that went
+    // link-only after it was saved waits here until it is public again; the save itself stays,
+    // and can be taken back from the post's page.
+    .eq('visibility', 'public')
     .eq('review_status', 'visible')
     .is('archived_at', null);
 

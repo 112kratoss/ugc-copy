@@ -91,7 +91,17 @@ async function readRecipeCopyAccess(
     if (viewer.error) throw viewer.error;
     if (!viewer.data.user || isGuestUser(viewer.data.user)) return { outcome: 'not-eligible' };
 
-    const access = await resolveRemixAccess({ adminSupabase, viewerUserId, generation, purpose: 'reuse' });
+    const access = await resolveRemixAccess({
+      adminSupabase,
+      viewerUserId,
+      generation,
+      purpose: 'reuse',
+      // A post moved to link-only keeps what its recipe's holders got: the copies are theirs by the
+      // purchase read below (`loadGenerationRecipeReferenceCopies` answers none without one), not
+      // by the link, so this reader alone asks by the creation. The Seedance prepare asks here
+      // too, and it is no run start: it has no post to name.
+      linkOnlyAccess: 'purchase',
+    });
     // The owner's run reads their own files; a post with no recipe holds no copies.
     if (!access.allowed || access.basis === 'owner' || !access.recipe) return { outcome: 'not-eligible' };
 

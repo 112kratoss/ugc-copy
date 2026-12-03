@@ -2,6 +2,7 @@ import type { CreatorToolId, GenerationListItem, OwnerPostListItem, PostResource
 
 import { withAppleZoom, type AppleZoomOpen } from './apple-zoom';
 import { getCreationAvailability, type CreationAvailability } from './creation-library';
+import type { CreationPostTitleSource } from './creation-share-link';
 import { readGenerationSetup, type GenerationSetupEntry } from './generation-setup/generation-setup';
 import { readRemixCredit, withoutBlockedRemixCredit, type RemixCredit } from './remix-credit/remix-credit';
 import {
@@ -197,6 +198,12 @@ export interface ImmersivePreviewItem {
   ownerPostBundle?: OwnerPostListItem['bundle'] | null;
   linkedPostPath?: string | null;
   linkedPostOwnerPath?: string | null;
+  /**
+   * A creation's own title and what the composer suggests one from, for the
+   * post Share link makes of it (`lib/creation-share-link.ts`). `title` above
+   * falls back to the prompt, so it cannot say whether the creation has one.
+   */
+  postTitleSource?: CreationPostTitleSource | null;
   archivedAt?: string | null;
   /**
    * The generation's own run state. Carried because a slide with no media has
@@ -688,6 +695,9 @@ function showcaseToImmersiveItem(
   const canRecreate = remixAccess === 'open' || remixAccess === 'free-unlock';
   // The server takes comments on public posts only.
   const canComment = item.visibility !== 'unlisted';
+  // And saves of public posts only: no Save on a post shared by link. A save made while the post
+  // was public is the saver's own row, which the server lets them take back.
+  const canSave = item.visibility !== 'unlisted' || isSaved;
   const generationSetup = readGenerationSetup(item.generationSetup);
   const remixCredit = readRemixCredit(item.remixCredit);
   // The post's visibility as far as the list knows it: the read by id says it;
@@ -723,7 +733,7 @@ function showcaseToImmersiveItem(
     viewsCountable: isViewCountShown({ visibility: knownVisibility }),
     canComment,
     isSaved,
-    canSave: true,
+    canSave,
     canShare: true,
     sharePath: `/showcase/${item.id}`,
     recreateTool: toolForShowcaseItem(item),
@@ -773,7 +783,7 @@ function showcaseToImmersiveItem(
       // The creator reaches their own post from the feed, a link or an alert as
       // often as from Profile; the web post page offers Edit there too.
       ...(viewerUserId && item.creator.id === viewerUserId ? ['edit-post'] : []),
-      isSaved ? 'unsave' : 'save',
+      ...(canSave ? [isSaved ? 'unsave' : 'save'] : []),
       // The rail's own rule: a row on a post that takes no comments did nothing.
       ...(canComment ? ['comment'] : []),
       'share',
@@ -937,6 +947,13 @@ function generationToImmersiveItem(
     linkedPostDetailsLoaded: Boolean(linkedPost),
     linkedPostPath,
     linkedPostOwnerPath,
+    postTitleSource: {
+      title: item.title?.trim() || null,
+      prompt: item.prompt ?? null,
+      model: item.model ?? null,
+      category: item.category ?? null,
+      creationMode: item.creationMode ?? null,
+    },
     archivedAt: item.archived_at ?? null,
     runStatus: item.status ?? null,
     availability,
@@ -1032,7 +1049,10 @@ function getGenerationAvailableActions(
 
   if (!linkedPostId) {
     // Only a succeeded run's result can be posted (`showcase-publish-service.ts`).
-    return [...(templateRun?.endedAs ? [] : ['publish']), ...library, ...tail];
+    // Share link makes a post shared by link in one press (owner, 2026-12-02);
+    // a template's result is posted from its run, as on the web.
+    const toPost = templateRun?.endedAs ? [] : ['publish', ...(templateRun ? [] : ['share-link'])];
+    return [...toPost, ...library, ...tail];
   }
 
   // The linked post gets the same three-state control as a post of its own;

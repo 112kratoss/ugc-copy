@@ -50,6 +50,10 @@ import {
   REMIX_RECIPE_STAYS_FREE,
   REMIX_RECIPE_STAYS_FREE_CODE,
 } from '../../ugc-mobile/lib/creation-recipe/creation-recipe';
+import {
+  CREATION_ALREADY_POSTED_CODE,
+  CREATION_ALREADY_POSTED_MESSAGE,
+} from '../../ugc-mobile/lib/post-publish-policy/post-visibility';
 
 /** The linked-identity lookup: the guest ids merged into the caller's account. */
 function linkedProfilesQuery(linkedGuestIds: string[]) {
@@ -489,6 +493,27 @@ describe('publishGenerationToShowcaseForRoute', () => {
       } satisfies Partial<ShowcasePublishServiceDependencies>;
     }
 
+    it('reads a creation shared by link as it reads a public one', async () => {
+      const adminClient = createAdminClientMock(madeAsGuest, null, { linkedGuestIds: ['guest-1'] });
+      const checkPostContent = vi.fn(async () => ({ sexual: true, minors: false, checked: true, configured: true }));
+      const dependencies = { ...publishDependencies(), checkPostContent };
+
+      const result = await publishGenerationToShowcaseForRoute({
+        adminSupabase: adminClient.client,
+        body: { generationId: 'gen-guest', visibility: 'unlisted', isNsfw: false },
+        userId: 'user-1',
+        dependencies,
+      });
+
+      expect(result).toMatchObject({ ok: true });
+      expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
+        media: [expect.objectContaining({ storagePath: madeAsGuest.output_url })],
+      }));
+      expect(dependencies.publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        post: expect.objectContaining({ is_nsfw: true, visibility: 'unlisted' }),
+      }));
+    });
+
     it('publishes a creation OpenAI rates sexual as mature, whatever was asked', async () => {
       const adminClient = createAdminClientMock(madeAsGuest, null, { linkedGuestIds: ['guest-1'] });
       const checkPostContent = vi.fn(async () => ({ sexual: true, minors: false, checked: true, configured: true }));
@@ -867,10 +892,11 @@ describe('publishGenerationToShowcaseForRoute', () => {
     expect(adminClient.queued).toEqual([{ p_paths: ['showcase/gen-1/example.preview.late.webp'] }]);
   });
 
-  // Product decision 12 (2026-10-17): a post is public or private. Installed
-  // apps and Studio's old menu can still ask for unlisted; it is stored and
-  // answered as private, the safe reading of "only people with the link".
-  it('stores and answers a requested unlisted post as private, taking its derivative down', async () => {
+  // "Anyone with the link" (owner, 2026-12-02, undoing product decision 12 of
+  // 2026-10-17): a creation shared as unlisted is stored and answered unlisted.
+  // Its creation is not public, its page has a path, the copy that page serves
+  // stays, and it is embedded for no feed or search.
+  it('stores and answers a requested unlisted post as asked, keeping the copy its page serves', async () => {
     const generation = {
       id: 'gen-1',
       user_id: 'user-1',
@@ -887,11 +913,11 @@ describe('publishGenerationToShowcaseForRoute', () => {
     const adminClient = createAdminClientMock(generation);
     const publishGenerationPostWithResourceBundleAtomically = vi.fn(async () => ({
       postId: 'post-1',
-      visibility: 'private' as const,
+      visibility: 'unlisted' as const,
       bundleId: null,
       bundleStatus: null,
     }));
-    const ensureGenerationPostCoverMedia = vi.fn();
+    const ensureGenerationPostCoverMedia = vi.fn(async () => ({ outcome: 'created' as const, error: null }));
     const requestPostEmbedding = vi.fn(async () => undefined);
 
     const result = await publishGenerationToShowcaseForRoute({
@@ -917,23 +943,183 @@ describe('publishGenerationToShowcaseForRoute', () => {
       body: {
         success: true,
         isPublic: false,
-        visibility: 'private',
+        visibility: 'unlisted',
         postId: 'post-1',
-        showcasePath: null,
+        showcasePath: '/showcase/post-1',
         ownerPath: '/post/post-1/edit',
-        resourceBundlePath: '/post/post-1/edit#recipe',
+        resourceBundlePath: '/showcase/post-1#recipe',
         resourceBundleStatus: null,
-        message: 'Saved as a private post',
+        message: 'Anyone with the link can see this post',
       },
     });
+    // What both clients' Share link reads, by the shared contract's example.
+    expect(result.ok && result.body).toEqual(mobileApiContract.endpoints.publishGeneration.sharedByLink.response);
     expect(publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
-      generationUpdate: expect.objectContaining({ is_public: false, showcase_asset_path: null }),
-      post: expect.objectContaining({ visibility: 'private', showcase_asset_path: null }),
+      generationUpdate: expect.objectContaining({
+        is_public: false,
+        showcase_asset_path: expect.stringMatching(/^showcase\/gen-1\/example\./),
+      }),
+      post: expect.objectContaining({
+        visibility: 'unlisted',
+        showcase_asset_path: expect.stringMatching(/^showcase\/gen-1\/example\./),
+      }),
     }));
-    expect(adminClient.removeMock).toHaveBeenCalledWith(['showcase/gen-1/example.jpg']);
-    expect(ensureGenerationPostCoverMedia).not.toHaveBeenCalled();
     await Promise.resolve();
     expect(requestPostEmbedding).not.toHaveBeenCalled();
+  });
+
+  // "Share link" is offered on a card that reads unposted, and a card can be stale: a Studio tab
+  // left open after posting elsewhere, a reel opened from a push. Its request carries a title, so
+  // it is written as a compose submission and never loads the stored post: over a post already
+  // there it emptied the body and the prompt, reset the title, turned input sharing off and made a
+  // public post link-only with no question asked (PR 1020's max review, 2026-12-03). So Share link
+  // says `onlyIfUnposted`, and a creation that has a post is refused before anything is written.
+  describe('a Share link request for a creation that already has a post', () => {
+    const generation = {
+      id: 'gen-1',
+      user_id: 'user-1',
+      status: 'succeeded',
+      model: 'nano-banana-2',
+      category: 'image',
+      creation_mode: null,
+      output_url: 'generated_images/user-1/example.jpg',
+      showcase_asset_path: 'showcase/gen-1/example.jpg',
+      title: 'Original title',
+      description: 'Original description',
+      prompt: 'Original prompt',
+    };
+    const LIVE_POST = { id: 'post-9', is_nsfw: false, visibility: 'public', archived_at: null, review_status: 'visible', tombstoned_at: null };
+
+    async function shareLink(storedPost: Record<string, unknown> | null, body: Record<string, unknown> = {}) {
+      const adminClient = createAdminClientMock(generation, null, { storedPost });
+      const publishGenerationPostWithResourceBundleAtomically = vi.fn(async () => ({
+        postId: 'post-9',
+        visibility: 'unlisted' as const,
+        bundleId: null,
+        bundleStatus: null,
+      }));
+      const checkPostContent = vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true }));
+      const result = await publishGenerationToShowcaseForRoute({
+        adminSupabase: adminClient.client,
+        body: { generationId: 'gen-1', visibility: 'unlisted', title: 'Lantern at dusk', shareInputMediaForRemix: false, onlyIfUnposted: true, ...body },
+        userId: 'user-1',
+        dependencies: {
+          ensureDurableGenerationMedia: vi.fn(async ({ generation: mediaGeneration }) => ({
+            outputUrl: mediaGeneration.outputUrl,
+            createdLocation: null,
+          })),
+          listSourceToolsCatalog: vi.fn(async () => [
+            { slug: 'magicbooklet', label: 'magicbooklet', models: [], supportedMediaKinds: ['image' as const, 'video' as const] },
+          ]),
+          publishGenerationPostWithResourceBundleAtomically,
+          ensureGenerationPostCoverMedia: vi.fn(async () => ({ outcome: 'created' as const, error: null })),
+          requestPostEmbedding: vi.fn(async () => undefined),
+          checkPostContent,
+        } as unknown as Partial<ShowcasePublishServiceDependencies>,
+      });
+      return { result, publishGenerationPostWithResourceBundleAtomically, checkPostContent };
+    }
+
+    it.each([
+      ['public', { ...LIVE_POST }],
+      ['shared by link', { ...LIVE_POST, visibility: 'unlisted' }],
+    ])('writes nothing over one that is %s, and answers its link', async (_label, storedPost) => {
+      const { result, publishGenerationPostWithResourceBundleAtomically, checkPostContent } = await shareLink(storedPost);
+
+      expect(result).toEqual({
+        ok: false,
+        status: 409,
+        body: {
+          error: CREATION_ALREADY_POSTED_MESSAGE,
+          code: CREATION_ALREADY_POSTED_CODE,
+          postId: 'post-9',
+          visibility: storedPost.visibility,
+          showcasePath: '/showcase/post-9',
+        },
+      });
+      expect(publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+      expect(checkPostContent).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['private', { ...LIVE_POST, visibility: 'private' }],
+      ['archived', { ...LIVE_POST, archived_at: '2026-12-01T00:00:00.000Z' }],
+      ['held by moderation', { ...LIVE_POST, review_status: 'hidden' }],
+    ])('writes nothing over one that is %s, and answers no link', async (_label, storedPost) => {
+      const { result, publishGenerationPostWithResourceBundleAtomically } = await shareLink(storedPost);
+
+      expect(result).toMatchObject({
+        ok: false,
+        status: 409,
+        body: { code: CREATION_ALREADY_POSTED_CODE, postId: 'post-9', showcasePath: null },
+      });
+      expect(publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+    });
+
+    it('makes the post where there is none', async () => {
+      const { result, publishGenerationPostWithResourceBundleAtomically } = await shareLink(null);
+
+      expect(result).toMatchObject({ ok: true, body: { visibility: 'unlisted', postId: 'post-9' } });
+      expect(publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a request without the marker as it was: the composer and Studio name the post they change', async () => {
+      const { result } = await shareLink({ ...LIVE_POST }, { onlyIfUnposted: undefined });
+
+      expect(result).toMatchObject({ ok: true });
+    });
+
+    // An agent's repeat publish_post and Studio's switch send the visibility alone.
+    it.each([
+      ['keeps input sharing on a change to public that does not name it', { visibility: 'public' }, true],
+      ['ends it on a change to private', { visibility: 'private' }, false],
+      ['ends it where the request says so', { visibility: 'public', shareInputMediaForRemix: false }, false],
+    ])('%s', async (_label, body, shared) => {
+      const adminClient = createAdminClientMock(
+        { ...generation, share_input_media_for_remix: true },
+        null,
+        { storedPost: { ...LIVE_POST, visibility: 'unlisted' } },
+      );
+      const publishGenerationPostWithResourceBundleAtomically = vi.fn(async () => ({
+        postId: 'post-9',
+        visibility: body.visibility as 'public' | 'private',
+        bundleId: null,
+        bundleStatus: null,
+      }));
+      const result = await publishGenerationToShowcaseForRoute({
+        adminSupabase: adminClient.client,
+        body: { generationId: 'gen-1', ...body } as ShowcasePublishRequestBody,
+        userId: 'user-1',
+        dependencies: {
+          ensureDurableGenerationMedia: vi.fn(async ({ generation: mediaGeneration }) => ({
+            outputUrl: mediaGeneration.outputUrl,
+            createdLocation: null,
+          })),
+          listSourceToolsCatalog: vi.fn(async () => [
+            { slug: 'magicbooklet', label: 'magicbooklet', models: [], supportedMediaKinds: ['image' as const, 'video' as const] },
+          ]),
+          loadExistingGenerationPostContent: vi.fn(async () => ({
+            title: 'Lantern at dusk', body: null, description: null, category: 'image', prompt: null, is_nsfw: false, resourceBundle: null,
+          })),
+          getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+          publishGenerationPostWithResourceBundleAtomically,
+          ensureGenerationPostCoverMedia: vi.fn(async () => ({ outcome: 'created' as const, error: null })),
+          requestPostEmbedding: vi.fn(async () => undefined),
+          checkPostContent: vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true })),
+        } as unknown as Partial<ShowcasePublishServiceDependencies>,
+      });
+
+      expect(result).toMatchObject({ ok: true });
+      expect(publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        generationUpdate: expect.objectContaining({ share_input_media_for_remix: shared }),
+      }));
+    });
+
+    it('refuses a marker that is no boolean', async () => {
+      const { result } = await shareLink(null, { onlyIfUnposted: 'yes' });
+
+      expect(result).toMatchObject({ ok: false, status: 400 });
+    });
   });
 
   // This endpoint serves the composer and Studio's visibility switch. Only the
@@ -2393,6 +2579,31 @@ describe('a title cut from the prompt of a post with a paid recipe', () => {
     });
     return { result, published: dependencies.publishGenerationPostWithResourceBundleAtomically };
   }
+
+  // Shared by link ("Anyone with the link", owner 2026-12-02), a version of someone's
+  // paid recipe goes out with no recipe to hold its prompt back, so its terms do.
+  it('keeps a paid recipe’s prompt out of the title of a version shared by link', async () => {
+    const paidTerms = vi.fn(async () => ({ mode: 'paid' as const, bundleId: 'bundle-original', originGenerationId: 'gen-original' }));
+    const { result, published } = await publish(
+      { title: fromPrompt, visibility: 'unlisted' },
+      { loadRemixRecipeTerms: paidTerms },
+    );
+
+    expect(result).toMatchObject({ ok: true });
+    expect(paidTerms).toHaveBeenCalled();
+    expect(published).toHaveBeenCalledWith(expect.objectContaining({
+      post: expect.objectContaining({ title: 'Image recipe', visibility: 'unlisted', prompt: null }),
+    }));
+  });
+
+  it('keeps the title of a creation shared by link that is no version of a paid recipe', async () => {
+    const { result, published } = await publish({ title: fromPrompt, visibility: 'unlisted' });
+
+    expect(result).toMatchObject({ ok: true });
+    expect(published).toHaveBeenCalledWith(expect.objectContaining({
+      post: expect.objectContaining({ title: fromPrompt, visibility: 'unlisted' }),
+    }));
+  });
 
   it('stores it as the recipe’s kind title, on the post and on the creation', async () => {
     const { result, published } = await publish({ title: fromPrompt, resourceBundle: paidRecipe() });

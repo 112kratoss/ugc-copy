@@ -8,8 +8,10 @@ import {
 } from '@/__tests__/fixtures/remix-source-rows';
 import { createStoredRows } from '@/__tests__/fixtures/stored-rows';
 import {
+  readSourcePostId,
   REMIX_SOURCE_NO_LONGER_REMIXABLE,
   resolveSourceGenerationId,
+  SOURCE_NOT_FOUND,
   SourceGenerationValidationError,
 } from '@/lib/source-generation';
 
@@ -469,5 +471,131 @@ describe('remix credit', () => {
 
     await expect(resolveSourceGenerationId(supabase, 'user-1', SOURCE_ID, REGISTERED))
       .rejects.toMatchObject({ status: 500 });
+  });
+});
+
+/**
+ * "Anyone with the link" (owner, 2026-12-02). A link-only post's creation is
+ * not public, so the start asks the remix gate about its post, and the link is
+ * the key there too (2026-12-03): the start names the post it came from
+ * (`sourcePostId`), and one that names no post, or a post the creation is no
+ * longer shared by, is refused as any creation that is not the caller's to see.
+ * To someone who holds the link a refusal is a public source's refusal: the
+ * create page sends its URL's ids even after Remix refused, so the run starts
+ * as an ordinary one (PR 1020's review).
+ */
+describe('a link-only source', () => {
+  const LINK_POST_ID = '7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d';
+  /** The post the creation was shared by before: deleted since, its link ended. */
+  const ENDED_LINK_POST_ID = '11111111-2222-4333-8444-555555555555';
+  // The gate reads a link-only creation's own archive and removal marks (`remix-access.ts`).
+  const LINK_ONLY_SOURCE = { ...PUBLIC_SOURCE, is_public: false, archived_at: null, moderation_removed_at: null };
+  const LINK_ONLY_POST = { ...EXPOSED_POST, id: LINK_POST_ID, visibility: 'unlisted' };
+  const NOT_FOUND = { name: 'SourceGenerationValidationError', status: 400, message: SOURCE_NOT_FOUND };
+
+  // The server's half is live before the app's half reaches phones, and an app takes its update by
+  // itself: so the sentence sends a person to the website and never to an app update.
+  it('words the refusal for a person on an installed app: the website, and no app update', () => {
+    expect(SOURCE_NOT_FOUND).toBe(
+      'We can’t start from this original. It may be private or deleted. If it was shared with you by link, open the link at magicbooklet.com to remix it.',
+    );
+    expect(SOURCE_NOT_FOUND).not.toMatch(/\bapp\b|update/i);
+  });
+
+  function start(
+    rows: Parameters<typeof createSupabaseMock>[0] = {},
+    caller: { callerIsGuest: boolean; userId?: string } = REGISTERED,
+    sourcePostId: string | null = LINK_POST_ID,
+  ) {
+    const { supabase } = createSupabaseMock({ generation: LINK_ONLY_SOURCE, posts: [LINK_ONLY_POST], ...rows });
+    const userId = caller.userId ?? (caller === GUEST ? 'guest-1' : 'user-1');
+    return resolveSourceGenerationId(supabase, userId, SOURCE_ID, { callerIsGuest: caller.callerIsGuest, sourcePostId });
+  }
+
+  it('credits a run that names the link-only post it came from', async () => {
+    await expect(start()).resolves.toBe(SOURCE_ID);
+  });
+
+  // Someone who once held a link kept the creation's id. The post was deleted and the creation
+  // shared again by a new link they were never given: its id alone starts nothing.
+  it.each([
+    ['names no post', null],
+    ['names the post the creation was shared by before', ENDED_LINK_POST_ID],
+  ])('refuses a start that %s, in the words a private creation is refused in', async (_label, sourcePostId) => {
+    await expect(start({}, REGISTERED, sourcePostId)).rejects.toMatchObject(NOT_FOUND);
+    // The same answer as for a creation that does not exist, or one with no post.
+    await expect(start({ generation: null }, REGISTERED, sourcePostId)).rejects.toMatchObject(NOT_FOUND);
+    await expect(start({ posts: [] }, REGISTERED, sourcePostId)).rejects.toMatchObject(NOT_FOUND);
+  });
+
+  it('refuses a guest who names no post as it refuses anyone', async () => {
+    await expect(start({}, GUEST, null)).rejects.toMatchObject(NOT_FOUND);
+  });
+
+  it('never refuses its creator their own creation, whatever post the start names', async () => {
+    const owner = { callerIsGuest: false, userId: 'other-user' };
+
+    await expect(start({}, owner, null)).resolves.toBe(SOURCE_ID);
+    await expect(start({}, owner, ENDED_LINK_POST_ID)).resolves.toBe(SOURCE_ID);
+  });
+
+  it('refuses the start from a post made private, as from any creation that is not the caller’s to see', async () => {
+    await expect(start({ posts: [{ ...LINK_ONLY_POST, visibility: 'private' }] })).rejects.toMatchObject(NOT_FOUND);
+  });
+
+  it('refuses the start from a creation with no post at all', async () => {
+    await expect(start({ posts: [] })).rejects.toMatchObject(NOT_FOUND);
+  });
+
+  it.each([
+    ['archived', { posts: [{ ...LINK_ONLY_POST, archived_at: '2026-12-02T10:00:00.000Z' }] }],
+    ['held for review', { posts: [{ ...LINK_ONLY_POST, review_status: 'hidden' }] }],
+    ['with remixes turned off', { posts: [{ ...LINK_ONLY_POST, remixes_allowed: false }] }],
+    ['whose creator blocked the caller', { blocks: [{ blocker_user_id: 'other-user', blocked_user_id: 'user-1' }] }],
+  ])('records no remix of one %s, and starts the link holder’s run as an ordinary one', async (_label, rows) => {
+    await expect(start(rows)).resolves.toBeNull();
+    expect(logBackendErrorMock).not.toHaveBeenCalled();
+  });
+
+  it('records no remix for a guest, whom Remix serves only its own creations, and starts an ordinary run', async () => {
+    await expect(start({}, GUEST)).resolves.toBeNull();
+    expect(logBackendErrorMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses the start of a refused remix whose paid recipe the caller holds: paid stays paid', async () => {
+    await expect(start({ posts: [{ ...LINK_ONLY_POST, remixes_allowed: false }], boughtPaid: true }))
+      .rejects.toMatchObject({ status: 409, message: REMIX_SOURCE_NO_LONGER_REMIXABLE });
+  });
+
+  it('fails the start when the post cannot be read, rather than crediting or refusing by guess', async () => {
+    await expect(start({ failingReads: { posts: { message: 'timeout' } } }))
+      .rejects.toMatchObject({ name: 'SourceGenerationValidationError', status: 500 });
+  });
+
+  it('records no remix when its block check fails, which counts as a block', async () => {
+    await expect(start({ failingReads: { user_blocks: { message: 'timeout' } } })).resolves.toBeNull();
+  });
+});
+
+describe('a public source and the post a start names', () => {
+  it.each([
+    ['no post', null],
+    ['its own post', EXPOSED_POST.id],
+    ['some other post', '11111111-2222-4333-8444-555555555555'],
+    ['text that is no id', 'not-a-post'],
+  ])('is credited as before when the start names %s', async (_label, sourcePostId) => {
+    const { supabase } = createSupabaseMock();
+
+    await expect(resolveSourceGenerationId(supabase, 'user-1', SOURCE_ID, { callerIsGuest: false, sourcePostId }))
+      .resolves.toBe(SOURCE_ID);
+  });
+});
+
+describe('the post id a start names', () => {
+  it('is read as a trimmed, lower-case uuid, and anything else as none', () => {
+    expect(readSourcePostId(' 7A1B2C3D-4E5F-4A6B-8C7D-0E1F2A3B4C5D ')).toBe('7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d');
+    for (const none of [undefined, null, '', '   ', 'post-1', 42, {}, ['7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d']]) {
+      expect(readSourcePostId(none)).toBeNull();
+    }
   });
 });

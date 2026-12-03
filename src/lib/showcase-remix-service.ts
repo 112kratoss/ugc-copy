@@ -14,7 +14,7 @@ import {
 } from '@/lib/remix-access';
 import { remixCreatePathForCategory } from '@/lib/remix-tools';
 import { isUserRelationshipBlocked } from '@/lib/moderation-service';
-import { findPublicPostReferenceByIdOrGenerationId } from '@/lib/posts-server';
+import { findRemixablePostReferenceByIdOrGenerationId } from '@/lib/posts-server';
 import type { PresetRunLink } from '@/lib/preset-result';
 import type { TemplateRunLink } from '@/lib/template-result';
 
@@ -39,7 +39,7 @@ type GenerationRow = TemplateRunLink & PresetRunLink & {
 };
 
 export type ShowcaseRemixServiceDependencies = {
-  findPublicPostReferenceByIdOrGenerationId: typeof findPublicPostReferenceByIdOrGenerationId;
+  findRemixablePostReferenceByIdOrGenerationId: typeof findRemixablePostReferenceByIdOrGenerationId;
   isUserRelationshipBlocked: typeof isUserRelationshipBlocked;
 };
 
@@ -70,8 +70,8 @@ function resolveDependencies(
   dependencies: Partial<ShowcaseRemixServiceDependencies> | undefined,
 ): ShowcaseRemixServiceDependencies {
   return {
-    findPublicPostReferenceByIdOrGenerationId:
-      dependencies?.findPublicPostReferenceByIdOrGenerationId ?? findPublicPostReferenceByIdOrGenerationId,
+    findRemixablePostReferenceByIdOrGenerationId:
+      dependencies?.findRemixablePostReferenceByIdOrGenerationId ?? findRemixablePostReferenceByIdOrGenerationId,
     isUserRelationshipBlocked: dependencies?.isUserRelationshipBlocked ?? isUserRelationshipBlocked,
   };
 }
@@ -121,7 +121,7 @@ export async function remixShowcasePostForRoute({
   serviceClient: SupabaseClient;
 }): Promise<ShowcaseRemixServiceResult> {
   const resolvedDependencies = resolveDependencies(dependencies);
-  const post = await resolvedDependencies.findPublicPostReferenceByIdOrGenerationId(
+  const post = await resolvedDependencies.findRemixablePostReferenceByIdOrGenerationId(
     referenceId,
     serviceClient,
   ) as PostReference | null;

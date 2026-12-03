@@ -57,9 +57,9 @@ vi.mock('@/lib/safe-area', () => ({
 }));
 
 
-import { MagicCreateMenu } from '../components/magic-create-menu';
+import { MagicCreateMenu, createMenuPopoverMotion } from '../components/magic-create-menu';
 import { CREATE_MENU_ACTIONS, getCreateMenuActionHref } from '../lib/create-menu-view-model';
-import { appTheme } from '../lib/theme';
+import { appTheme, themes } from '../lib/theme';
 
 describe('create menu view model', () => {
   it('exposes exactly Generate and Post actions in generate-first order', () => {
@@ -136,5 +136,181 @@ describe('MagicCreateMenu', () => {
     });
 
     expect(onAction).toHaveBeenCalledWith('post');
+  });
+});
+
+/**
+ * Beside the rail or the sidebar the menu opens at the Create control, as a
+ * menu beside the navigation, rather than as a sheet from the foot of a wide
+ * window (foldables and tablets plan, W3). It is the web's from 768px: the same
+ * panel, hung from the Create button with no scrim (`AppShellCreateMenu`).
+ */
+describe('MagicCreateMenu beside the rail or the sidebar', () => {
+  type Box = { x: number; y: number; width: number; height: number };
+  // The rail's Create control beside a 701 × 841 window and the rail's right
+  // edge, read in the window as the press measured them.
+  const rail = { anchor: { x: 12, y: 40, width: 56, height: 56 }, edge: 80 };
+  const windowLayer: Box = { x: 0, y: 0, width: 701, height: 841 };
+  const panelSize = { width: 360, height: 276 };
+  type MenuProps = React.ComponentProps<typeof MagicCreateMenu>;
+
+  function renderMenu(props: Partial<MenuProps>, layer: Box | null = windowLayer, panel: typeof panelSize | null = panelSize) {
+    const element = (next: Partial<MenuProps>) => (
+      <MagicCreateMenu visible onClose={vi.fn()} onAction={vi.fn()} {...next} />
+    );
+    let tree: ReturnType<typeof renderer.create> | undefined;
+    renderer.act(() => {
+      tree = renderer.create(element(props), {
+        createNodeMock: (node) => {
+          const testID = (node.props as { testID?: string }).testID;
+          if (testID === 'create-menu-layer' && layer) {
+            return { measureInWindow: (done: (...box: number[]) => void) => done(layer.x, layer.y, layer.width, layer.height) };
+          }
+          if (testID === 'create-menu-popover' && panel) {
+            return { measure: (done: (...box: number[]) => void) => done(0, 0, panel.width, panel.height) };
+          }
+          return null;
+        },
+      });
+    });
+    const update = (next: Partial<MenuProps>) => renderer.act(() => tree!.update(element(next)));
+    return { tree: tree!, update };
+  }
+
+  const flat = (style: unknown): Record<string, unknown> => (
+    Array.isArray(style) ? Object.assign({}, ...style.map(flat)) : ((style ?? {}) as Record<string, unknown>)
+  );
+  const popoverOf = (tree: ReturnType<typeof renderer.create>) => tree.root.findAll((node) => (
+    String(node.type) === 'view' && node.props.testID === 'create-menu-popover'
+  ));
+  const scrimsOf = (tree: ReturnType<typeof renderer.create>) => tree.root.findAll((node) => (
+    typeof node.type === 'string' && flat(node.props.style).backgroundColor === themes.dark.dim.color
+  ));
+
+  it('opens beside the navigation, level with the Create control, and grows from it', () => {
+    const { tree } = renderMenu({ beside: rail });
+    const [panel] = popoverOf(tree);
+
+    expect(flat(panel.props.style)).toMatchObject({
+      position: 'absolute',
+      // The rail's edge and a margin: the navigation stays in view, not covered.
+      left: 80 + appTheme.spacing.compact,
+      top: 40,
+      width: 360,
+      // Its leading edge, level with the control's centre.
+      transformOrigin: [0, 28, 0],
+    });
+    // A menu, not a sheet: nothing dims the window behind it.
+    expect(scrimsOf(tree)).toHaveLength(0);
+  });
+
+  it("places the control in the menu's own layer, wherever the window's origin is read from", () => {
+    // Android reads a window from below its status bar: the layer and the
+    // control both come back 24pt higher, and the menu still meets the control.
+    const { tree } = renderMenu(
+      { beside: { anchor: { ...rail.anchor, y: rail.anchor.y - 24 }, edge: rail.edge } },
+      { ...windowLayer, y: -24 },
+    );
+
+    expect(flat(popoverOf(tree)[0].props.style)).toMatchObject({ left: 88, top: 40, transformOrigin: [0, 28, 0] });
+  });
+
+  it('waits out of sight until it has been measured, then takes its place', () => {
+    const { tree } = renderMenu({ beside: rail }, windowLayer, null);
+    const [panel] = popoverOf(tree);
+    expect(flat(panel.props.style)).toMatchObject({ opacity: 0 });
+    expect(flat(panel.props.style).left).toBeLessThan(-1000);
+
+    renderer.act(() => panel.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, ...panelSize } } }));
+
+    expect(flat(popoverOf(tree)[0].props.style)).toMatchObject({ left: 88, top: 40, opacity: 1 });
+  });
+
+  it("offers the sheet's choices in the sheet's words, held the same while one opens", () => {
+    // What a screen reader and a finger meet: roles, names, hints and states.
+    const reading = (tree: ReturnType<typeof renderer.create>) => tree.root
+      .findAll((node) => typeof node.type === 'string' && (
+        node.props.accessibilityRole !== undefined || node.props.accessibilityLabel !== undefined
+      ))
+      .map((node) => ({
+        type: node.type,
+        role: node.props.accessibilityRole,
+        label: node.props.accessibilityLabel,
+        hint: node.props.accessibilityHint,
+        live: node.props.accessibilityLiveRegion,
+        text: typeof node.props.children === 'string' ? node.props.children : undefined,
+      }));
+    const words = (tree: ReturnType<typeof renderer.create>) => tree.root
+      .findAll((node) => node.type === 'text')
+      .map((node) => node.props.children);
+    const tileStyle = (tree: ReturnType<typeof renderer.create>, label: string) => flat(
+      tree.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === label).props.style,
+    );
+
+    const sheet = renderMenu({ chosen: 'post' }).tree;
+    const beside = renderMenu({ beside: rail, chosen: 'post' }).tree;
+
+    expect(reading(beside)).toEqual(reading(sheet));
+    expect(words(beside)).toEqual(words(sheet));
+    expect(words(beside)).toEqual(expect.arrayContaining(['Create or publish', 'Generate', 'Post']));
+    for (const label of ['Generate', 'Post']) {
+      const { width: _sheetWidth, ...sheetTile } = tileStyle(sheet, label);
+      const { width: _besideWidth, ...besideTile } = tileStyle(beside, label);
+      expect(besideTile).toEqual(sheetTile);
+    }
+  });
+
+  it('closes on a touch outside as the finger lands, and from its close button', () => {
+    const onClose = vi.fn();
+    const { tree } = renderMenu({ beside: rail, onClose });
+    const outside = tree.root.find((node) => (
+      String(node.type) === 'pressable' && node.props.accessible === false && typeof node.props.onPressIn === 'function'
+    ));
+
+    renderer.act(() => outside.props.onPressIn());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    renderer.act(() => tree.root.findByProps({ accessibilityLabel: 'Close create menu' }).props.onPress());
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('becomes the sheet when the navigation it hung from goes, and back, in one Modal host', () => {
+    const { tree, update } = renderMenu({ beside: rail });
+    expect(popoverOf(tree)).toHaveLength(1);
+
+    // A fold to a phone's width with the menu open: no control to hang from.
+    update({ beside: null });
+    expect(popoverOf(tree)).toHaveLength(0);
+    expect(scrimsOf(tree).length).toBeGreaterThan(0);
+    expect(tree.root.findAll((node) => node.type === 'text' && node.props.children === 'Create or publish')).toHaveLength(1);
+
+    update({ visible: false, beside: null });
+    expect(tree.toJSON()).toBeNull();
+  });
+
+  it('draws nothing while closed', () => {
+    const { tree } = renderMenu({ beside: rail, visible: false });
+    expect(tree.toJSON()).toBeNull();
+  });
+});
+
+describe("the create menu's motion beside the navigation", () => {
+  it("grows in on the menus' spring and leaves faster than it came", () => {
+    expect(createMenuPopoverMotion({ opening: true, reducedMotion: false })).toEqual({
+      kind: 'spring',
+      ...appTheme.motion.spring.menu,
+    });
+    expect(createMenuPopoverMotion({ opening: false, reducedMotion: false })).toEqual({
+      kind: 'timing',
+      duration: appTheme.motion.duration.menuExit,
+    });
+    // The spring is at rest by about 200 ms; the exit is over in 110.
+    expect(appTheme.motion.duration.menuExit).toBeLessThan(200);
+  });
+
+  it('fades in and out in place under Reduce Motion', () => {
+    for (const opening of [true, false]) {
+      const motion = createMenuPopoverMotion({ opening, reducedMotion: true });
+      expect(motion).toEqual({ kind: 'fade', duration: 120 });
+    }
   });
 });

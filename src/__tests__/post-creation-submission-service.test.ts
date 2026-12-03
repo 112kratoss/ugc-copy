@@ -380,9 +380,9 @@ describe('preparePostCreationSubmission', () => {
     });
   });
 
-  // Product decision 12 (2026-10-17): a post is public or private. An installed
-  // app can still send unlisted; the post is created private.
-  it('creates a post asked for as unlisted as a private one', async () => {
+  // "Anyone with the link" (owner, 2026-12-02, undoing product decision 12 of
+  // 2026-10-17): a post asked for as unlisted is created unlisted.
+  it('creates a post asked for as unlisted as a link-only one', async () => {
     const formData = new FormData();
     formData.set('postFormat', 'text');
     formData.set('title', 'Lighting notes');
@@ -395,7 +395,7 @@ describe('preparePostCreationSubmission', () => {
       sourceToolCatalog,
     });
 
-    expect(result).toMatchObject({ ok: true, submission: { visibility: 'private' } });
+    expect(result).toMatchObject({ ok: true, submission: { visibility: 'unlisted' } });
   });
 
   it('rejects a title that is only whitespace', async () => {

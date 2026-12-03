@@ -1,6 +1,8 @@
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
+import { POST_VISIBILITY_CHOICES } from '../../ugc-mobile/lib/post-publish-policy/post-visibility';
+
 import { getAppVersionRouteResponse } from '@/lib/app-version-route-adapter-service';
 import { setBackendLogSink, type BackendLogRecord } from '@/lib/backend-logger';
 import { getCreditHistoryRouteResponse } from '@/lib/credit-history-route-adapter-service';
@@ -72,8 +74,10 @@ import {
   parseShowcaseSharePayloadForRoute,
   shareShowcasePostForRoute,
 } from '@/lib/showcase-share-service';
+import { remixSourcePostField } from '@/lib/remix-source-client';
+import { SOURCE_NOT_FOUND, SourceGenerationValidationError } from '@/lib/source-generation';
 import { mapGenerationStartRouteError } from '@/lib/unified-generation-route-service';
-import { startUnifiedGenerationForRoute } from '@/lib/unified-generation-start-service';
+import { parseUnifiedGenerationRequest, startUnifiedGenerationForRoute } from '@/lib/unified-generation-start-service';
 
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import mobileApiOperationsV1 from '../../contracts/mobile-api-operations-v1.json';
@@ -502,6 +506,43 @@ describe('shared mobile API v1 contract fixture', () => {
     for (const shape of [feedCard.items[0], post.item, ownerPosts.posts[0]]) {
       expect(shape.viewCount).toBe(128);
       expect(postViewCountLabels(shape)).toEqual({ count: 128, compact: '128', visible: '128 views', spoken: '128 views' });
+    }
+  });
+
+  // "Anyone with the link" (owner, 2026-12-02): the owner reads say a post's visibility in one of
+  // three stored words, and a post shared by link shows no view count (review finding 15).
+  it('pins the three visibilities an owner read answers, and no views on a post shared by link', () => {
+    expect(mobileApiContract.endpoints.listOwnerPosts.visibilityValues).toEqual([...POST_VISIBILITY_CHOICES]);
+    expect(mobileApiContract.endpoints.getOwnerPost.visibilityValues).toEqual([...POST_VISIBILITY_CHOICES]);
+    const shared = mobileApiContract.endpoints.getShowcasePost.responseVariants.sharedByLink.item;
+    expect(shared.visibility).toBe('unlisted');
+    expect(postViewCountLabels(shared)).toBeNull();
+  });
+
+  // Owner, 2026-12-03: a run started from a remix names the post the remix was opened from, and
+  // an original shared by link starts for that post id alone. The app's half reads the same.
+  it('reads the post a remix names on its start, and refuses a link-only original without it in the fixture words', () => {
+    const { startGeneration } = mobileApiContract.endpoints;
+    const shared = startGeneration.sharedByLink;
+    expect(parseUnifiedGenerationRequest(shared.request)).toMatchObject({
+      sourceGenerationId: shared.request.sourceGenerationId,
+      sourcePostId: shared.request.sourcePostId,
+    });
+    // A start from before the field, and one that sends something that is no post id.
+    expect(parseUnifiedGenerationRequest(startGeneration.request).sourcePostId).toBeNull();
+    expect(parseUnifiedGenerationRequest({ ...shared.request, sourcePostId: 'post-1' }).sourcePostId).toBeNull();
+    // The website's creators send the fixture's field (`remixSourcePostField`).
+    expect(remixSourcePostField(shared.request.sourceGenerationId, shared.request.sourcePostId))
+      .toEqual({ sourcePostId: shared.request.sourcePostId });
+
+    expect(mapGenerationStartRouteError(new SourceGenerationValidationError(SOURCE_NOT_FOUND), {
+      logEvent: 'unified_generation_start_failed',
+      fallbackMessage: 'Failed to start generation.',
+    })).toEqual({ ok: false, status: shared.refused.status, body: shared.refused.response });
+
+    // The per-kind routes start nothing (410), so they read no post id.
+    for (const key of ['startImageGeneration', 'startVideoGeneration', 'startMotionGeneration'] as const) {
+      expect(mobileApiContract.endpoints[key].sharedByLink.startsOn).toBe('startGeneration');
     }
   });
 

@@ -2,7 +2,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { resolvePostRemixCapability } from '@/lib/post-resource-bundles';
-import { resolveRemixAccess, type RemixAccessGeneration } from '@/lib/remix-access';
+import {
+  isLinkOnlyPostRemixClosed,
+  paidTermsCloseRemix,
+  resolveRemixAccess,
+  type RemixAccessGeneration,
+} from '@/lib/remix-access';
 
 type Row = Record<string, unknown>;
 
@@ -48,11 +53,13 @@ function createClient({
   tables = {},
   errors = {},
 }: {
-  tables?: Partial<Record<'posts' | 'post_resource_bundles' | 'post_resource_bundle_purchases' | 'profiles', Row[]>>;
+  tables?: Partial<Record<'posts' | 'generations' | 'post_resource_bundles' | 'post_resource_bundle_purchases' | 'profiles', Row[]>>;
   errors?: Partial<Record<string, unknown>>;
 } = {}) {
   const rows: Record<string, Row[]> = {
     posts: [EXPOSED_POST],
+    // Read only for a link-only post: whether its creation was archived or removed.
+    generations: [{ id: 'gen-1', archived_at: null, moderation_removed_at: null, remix_recipe_mode: null }],
     post_resource_bundles: [],
     post_resource_bundle_purchases: [],
     profiles: [],
@@ -816,5 +823,248 @@ describe('resolveRemixAccess', () => {
       generation: GENERATION,
       dependencies: notBlocked(),
     })).rejects.toBe(failure);
+  });
+});
+
+/**
+ * "Anyone with the link" (owner, 2026-12-02). A link-only post's creation is
+ * never public (`generations.is_public` stays false, so no public list shows
+ * it), and the gate reads the post instead. The link is what lets someone in,
+ * so the entry points that hand the recipe over answer only to the post's id.
+ */
+describe('resolveRemixAccess for a link-only post', () => {
+  const LINK_ONLY_GENERATION: RemixAccessGeneration = { ...GENERATION, is_public: false };
+  const LINK_ONLY_POST = { ...EXPOSED_POST, visibility: 'unlisted' };
+
+  function ask(overrides: Partial<Parameters<typeof resolveRemixAccess>[0]> = {}, tables: Parameters<typeof createClient>[0] = {}) {
+    const { client, from } = createClient({ ...tables, tables: { posts: [LINK_ONLY_POST], ...tables.tables } });
+    return {
+      from,
+      decision: resolveRemixAccess({
+        adminSupabase: client,
+        viewerUserId: 'viewer-1',
+        generation: LINK_ONLY_GENERATION,
+        dependencies: notBlocked(),
+        ...overrides,
+      }),
+    };
+  }
+
+  it('opens it to someone who names the post, with the inputs its creator shares', async () => {
+    await expect(ask({ requestedPostId: 'post-1' }).decision).resolves.toEqual({
+      allowed: true,
+      basis: 'public',
+      post: LINK_ONLY_POST,
+      includeSharedInputMedia: true,
+      recipeEntitled: false,
+      recipe: null,
+    });
+  });
+
+  it('refuses the creation id alone, without reading the post', async () => {
+    const { decision, from } = ask();
+
+    await expect(decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    expect(from).not.toHaveBeenCalledWith('posts');
+  });
+
+  it('refuses another post id', async () => {
+    await expect(ask({ requestedPostId: 'post-2' }).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  // A run start names the post it came from (`sourcePostId`, 2026-12-03): the link is the key at
+  // the start and at its imports too, so a creation id kept from a link since ended opens nothing.
+  it('answers a run that names the post it started from', async () => {
+    await expect(ask({ sourcePostId: 'post-1' }).decision).resolves.toMatchObject({ allowed: true, basis: 'public' });
+    await expect(ask({ sourcePostId: 'post-1', purpose: 'reuse' }).decision).resolves.toMatchObject({ allowed: true });
+  });
+
+  it('refuses a run that names another post, or the post the creation was shared by before', async () => {
+    await expect(ask({ sourcePostId: 'post-0' }).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ sourcePostId: 'post-0', purpose: 'reuse' }).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('refuses a run that names no post, without reading the post', async () => {
+    const { decision, from } = ask({ purpose: 'reuse' });
+
+    await expect(decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    expect(from).not.toHaveBeenCalledWith('posts');
+  });
+
+  // A start's post id is the key to a link-only post and says nothing of a public one: a run from
+  // one post may carry a file a remix of another public post handed its maker.
+  it('leaves a public post open whatever post the run names', async () => {
+    const { client } = createClient();
+
+    await expect(resolveRemixAccess({
+      adminSupabase: client,
+      viewerUserId: 'viewer-1',
+      generation: GENERATION,
+      sourcePostId: 'post-0',
+      dependencies: notBlocked(),
+    })).resolves.toMatchObject({ allowed: true, basis: 'public' });
+  });
+
+  // The files of a recipe someone holds are theirs by the purchase, which its reader asks next
+  // (`generation-reference-copy-import.ts`): a post moved to link-only keeps what its holders got.
+  it('answers the reader of a recipe purchase by the creation', async () => {
+    await expect(ask({ linkOnlyAccess: 'purchase', purpose: 'reuse' }).decision).resolves.toMatchObject({ allowed: true });
+  });
+
+  it.each([
+    ['made private', { visibility: 'private' }],
+    ['archived', { archived_at: '2026-12-02T10:00:00.000Z' }],
+    ['hidden by moderation', { review_status: 'hidden' }],
+    ['posted by someone who did not make the creation', { user_id: 'someone-else' }],
+  ])('refuses one %s', async (_label, change) => {
+    const tables = { tables: { posts: [{ ...LINK_ONLY_POST, ...change }] } };
+
+    await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ sourcePostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  // A public mature post's creation is never public, so the public branch refuses it; the
+  // link-only branch has no such flag and must read the post's own mark (review, 2026-12-03).
+  it('refuses a mature one, which would hand the result over past the reveal', async () => {
+    const tables = { tables: { posts: [{ ...LINK_ONLY_POST, is_nsfw: true }] } };
+
+    await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ sourcePostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  // Archiving or removing a creation takes it out of public, which closes a public post's
+  // remix. Nothing touches the post, so a link-only one must ask the creation itself.
+  it.each([
+    ['its creator archived', { archived_at: '2026-12-03T10:00:00.000Z' }],
+    ['an operator removed', { moderation_removed_at: '2026-12-03T10:00:00.000Z' }],
+  ])('refuses one whose creation %s', async (_label, change) => {
+    const tables = { tables: { generations: [{ id: 'gen-1', archived_at: null, moderation_removed_at: null, ...change }] } };
+
+    await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ sourcePostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ sourcePostId: 'post-1', purpose: 'reuse' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('refuses one whose creation is gone', async () => {
+    await expect(ask({ requestedPostId: 'post-1' }, { tables: { generations: [] } }).decision)
+      .resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('throws when the creation cannot be read, so the route answers an error and not a yes', async () => {
+    await expect(ask({ requestedPostId: 'post-1' }, { errors: { generations: { message: 'boom' } } }).decision)
+      .rejects.toEqual({ message: 'boom' });
+  });
+
+  it('does not read the creation for a public post', async () => {
+    const { client, from } = createClient();
+
+    await resolveRemixAccess({ adminSupabase: client, viewerUserId: 'viewer-1', generation: GENERATION, dependencies: notBlocked() });
+
+    expect(from).not.toHaveBeenCalledWith('generations');
+  });
+
+  it('refuses when there is a block between the two', async () => {
+    const decision = await ask({
+      requestedPostId: 'post-1',
+      dependencies: { isUserRelationshipBlocked: vi.fn(async () => true) },
+    }).decision;
+
+    expect(decision).toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('refuses when its creator turned remixes off', async () => {
+    const tables = { tables: { posts: [{ ...LINK_ONLY_POST, remixes_allowed: false }] } };
+
+    await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('refuses one that carries a paid recipe, which is a draft off a public post', async () => {
+    const tables = { tables: { post_resource_bundles: [{ ...REMIX_RECIPE, status: 'draft' }] } };
+
+    await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('refuses a version of a paid recipe', async () => {
+    const decision = await ask({
+      requestedPostId: 'post-1',
+      generation: { ...LINK_ONLY_GENERATION, remix_recipe_mode: 'paid' },
+    }).decision;
+
+    expect(decision).toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('keeps a template result closed', async () => {
+    const decision = await ask({
+      requestedPostId: 'post-1',
+      generation: { ...LINK_ONLY_GENERATION, template_run_id: 'run-1', template_run_step_id: 'step-1' },
+    }).decision;
+
+    expect(decision).toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('still refuses a public post whose creation is not public', async () => {
+    // The flag is a copy of the post's state and may lag: a public post needs both.
+    const tables = { tables: { posts: [EXPOSED_POST] } };
+
+    await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+});
+
+/** What the post page and the app's read of one link-only post ask, so neither offers a Remix the gate refuses. */
+describe('isLinkOnlyPostRemixClosed', () => {
+  const ask = (input: Partial<Parameters<typeof isLinkOnlyPostRemixClosed>[1]> = {}, options: Parameters<typeof createClient>[0] = {}) =>
+    isLinkOnlyPostRemixClosed(createClient(options).client, { postId: 'post-1', generationId: 'gen-1', isNsfw: false, ...input });
+
+  it('is open for an ordinary creation', async () => {
+    await expect(ask()).resolves.toBe(false);
+  });
+
+  it('is open for a post with no creation, which has no Remix to close', async () => {
+    await expect(ask({ generationId: null })).resolves.toBe(false);
+  });
+
+  it('is closed for a mature post, without a read', async () => {
+    const { client, from } = createClient();
+
+    await expect(isLinkOnlyPostRemixClosed(client, { postId: 'post-1', generationId: 'gen-1', isNsfw: true })).resolves.toBe(true);
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['archived by its creator', { archived_at: '2026-12-03T10:00:00.000Z' }],
+    ['removed by an operator', { moderation_removed_at: '2026-12-03T10:00:00.000Z' }],
+    ['a version of a paid recipe', { remix_recipe_mode: 'paid' }],
+  ])('is closed for a creation %s', async (_label, change) => {
+    const generations = [{ id: 'gen-1', archived_at: null, moderation_removed_at: null, remix_recipe_mode: null, ...change }];
+
+    await expect(ask({}, { tables: { generations } })).resolves.toBe(true);
+  });
+
+  it('is closed under a paid recipe still a draft', async () => {
+    await expect(ask({}, { tables: { post_resource_bundles: [{ ...REMIX_RECIPE, status: 'draft' }] } })).resolves.toBe(true);
+  });
+
+  it('is closed when the creation is gone or cannot be read', async () => {
+    await expect(ask({}, { tables: { generations: [] } })).resolves.toBe(true);
+    await expect(ask({}, { errors: { generations: { message: 'boom' } } })).resolves.toBe(true);
+  });
+});
+
+/** The gate's paid rule, which the post page and the app's read of one post ask as well. */
+describe('paidTermsCloseRemix', () => {
+  const recipe = (access_mode: string, status: string, retired_at: string | null = null) => ({ access_mode, status, retired_at });
+
+  it.each([
+    ['no recipe, an ordinary creation', null, null, false],
+    ['a free recipe still a draft', recipe('free', 'draft'), null, false],
+    ['a paid recipe still a draft', recipe('paid', 'draft'), null, true],
+    ['a paid recipe that is live', recipe('paid', 'published'), null, false],
+    ['a paid recipe its creator took down', recipe('paid', 'retired', '2026-11-30T00:00:00.000Z'), null, false],
+    ['a version of a paid recipe with no recipe', null, 'paid', true],
+    ['a version of a paid recipe under a free one', recipe('free', 'published'), 'paid', true],
+    ['a version of a paid recipe under a live paid one', recipe('paid', 'published'), 'paid', false],
+    ['a version of a free recipe', null, 'free', false],
+  ])('%s', (_label, postBundle, remixRecipeMode, closed) => {
+    expect(paidTermsCloseRemix(postBundle, remixRecipeMode)).toBe(closed);
   });
 });

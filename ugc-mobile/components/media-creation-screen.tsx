@@ -42,6 +42,7 @@ import { reportGenerationOutput } from '@/lib/use-viewer-action-handlers';
 import { useAuth } from '@/lib/auth';
 import { openSignUpSheet, signUpNeededToCreate } from '@/lib/join-navigation';
 import { env } from '@/lib/env';
+import { remixSourcePostField } from '@/lib/remix-source-link';
 import { countDraftMedia, heldDraftMedia, needsRemixReferenceRecovery, recoverRemixReferences, remixSourceMediaUrl, replaceDraftMediaSeedanceAsset, replaceDraftMediaUrl } from '@/lib/remix-draft-recovery';
 import { holdsRemixOriginal, remixOriginalMedia, remixOriginalOf, remixOriginalPlace, replacedRemixOriginal, storedRemixOriginal, withRenewedRemixOriginal, type RemixOriginal, type RemixOriginalPlace } from '@/lib/remix-original-reference';
 import { claimRemixFreshStart } from '@/lib/remix-opening';
@@ -3209,8 +3210,13 @@ function IdentityCreationScreen({
     const route = 'unified' as const;
     // Kept so a refusal that measured the references can be matched back to the draft's media.
     // It carries the price on the button, which the server will not charge more than.
+    // A remix names the post it was opened from beside its creation: an original shared by link
+    // only starts, and lends its files, for the post id alone. The quote is not asked with it.
     const unifiedRequest = catalogStartRequest(
-      buildUnifiedCatalogGenerationRequest(currentDraft, currentCatalogModel, catalog?.revision ?? ''),
+      {
+        ...buildUnifiedCatalogGenerationRequest(currentDraft, currentCatalogModel, catalog?.revision ?? ''),
+        ...remixSourcePostField(remixSource?.generationId, remixSource?.postId),
+      },
       { key: quoteKey, status: activeQuote.status, cost: activeQuote.cost },
     );
     const requestJson = JSON.stringify(unifiedRequest);

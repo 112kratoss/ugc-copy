@@ -26,12 +26,15 @@ const PROFILE_WIDE_PADDING = 18;
 /**
  * Profile's columns: three on a phone, as always. A wider window gets as many
  * as keep a tile about a phone's (119 wide in a 125 slot on the Pixel 9a and
- * S24), a little larger as Explore's pins are: four unfolded (701), five on a
- * tablet held upright (800), eight held sideways (1280).
+ * S24), a little larger as Explore's pins are. Beside the navigation that is
+ * four unfolded (a frame of 621), and on a tablet four upright and seven
+ * sideways beside the sidebar, five and eight beside the rail it folds to: the
+ * room a fold gives goes to a column more, and the tiles keep their size (130
+ * to 140). A cell of 160 drew 165 beside the folded sidebar (W3).
  */
 export const PROFILE_GRID: AdaptiveGrid = {
   compact: 3,
-  cellWidth: 160,
+  cellWidth: 150,
   insetWidth: PROFILE_WIDE_PADDING * 2,
   max: 8,
 };

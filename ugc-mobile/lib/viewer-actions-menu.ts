@@ -8,6 +8,7 @@ import {
   type NativeMenuSection,
 } from '@/lib/native-menu';
 import type { PostLifecycleVisibility } from '@/lib/post-lifecycle-policy';
+import { SHARE_CREATION_LINK_HINT } from '@/lib/post-publish-policy/post-visibility';
 import { postVisibilityChoices } from '@/lib/post-visibility-menu';
 import {
   getViewerActionGroupLabel,
@@ -38,6 +39,7 @@ export const VIEWER_ACTION_SYMBOLS: Readonly<Record<string, string>> = {
   recreate: 'wand.and.stars',
   'unlock-remix': 'lock',
   publish: 'doc.badge.plus',
+  'share-link': 'link',
   archive: 'archivebox',
   restore: 'tray.and.arrow.up',
   'delete-post': 'trash',
@@ -98,7 +100,8 @@ export function buildViewerActionsMenu({
     return menuAction({
       id: action,
       label: getViewerItemActionLabel(action, item),
-      subtitle: disabledReason,
+      // Share link makes a post at one press, so its row says what that is.
+      subtitle: disabledReason ?? (action === 'share-link' ? SHARE_CREATION_LINK_HINT : undefined),
       systemImage: VIEWER_ACTION_SYMBOLS[action],
       destructive: isDestructiveViewerAction(action),
       disabled: Boolean(disabledReason),

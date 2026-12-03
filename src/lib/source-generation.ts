@@ -21,15 +21,44 @@ export class SourceGenerationValidationError extends Error {
   }
 }
 
+/**
+ * What a start is told when its source is not the caller's to start from: a creation that does not
+ * exist, someone's private one, and one shared by link whose link the start does not name
+ * (`sourcePostId`) all get these words, so the answer never says which. Both clients show a
+ * start's refusal as the server words it, an installed app from before `sourcePostId` included,
+ * whose remix of a post shared by link is refused here until it has the app's half: so the words
+ * say what a person can do now, which is the website. They name no app update: the server's half
+ * is live before the app's half reaches phones, and an app takes that update by itself.
+ */
+export const SOURCE_NOT_FOUND =
+  'We can’t start from this original. It may be private or deleted. If it was shared with you by link, open the link at magicbooklet.com to remix it.';
+
+/**
+ * The post a start says it came from (`sourcePostId` on every start route): a uuid, trimmed and in
+ * lower case as the database answers one, or null for anything else. It is only ever compared with
+ * a post's id read by the creation, never put in a query.
+ */
+export function readSourcePostId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const postId = raw.trim().toLowerCase();
+  return UUID_PATTERN.test(postId) ? postId : null;
+}
+
 export async function resolveSourceGenerationId(
   adminSupabase: SupabaseClient,
   userId: string,
   rawSourceGenerationId: unknown,
   {
     callerIsGuest,
+    sourcePostId = null,
   }: {
     /** The caller is a guest identity (`isGuestUser`), which Remix serves only its own creations. */
     callerIsGuest: boolean;
+    /**
+     * The post the start says it came from (`readSourcePostId`). Asked only of a creation shared
+     * by link, where it is the key; a public source and the caller's own are read as before.
+     */
+    sourcePostId?: string | null;
   },
 ): Promise<string | null> {
   if (typeof rawSourceGenerationId !== 'string' || rawSourceGenerationId.trim().length === 0) {
@@ -41,7 +70,7 @@ export async function resolveSourceGenerationId(
   // avoids uuid cast failures surfacing as server errors.
   const sourceGenerationId = rawSourceGenerationId.trim();
   if (!UUID_PATTERN.test(sourceGenerationId)) {
-    throw new SourceGenerationValidationError('Source generation not found or inaccessible.');
+    throw new SourceGenerationValidationError(SOURCE_NOT_FOUND);
   }
 
   // Callers MUST pass a service-role client: authenticated clients hold no
@@ -62,8 +91,25 @@ export async function resolveSourceGenerationId(
   // A private source is still the caller's own when it was made under a guest
   // identity since linked to them. Recreate restores exactly those creations,
   // and they keep their guest UUID for good.
-  if (!data || (!data.is_public && !(await isOwnOrLinkedAccountId(adminSupabase, userId, data.user_id)))) {
-    throw new SourceGenerationValidationError('Source generation not found or inaccessible.');
+  if (!data) {
+    throw new SourceGenerationValidationError(SOURCE_NOT_FOUND);
+  }
+  // Someone else's creation that is not public is theirs alone, unless they shared
+  // it by link ("Anyone with the link", owner 2026-12-02) and the start names that
+  // link's post (`sourcePostId`, 2026-12-03): then it is a source as a public one
+  // is. The link is the key here as at the remix entry points. A creation's id
+  // outlives a link (its creator can delete the post and share the creation again),
+  // so the id alone, or with the id of a post it is no longer shared by, is refused
+  // in the words every creation that is not the caller's to see is refused in.
+  // A check that cannot be made fails the start: a guess either credits a creation
+  // that was never shared or refuses one that was.
+  let sharedByLink = false;
+  if (!data.is_public && !(await isOwnOrLinkedAccountId(adminSupabase, userId, data.user_id))) {
+    const linkOnlyPostId = await loadLinkOnlyPostId(adminSupabase, sourceGenerationId);
+    if (!linkOnlyPostId || linkOnlyPostId !== sourcePostId) {
+      throw new SourceGenerationValidationError(SOURCE_NOT_FOUND);
+    }
+    sharedByLink = true;
   }
 
   // Nobody remixes a template's result (`remix-access.ts`), but a create page
@@ -73,18 +119,21 @@ export async function resolveSourceGenerationId(
   if (isTemplateResultGeneration(data) || isPresetResultGeneration(data)) return null;
 
   // The id kept here credits the post with a remix and tells its creator
-  // (`record_completed_post_remix`, `notifyCompletedRemix`). So a public source
-  // counts only when Remix would hand the caller its recipe now: the post
-  // exposed, no block between the two, no recipe locked to the caller. The
-  // create page sends its URL's id even after Remix refused, so a refusal
-  // starts an ordinary run, as a template result does.
-  if (data.is_public) {
+  // (`record_completed_post_remix`, `notifyCompletedRemix`). So a public source,
+  // or one shared by link, counts only when Remix would hand the caller its
+  // recipe now: the post exposed, no block between the two, no recipe locked to
+  // the caller. The create page sends its URL's id even after Remix refused, so
+  // a refusal starts an ordinary run, as a template result does.
+  if (data.is_public || sharedByLink) {
     // Remix serves a guest only its own creations, and `resolveRemixAccess`
     // does not ask who is a guest: `/api/remix-source` answers a guest 403 for
     // anyone else's before asking it, as here, and the proxy keeps guests off
     // `/api/showcase/remix`.
-    if (callerIsGuest && !(await isOwnOrLinkedAccountId(adminSupabase, userId, data.user_id))) return null;
-    if (!(await remixWouldBeAllowed(adminSupabase, userId, data))) {
+    if (callerIsGuest && (sharedByLink || !(await isOwnOrLinkedAccountId(adminSupabase, userId, data.user_id)))) return null;
+    const allowed = sharedByLink
+      ? await linkOnlyRemixAllowed(adminSupabase, userId, data, sourcePostId)
+      : await remixWouldBeAllowed(adminSupabase, userId, data);
+    if (!allowed) {
       // The link also carries the run's remix terms (`record_generation_remix_terms`):
       // a run that left it would go out free. Someone who holds this post's
       // recipe on paid terms has its prompt in their creator: they paid for it,
@@ -111,6 +160,52 @@ export async function resolveSourceGenerationId(
 export const REMIX_SOURCE_NO_LONGER_REMIXABLE_CODE = 'REMIX_SOURCE_NO_LONGER_REMIXABLE';
 export const REMIX_SOURCE_NO_LONGER_REMIXABLE =
   "This post can't be remixed any more, so this run can't start from it. Your recipe is still in your library: start a new creation from it.";
+
+/**
+ * The id of the post someone else's creation that is not public is shared by link
+ * through, or null where it has none. Only the visibility is asked: whether the
+ * post is archived, held or closed to remixes is the remix gate's question, and
+ * its refusal starts the link holder's run as an ordinary one where a start that
+ * does not name this post answers 400.
+ */
+async function loadLinkOnlyPostId(adminSupabase: SupabaseClient, generationId: string): Promise<string | null> {
+  const { data, error } = await adminSupabase
+    .from('posts')
+    .select('id, visibility')
+    .eq('generation_id', generationId)
+    .maybeSingle();
+  if (error) {
+    logBackendError('failed_to_read_post_of_link_only_source', { error });
+    throw new SourceGenerationValidationError('Failed to validate the remix source.', 500);
+  }
+  const post = data as { id: string; visibility: string | null } | null;
+  return post?.visibility === 'unlisted' ? post.id.toLowerCase() : null;
+}
+
+/**
+ * Whether the caller may remix a link-only post's creation now. Unlike
+ * `remixWouldBeAllowed`, a check that cannot be made throws: crediting by mistake
+ * here would credit a creation that is on no list.
+ */
+async function linkOnlyRemixAllowed(
+  adminSupabase: SupabaseClient,
+  userId: string,
+  generation: RemixAccessGeneration,
+  sourcePostId: string | null,
+) {
+  try {
+    const access = await resolveRemixAccess({
+      adminSupabase,
+      viewerUserId: userId,
+      generation,
+      sourcePostId,
+    });
+    return access.allowed;
+  } catch (error) {
+    logBackendError('failed_to_check_remix_access_for_link_only_source', { error });
+    throw new SourceGenerationValidationError('Failed to validate the remix source.', 500);
+  }
+}
 
 /**
  * Whether the remix may go ahead now. The answer credits the post and tells its

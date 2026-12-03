@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import { appShellFor } from '../lib/app-shell-layout';
 import { profileGridLayout } from '../lib/profile-grid-layout';
-import { feedMediaMaxHeight, homeFeedColumn, readableColumnInset, readableColumnWidth } from '../lib/readable-column';
+import {
+  feedMediaMaxHeight,
+  homeColumnPlace,
+  homeFeedColumn,
+  homePanes,
+  readableColumnInset,
+  readableColumnWidth,
+} from '../lib/readable-column';
 import { SHOWCASE_GRID_PADDING, getShowcaseGridLayout, showcaseCardWidth } from '../lib/showcase-feed-view-model';
 import { readableColumnMaxWidth, windowClassFor } from '../lib/window-class';
 
@@ -87,6 +94,111 @@ describe('what a tab screen draws beside the navigation', () => {
     expect(homeFeedColumn(520, 'medium')).toEqual({ width: 430, inset: 45 });
     expect(getShowcaseGridLayout(520, 'medium').columns).toBe(3);
   });
+
+  /**
+   * Beside the sidebar, open and folded (W3). A tablet held upright leaves a
+   * frame of 584 beside the open sidebar and 720 beside the rail it folds to,
+   * and held sideways 1064 and 1200. The bounds are the ones above.
+   *
+   * Explore keeps its count through the fold, three upright and five sideways:
+   * the fold widens the pins, and the masonry never deals its posts into other
+   * columns. Adding a column there would take a smaller cell, which draws pins
+   * under the 180 Explore holds in every window just past each added column
+   * (`showcase-feed-view-model.test.ts`): between frames of 731 and 767 no
+   * whole number of columns keeps a pin within 180 to 230.
+   *
+   * Profile's grid is not a masonry, and its order holds through a change of
+   * columns, so the room a fold gives goes to a column more: four and five
+   * upright, seven and eight sideways, tiles of 130 to 140. A cell of 160 drew
+   * 165 beside the folded sidebar and 164 at the tablet's own sideways frame.
+   */
+  it.each([
+    { window: { width: 800, height: 1280 }, frames: [584, 720], explore: [3, 3], profile: [4, 5] },
+    { window: { width: 1280, height: 800 }, frames: [1064, 1200], explore: [5, 5], profile: [7, 8] },
+  ])(
+    'lays out Explore and Profile beside the sidebar at $window.width×$window.height, open and folded',
+    ({ window, frames, explore, profile }) => {
+      [false, true].forEach((sidebarFolded, index) => {
+        const { frame } = appShellFor(window, { sidebarFolded });
+        expect(frame.width).toBe(frames[index]);
+        const grid = getShowcaseGridLayout(frame.width, frame.windowClass);
+        expect(grid.columns).toBe(explore[index]);
+        const pin = showcaseCardWidth(frame.width, SHOWCASE_GRID_PADDING, grid.columnGap, grid.columns);
+        expect(pin).toBeGreaterThanOrEqual(155);
+        expect(pin).toBeLessThanOrEqual(230);
+        const tiles = profileGridLayout(frame.width, frame.windowClass);
+        expect(tiles.columns).toBe(profile[index]);
+        expect(tiles.tileWidth).toBeGreaterThanOrEqual(110);
+        expect(tiles.tileWidth).toBeLessThanOrEqual(160);
+      });
+    },
+  );
+
+  /**
+   * Where a camera cutout insets the navigation, sideways (W3): the Pixel 9a
+   * held sideways has 66 of it at the left (W1's check), the emulator's tablet
+   * window 75. That leaves frames of 777 beside the rail, and 989 and 1125
+   * beside the tablet's sidebar open and folded. A cell of 220 drew three pins
+   * of 246 and four of 235 there; 216 draws four of 182 and five of 187 and
+   * 214, and keeps the counts the tablet's own frames have above.
+   */
+  it.each([
+    { window: { width: 923, height: 411 }, leftInset: 66, sidebarFolded: false, frame: 777, explore: 4 },
+    { window: { width: 1280, height: 800 }, leftInset: 75, sidebarFolded: false, frame: 989, explore: 5 },
+    { window: { width: 1280, height: 800 }, leftInset: 75, sidebarFolded: true, frame: 1125, explore: 5 },
+  ])(
+    "keeps Explore's pins and Profile's tiles about a phone's where a cutout insets the navigation: frame $frame",
+    ({ window, leftInset, sidebarFolded, frame: expected, explore }) => {
+      const { frame } = appShellFor(window, { leftInset, sidebarFolded });
+      expect(frame.width).toBe(expected);
+      const grid = getShowcaseGridLayout(frame.width, frame.windowClass);
+      expect(grid.columns).toBe(explore);
+      const pin = showcaseCardWidth(frame.width, SHOWCASE_GRID_PADDING, grid.columnGap, grid.columns);
+      expect(pin).toBeGreaterThanOrEqual(155);
+      expect(pin).toBeLessThanOrEqual(230);
+      const tile = profileGridLayout(frame.width, frame.windowClass).tileWidth;
+      expect(tile).toBeGreaterThanOrEqual(110);
+      expect(tile).toBeLessThanOrEqual(160);
+    },
+  );
+
+  /**
+   * Home's two panes (W2): its 430 column with the context rail beside it, in a
+   * frame 840 wide and 480 tall or more, measured on the frame the navigation
+   * leaves. The windows are the plan's: a tablet held sideways and upright (and
+   * the emulator's, whose cutout takes 75), the unfolded fold beside the rail,
+   * the Duo's open screen and an 11-inch iPad sideways, a phone held sideways.
+   */
+  it.each([
+    { window: { width: 1280, height: 800 }, leftInset: 0, sidebarFolded: false, frame: 1064, panes: 2 },
+    { window: { width: 1280, height: 800 }, leftInset: 0, sidebarFolded: true, frame: 1200, panes: 2 },
+    { window: { width: 1280, height: 800 }, leftInset: 75, sidebarFolded: false, frame: 989, panes: 2 },
+    { window: { width: 1280, height: 800 }, leftInset: 75, sidebarFolded: true, frame: 1125, panes: 2 },
+    { window: { width: 800, height: 1280 }, leftInset: 0, sidebarFolded: false, frame: 584, panes: 1 },
+    { window: { width: 800, height: 1280 }, leftInset: 0, sidebarFolded: true, frame: 720, panes: 1 },
+    { window: { width: 701, height: 841 }, leftInset: 0, sidebarFolded: false, frame: 621, panes: 1 },
+    { window: { width: 951, height: 669 }, leftInset: 0, sidebarFolded: false, frame: 735, panes: 1 },
+    { window: { width: 951, height: 669 }, leftInset: 0, sidebarFolded: true, frame: 871, panes: 2 },
+    { window: { width: 1180, height: 820 }, leftInset: 0, sidebarFolded: false, frame: 964, panes: 2 },
+    { window: { width: 923, height: 411 }, leftInset: 66, sidebarFolded: false, frame: 777, panes: 1 },
+  ])(
+    "gives Home $panes pane(s) in a frame of $frame ($window.width×$window.height)",
+    ({ window, leftInset, sidebarFolded, frame: expected, panes }) => {
+      const { frame } = appShellFor(window, { leftInset, sidebarFolded });
+      expect(frame.width).toBe(expected);
+      const layout = homePanes(frame.width, frame.height);
+      expect(layout.panes).toBe(panes);
+      const column = homeFeedColumn(frame.width, frame.windowClass);
+      const place = homeColumnPlace(column, frame.width, layout, true);
+      // 430 either way: the rail moves the column sideways and never re-lays it.
+      expect(place.width).toBe(430);
+      expect(homeColumnPlace(column, frame.width, layout, false)).toEqual({ width: 430, left: column.inset, right: column.inset });
+      if (layout.panes === 2) {
+        expect(place.left + place.width + layout.gap).toBe(layout.railLeft);
+        expect(layout.railLeft + layout.railWidth + place.left).toBeCloseTo(frame.width, 6);
+      }
+    },
+  );
 
   it('reads a width given alone as a window (a pushed screen, a sheet), as before', () => {
     for (const width of [411, 599, 600, 701, 800, 840, 1280]) {

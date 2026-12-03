@@ -6,8 +6,14 @@ import { describe, expect, it } from 'vitest';
 import {
   capMediaFrame,
   feedMediaMaxHeight,
+  HOME_CONTEXT_RAIL_GAP,
+  HOME_CONTEXT_RAIL_WIDTH,
   HOME_FEED_COLUMN_MAX_WIDTH,
+  HOME_TWO_PANE_MIN_FRAME_HEIGHT,
+  HOME_TWO_PANE_MIN_FRAME_WIDTH,
+  homeColumnPlace,
   homeFeedColumn,
+  homePanes,
   readableColumnInset,
   readableColumnWidth,
   WIDE_WINDOW_MEDIA_HEIGHT_SHARE,
@@ -75,6 +81,72 @@ describe("Home's column", () => {
   });
 });
 
+describe("Home's two panes: the column and the context rail", () => {
+  it("takes the web's rail and gap: 336 beside the column, 24 between, 790 in all", () => {
+    expect(HOME_CONTEXT_RAIL_WIDTH).toBe(336);
+    expect(HOME_CONTEXT_RAIL_GAP).toBe(24);
+    expect(HOME_FEED_COLUMN_MAX_WIDTH + HOME_CONTEXT_RAIL_GAP + HOME_CONTEXT_RAIL_WIDTH).toBe(790);
+    expect(HOME_TWO_PANE_MIN_FRAME_WIDTH).toBe(840);
+    expect(HOME_TWO_PANE_MIN_FRAME_HEIGHT).toBe(480);
+  });
+
+  it('holds one pane in a frame under 840 wide or under 480 tall', () => {
+    // Tablet upright beside the open and folded sidebar, unfolded beside the
+    // rail, the Duo's open screen beside the open sidebar, a frame a point short
+    // each way, and a phone held sideways.
+    for (const [width, height] of [[584, 1280], [720, 1280], [621, 841], [735, 669], [839, 800], [1064, 479], [777, 411]]) {
+      expect(homePanes(width, height)).toEqual({ panes: 1 });
+    }
+  });
+
+  it('lays the 430 column, the gap and the rail side by side, centred together in the frame', () => {
+    const pair = (left: number) => ({ panes: 2, columnWidth: 430, gap: 24, railWidth: 336, left, railLeft: left + 454 });
+    // A tablet held sideways beside the open and the folded sidebar, then the
+    // same on this emulator with its 75pt cutout, the Duo's open screen beside
+    // the folded sidebar, an 11-inch iPad beside the open one, and the floor.
+    expect(homePanes(1064, 800)).toEqual(pair(137));
+    expect(homePanes(1200, 800)).toEqual(pair(205));
+    expect(homePanes(989, 800)).toEqual(pair(99.5));
+    expect(homePanes(1125, 800)).toEqual(pair(167.5));
+    expect(homePanes(871, 669)).toEqual(pair(40.5));
+    expect(homePanes(964, 820)).toEqual(pair(87));
+    expect(homePanes(840, 480)).toEqual(pair(25));
+  });
+
+  it('never changes the column when the rail comes or goes: 430 wide, the pair as far from each edge', () => {
+    for (let width = HOME_TWO_PANE_MIN_FRAME_WIDTH; width <= 2400; width += 7) {
+      const panes = homePanes(width, 800);
+      if (panes.panes !== 2) throw new Error(`one pane at ${width}`);
+      expect(panes.columnWidth).toBe(homeFeedColumn(width, 'expanded').width);
+      expect(panes.left).toBeCloseTo(width - (panes.railLeft + panes.railWidth), 6);
+      expect(panes.left).toBeGreaterThanOrEqual(25);
+    }
+  });
+
+  it('never gives a phone two panes, upright or sideways', () => {
+    for (const width of COMPACT_WIDTHS) {
+      for (const height of [411, 480, 640, 923, 1000]) {
+        expect(homePanes(width, height)).toEqual({ panes: 1 });
+      }
+    }
+  });
+
+  it("places the column as today in one pane, and at the pair's left edge beside a drawn rail", () => {
+    // One pane: the same margin on each side as Home has always drawn, a
+    // compact window's 0 included (an iPhone Pro Max is 440 wide: its top bar
+    // keeps the whole width).
+    for (const width of [...COMPACT_WIDTHS, 600, 701, 800, 1064]) {
+      const column = homeFeedColumn(width);
+      expect(homeColumnPlace(column, width, { panes: 1 }, true)).toEqual({ width: column.width, left: column.inset, right: column.inset });
+    }
+    // Two panes: the column at the pair's left edge, the gap and the rail at its right.
+    expect(homeColumnPlace(homeFeedColumn(1064), 1064, homePanes(1064, 800), true)).toEqual({ width: 430, left: 137, right: 497 });
+    expect(homeColumnPlace(homeFeedColumn(871, 'expanded'), 871, homePanes(871, 669), true)).toEqual({ width: 430, left: 40.5, right: 400.5 });
+    // A rail with nothing to draw is not drawn, and the column is centred as today.
+    expect(homeColumnPlace(homeFeedColumn(1064), 1064, homePanes(1064, 800), false)).toEqual({ width: 430, left: 317, right: 317 });
+  });
+});
+
 describe('the feed picture cap', () => {
   it('puts no cap on a compact window, whatever its height', () => {
     for (const width of COMPACT_WIDTHS) {
@@ -112,6 +184,40 @@ describe('the feed picture cap', () => {
     expect(card).toContain('mediaMaxHeight = null,');
     expect(card).toContain('const mediaCapped = mediaFrame.width < mediaWidth;');
     expect(card).toContain('style={mediaCapped ? CAPPED_MEDIA_PLACE : undefined}');
+  });
+
+  it("stands Home's column beside the context rail by the place, and mounts the rail only in two panes", () => {
+    const dashboard = source('components/home-dashboard.tsx');
+    expect(dashboard).toContain('const panes = homePanes(width, frameHeight);');
+    expect(dashboard).toContain('const place = homeColumnPlace(column, width, panes, railDrawn);');
+    // Every part of the column is padded by the place, left and right: a
+    // symmetric margin would centre a part in the frame, under the rail.
+    expect(dashboard).not.toMatch(/paddingHorizontal: columnPadding\b/);
+    expect(dashboard).not.toContain('marginHorizontal: column.inset');
+    expect(dashboard).toContain("style={{ marginLeft: place.left, marginRight: place.right }}");
+    expect(dashboard.match(/paddingLeft: columnPaddingLeft, paddingRight: columnPaddingRight/g)).toHaveLength(5);
+    // The list's footers too (the next page's spinner, its Retry, the lane's
+    // end): beside the rail the frame's centre is 180pt right of the column's,
+    // under the rail, where Retry could not be pressed (#1025's review, finding 1).
+    expect(dashboard).toMatch(
+      /ListFooterComponent=\{feedFooter \? \(\s*(?:\/\/[^\n]*\n\s*)*<View style=\{\{ paddingLeft: columnPaddingLeft, paddingRight: columnPaddingRight \}\}>\{feedFooter\}<\/View>\s*\) : null\}/,
+    );
+    expect(dashboard.match(/<FeedLoadMoreErrorFooter\b|<FeedEndFooter\b|<ActivityIndicator\b/g)).toHaveLength(3);
+    expect(dashboard).toMatch(/const feedFooter = feedQuery\.isFetchingNextPage \? \(/);
+    // A phone never runs the rail's readers: it is mounted in two panes alone.
+    expect(dashboard).toMatch(/\{panes\.panes === 2 \? \(\s*<View[^>]*>\s*<HomeContextRail/);
+    expect(dashboard.match(/<HomeContextRail\b/g)).toHaveLength(1);
+    // What floats over the feed floats over its column beside a drawn rail.
+    expect(dashboard).toContain('left: railShown ? place.left : 0,');
+    expect(dashboard).toContain('right: railShown ? place.right : 0,');
+    const rail = source('components/home-context-rail.tsx');
+    // A pane of its own, which leaves the status bar's tap to the feed.
+    expect(rail).toContain('scrollsToTop={false}');
+    // Its name is said with its first heading, where a reader enters it: neither
+    // reader speaks a scroll view's label, and `region` has no trait on iOS
+    // (#1025's review, finding 7; `home-context-rail.test.tsx` hears it).
+    expect(rail).not.toContain('role="region"');
+    expect(rail).toContain('accessibilityLabel={spokenTitle(title, first)}');
   });
 });
 

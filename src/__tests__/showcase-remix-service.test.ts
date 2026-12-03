@@ -148,7 +148,7 @@ function createServiceClientMock({
  * the row shape changes.
  */
 type RemixPostReference = Awaited<
-  ReturnType<ShowcaseRemixServiceDependencies['findPublicPostReferenceByIdOrGenerationId']>
+  ReturnType<ShowcaseRemixServiceDependencies['findRemixablePostReferenceByIdOrGenerationId']>
 >;
 
 type RemixPostCategory = NonNullable<RemixPostReference>['category'];
@@ -165,7 +165,7 @@ function createDependencies(
   },
 ) {
   return {
-    findPublicPostReferenceByIdOrGenerationId: vi.fn(async () => post),
+    findRemixablePostReferenceByIdOrGenerationId: vi.fn(async () => post),
     isUserRelationshipBlocked: vi.fn(async () => false),
   } satisfies Partial<ShowcaseRemixServiceDependencies>;
 }
@@ -193,7 +193,7 @@ describe('remixShowcasePostForRoute', () => {
         },
       },
     });
-    expect(dependencies.findPublicPostReferenceByIdOrGenerationId).toHaveBeenCalledWith(
+    expect(dependencies.findRemixablePostReferenceByIdOrGenerationId).toHaveBeenCalledWith(
       'post-1',
       serviceClient.client,
     );

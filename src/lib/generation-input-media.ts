@@ -1346,14 +1346,21 @@ const REMIXER_INPUT_METADATA_KEYS = ['displayName', 'handle', 'durationSeconds']
 
 /**
  * A kept input as a remix by anyone but the owner is given it: the copy, under
- * the row's own id, with only the metadata a restore reads.
+ * the row's own id, with only the metadata a restore reads. Never the creation
+ * the input came from (`sourceGenerationId`): it is another creation of the
+ * creator's, which they may have shared by link, and a run started from its id
+ * is counted on that post (`source-generation.ts`), so the id is told by that
+ * post's link alone (PR 1020's re-review). The remixer's run reads the copy by
+ * its path and needs no more. An input with no copy (a run from before inputs
+ * were kept) has only that id to be read by: the remix source tells it only
+ * while its creation is public (`remix-source-server.ts`).
  */
 export function toRemixerInputMedia(item: GenerationInputMediaItem): GenerationInputMediaItem {
   const metadata: Record<string, unknown> = {};
   for (const key of REMIXER_INPUT_METADATA_KEYS) {
     if (item.metadata && key in item.metadata) metadata[key] = item.metadata[key];
   }
-  return { ...item, metadata };
+  return { ...item, sourceGenerationId: item.storagePath ? null : item.sourceGenerationId, metadata };
 }
 
 export function toRemixImageElement(item: GenerationInputMediaItem, index: number): ImageElementDescriptor & { url: string | null } {

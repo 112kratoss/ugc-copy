@@ -312,9 +312,8 @@ describe('post lifecycle', () => {
     });
   });
 
-  // Decision 12 (2026-10-17): a post is Public or Private. The server stores a
-  // requested unlisted as private, so an old unlisted post reads as Private.
-  it('offers public and private through an action sheet, with the current one shown as state', () => {
+  // A post is public, shared by link or private (owner, 2026-12-02).
+  it('offers the three choices through an action sheet, with the current one shown as state', () => {
     const presented: ActionSheetRequest[] = [];
     const unregister = registerActionSheetPresenter((request) => presented.push(request));
     const onPick = vi.fn();
@@ -331,9 +330,9 @@ describe('post lifecycle', () => {
     expect(alertState.alert).not.toHaveBeenCalled();
     expect(presented).toHaveLength(1);
     expect(presented[0].title).toBe('Change visibility');
-    expect(presented[0].actions.map((action) => action.label)).toEqual(['Public', 'Private']);
+    expect(presented[0].actions.map((action) => action.label)).toEqual(['Public', 'Anyone with the link', 'Private']);
 
-    const current = presented[0].actions.find((action) => action.label === 'Private');
+    const current = presented[0].actions.find((action) => action.label === 'Anyone with the link');
     expect(current?.detail).toBe('Current');
     expect(current?.disabled).toBe(true);
 
@@ -341,12 +340,29 @@ describe('post lifecycle', () => {
     expect(onPick).toHaveBeenCalledWith('public');
   });
 
+  it('sets a private post shared by link from the same sheet', () => {
+    const presented: ActionSheetRequest[] = [];
+    const unregister = registerActionSheetPresenter((request) => presented.push(request));
+    const onPick = vi.fn();
+
+    try {
+      pickPostVisibility('private', onPick);
+    } finally {
+      unregister();
+    }
+
+    const link = presented[0].actions.find((action) => action.label === 'Anyone with the link');
+    expect(link?.disabled).toBeFalsy();
+    link?.onPress?.();
+    expect(onPick).toHaveBeenCalledWith('unlisted');
+  });
+
   it('falls back to the system dialog when no host is mounted, cancel last', () => {
     const onPick = vi.fn();
     pickPostVisibility('unlisted', onPick);
 
     const actions = alertState.alert.mock.calls[0][2] as Array<{ text: string; style?: string }>;
-    expect(actions.map((action) => action.text)).toEqual(['Public', 'Private', 'Cancel']);
+    expect(actions.map((action) => action.text)).toEqual(['Public', 'Anyone with the link', 'Private', 'Cancel']);
     expect(actions.at(-1)?.style).toBe('cancel');
   });
 

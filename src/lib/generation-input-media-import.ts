@@ -94,6 +94,12 @@ export async function importSharedGenerationInputMedia(params: {
   /** The reference exactly as submitted — a storage path or storage-object URL. */
   source: string;
   viewerUserId: string;
+  /**
+   * The post the run start says it came from (`readSourcePostId`). The key to an input of a
+   * creation shared by link: without it the file's path and its creation's id copy nothing, so
+   * whoever held a link its creator has since ended is refused here as at the start.
+   */
+  sourcePostId?: string | null;
   dependencies?: SharedInputMediaImportDependencies;
 }): Promise<SharedInputMediaImportResult> {
   const location = getCanonicalStoredMediaLocation(params.source, {
@@ -160,7 +166,9 @@ export async function importSharedGenerationInputMedia(params: {
     // post that links this generation — that loader re-checks purchase,
     // allowRemix, and eligibility.
     let authorized = false;
-    if (generation.is_public === true && generation.share_input_media_for_remix === true) {
+    // Whether the creation is open at all is the gate's to say, from its post: public, or shared
+    // by link ("Anyone with the link", owner 2026-12-02), whose creation is never public.
+    if (generation.share_input_media_for_remix === true) {
       // What the creator shares with everyone ends with a block between the
       // two, and what the viewer bought does not (owner, 2026-11-06: "blocking
       // means no more post of A can be visible or can be purchased to B, but
@@ -190,6 +198,8 @@ export async function importSharedGenerationInputMedia(params: {
             viewerUserId: params.viewerUserId,
             generation,
             purpose: 'reuse',
+            // A link-only post opens to the run that names it: the path alone is no key.
+            sourcePostId: params.sourcePostId ?? null,
             dependencies: { isOwnOrLinkedAccountId: async () => false },
           });
           authorized = access.allowed && access.includeSharedInputMedia;
@@ -375,6 +385,8 @@ export async function resolveRemixResultMedia(params: {
   /** The reference exactly as submitted — a storage path or storage-object URL. */
   source: string;
   viewerUserId: string;
+  /** The post the run start says it came from: the key to the result of a creation shared by link. */
+  sourcePostId?: string | null;
   dependencies?: SharedInputMediaImportDependencies;
 }): Promise<RemixResultMediaResult> {
   const location = getCanonicalStoredMediaLocation(params.source, {
@@ -410,6 +422,8 @@ export async function resolveRemixResultMedia(params: {
       viewerUserId: params.viewerUserId,
       generation,
       purpose: 'reuse',
+      // A link-only post opens to the run that names it: the file's address alone is no key.
+      sourcePostId: params.sourcePostId ?? null,
       dependencies: { isOwnOrLinkedAccountId: async () => ownedByViewer },
     });
     if (!access.allowed) return { outcome: 'not-eligible' };

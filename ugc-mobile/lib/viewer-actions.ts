@@ -5,6 +5,7 @@ import type { ImmersivePreviewItem, PreviewViewerSource } from './immersive-prev
 import { currentInviteShareCode } from './invite-share-code-state';
 import { withInviteShareCode } from './invite-share-link/invite-share-link';
 import { postName } from './placeholder-title';
+import { POST_VISIBILITY_WORDS, SHARE_CREATION_LINK_LABEL } from './post-publish-policy/post-visibility';
 import type { ShareLink } from './share-sheet-content';
 import { getShowcaseMediaPreviewUrl } from './showcase-media';
 import { appTheme, type ThemeColors } from './theme';
@@ -380,6 +381,8 @@ export function getViewerActionLabel(action: string, sourceType?: ImmersivePrevi
       return 'Remix';
     case 'publish':
       return 'Post this creation';
+    case 'share-link':
+      return SHARE_CREATION_LINK_LABEL;
     case 'archive':
       return 'Archive';
     case 'restore':
@@ -565,6 +568,7 @@ export function getViewerActionGroupLabel(action: string) {
   }
   if (
     action === 'publish'
+    || action === 'share-link'
     || action === 'view-linked'
     || action === 'edit-linked-resources'
     || action === 'change-linked-visibility'
@@ -649,7 +653,7 @@ export function getViewerActionSlots(item: ImmersivePreviewItem): ViewerActionSl
       const current = item.linkedPostVisibility === 'public'
         ? 'Public'
         : item.linkedPostVisibility === 'unlisted'
-          ? 'Unlisted'
+          ? POST_VISIBILITY_WORDS.unlisted.shortLabel
           : 'Private';
       slots.push({
         id: 'visibility',
@@ -750,14 +754,14 @@ export function getViewerStateChip(
     if (!item.linkedPostId) return { label: 'Not posted', tone: 'neutral' };
     if (item.linkedPostVisibility === 'public') return { label: 'Public post', tone: 'success' };
     if (item.linkedPostVisibility === 'private') return { label: 'Private post', tone: 'warning' };
-    if (item.linkedPostVisibility === 'unlisted') return { label: 'Unlisted post', tone: 'warning' };
+    if (item.linkedPostVisibility === 'unlisted') return { label: 'Link-only post', tone: 'warning' };
     return { label: 'Linked post', tone: 'neutral' };
   }
 
   if (item.sourceType === 'owner-post') {
     if (item.visibility === 'public') return { label: 'Public post', tone: 'success' };
     if (item.visibility === 'private') return { label: 'Private post', tone: 'warning' };
-    if (item.visibility === 'unlisted') return { label: 'Unlisted post', tone: 'warning' };
+    if (item.visibility === 'unlisted') return { label: 'Link-only post', tone: 'warning' };
     return { label: 'Published post', tone: 'neutral' };
   }
 
