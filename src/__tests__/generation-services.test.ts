@@ -2117,11 +2117,14 @@ describe('generation services', () => {
       prompt: 'Remix of a shared look.',
       model: 'nano-banana-2',
       imageUrls: [foreignReference],
+      // The post the start says it came from: the import's key to a creation shared by link.
+      sourcePostId: 'post-shared-by-link',
     });
 
     expect(sharedImportMocks.importSharedGenerationInputMedia).toHaveBeenCalledWith({
       source: foreignReference,
       viewerUserId: 'user-1',
+      sourcePostId: 'post-shared-by-link',
     });
     expect(providerBody).toMatchObject({
       input: { image_input: [importedSignedUrl] },
@@ -2158,13 +2161,16 @@ describe('generation services', () => {
       imageUrls: [originalResult],
     });
 
+    // A start that names no post hands the imports none: nothing of a creation shared by link.
     expect(sharedImportMocks.importSharedGenerationInputMedia).toHaveBeenCalledWith({
       source: originalResult,
       viewerUserId: 'user-1',
+      sourcePostId: null,
     });
     expect(sharedImportMocks.resolveRemixResultMedia).toHaveBeenCalledWith({
       source: originalResult,
       viewerUserId: 'user-1',
+      sourcePostId: null,
     });
     expect(providerBody).toMatchObject({
       input: { image_input: [originalResult] },
@@ -4912,11 +4918,17 @@ describe('generation services', () => {
         referenceVideoUrl: clip,
         duration: 5,
         referenceVideoSeconds: 5,
+        sourcePostId: 'post-shared-by-link',
       });
     } finally {
       sharedImportMocks.importSharedGenerationInputMedia.mockImplementation(async () => ({ outcome: 'not-eligible' as const }));
     }
 
+    // Both imports are asked with the post the start named, the key to a creation shared by link.
+    for (const source of [picture, clip]) {
+      expect(sharedImportMocks.importSharedGenerationInputMedia)
+        .toHaveBeenCalledWith({ source, viewerUserId: 'user-1', sourcePostId: 'post-shared-by-link' });
+    }
     expect(requests[0]).toMatchObject({ input: { input_urls: [copyFor(picture)], video_urls: [copyFor(clip)] } });
     const remixer = { ownerIds: new Set(['user-1']), sourceGenerationOwners: new Map<string, string | null>() };
     expect(inputMediaRows.map((row) => [row.role, generationInputOrigin({
@@ -7423,14 +7435,16 @@ describe('generation services', () => {
           displayName: 'Hero creator',
           images: [0, 1].map((place) => ({ url: keptByCreator(place), storagePath: keptByCreator(place) })),
         }],
+        sourcePostId: 'post-shared-by-link',
       });
     } finally {
       sharedImportMocks.importSharedGenerationInputMedia.mockImplementation(async () => ({ outcome: 'not-eligible' as const }));
     }
 
     expect(sharedImportMocks.importSharedGenerationInputMedia).toHaveBeenCalledTimes(2);
-    expect(sharedImportMocks.importSharedGenerationInputMedia).toHaveBeenCalledWith({ source: keptByCreator(0), viewerUserId: 'user-1' });
-    expect(sharedImportMocks.importSharedGenerationInputMedia).toHaveBeenCalledWith({ source: keptByCreator(1), viewerUserId: 'user-1' });
+    // Each with the post the start named, the key to a creation shared by link.
+    expect(sharedImportMocks.importSharedGenerationInputMedia).toHaveBeenCalledWith({ source: keptByCreator(0), viewerUserId: 'user-1', sourcePostId: 'post-shared-by-link' });
+    expect(sharedImportMocks.importSharedGenerationInputMedia).toHaveBeenCalledWith({ source: keptByCreator(1), viewerUserId: 'user-1', sourcePostId: 'post-shared-by-link' });
     expect((providerBody as { input?: { elements?: Array<{ name: string; element_input_urls: string[] }> } } | null)?.input?.elements).toEqual([
       expect.objectContaining({
         name: 'lead',

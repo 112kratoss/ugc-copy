@@ -219,6 +219,8 @@ describe('startMotionGenerationForRoute', () => {
           sourceGenerationId: 'source-video-1',
         },
         sourceGenerationId: '3f8f0c70-9a54-4f6e-8f5a-1c2d3e4f5a6b',
+        // The post the start came from, as a client sends it.
+        sourcePostId: ' 7A1B2C3D-4E5F-4A6B-8C7D-0E1F2A3B4C5D ',
         catalogRevision,
       },
       userId: 'user-1',
@@ -234,6 +236,8 @@ describe('startMotionGenerationForRoute', () => {
     }));
     expect(startMotionGenerationMock).toHaveBeenCalledWith(expect.objectContaining({
       userId: 'user-1',
+      // Read once (`readSourcePostId`) and handed on: the key to a creation shared by link.
+      sourcePostId: '7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d',
       model: 'kling-3.0',
       prompt: 'Transfer the performance naturally.',
       // Each input as the caller sent it, which the start resolves, with the link the clip was
@@ -268,8 +272,9 @@ describe('startMotionGenerationForRoute', () => {
       userClient.client,
       'https://signed.example.com/reference.mp4',
       'user-1',
-      // The start's one read of each unlock, which a character restored from a recipe's copy shares.
-      { recipeCopyReads: expect.any(Map) },
+      // The start's one read of each unlock, which a character restored from a recipe's copy shares,
+      // and the post the start named, which the clip's measuring needs as the run does.
+      { recipeCopyReads: expect.any(Map), sourcePostId: '7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d' },
     );
     expect(probeMediaDurationSecondsMock).toHaveBeenCalledWith(resolvedReference);
   });
@@ -417,7 +422,7 @@ describe('startMotionGenerationForRoute', () => {
     });
 
     expect(resolveGenerationMediaSourceMock.mock.calls).toEqual([
-      [userClient.client, 'https://signed.example.com/reference.mp4', 'user-1', { recipeCopyReads: expect.any(Map) }],
+      [userClient.client, 'https://signed.example.com/reference.mp4', 'user-1', { recipeCopyReads: expect.any(Map), sourcePostId: null }],
     ]);
     expect(probeMediaDurationSecondsMock).toHaveBeenCalledWith(resolvedReference);
     expect(startMotionGenerationMock).toHaveBeenCalledWith(expect.objectContaining({

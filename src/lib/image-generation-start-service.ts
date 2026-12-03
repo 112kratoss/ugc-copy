@@ -16,7 +16,7 @@ import type {
   ImageQualityMode,
   ImageResolution,
 } from '@/lib/models';
-import { resolveSourceGenerationId } from '@/lib/source-generation';
+import { readSourcePostId, resolveSourceGenerationId } from '@/lib/source-generation';
 
 export type ImageGenerationStartRouteClient = SupabaseClient;
 
@@ -90,11 +90,14 @@ export async function startImageGenerationForRoute({
     catalogRevision: readOptionalString(body.catalogRevision),
   }, { platform: request.headers.get('x-magicbooklet-client') === 'mobile' ? 'mobile' : 'web' });
 
+  // The post the start says it came from: the key to a creation shared by link, for the remix's
+  // credit here and for the creator's files the run reads (`GenerationMediaSourceOptions`).
+  const sourcePostId = readSourcePostId(body.sourcePostId);
   const sourceGenerationId = await resolveSourceGenerationId(
     adminSupabase,
     userId,
     readOptionalString(body.sourceGenerationId),
-    { callerIsGuest },
+    { callerIsGuest, sourcePostId },
   );
 
   await enforceBackendRateLimit(adminSupabase, {
@@ -128,6 +131,7 @@ export async function startImageGenerationForRoute({
       quotedCostCredits: quote.costCredits,
       catalogRevision: quote.catalogRevision,
       sourceGenerationId,
+      sourcePostId,
     }),
   });
 

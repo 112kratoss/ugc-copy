@@ -154,6 +154,8 @@ describe('startVideoGenerationForRoute', () => {
         startImageUrl: 'https://example.com/start.png',
         endImageUrl: 'https://example.com/end.png',
         sourceGenerationId: '3f8f0c70-9a54-4f6e-8f5a-1c2d3e4f5a6b',
+        // The post the start came from, as a client sends it.
+        sourcePostId: ' 7A1B2C3D-4E5F-4A6B-8C7D-0E1F2A3B4C5D ',
         catalogRevision,
       },
       userId: 'user-1',
@@ -183,6 +185,8 @@ describe('startVideoGenerationForRoute', () => {
       referenceMode: 'frames',
       quotedCostCredits: 70,
       sourceGenerationId: '3f8f0c70-9a54-4f6e-8f5a-1c2d3e4f5a6b',
+      // Read once (`readSourcePostId`) and handed on: the key to a creation shared by link.
+      sourcePostId: '7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d',
     }));
     expect(result).toEqual({
       success: true,

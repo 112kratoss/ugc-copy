@@ -1573,6 +1573,13 @@ export interface GenerationMediaSourceOptions {
    * references: a remix restoring several of a recipe's copies reads its unlock once per start.
    */
   recipeCopyReads?: RecipeCopyReads;
+  /**
+   * The post the start says it came from (`readSourcePostId` of the request's `sourcePostId`),
+   * the same for all its references: the key to another creator's file where its creation is
+   * shared by link (`importSharedGenerationInputMedia`, `resolveRemixResultMedia`). A start that
+   * names none, as a workflow's or a template's, is handed no such file.
+   */
+  sourcePostId?: string | null;
 }
 
 export async function resolveGenerationMediaSource(
@@ -1653,12 +1660,13 @@ export async function resolveGenerationMediaSource(
     const imported = await importSharedGenerationInputMedia({
       source,
       viewerUserId: userId,
+      sourcePostId: options.sourcePostId ?? null,
     });
     if (imported.outcome === 'imported') {
       return imported.signedUrl;
     }
     const remixResult = imported.outcome === 'not-eligible'
-      ? await resolveRemixResultMedia({ source, viewerUserId: userId })
+      ? await resolveRemixResultMedia({ source, viewerUserId: userId, sourcePostId: options.sourcePostId ?? null })
       : imported;
     if (remixResult.outcome === 'resolved') {
       return remixResult.url;
@@ -2329,6 +2337,8 @@ export async function startImageGeneration(params: {
   operationalConfig?: GenerationModelOperationalConfig;
   catalogRevision?: string;
   sourceGenerationId?: string | null;
+  /** The post the start says it came from (`GenerationMediaSourceOptions.sourcePostId`). */
+  sourcePostId?: string | null;
 }): Promise<GenerationStartResult> {
   requireKieGenerationConfiguration();
   const {
@@ -2415,7 +2425,11 @@ export async function startImageGeneration(params: {
       ? normalizedReferences.map((reference) => reference.url)
       : normalizeMediaUrlList(imageUrls),
     userId,
-    { templateAssetScope: templateAssetScope(templateContext), recipeCopyReads: createRecipeCopyReads() },
+    {
+      templateAssetScope: templateAssetScope(templateContext),
+      recipeCopyReads: createRecipeCopyReads(),
+      sourcePostId: params.sourcePostId ?? null,
+    },
   );
 
   assertGenerationRequest(
@@ -2879,6 +2893,8 @@ export async function startVideoGeneration(params: {
   operationalConfig?: GenerationModelOperationalConfig;
   catalogRevision?: string;
   sourceGenerationId?: string | null;
+  /** The post the start says it came from (`GenerationMediaSourceOptions.sourcePostId`). */
+  sourcePostId?: string | null;
   persistInputMedia?: boolean;
   privateRecipe?: boolean;
   templateContext?: TemplateGenerationContext;
@@ -2939,6 +2955,7 @@ export async function startVideoGeneration(params: {
     templateAssetScope: templateAssetScope(templateContext),
     resolved: resolvedMediaSources,
     recipeCopyReads: params.recipeCopyReads ?? createRecipeCopyReads(),
+    sourcePostId: params.sourcePostId ?? null,
   };
 
   const selectedModel = VIDEO_MODELS[model];
@@ -4424,6 +4441,8 @@ export async function startMotionGeneration(params: {
   characterOrientation?: 'video' | 'image';
   mode?: '720p' | '1080p';
   sourceGenerationId?: string | null;
+  /** The post the start says it came from (`GenerationMediaSourceOptions.sourcePostId`). */
+  sourcePostId?: string | null;
   /** What the caller knows about each input: its label, the stored file it names, the creation it came from. */
   characterImage?: RemixMediaAssetDescriptor | null;
   referenceVideo?: RemixMediaAssetDescriptor | null;
@@ -4508,6 +4527,7 @@ export async function startMotionGeneration(params: {
     templateAssetScope,
     resolved: resolvedMediaSources,
     recipeCopyReads: params.recipeCopyReads ?? createRecipeCopyReads(),
+    sourcePostId: params.sourcePostId ?? null,
   };
   const [characterImageSource, referenceVideoSource] = await Promise.all([
     resolveMotionCharacterImage(supabase, characterImageUrl, userId, mediaSourceOptions),
@@ -4634,6 +4654,8 @@ export async function startCatalogGeneration(params: {
   shots?: CatalogGenerationShot[];
   quotedCostCredits: number;
   sourceGenerationId?: string | null;
+  /** The post the start says it came from (`GenerationMediaSourceOptions.sourcePostId`). */
+  sourcePostId?: string | null;
   persistInputMedia?: boolean;
   privateRecipe?: boolean;
   templateContext?: TemplateGenerationContext;
@@ -4800,6 +4822,7 @@ export async function startCatalogGeneration(params: {
       templateAssetScope: templateAssetScope(templateContext),
       resolved: resolvedMediaSources,
       recipeCopyReads: params.recipeCopyReads ?? createRecipeCopyReads(),
+      sourcePostId: params.sourcePostId ?? null,
     };
     const resolvedInputs = inputsPreResolved
       ? inputs.map((asset) => ({ ...asset, url: asset.url ?? null }))

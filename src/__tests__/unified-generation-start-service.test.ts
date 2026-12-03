@@ -5,7 +5,8 @@ import {
   GENERATION_PROMPT_MAX_LENGTH,
   MOTION_PROMPT_MAX_LENGTH,
 } from '../../ugc-mobile/lib/model-catalog/protocol';
-import { remixSourceTables } from '@/__tests__/fixtures/remix-source-rows';
+import { exposedPostOf, remixSourceTables } from '@/__tests__/fixtures/remix-source-rows';
+import { SOURCE_NOT_FOUND, SourceGenerationValidationError } from '@/lib/source-generation';
 import { createStoredRows } from '@/__tests__/fixtures/stored-rows';
 import { setBackendLogSink, type BackendLogRecord } from '@/lib/backend-logger';
 import type { GenerationModelQuoteInput } from '@/lib/generation-model-catalog';
@@ -897,7 +898,7 @@ describe('reference lengths a caller reports', () => {
     // Only the clip is resolved before the start, to be measured: the picture is the start's to resolve,
     // with the reads of each unlock the clip's resolve made.
     expect(run.resolveInputSource).toHaveBeenCalledTimes(1);
-    expect(run.resolveInputSource).toHaveBeenCalledWith({ label: 'user-client' }, REFERENCE_URL, 'user-1', { recipeCopyReads: expect.any(Map) });
+    expect(run.resolveInputSource).toHaveBeenCalledWith({ label: 'user-client' }, REFERENCE_URL, 'user-1', { recipeCopyReads: expect.any(Map), sourcePostId: null });
     expect(run.startMotion).toHaveBeenCalledWith(expect.objectContaining({ recipeCopyReads: expect.any(Map) }));
   });
 
@@ -2281,25 +2282,34 @@ describe('a run started from someone else’s post', () => {
     blocks = [],
     callerId = 'user-1',
     callerIsGuest = false,
+    source = SOURCE,
+    posts,
+    sourcePostId,
+    startCatalog = vi.fn(async () => ({
+      predictionId: 'provider-task',
+      generationId: 'generation-1',
+      remainingCredits: 50,
+      cost: 10,
+    })),
   }: {
     blocks?: Array<{ blocker_user_id: string; blocked_user_id: string }>;
     callerId?: string;
     callerIsGuest?: boolean;
+    /** The creation the start names, and its post where that is not the exposed public one. */
+    source?: Record<string, unknown> & { id: string; user_id: string };
+    posts?: Array<Record<string, unknown>>;
+    /** The post the start says it came from, where it says. */
+    sourcePostId?: string;
+    startCatalog?: ReturnType<typeof vi.fn>;
   } = {}) {
     // The service client: the source, the tables Remix reads, and the start's claim and lock.
-    const stored = createStoredRows({ generations: [SOURCE], ...remixSourceTables(SOURCE, { blocks }) }, {
+    const stored = createStoredRows({ generations: [source], ...remixSourceTables(source, { blocks, ...(posts ? { posts } : {}) }) }, {
       claim_generation_start_request: () => 'claimed',
       try_acquire_backend_job_lock: () => true,
       release_backend_job_lock: () => true,
       // Nobody here paid for the source's recipe, so a refused remix starts an ordinary run.
       remix_source_held_paid: () => false,
     });
-    const startCatalog = vi.fn(async () => ({
-      predictionId: 'provider-task',
-      generationId: 'generation-1',
-      remainingCredits: 50,
-      cost: 10,
-    }));
     const outcome = await startUnifiedGenerationForRoute(
       {
         request: new Request('http://localhost/api/generations', {
@@ -2312,7 +2322,8 @@ describe('a run started from someone else’s post', () => {
           catalogRevision: 'catalog-v2',
           prompt: 'A lighthouse in a storm',
           settings: { duration: 5 },
-          sourceGenerationId: SOURCE.id,
+          sourceGenerationId: source.id,
+          ...(sourcePostId ? { sourcePostId } : {}),
         },
         userId: callerId,
         callerIsGuest,
@@ -2381,5 +2392,57 @@ describe('a run started from someone else’s post', () => {
     expect(outcome).toMatchObject({ success: true, predictionId: 'provider-task' });
     expect(startCatalog).toHaveBeenCalledWith(expect.objectContaining({ sourceGenerationId: null }));
     expect(records.filter((record) => record.level === 'error')).toEqual([]);
+  });
+
+  // "Anyone with the link" (owner, 2026-12-02), with the link as the key at the start too
+  // (2026-12-03): the request names the post it came from, `sourcePostId`.
+  describe('shared by link', () => {
+    const LINK_POST_ID = '7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d';
+    const ENDED_LINK_POST_ID = '11111111-2222-4333-8444-555555555555';
+    const LINK_ONLY_SOURCE = { ...SOURCE, is_public: false, archived_at: null, moderation_removed_at: null };
+    const LINK_ONLY_POST = { ...exposedPostOf(SOURCE), id: LINK_POST_ID, visibility: 'unlisted' };
+    const shared = { source: LINK_ONLY_SOURCE, posts: [LINK_ONLY_POST] };
+
+    it('starts a remix for the holder of the link, and hands the run the post as the key to its creator’s files', async () => {
+      const { outcome, startCatalog } = await startFromSource({ ...shared, sourcePostId: LINK_POST_ID });
+
+      expect(outcome).toMatchObject({ success: true, predictionId: 'provider-task' });
+      expect(startCatalog).toHaveBeenCalledWith(expect.objectContaining({
+        sourceGenerationId: SOURCE.id,
+        sourcePostId: LINK_POST_ID,
+      }));
+    });
+
+    // Someone who once held a link kept the creation's id. Its post was deleted and the creation
+    // shared again by a new link they were never given.
+    it.each([
+      ['names no post', undefined],
+      ['names the post the creation was shared by before', ENDED_LINK_POST_ID],
+    ])('starts nothing for a request that %s, and answers as for a private creation', async (_label, sourcePostId) => {
+      const startCatalog = vi.fn();
+      const refusals = await Promise.all([
+        startFromSource({ ...shared, sourcePostId, startCatalog }).catch((error: unknown) => error),
+        // A creation nobody shared: the same answer, word for word.
+        startFromSource({ source: LINK_ONLY_SOURCE, posts: [], sourcePostId, startCatalog }).catch((error: unknown) => error),
+      ]);
+
+      for (const refusal of refusals) {
+        expect(refusal).toBeInstanceOf(SourceGenerationValidationError);
+        expect(refusal).toMatchObject({ status: 400, message: SOURCE_NOT_FOUND });
+      }
+      expect(startCatalog).not.toHaveBeenCalled();
+    });
+
+    it('starts the owner’s own run from it whatever post the request names', async () => {
+      const { startCatalog } = await startFromSource({ ...shared, callerId: SOURCE.user_id });
+
+      expect(startCatalog).toHaveBeenCalledWith(expect.objectContaining({ sourceGenerationId: SOURCE.id }));
+    });
+  });
+
+  it('starts a remix of a public post whether or not the request names a post', async () => {
+    const { startCatalog } = await startFromSource({ sourcePostId: '11111111-2222-4333-8444-555555555555' });
+
+    expect(startCatalog).toHaveBeenCalledWith(expect.objectContaining({ sourceGenerationId: SOURCE.id }));
   });
 });
