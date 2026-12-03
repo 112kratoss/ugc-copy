@@ -105,18 +105,20 @@ function ShellTabs() {
           title: 'Alerts',
         }}
       />
+      {/* Never a null href on a tab the app goes to: Expo Router 58 makes such a
+          tab hidden, leaves it out of the routes MagicTabBar is handed and sends
+          it back to Home when it is focused. The dock draws only its own buttons,
+          so Credits gets none (tabs-layout-routes-reachable.test.ts). */}
       <Tabs.Screen
         name="showcase"
         options={{
           title: 'Explore',
-          href: null,
         }}
       />
       <Tabs.Screen
         name="pricing"
         options={{
           title: 'Credits',
-          href: null,
         }}
       />
       <Tabs.Screen
