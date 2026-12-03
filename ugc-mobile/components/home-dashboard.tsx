@@ -12,6 +12,7 @@ import { SetupReopen } from '@/components/setup-reopen';
 import { FeedFeedbackSheet } from '@/components/feed-feedback-sheet';
 import { FeedEndFooter, FeedLoadMoreErrorFooter } from '@/components/feed-pagination-footer';
 import { FeedUndoNotice, type FeedUndoNoticeModel } from '@/components/feed-undo-notice';
+import { HomeContextRail } from '@/components/home-context-rail';
 import { GuestMergeBanner } from '@/components/guest-merge-banner';
 import { HomeFeedCardView } from '@/components/home-feed-card';
 import { HomeShelf } from '@/components/home-shelf';
@@ -49,7 +50,7 @@ import { createHomeShelfInView } from '@/lib/home-shelf-auto-advance';
 import { takeOffHomeShelf } from '@/lib/home-shelf-cache';
 import { homeShelfGuestReturnTo, isHomeShelfInView, readHomeShelfItems } from '@/lib/home-shelf-view-model';
 import { createHomeFeedPlaybackController } from '@/lib/home-feed-playback';
-import { feedMediaMaxHeight, homeFeedColumn } from '@/lib/readable-column';
+import { feedMediaMaxHeight, homeColumnPlace, homeFeedColumn, homePanes } from '@/lib/readable-column';
 import { createFeedVideoActivationStore, FeedVideoActivationContext } from '@/lib/feed-video-activation';
 import { useAppForeground } from '@/lib/app-foreground';
 import { buildFeedFeedbackMenu, canHideFeedCreator, isOwnFeedPost } from '@/lib/feed-feedback-menu';
@@ -189,6 +190,22 @@ export function HomeDashboard() {
   // been drawn, and on a foldable or a tablet that same page centred in the
   // frame, its pictures no taller than most of the frame's height.
   const column = homeFeedColumn(width, windowClass);
+  // Where the frame holds two panes (a tablet held sideways), the context rail
+  // stands beside the column, the pair centred in the frame as on the web
+  // (`homePanes`, W2 of the foldables and tablets plan). The column keeps its
+  // width either way: it moves sideways and no card changes height.
+  const panes = homePanes(width, frameHeight);
+  // Whether the rail has a block to draw, as it last said: a rail with none is
+  // not drawn, and the column is then centred as in one pane. Until it says,
+  // it counts as drawn, so the column does not move when its blocks arrive.
+  const [railDrawn, setRailDrawn] = useState(true);
+  const railShown = panes.panes === 2 && railDrawn;
+  // Whether the drawn rail lists the running runs, as it last said. Until it
+  // does, the shelf keeps its renders line: nothing else on Home says a render
+  // is going while the rail's library loads or has failed.
+  const [railListsRunsSaid, setRailListsRuns] = useState(false);
+  const railListsRuns = railShown && railListsRunsSaid;
+  const place = homeColumnPlace(column, width, panes, railDrawn);
   const pageWidth = column.width;
   const isCompact = pageWidth < 390;
   const mediaMaxHeight = feedMediaMaxHeight(width, frameHeight, windowClass);
@@ -205,9 +222,12 @@ export function HomeDashboard() {
   const laneRestoreRef = useRef<number | null>(null);
   const horizontalPadding = isCompact ? 15 : 18;
   const contentWidth = pageWidth - horizontalPadding * 2;
-  // Everything in the column is padded from the window's edge by this: the
-  // page's own padding, plus the margin that centres the column (0 on a phone).
-  const columnPadding = horizontalPadding + column.inset;
+  // Everything in the column is padded from the frame's edges by these: the
+  // page's own padding, plus the room beside the column (0 on a phone; the
+  // margin that centres it in one pane; in two, the pair's margin on the left
+  // and the gap, the rail and the margin on the right).
+  const columnPaddingLeft = horizontalPadding + place.left;
+  const columnPaddingRight = horizontalPadding + place.right;
 
   // Drawn by the root layout, beside the navigator (lib/side-menu-host.ts).
   const sideMenu = useWorkspaceSideMenuState();
@@ -1250,7 +1270,7 @@ export function HomeDashboard() {
   // calling an old `remixItem` (and the `user` inside it) until a listed value
   // happened to change.
   const renderCard: ListRenderItem<HomeFeedCard> = ({ item: card, index }) => (
-    <Reveal index={index} enabled={index < FEED_REVEAL_COUNT} style={{ paddingHorizontal: columnPadding }}>
+    <Reveal index={index} enabled={index < FEED_REVEAL_COUNT} style={{ paddingLeft: columnPaddingLeft, paddingRight: columnPaddingRight }}>
       <HomeFeedCardView
         card={card}
         contentWidth={contentWidth}
@@ -1293,6 +1313,20 @@ export function HomeDashboard() {
       />
     </Reveal>
   );
+
+  // What the list ends on: the next page's spinner, its Retry, or the lane's end.
+  const feedFooter = feedQuery.isFetchingNextPage ? (
+    <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+      <ActivityIndicator color={theme.colors.faint} />
+    </View>
+  ) : feedQuery.isFetchNextPageError ? (
+    <FeedLoadMoreErrorFooter onRetry={retryNextPage} />
+  ) : hasItems && !isFirstLoad && !pullRefreshing && feedQuery.hasNextPage === false ? (
+    // A ranked lane stops at 60 posts; the list used to just end.
+    <FeedEndFooter
+      message={activeChipId === 'for-you' ? "You're all caught up." : `You've reached the end of ${activeChip.label}.`}
+    />
+  ) : null;
 
   return (
     // Tiles on this screen are what the reel grows out of and returns to.
@@ -1356,10 +1390,11 @@ export function HomeDashboard() {
         contentContainerStyle={{ paddingTop: topInset, paddingBottom: tabBarRoom.contentBottomPadding + 24 }}
         ListHeaderComponent={(
           <View style={{ gap: 18, paddingTop: 10, paddingBottom: 6 }}>
-            <View style={{ paddingHorizontal: columnPadding, gap: 12 }}>
+            <View style={{ paddingLeft: columnPaddingLeft, paddingRight: columnPaddingRight, gap: 12 }}>
               <HomeTopBar
                 credits={credits}
                 askToSignUp={signUpNeededToCreate({ credits, hasUser: Boolean(user) })}
+                signUpInRail={railShown}
                 promiseWelcomeCredits={welcomePromise}
                 menuInHeader={shell.navigation === 'dock'}
                 onMenuPress={sideMenu.open}
@@ -1377,7 +1412,7 @@ export function HomeDashboard() {
                 to its column's margins from 40rem: the row is a phone's row,
                 its cards scrolling within the column rather than out to the
                 window's edges. */}
-            <View ref={shelfRef} collapsable={false} onLayout={measureShelf} style={{ marginHorizontal: column.inset }}>
+            <View ref={shelfRef} collapsable={false} onLayout={measureShelf} style={{ marginLeft: place.left, marginRight: place.right }}>
               <HomeShelf
                 items={shelfItems}
                 isLoading={shelfQuery.isPending}
@@ -1385,7 +1420,8 @@ export function HomeDashboard() {
                 signsInFirst={!user}
                 horizontalPadding={horizontalPadding}
                 contentWidth={contentWidth}
-                activeRenders={activeGenerationCount}
+                // Once the rail's running rows say this, the shelf keeps its subtitle.
+                activeRenders={railListsRuns ? 0 : activeGenerationCount}
                 pendingId={remixingItemId}
                 shelfInView={shelfInView}
                 // One remix at a time: a second tap while the first is opening
@@ -1417,7 +1453,8 @@ export function HomeDashboard() {
             <View onLayout={(event) => { chipsTopRef.current = event.nativeEvent.layout.y; }}>
               <FeedChips
                 activeChipId={activeChipId}
-                horizontalPadding={columnPadding}
+                paddingLeft={columnPaddingLeft}
+                paddingRight={columnPaddingRight}
                 onSelect={selectChip}
               />
             </View>
@@ -1428,11 +1465,11 @@ export function HomeDashboard() {
           // can still hold the offset the swap put the list at: without it the
           // content collapses to the header, the list clamps to the top, and
           // the filter row the reader just pressed slides away from them.
-          <View style={{ paddingHorizontal: columnPadding, minHeight: frameHeight }}>
+          <View style={{ paddingLeft: columnPaddingLeft, paddingRight: columnPaddingRight, minHeight: frameHeight }}>
             <HomeFeedSkeleton width={contentWidth} />
           </View>
         ) : (
-          <View style={{ paddingHorizontal: columnPadding, paddingTop: 32 }}>
+          <View style={{ paddingLeft: columnPaddingLeft, paddingRight: columnPaddingRight, paddingTop: 32 }}>
             {feedQuery.isError ? (
               <View style={{ gap: 12 }}>
                 <StatusBlock
@@ -1457,42 +1494,70 @@ export function HomeDashboard() {
             )}
           </View>
         )}
-        ListFooterComponent={feedQuery.isFetchingNextPage ? (
-          <View style={{ paddingVertical: 20, alignItems: 'center' }}>
-            <ActivityIndicator color={theme.colors.faint} />
-          </View>
-        ) : feedQuery.isFetchNextPageError ? (
-          <FeedLoadMoreErrorFooter onRetry={retryNextPage} />
-        ) : hasItems && !isFirstLoad && !pullRefreshing && feedQuery.hasNextPage === false ? (
-          // A ranked lane stops at 60 posts; the list used to just end.
-          <FeedEndFooter
-            message={activeChipId === 'for-you' ? "You're all caught up." : `You've reached the end of ${activeChip.label}.`}
-          />
+        ListFooterComponent={feedFooter ? (
+          // In the column like every other part of it: beside the rail the
+          // frame's centre is 180pt right of the column's, under the rail.
+          <View style={{ paddingLeft: columnPaddingLeft, paddingRight: columnPaddingRight }}>{feedFooter}</View>
         ) : null}
       />
       </BookPullArea>
 
+      {/* The context rail: a pane of its own beside the column, after the feed
+          in reading order. It scrolls by itself and stays in view; the feed's
+          scroll, pull to refresh and scroll-to-top stay the column's. Mounted
+          only in two panes, so a phone never runs its readers. */}
+      {panes.panes === 2 ? (
+        <View
+          pointerEvents="box-none"
+          style={{ position: 'absolute', top: 0, bottom: 0, left: panes.railLeft, width: panes.railWidth }}
+        >
+          <HomeContextRail
+            topInset={topInset}
+            bottomPadding={tabBarRoom.contentBottomPadding + 24}
+            onDrawnChange={setRailDrawn}
+            onListsRunsChange={setRailListsRuns}
+          />
+        </View>
+      ) : null}
+
       <TopScrim topInset={topInset} />
 
-      <RefreshBookChip
-        refreshing={pullRefreshing || pillRefreshing}
-        pull={pull}
-        contentTop={topInset}
-        androidRestTop={newPostsPillTop}
-        top={pillRefreshing && !pullRefreshing ? newPostsPillTop : undefined}
-      />
+      {/* What floats over the feed floats over its column: the frame in one
+          pane, as before, and the column beside a drawn rail. Always here, so
+          the rail coming or going moves these and remounts none of them; at
+          the stack height of the highest of them, so they stand over the rest
+          of the screen as they did. */}
+      <View
+        pointerEvents="box-none"
+        style={{
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          left: railShown ? place.left : 0,
+          right: railShown ? place.right : 0,
+          zIndex: 10,
+        }}
+      >
+        <RefreshBookChip
+          refreshing={pullRefreshing || pillRefreshing}
+          pull={pull}
+          contentTop={topInset}
+          androidRestTop={newPostsPillTop}
+          top={pillRefreshing && !pullRefreshing ? newPostsPillTop : undefined}
+        />
 
-      <NewPostsPill
-        visible={newPosts.hasNewer}
-        onPress={showNewPosts}
-        topOffset={newPostsPillTop}
-      />
+        <NewPostsPill
+          visible={newPosts.hasNewer}
+          onPress={showNewPosts}
+          topOffset={newPostsPillTop}
+        />
 
-      <FeedUndoNotice
-        notice={undoNotice}
-        onDismiss={dismissUndoNotice}
-        bottomOffset={tabBarRoom.contentBottomPadding}
-      />
+        <FeedUndoNotice
+          notice={undoNotice}
+          onDismiss={dismissUndoNotice}
+          bottomOffset={tabBarRoom.contentBottomPadding}
+        />
+      </View>
 
 
       <FeedFeedbackSheet
@@ -1552,6 +1617,7 @@ export function HomeDashboard() {
 function HomeTopBar({
   credits,
   askToSignUp,
+  signUpInRail,
   promiseWelcomeCredits,
   menuInHeader,
   onMenuPress,
@@ -1560,6 +1626,11 @@ function HomeTopBar({
   credits: number | null;
   /** A guest with nothing to spend: the balance becomes the way to sign up. */
   askToSignUp: boolean;
+  /**
+   * The context rail beside the column makes that ask (`HomeContextRail`): the
+   * bar does not make it twice, and has no balance to show in its place.
+   */
+  signUpInRail: boolean;
   /** Whether that way in may still promise the welcome credits on this phone (`lib/welcome-promise.ts`). */
   promiseWelcomeCredits: boolean;
   /**
@@ -1611,7 +1682,7 @@ function HomeTopBar({
         >
           <Search size={appTheme.icon.default} color={theme.colors.text} />
         </TopBarControl>
-        {askToSignUp ? (
+        {askToSignUp && signUpInRail ? null : askToSignUp ? (
           // In place of a balance a guest does not have: the welcome credits,
           // and the sign-up sheet that gets them (owner, 2026-11-08). Only
           // "Sign in" once an account has signed in on this phone (owner,
@@ -1704,16 +1775,18 @@ function TopBarControl({
 
 function FeedChips({
   activeChipId,
-  horizontalPadding,
+  paddingLeft,
+  paddingRight,
   onSelect,
 }: {
   activeChipId: HomeFeedChipId;
-  horizontalPadding: number;
+  paddingLeft: number;
+  paddingRight: number;
   onSelect: (chipId: HomeFeedChipId) => void;
 }) {
   const theme = useAppTheme();
   return (
-    <View style={{ flexDirection: 'row', gap: 18, paddingHorizontal: horizontalPadding }}>
+    <View style={{ flexDirection: 'row', gap: 18, paddingLeft, paddingRight }}>
       {HOME_FEED_CHIPS.map((chip) => {
         const active = chip.id === activeChipId;
         return (

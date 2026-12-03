@@ -62,6 +62,7 @@ import {
   PROFILE_MEDIA_EMPTY_BODY,
   PROFILE_MEDIA_TABS,
   generationToProfileMediaCard,
+  profileTileImage,
   getOwnerCreationScopeCounts,
   getOwnerPostScopeCounts,
   getProfileScopeTotal,
@@ -2126,24 +2127,6 @@ function ProfileMinimalMediaOverlay({ item }: { item: ProfileMediaCard }) {
       ) : null}
     </View>
   );
-}
-
-/**
- * The picture a tile draws, under the key it is cached by, or null for a tile
- * that draws a plate. `previewState` is the whole answer, so the tile does not
- * second-guess it. It used to fall through to "any image card can paint its own
- * media", which reached past a state that had already decided otherwise: a
- * creation whose poster job failed would pull its full-size original into a grid
- * cell, which is the egress the 720px derivative exists to avoid. Where there is
- * no poster there is a plate.
- */
-function profileTileImage(item: ProfileMediaCard): WarmImage | null {
-  const url = item.previewState === 'videoPoster'
-    ? item.previewUrl
-    : item.previewState === 'image'
-      ? item.previewUrl ?? item.mediaUrl
-      : null;
-  return url ? { url, cacheKey: item.previewCacheKey ?? item.id } : null;
 }
 
 /**

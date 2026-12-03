@@ -90,6 +90,86 @@ export function homeFeedColumn(frameWidth: number, windowClass: WindowClass = wi
   return { width, inset: (frameWidth - width) / 2 };
 }
 
+/**
+ * Home's context rail (W2 of the foldables and tablets plan): the web's rail
+ * beside its feed (`.home-grid` in `src/app/globals.css`: a 336px rail, 1.5rem
+ * from the column). The pair is 790 wide, which a frame of 840 holds with 25
+ * each side, more than the page's own 18.
+ */
+export const HOME_CONTEXT_RAIL_WIDTH = 336;
+export const HOME_CONTEXT_RAIL_GAP = 24;
+
+/**
+ * The frame that holds Home's two panes, measured on the frame the navigation
+ * leaves, not the window: a tablet held sideways (1064 beside the open
+ * sidebar, 1200 beside the folded one), an 11-inch iPad sideways (964), the
+ * Duo's open screen beside the folded sidebar (871). Not a tablet held upright
+ * (584, 720), an unfolded fold (621) or the Duo beside the open sidebar (735).
+ * The height keeps a phone held sideways (411) to one pane whatever its width.
+ */
+export const HOME_TWO_PANE_MIN_FRAME_WIDTH = 840;
+export const HOME_TWO_PANE_MIN_FRAME_HEIGHT = 480;
+
+export type HomePanes =
+  | { panes: 1 }
+  | {
+    panes: 2;
+    /** Home's column, `HOME_FEED_COLUMN_MAX_WIDTH` as in one pane: the rail never re-lays it. */
+    columnWidth: number;
+    gap: number;
+    railWidth: number;
+    /** The pair's left edge, the column's: the pair is centred in the frame. */
+    left: number;
+    /** The rail's left edge: the column, then the gap. */
+    railLeft: number;
+  };
+
+/**
+ * One pane or two in Home's frame. In two, the 430 column, the gap and the
+ * rail stand side by side, centred together in the frame. The column's width
+ * is the one pane's, so the rail coming or going (a fold, a turn, the sidebar
+ * folded) moves the column sideways and changes no card: Home's lanes run
+ * without `maintainVisibleContentPosition`, and a card that changed height
+ * would move the reader off their post.
+ */
+export function homePanes(frameWidth: number, frameHeight: number): HomePanes {
+  if (frameWidth < HOME_TWO_PANE_MIN_FRAME_WIDTH || frameHeight < HOME_TWO_PANE_MIN_FRAME_HEIGHT) return { panes: 1 };
+  const columnWidth = HOME_FEED_COLUMN_MAX_WIDTH;
+  const left = (frameWidth - (columnWidth + HOME_CONTEXT_RAIL_GAP + HOME_CONTEXT_RAIL_WIDTH)) / 2;
+  return {
+    panes: 2,
+    columnWidth,
+    gap: HOME_CONTEXT_RAIL_GAP,
+    railWidth: HOME_CONTEXT_RAIL_WIDTH,
+    left,
+    railLeft: left + columnWidth + HOME_CONTEXT_RAIL_GAP,
+  };
+}
+
+export interface HomeColumnPlace {
+  width: number;
+  /** The room left of the column. */
+  left: number;
+  /** The room right of it: in two panes, the gap, the rail and the margin. */
+  right: number;
+}
+
+/**
+ * Where Home's column stands in its frame. In one pane, and where the rail has
+ * nothing to draw, as it always has: the same margin each side (0 on a
+ * compact window, so a phone's page, a 440pt iPhone's included, keeps the
+ * width it has always had). Beside a drawn rail, at the pair's left edge.
+ */
+export function homeColumnPlace(
+  column: HomeFeedColumn,
+  frameWidth: number,
+  panes: HomePanes,
+  railDrawn: boolean,
+): HomeColumnPlace {
+  if (panes.panes === 1 || !railDrawn) return { width: column.width, left: column.inset, right: column.inset };
+  return { width: panes.columnWidth, left: panes.left, right: frameWidth - panes.left - panes.columnWidth };
+}
+
 /** How much of the window's height a feed picture may take on a wide window. */
 export const WIDE_WINDOW_MEDIA_HEIGHT_SHARE = 0.8;
 
