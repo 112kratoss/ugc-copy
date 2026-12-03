@@ -528,6 +528,10 @@ describe('updateOwnerPostForRoute', () => {
       expect(dependencies.updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
         patch: expect.objectContaining({ visibility: 'unlisted' }),
       }));
+      // The request and the answer the contract documents for the app (review finding 15).
+      const documented = mobileApiContract.endpoints.updatePost.sharedByLink;
+      expect(documented.request).toEqual({ visibility: 'unlisted' });
+      expect(result).toMatchObject({ ok: true, body: documented.response });
     });
 
     // Listed nowhere, so held to none of the listing rules (a claimed handle and

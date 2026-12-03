@@ -1,3 +1,4 @@
+import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import { describe, expect, it, vi } from 'vitest';
 
 import { mockRequestIdPassthrough } from '@/__tests__/fixtures/request-id-passthrough';
@@ -52,6 +53,7 @@ describe('showcase post detail route adapter service', () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(response.headers.get('Cache-Control')).toBe(mobileApiContract.endpoints.getShowcasePost.responseVariants.sharedByLink.cacheControl);
   });
 
   it('serves anonymous showcase post detail with shared cache headers', async () => {

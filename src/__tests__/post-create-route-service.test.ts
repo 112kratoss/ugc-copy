@@ -430,7 +430,12 @@ describe('createOwnerPostForRoute', () => {
       database.db.posts[0].visibility = stored;
       const publish = vi.fn();
 
-      expect(await create(database, publish, { visibility: asked })).toMatchObject({ ok: true, body: { visibility: stored } });
+      const answer = await create(database, publish, { visibility: asked });
+      expect(answer).toMatchObject({ ok: true, body: { visibility: stored } });
+      if (stored === 'unlisted') {
+        const documented = mobileApiContract.endpoints.createPost.sharedByLink.response;
+        expect(answer.ok && answer.body).toEqual({ ...documented, postId: database.db.posts[0].id, showcasePath: `/showcase/${database.db.posts[0].id}`, ownerPath: `/post/${database.db.posts[0].id}/edit`, resourceBundlePath: `/showcase/${database.db.posts[0].id}#recipe` });
+      }
       expect(database.db.posts[0].visibility).toBe(stored);
       expect(publish).not.toHaveBeenCalled();
     });

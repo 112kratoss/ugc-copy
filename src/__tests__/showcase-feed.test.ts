@@ -2757,6 +2757,9 @@ describe('showcase feed', () => {
         const { getShowcaseFeedItemById } = await import('@/lib/showcase-feed');
         const item = await getShowcaseFeedItemById({ postId: 'post-link', viewerUserId: 'viewer-1' });
         expect(item).toMatchObject({ visibility: 'unlisted', canRemix: true, remixCapability: 'public', remixTarget: 'image' });
+        // As the contract pins it for the app (review finding 15).
+        const { visibility, canRemix, remixCapability, remixTarget } = mobileApiContract.endpoints.getShowcasePost.responseVariants.sharedByLink.item;
+        expect(item).toMatchObject({ visibility, canRemix, remixCapability, remixTarget });
         expect(remixAccessMocks.isLinkOnlyPostRemixClosed).toHaveBeenCalledWith(expect.anything(), {
           postId: 'post-link',
           generationId: 'gen-1',

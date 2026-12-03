@@ -2813,6 +2813,19 @@
         }
       },
       "responseVariants": {
+        "sharedByLink": {
+          "rule": "A post shared by link is read by its id by whoever holds the link, signed in or not, and by no list. Its item says visibility unlisted; it takes no comments and no new saves, shows no view count, and offers its Remix as a public post does. Its answer is private, no-store for every reader.",
+          "cacheControl": "private, no-store",
+          "item": {
+            "id": "post-link",
+            "visibility": "unlisted",
+            "viewCount": 128,
+            "isSaved": false,
+            "canRemix": true,
+            "remixCapability": "public",
+            "remixTarget": "image"
+          }
+        },
         "templateResult": {
           "success": true,
           "item": {
@@ -3663,6 +3676,21 @@
         "ownerPath": "/posts/post-1",
         "resourceBundlePath": "/marketplace/resources/resource-1",
         "message": "Post created."
+      },
+      "sharedByLink": {
+        "rule": "A create that asks for unlisted makes a post shared by link (\"Anyone with the link\"), answered in the shape of any create with that visibility and the path its link opens. A replay of its key answers the post with the visibility it has, whichever of public and unlisted the retry asks for.",
+        "request": {
+          "visibility": "unlisted"
+        },
+        "response": {
+          "success": true,
+          "postId": "post-1",
+          "visibility": "unlisted",
+          "showcasePath": "/showcase/post-1",
+          "ownerPath": "/post/post-1/edit",
+          "resourceBundlePath": "/showcase/post-1#recipe",
+          "resourceBundleStatus": null
+        }
       },
       "idempotency": {
         "header": "Idempotency-Key",
@@ -4669,6 +4697,7 @@
       "path": "/api/posts",
       "auth": "required",
       "cacheControl": "private, no-store",
+      "visibilityValues": ["public", "unlisted", "private"],
       "response": {
         "success": true,
         "posts": [
@@ -4752,6 +4781,7 @@
       "path": "/api/posts/:postId",
       "auth": "required",
       "cacheControl": "private, no-store",
+      "visibilityValues": ["public", "unlisted", "private"],
       "response": {
         "success": true,
         "post": {
@@ -4857,6 +4887,18 @@
           }
         ],
         "referencesNotCopied": 0
+      },
+      "sharedByLink": {
+        "rule": "A post set to \"Anyone with the link\" (stored unlisted, owner 2026-12-02) is answered with that visibility and the path its link opens. It is in no feed, search, profile or sitemap; making it private takes the link back.",
+        "request": {
+          "visibility": "unlisted"
+        },
+        "response": {
+          "success": true,
+          "postId": "post-1",
+          "visibility": "unlisted",
+          "showcasePath": "/showcase/post-1"
+        }
       },
       "errors": {
         "postDeleted": {

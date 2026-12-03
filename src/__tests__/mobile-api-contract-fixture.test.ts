@@ -1,6 +1,8 @@
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
+import { POST_VISIBILITY_CHOICES } from '../../ugc-mobile/lib/post-publish-policy/post-visibility';
+
 import { getAppVersionRouteResponse } from '@/lib/app-version-route-adapter-service';
 import { setBackendLogSink, type BackendLogRecord } from '@/lib/backend-logger';
 import { getCreditHistoryRouteResponse } from '@/lib/credit-history-route-adapter-service';
@@ -503,6 +505,16 @@ describe('shared mobile API v1 contract fixture', () => {
       expect(shape.viewCount).toBe(128);
       expect(postViewCountLabels(shape)).toEqual({ count: 128, compact: '128', visible: '128 views', spoken: '128 views' });
     }
+  });
+
+  // "Anyone with the link" (owner, 2026-12-02): the owner reads say a post's visibility in one of
+  // three stored words, and a post shared by link shows no view count (review finding 15).
+  it('pins the three visibilities an owner read answers, and no views on a post shared by link', () => {
+    expect(contract.endpoints.listOwnerPosts.visibilityValues).toEqual([...POST_VISIBILITY_CHOICES]);
+    expect(contract.endpoints.getOwnerPost.visibilityValues).toEqual([...POST_VISIBILITY_CHOICES]);
+    const shared = contract.endpoints.getShowcasePost.responseVariants.sharedByLink.item;
+    expect(shared.visibility).toBe('unlisted');
+    expect(postViewCountLabels(shared)).toBeNull();
   });
 
   it('answers the creator page with each post\'s views and the total, as the fixture pins', async () => {
