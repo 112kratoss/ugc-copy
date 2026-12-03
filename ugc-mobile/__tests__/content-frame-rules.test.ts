@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import { appShellFor } from '../lib/app-shell-layout';
 import { profileGridLayout } from '../lib/profile-grid-layout';
-import { feedMediaMaxHeight, homeFeedColumn, readableColumnInset, readableColumnWidth } from '../lib/readable-column';
+import {
+  feedMediaMaxHeight,
+  homeColumnPlace,
+  homeFeedColumn,
+  homePanes,
+  readableColumnInset,
+  readableColumnWidth,
+} from '../lib/readable-column';
 import { SHOWCASE_GRID_PADDING, getShowcaseGridLayout, showcaseCardWidth } from '../lib/showcase-feed-view-model';
 import { readableColumnMaxWidth, windowClassFor } from '../lib/window-class';
 
@@ -152,6 +159,44 @@ describe('what a tab screen draws beside the navigation', () => {
       const tile = profileGridLayout(frame.width, frame.windowClass).tileWidth;
       expect(tile).toBeGreaterThanOrEqual(110);
       expect(tile).toBeLessThanOrEqual(160);
+    },
+  );
+
+  /**
+   * Home's two panes (W2): its 430 column with the context rail beside it, in a
+   * frame 840 wide and 480 tall or more, measured on the frame the navigation
+   * leaves. The windows are the plan's: a tablet held sideways and upright (and
+   * the emulator's, whose cutout takes 75), the unfolded fold beside the rail,
+   * the Duo's open screen and an 11-inch iPad sideways, a phone held sideways.
+   */
+  it.each([
+    { window: { width: 1280, height: 800 }, leftInset: 0, sidebarFolded: false, frame: 1064, panes: 2 },
+    { window: { width: 1280, height: 800 }, leftInset: 0, sidebarFolded: true, frame: 1200, panes: 2 },
+    { window: { width: 1280, height: 800 }, leftInset: 75, sidebarFolded: false, frame: 989, panes: 2 },
+    { window: { width: 1280, height: 800 }, leftInset: 75, sidebarFolded: true, frame: 1125, panes: 2 },
+    { window: { width: 800, height: 1280 }, leftInset: 0, sidebarFolded: false, frame: 584, panes: 1 },
+    { window: { width: 800, height: 1280 }, leftInset: 0, sidebarFolded: true, frame: 720, panes: 1 },
+    { window: { width: 701, height: 841 }, leftInset: 0, sidebarFolded: false, frame: 621, panes: 1 },
+    { window: { width: 951, height: 669 }, leftInset: 0, sidebarFolded: false, frame: 735, panes: 1 },
+    { window: { width: 951, height: 669 }, leftInset: 0, sidebarFolded: true, frame: 871, panes: 2 },
+    { window: { width: 1180, height: 820 }, leftInset: 0, sidebarFolded: false, frame: 964, panes: 2 },
+    { window: { width: 923, height: 411 }, leftInset: 66, sidebarFolded: false, frame: 777, panes: 1 },
+  ])(
+    "gives Home $panes pane(s) in a frame of $frame ($window.width×$window.height)",
+    ({ window, leftInset, sidebarFolded, frame: expected, panes }) => {
+      const { frame } = appShellFor(window, { leftInset, sidebarFolded });
+      expect(frame.width).toBe(expected);
+      const layout = homePanes(frame.width, frame.height);
+      expect(layout.panes).toBe(panes);
+      const column = homeFeedColumn(frame.width, frame.windowClass);
+      const place = homeColumnPlace(column, frame.width, layout, true);
+      // 430 either way: the rail moves the column sideways and never re-lays it.
+      expect(place.width).toBe(430);
+      expect(homeColumnPlace(column, frame.width, layout, false)).toEqual({ width: 430, left: column.inset, right: column.inset });
+      if (layout.panes === 2) {
+        expect(place.left + place.width + layout.gap).toBe(layout.railLeft);
+        expect(layout.railLeft + layout.railWidth + place.left).toBeCloseTo(frame.width, 6);
+      }
     },
   );
 

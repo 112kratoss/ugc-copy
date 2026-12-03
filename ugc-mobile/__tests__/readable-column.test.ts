@@ -6,8 +6,14 @@ import { describe, expect, it } from 'vitest';
 import {
   capMediaFrame,
   feedMediaMaxHeight,
+  HOME_CONTEXT_RAIL_GAP,
+  HOME_CONTEXT_RAIL_WIDTH,
   HOME_FEED_COLUMN_MAX_WIDTH,
+  HOME_TWO_PANE_MIN_FRAME_HEIGHT,
+  HOME_TWO_PANE_MIN_FRAME_WIDTH,
+  homeColumnPlace,
   homeFeedColumn,
+  homePanes,
   readableColumnInset,
   readableColumnWidth,
   WIDE_WINDOW_MEDIA_HEIGHT_SHARE,
@@ -72,6 +78,72 @@ describe("Home's column", () => {
     for (let width = MEDIUM_WINDOW_MIN_WIDTH; width <= 2400; width += 7) {
       expect(homeFeedColumn(width).width).toBe(430);
     }
+  });
+});
+
+describe("Home's two panes: the column and the context rail", () => {
+  it("takes the web's rail and gap: 336 beside the column, 24 between, 790 in all", () => {
+    expect(HOME_CONTEXT_RAIL_WIDTH).toBe(336);
+    expect(HOME_CONTEXT_RAIL_GAP).toBe(24);
+    expect(HOME_FEED_COLUMN_MAX_WIDTH + HOME_CONTEXT_RAIL_GAP + HOME_CONTEXT_RAIL_WIDTH).toBe(790);
+    expect(HOME_TWO_PANE_MIN_FRAME_WIDTH).toBe(840);
+    expect(HOME_TWO_PANE_MIN_FRAME_HEIGHT).toBe(480);
+  });
+
+  it('holds one pane in a frame under 840 wide or under 480 tall', () => {
+    // Tablet upright beside the open and folded sidebar, unfolded beside the
+    // rail, the Duo's open screen beside the open sidebar, a frame a point short
+    // each way, and a phone held sideways.
+    for (const [width, height] of [[584, 1280], [720, 1280], [621, 841], [735, 669], [839, 800], [1064, 479], [777, 411]]) {
+      expect(homePanes(width, height)).toEqual({ panes: 1 });
+    }
+  });
+
+  it('lays the 430 column, the gap and the rail side by side, centred together in the frame', () => {
+    const pair = (left: number) => ({ panes: 2, columnWidth: 430, gap: 24, railWidth: 336, left, railLeft: left + 454 });
+    // A tablet held sideways beside the open and the folded sidebar, then the
+    // same on this emulator with its 75pt cutout, the Duo's open screen beside
+    // the folded sidebar, an 11-inch iPad beside the open one, and the floor.
+    expect(homePanes(1064, 800)).toEqual(pair(137));
+    expect(homePanes(1200, 800)).toEqual(pair(205));
+    expect(homePanes(989, 800)).toEqual(pair(99.5));
+    expect(homePanes(1125, 800)).toEqual(pair(167.5));
+    expect(homePanes(871, 669)).toEqual(pair(40.5));
+    expect(homePanes(964, 820)).toEqual(pair(87));
+    expect(homePanes(840, 480)).toEqual(pair(25));
+  });
+
+  it('never changes the column when the rail comes or goes: 430 wide, the pair as far from each edge', () => {
+    for (let width = HOME_TWO_PANE_MIN_FRAME_WIDTH; width <= 2400; width += 7) {
+      const panes = homePanes(width, 800);
+      if (panes.panes !== 2) throw new Error(`one pane at ${width}`);
+      expect(panes.columnWidth).toBe(homeFeedColumn(width, 'expanded').width);
+      expect(panes.left).toBeCloseTo(width - (panes.railLeft + panes.railWidth), 6);
+      expect(panes.left).toBeGreaterThanOrEqual(25);
+    }
+  });
+
+  it('never gives a phone two panes, upright or sideways', () => {
+    for (const width of COMPACT_WIDTHS) {
+      for (const height of [411, 480, 640, 923, 1000]) {
+        expect(homePanes(width, height)).toEqual({ panes: 1 });
+      }
+    }
+  });
+
+  it("places the column as today in one pane, and at the pair's left edge beside a drawn rail", () => {
+    // One pane: the same margin on each side as Home has always drawn, a
+    // compact window's 0 included (an iPhone Pro Max is 440 wide: its top bar
+    // keeps the whole width).
+    for (const width of [...COMPACT_WIDTHS, 600, 701, 800, 1064]) {
+      const column = homeFeedColumn(width);
+      expect(homeColumnPlace(column, width, { panes: 1 }, true)).toEqual({ width: column.width, left: column.inset, right: column.inset });
+    }
+    // Two panes: the column at the pair's left edge, the gap and the rail at its right.
+    expect(homeColumnPlace(homeFeedColumn(1064), 1064, homePanes(1064, 800), true)).toEqual({ width: 430, left: 137, right: 497 });
+    expect(homeColumnPlace(homeFeedColumn(871, 'expanded'), 871, homePanes(871, 669), true)).toEqual({ width: 430, left: 40.5, right: 400.5 });
+    // A rail with nothing to draw is not drawn, and the column is centred as today.
+    expect(homeColumnPlace(homeFeedColumn(1064), 1064, homePanes(1064, 800), false)).toEqual({ width: 430, left: 317, right: 317 });
   });
 });
 
