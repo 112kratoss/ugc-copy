@@ -1086,7 +1086,7 @@ describe('MagicTabBar beside the tab screens', () => {
     expect(tree.root.findByProps({ accessibilityLabel: 'Open create menu' }).props.accessibilityState).toMatchObject({ expanded: true });
 
     press(tree, 'Generate');
-    expect(navigation.jumpTo).toHaveBeenCalledWith('creator');
+    expect(navigation.navigateToTab).toHaveBeenCalledWith('creator-key');
   });
 
   it("keeps the dock's sheet on a phone's window", () => {

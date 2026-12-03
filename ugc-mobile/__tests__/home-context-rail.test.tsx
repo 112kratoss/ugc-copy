@@ -61,7 +61,7 @@ vi.mock('@/lib/theme-context', async () => {
   const { themes } = await import('../lib/theme');
   return { useAppTheme: () => themes.dark };
 });
-vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => true }));
 vi.mock('@/lib/auth', () => ({ useAuth: () => session }));
 vi.mock('@/lib/welcome-promise', () => ({ useWelcomePromise: () => shell.welcomePromise }));
 vi.mock('@/lib/use-active-generations', () => ({ useActiveGenerationCount: () => shell.activeCount }));
