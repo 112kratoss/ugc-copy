@@ -150,7 +150,7 @@ export function creatorGridLayout(windowWidth: number): CreatorGridLayout {
     return {
       columns: CREATOR_GRID.compact,
       listPadding: padding,
-      tileWidth: Math.floor((pageWidth - padding * 2 - CREATOR_GRID_GAP) / 2),
+      tileWidth: creatorTileWidthInGrid(pageWidth - padding * 2, CREATOR_GRID.compact),
       listMaxWidth: CREATOR_PHONE_PAGE_MAX_WIDTH,
     };
   }
@@ -158,7 +158,41 @@ export function creatorGridLayout(windowWidth: number): CreatorGridLayout {
   return {
     columns,
     listPadding: CREATOR_WIDE_PADDING,
-    tileWidth: Math.floor((windowWidth - CREATOR_WIDE_PADDING * 2) / columns - CREATOR_GRID_GAP),
+    tileWidth: creatorTileWidthInGrid(windowWidth - CREATOR_WIDE_PADDING * 2, columns),
     listMaxWidth: null,
   };
+}
+
+/** A creator tile's picture is 4:5: 1.25 times as tall as the tile is wide (`CreatorPostTile`). */
+export const CREATOR_TILE_PICTURE_ASPECT = 1.25;
+
+/** A creator page's grid: how wide its columns stand together (the list's width inside its padding), and how many. */
+export type CreatorGridShape = { width: number; columns: number };
+
+/**
+ * How wide a creator tile is in a grid `gridWidth` across in `columns`
+ * columns, read from the grid alone (what FlashList knows of the page). A
+ * phone's page lays its tiles and the gaps between them across the grid; a
+ * wider window gives each column a tile a gap narrower than it. A phone's grid
+ * is never as wide as its page (430), a wider window's at least 568 (600 less
+ * its padding), so the grid's width tells the two apart.
+ */
+export function creatorTileWidthInGrid(gridWidth: number, columns: number) {
+  if (gridWidth <= CREATOR_PHONE_PAGE_MAX_WIDTH) {
+    return Math.floor((gridWidth - CREATOR_GRID_GAP * (columns - 1)) / columns);
+  }
+  return Math.floor(gridWidth / columns - CREATOR_GRID_GAP);
+}
+
+/**
+ * How tall a creator page's cell, measured `height` tall in the grid `from`,
+ * stands in the grid `to`: the picture follows the tile's width, and the
+ * caption and the gap under it stay as measured. The page's estimate for the
+ * cells it drew before a fold, an unfold or a turn (`keyedGridData`): one that
+ * is off moves what is on screen when the reader scrolls back up to the cell.
+ */
+export function creatorCellHeightAtWidth(height: number, from: CreatorGridShape, to: CreatorGridShape) {
+  const picture = ({ width, columns }: CreatorGridShape) =>
+    Math.round(creatorTileWidthInGrid(width, columns) * CREATOR_TILE_PICTURE_ASPECT);
+  return Math.max(0, height + picture(to) - picture(from));
 }

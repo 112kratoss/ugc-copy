@@ -53,9 +53,10 @@ import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
 import { env } from '@/lib/env';
 import { formatCompactCount } from '@/lib/home-view-model';
 import { MediaZoomSourceView, MediaZoomSurface, useMediaZoomSource } from '@/components/media-zoom';
-import { CREATOR_GRID_GAP, creatorGridLayout } from '@/lib/profile-grid-layout';
+import { CREATOR_GRID_GAP, CREATOR_TILE_PICTURE_ASPECT, creatorCellHeightAtWidth, creatorGridLayout } from '@/lib/profile-grid-layout';
 import { readableColumnMaxWidth } from '@/lib/window-class';
-import { installKeyedMasonryLayouts } from '@/lib/keyed-masonry-layouts';
+import { installKeyedMasonryLayouts, keyedGridData } from '@/lib/keyed-masonry-layouts';
+import { useKeyedMasonryPlace } from '@/lib/use-keyed-masonry-place';
 import { mediaItemAspectRatio, showcaseMediaZoomPreview } from '@/lib/media-zoom-transition';
 import { buildImmersiveShowcaseItems, showcaseFeedItemOpenHref } from '@/lib/immersive-preview-view-model';
 import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
@@ -89,14 +90,17 @@ const CREATOR_PROFILE_PAGES: ProfilePageAdapter<CreatorProfileResponse, Showcase
 };
 const LOAD_MORE_COOLDOWN_MS = 800;
 /** A grid tile's picture is 4:5 across the tile, over a caption block at least this tall (`CreatorPostTile`). */
-const TILE_PICTURE_ASPECT = 1.25;
+const TILE_PICTURE_ASPECT = CREATOR_TILE_PICTURE_ASPECT;
 /** Where a text tile's writing starts when a recipe chip sits in its top corner. */
 const TEXT_PLATE_TOP_UNDER_CHIP = 44;
 const TILE_CAPTION_MIN_HEIGHT = 92;
+/** FlashList's own place keeping, off: the page keeps its reader's place (`gridItems`). One object, so the prop never changes. */
+const KEEPS_OWN_PLACE = { disabled: true } as const;
 
-// Rule 5 of lib/keyed-masonry-layouts.ts keeps the grid's place through a fold,
-// an unfold or a turn. Metro evaluates a module only when it is first used, so
-// the patch is installed with this screen, not left to Explore's first visit.
+// Rules 3 and 4 of lib/keyed-masonry-layouts.ts keep the grid's place through a
+// fold, an unfold, a turn or a change of density, and when posts arrive or
+// leave. Metro evaluates a module only when it is first used, so the patch is
+// installed with this screen, not left to Explore's first visit.
 installKeyedMasonryLayouts();
 
 type CreatorTool = CreatorProfileStats['toolsUsed'][number];
@@ -157,10 +161,10 @@ export function CreatorProfileScreen({
   const { askAgainIn, cancel: cancelAskAgain } = useAskAgainAfterCooldown(requestNextPageRef);
   const bottomInset = resolvedBottomInset(insets.bottom);
   // Two columns on a phone's page, as always; more across a wider window, each
-  // tile about a phone's (`lib/profile-grid-layout.ts`). A change of columns
-  // keeps the reader's place through FlashList's own
-  // `maintainVisibleContentPosition`, which this list leaves on, with rule 5 of
-  // `lib/keyed-masonry-layouts.ts` drawing the tiles where its correction lands.
+  // tile about a phone's (`lib/profile-grid-layout.ts`). The reader's place is
+  // kept by the page's own offset, as Explore's is (`gridItems` below), not by
+  // FlashList's `maintainVisibleContentPosition`, which this list turns off: on
+  // Android a change of density sent it to the top or past the end.
   const { columns, listPadding: horizontalPadding, tileWidth, listMaxWidth } = creatorGridLayout(width);
   // The header, the tabs and the rows that read across sit in the readable
   // column of a wider window, centred over the grid.
@@ -209,6 +213,20 @@ export function CreatorProfileScreen({
       ...(content.length ? content : [{ kind: 'empty', key: 'empty', tab: activeTab } as const]),
     ];
   }, [activeTab, blockedByViewer, columns, currentTabItems, data?.stats?.toolsUsed, hasPage]);
+  // Named as this tab's posts: when posts arrive or leave above the screen,
+  // the list follows the reader's post, and a fold, an unfold, a turn or a
+  // change of density brings the reader back to it, each cell drawn before
+  // the change estimated at the new width by the page's own tile
+  // (lib/keyed-masonry-layouts.ts, rules 3 and 4). Another tab is another feed.
+  const gridItems = useMemo(
+    () => keyedGridData(listItems, `creator:${username}:${activeTab}`, creatorCellHeightAtWidth),
+    [activeTab, listItems, username],
+  );
+  const gridPlace = useKeyedMasonryPlace(listRef, gridItems, width);
+  const handleContentSizeChange = useCallback((contentWidth: number, contentHeight: number) => {
+    keepScrollWithinContent(contentWidth, contentHeight);
+    gridPlace.onContentSizeChange();
+  }, [gridPlace, keepScrollWithinContent]);
 
   // Coming back to the screen, or following, refreshes the first page and
   // merges it over the cached pages (the profile dashboard's pattern, audit
@@ -669,13 +687,19 @@ export function CreatorProfileScreen({
       <FlashList
         keyboardShouldPersistTaps="never"
         ref={listRef}
-        data={listItems}
+        data={gridItems}
         drawDistance={900}
         extraData={`${activeTab}:${activeVideoItemId ?? ''}:${isFocused}`}
         getItemType={(item) => item.kind}
         keyExtractor={(item) => item.key}
+        // The place is the page's to keep (`gridItems`): FlashList's own
+        // correction moved through a view a million points down the content,
+        // which a change of density on Android moved by thousands of points.
+        maintainVisibleContentPosition={KEEPS_OWN_PLACE}
         numColumns={columns}
-        onContentSizeChange={keepScrollWithinContent}
+        onContentSizeChange={handleContentSizeChange}
+        onScroll={(event) => gridPlace.onScroll(event.nativeEvent.contentOffset.y)}
+        onScrollBeginDrag={gridPlace.onScrollBeginDrag}
         onEndReached={requestNextPage}
         // Two screens of runway: a third of one ran out under a fling on the
         // profile grid (feel audit 2026-11-27).

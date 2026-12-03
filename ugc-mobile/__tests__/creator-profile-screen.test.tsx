@@ -13,6 +13,7 @@ import { UNBLOCK_CONFIRM_MESSAGE } from '@/lib/blocked-users-view-model';
 import type { ImmersiveSourceData } from '@/lib/immersive-preview-source-data';
 import type { NativeMenuAction, NativeMenuModel } from '@/lib/native-menu';
 import type { CreatorProfileResponse, ShowcaseFeedItem, ShowcaseFeedResponse } from '@/lib/types';
+import { creatorCellHeightAtWidth } from '@/lib/profile-grid-layout';
 
 type MockProps = { children?: React.ReactNode } & Record<string, unknown>;
 
@@ -41,7 +42,15 @@ const mocks = vi.hoisted(() => ({
     numColumns: undefined as number | undefined,
     style: undefined as Record<string, unknown> | undefined,
     overrideItemLayout: undefined as ((layout: { span?: number }, item: { kind: string }) => void) | undefined,
+    data: undefined as unknown[] | undefined,
+    maintainVisibleContentPosition: undefined as unknown,
+    onScroll: undefined as ((event: { nativeEvent: { contentOffset: { y: number } } }) => void) | undefined,
+    onScrollBeginDrag: undefined as (() => void) | undefined,
+    onContentSizeChange: undefined as ((width: number, height: number) => void) | undefined,
   },
+  // The grid's own place-keeping (`lib/use-keyed-masonry-place.ts`), as the page drives it.
+  place: { onScroll: vi.fn(), onScrollBeginDrag: vi.fn(), onContentSizeChange: vi.fn(), owe: vi.fn(), oweResize: vi.fn(), stop: vi.fn() },
+  keyedGridData: vi.fn((data: unknown[]) => data),
   /** Each picture as it mounts: a header drawn again would mount its avatar again. */
   imageMounts: [] as string[],
 }));
@@ -98,7 +107,16 @@ vi.mock('@shopify/flash-list', () => ({
     numColumns?: number;
     style?: Record<string, unknown>;
     overrideItemLayout?: (layout: { span?: number }, item: { kind: string }) => void;
+    maintainVisibleContentPosition?: unknown;
+    onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
+    onScrollBeginDrag?: () => void;
+    onContentSizeChange?: (width: number, height: number) => void;
   }) => {
+    mocks.list.data = props.data;
+    mocks.list.maintainVisibleContentPosition = props.maintainVisibleContentPosition;
+    mocks.list.onScroll = props.onScroll;
+    mocks.list.onScrollBeginDrag = props.onScrollBeginDrag;
+    mocks.list.onContentSizeChange = props.onContentSizeChange;
     mocks.list.stickyHeaderIndices = props.stickyHeaderIndices;
     mocks.list.numColumns = props.numColumns;
     mocks.list.style = props.style;
@@ -113,6 +131,12 @@ vi.mock('@shopify/flash-list', () => ({
 }));
 
 vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => true }));
+vi.mock('@/lib/keyed-masonry-layouts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/keyed-masonry-layouts')>()),
+  keyedGridData: mocks.keyedGridData,
+}));
+const useKeyedMasonryPlace = vi.hoisted(() => vi.fn((..._args: unknown[]) => mocks.place));
+vi.mock('@/lib/use-keyed-masonry-place', () => ({ useKeyedMasonryPlace }));
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
@@ -561,6 +585,39 @@ describe('the grid by the window', () => {
     // The header's card and the tabs, each centred in 640.
     expect(readableColumns(tree)).toHaveLength(2);
     expect(readableColumns(tree)[0].props.style).toMatchObject({ width: '100%', alignSelf: 'center' });
+  });
+
+  // C4 (2026-12-03): FlashList's own correction lost the reader's place on a
+  // change of density (Android's Display size). The grid keeps it as Explore
+  // keeps its own: by the list's offset, the correction off
+  // (`flash-list-keyed-grid.test.ts`).
+  it("keeps the reader's place by its own offset, with FlashList's correction off", async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage());
+    await renderScreen(newQueryClient());
+
+    expect(mocks.list.maintainVisibleContentPosition).toEqual({ disabled: true });
+    // The list's rows are named as this creator's grid, by its tab, with the
+    // tiles' own estimate of their height at another width.
+    expect(mocks.keyedGridData).toHaveBeenLastCalledWith(mocks.list.data, 'creator:luna:creations', creatorCellHeightAtWidth);
+    expect(useKeyedMasonryPlace).toHaveBeenLastCalledWith(expect.anything(), mocks.list.data, 390);
+
+    mocks.list.onScroll?.({ nativeEvent: { contentOffset: { y: 812 } } });
+    expect(mocks.place.onScroll).toHaveBeenCalledWith(812);
+    mocks.list.onScrollBeginDrag?.();
+    expect(mocks.place.onScrollBeginDrag).toHaveBeenCalledTimes(1);
+    mocks.list.onContentSizeChange?.(390, 4000);
+    expect(mocks.place.onContentSizeChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows the window it is drawn in: an unfold is a change of width the place hook is given', async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage());
+    const queryClient = newQueryClient();
+    const tree = await renderScreen(queryClient);
+    mocks.width = 701;
+    await act(async () => {
+      tree.update(screen(queryClient));
+    });
+    expect(useKeyedMasonryPlace).toHaveBeenLastCalledWith(expect.anything(), mocks.list.data, 701);
   });
 });
 
