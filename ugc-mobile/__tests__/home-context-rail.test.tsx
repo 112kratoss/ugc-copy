@@ -205,13 +205,21 @@ describe("Home's context rail, signed in", () => {
     ]);
   });
 
-  it('gives every control a 44pt target and fits its tiles to the rail', async () => {
+  it('gives every control a 44pt hit region and fits its tiles to the rail', async () => {
     const tree = await renderRail();
 
+    // The region that answers a tap: the control's height and any slop around it (lib/hit-target.ts).
     for (const node of pressables(tree)) {
       const style = node.props.style as { minHeight?: number; height?: number; width?: number };
-      expect(style.minHeight ?? style.height ?? 0, node.props.accessibilityLabel as string).toBeGreaterThanOrEqual(MIN_HIT_TARGET_PT);
+      const slop = node.props.hitSlop as { top?: number; bottom?: number } | undefined;
+      const region = (style.minHeight ?? style.height ?? 0) + (slop?.top ?? 0) + (slop?.bottom ?? 0);
+      expect(region, node.props.accessibilityLabel as string).toBeGreaterThanOrEqual(MIN_HIT_TARGET_PT);
     }
+    // Every block's title sits at its card's top, as the sign-up card's does: no row is held taller for See all.
+    const headingRows = byType(tree, 'view').filter((node) => node.findAll((child) => child.props.heading === true && child.props.variant === 'cardTitle').length === 1
+      && node.props.style && (node.props.style as { flexDirection?: string }).flexDirection === 'row');
+    expect(headingRows.length).toBeGreaterThan(0);
+    for (const row of headingRows) expect((row.props.style as { minHeight?: number }).minHeight).toBeUndefined();
     const tiles = pressables(tree).filter((node) => (node.props.style as { width?: number }).width);
     const rowWidth = tiles.slice(0, 3).reduce((sum, node) => sum + (node.props.style as { width: number }).width, 0) + 2 * 8;
     expect(rowWidth).toBeLessThanOrEqual(HOME_CONTEXT_RAIL_WIDTH - 2 - 32);

@@ -11,6 +11,7 @@ import { AppText, Card, PrimaryButton, SecondaryButton } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { getGenerationKind, getGenerationLabel } from '@/lib/generation-media';
+import { verticalHitSlop } from '@/lib/hit-target';
 import {
   HOME_RAIL_RECENT_LIMIT,
   homeRailBlocks,
@@ -234,10 +235,15 @@ function SignUpCard({ promiseWelcomeCredits }: { promiseWelcomeCredits: boolean 
   );
 }
 
+/**
+ * A block's title, with its See all on the same line. The line is the title's
+ * own height, so every block's title sits at its card's top as the sign-up
+ * card's does, and See all reaches 44pt by slop (`lib/hit-target.ts`).
+ */
 function BlockHeading({ title, action }: { title: string; action?: { label: string; hint: string; onPress: () => void } }) {
   const theme = useAppTheme();
   return (
-    <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: appTheme.spacing.compact }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: appTheme.spacing.compact }}>
       <AppText heading variant="cardTitle" numberOfLines={1} style={{ flexShrink: 1 }}>{title}</AppText>
       {action ? (
         <Pressable
@@ -245,8 +251,9 @@ function BlockHeading({ title, action }: { title: string; action?: { label: stri
           accessibilityLabel={action.label}
           accessibilityHint={action.hint}
           onPress={action.onPress}
+          hitSlop={verticalHitSlop(appTheme.type.cardTitle.lineHeight)}
           style={({ pressed }) => ({
-            minHeight: 44,
+            minHeight: appTheme.type.cardTitle.lineHeight,
             flexDirection: 'row',
             alignItems: 'center',
             gap: 2,
