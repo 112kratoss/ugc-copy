@@ -71,6 +71,7 @@ import {
     getRemixRestoreWarning,
     readRemixInputSlots,
     isRemixResultReference,
+    remixSourcePostField,
 } from '@/lib/remix-source-client';
 import {
     remixInputSlotAction,
@@ -1325,6 +1326,7 @@ function MotionCreator({
                 prompt,
                 inputs: runInputs.map((input) => ({ ...input, ...sent[input.kind] })),
                 sourceGenerationId: remixId || undefined,
+                ...remixSourcePostField(remixId, remixPostId),
                 catalogRevision: modelCatalog.catalog?.revision ?? '',
             }, quoteState);
             const start: PendingWebStart = {

@@ -220,6 +220,8 @@ export interface CatalogGenerationRequest {
   shots?: CatalogGenerationShot[];
   inputs: CatalogGenerationInputAsset[];
   sourceGenerationId?: string | null;
+  /** The post a remix was opened from: asked for when the original is shared by link only. */
+  sourcePostId?: string | null;
   /** The price the creator was shown for this run: the server refuses a start it prices above it. */
   expectedCostCredits?: number;
 }

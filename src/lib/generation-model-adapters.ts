@@ -44,6 +44,11 @@ export type CatalogGenerationRequestPayload = {
   shots?: CatalogGenerationShot[];
   inputs?: CatalogGenerationInputAsset[];
   sourceGenerationId?: string | null;
+  /**
+   * The post a remix came from (the creator page's `remixPost`). A creation shared by link is a
+   * source only to a start that names its post (`source-generation.ts`); a public one needs none.
+   */
+  sourcePostId?: string | null;
   /** The price the creator was shown for the run, in whole credits: the most a start charges. */
   expectedCostCredits?: number;
 };
