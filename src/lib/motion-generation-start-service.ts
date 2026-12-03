@@ -13,7 +13,7 @@ import {
 import { MOTION_MODELS, type MotionModelId } from '@/lib/models';
 import { referenceMediaLengthViolation } from '@/lib/provider-input-limits';
 import { normalizeRemixMediaAssetDescriptor } from '@/lib/remix-source';
-import { resolveSourceGenerationId } from '@/lib/source-generation';
+import { readSourcePostId, resolveSourceGenerationId } from '@/lib/source-generation';
 import { ReferenceDurationChangedError } from '@/lib/unified-generation-start-service';
 import { probeMediaDurationSeconds } from '@/lib/video-rendition';
 
@@ -82,8 +82,9 @@ async function measureReferenceVideoSeconds(
   referenceVideoUrl: string,
   userId: string,
   recipeCopyReads: RecipeCopyReads,
+  sourcePostId: string | null,
 ): Promise<{ source: string; seconds: number }> {
-  const source = await resolveGenerationMediaSource(supabase, referenceVideoUrl, userId, { recipeCopyReads });
+  const source = await resolveGenerationMediaSource(supabase, referenceVideoUrl, userId, { recipeCopyReads, sourcePostId });
   const measured = /^https:\/\//i.test(source) ? await probeMediaDurationSeconds(source) : null;
   if (measured === null || !Number.isFinite(measured) || measured <= 0) {
     throw new MotionGenerationStartValidationError(
@@ -138,11 +139,14 @@ export async function startMotionGenerationForRoute({
   // The price the caller was shown, for the length it reported.
   const quote = await quoteAtDuration(requestedDuration, readOptionalString(body.catalogRevision));
 
+  // The post the start says it came from: the key to a creation shared by link, for the remix's
+  // credit here and for the creator's files the run reads (`GenerationMediaSourceOptions`).
+  const sourcePostId = readSourcePostId(body.sourcePostId);
   const sourceGenerationId = await resolveSourceGenerationId(
     adminSupabase,
     userId,
     selectedSourceGenerationId,
-    { callerIsGuest },
+    { callerIsGuest, sourcePostId },
   );
 
   await enforceBackendRateLimit(adminSupabase, {
@@ -161,7 +165,7 @@ export async function startMotionGenerationForRoute({
     start: async (clientRequestKeyHash) => {
       // One for the start: the clip's measuring and the start's resolves share each unlock's read.
       const recipeCopyReads = createRecipeCopyReads();
-      const measured = await measureReferenceVideoSeconds(supabase, referenceVideoUrl, userId, recipeCopyReads);
+      const measured = await measureReferenceVideoSeconds(supabase, referenceVideoUrl, userId, recipeCopyReads, sourcePostId);
       const measuredSeconds = measured.seconds;
       // Kie's motion control takes a clip of 3 to 30 seconds; a shorter one was priced
       // at 3, held, and refused by the provider.
@@ -205,6 +209,7 @@ export async function startMotionGenerationForRoute({
         mode: mode === '1080p' ? '1080p' : '720p',
         prompt: readString(body.prompt, ''),
         sourceGenerationId,
+        sourcePostId,
         characterImage: normalizeRemixMediaAssetDescriptor(body.characterImage, 'image'),
         referenceVideo: normalizeRemixMediaAssetDescriptor(body.referenceVideo, 'video'),
         quotedCostCredits: billableQuote.costCredits,

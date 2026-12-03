@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -15,6 +18,7 @@ import {
   fetchRemixSource,
   REMIX_RESTORE_WARNING,
   remixSlotsInputSide,
+  remixSourcePostField,
   withoutRemixInputSlot,
 } from '@/lib/remix-source-client';
 import { hasCreatorEditedPromptDuringRemix } from '@/lib/remix-source';
@@ -289,6 +293,23 @@ describe('the read of a remix’s original', () => {
       ['/api/remix-source?id=gen-1', { headers: { Authorization: 'Bearer token-1' } }],
     ]);
   });
+
+  it('names the post a remix was opened from on its run start, and nothing for any other run', () => {
+    expect(remixSourcePostField('gen-1', 'post-1')).toEqual({ sourcePostId: 'post-1' });
+    // Studio's Remix of the creator's own creation carries no post, and needs none.
+    expect(remixSourcePostField('gen-1', null)).toEqual({});
+    expect(remixSourcePostField(null, 'post-1')).toEqual({});
+    expect(remixSourcePostField('', 'post-1')).toEqual({});
+  });
+
+  // Each creator's Generate sends it beside the creation: the E2E smoke presses the image one.
+  it.each(['create-image/CreateImageClient.tsx', 'create-video/CreateVideoClient.tsx', 'create-motion/CreateMotionClient.tsx'])(
+    'has %s send the post id with its run start',
+    (file) => {
+      const source = readFileSync(path.join(process.cwd(), 'src/app', file), 'utf8');
+      expect(source).toMatch(/sourceGenerationId[^\n]*\n\s*\.\.\.remixSourcePostField\(remixId, remixPostId\),/);
+    },
+  );
 
   it('throws on a refusal, with the server’s reason where it gave one', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429, json: async () => ({ error: 'Too many requests' }) }) as Response));

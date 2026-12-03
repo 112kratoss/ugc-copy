@@ -872,9 +872,43 @@ describe('resolveRemixAccess for a link-only post', () => {
     await expect(ask({ requestedPostId: 'post-2' }).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
   });
 
-  it('answers a run already started from it by its creation id', async () => {
-    await expect(ask({ linkOnlyAccess: 'creation-id' }).decision).resolves.toMatchObject({ allowed: true, basis: 'public' });
-    await expect(ask({ linkOnlyAccess: 'creation-id', purpose: 'reuse' }).decision).resolves.toMatchObject({ allowed: true });
+  // A run start names the post it came from (`sourcePostId`, 2026-12-03): the link is the key at
+  // the start and at its imports too, so a creation id kept from a link since ended opens nothing.
+  it('answers a run that names the post it started from', async () => {
+    await expect(ask({ sourcePostId: 'post-1' }).decision).resolves.toMatchObject({ allowed: true, basis: 'public' });
+    await expect(ask({ sourcePostId: 'post-1', purpose: 'reuse' }).decision).resolves.toMatchObject({ allowed: true });
+  });
+
+  it('refuses a run that names another post, or the post the creation was shared by before', async () => {
+    await expect(ask({ sourcePostId: 'post-0' }).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ sourcePostId: 'post-0', purpose: 'reuse' }).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('refuses a run that names no post, without reading the post', async () => {
+    const { decision, from } = ask({ purpose: 'reuse' });
+
+    await expect(decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    expect(from).not.toHaveBeenCalledWith('posts');
+  });
+
+  // A start's post id is the key to a link-only post and says nothing of a public one: a run from
+  // one post may carry a file a remix of another public post handed its maker.
+  it('leaves a public post open whatever post the run names', async () => {
+    const { client } = createClient();
+
+    await expect(resolveRemixAccess({
+      adminSupabase: client,
+      viewerUserId: 'viewer-1',
+      generation: GENERATION,
+      sourcePostId: 'post-0',
+      dependencies: notBlocked(),
+    })).resolves.toMatchObject({ allowed: true, basis: 'public' });
+  });
+
+  // The files of a recipe someone holds are theirs by the purchase, which its reader asks next
+  // (`generation-reference-copy-import.ts`): a post moved to link-only keeps what its holders got.
+  it('answers the reader of a recipe purchase by the creation', async () => {
+    await expect(ask({ linkOnlyAccess: 'purchase', purpose: 'reuse' }).decision).resolves.toMatchObject({ allowed: true });
   });
 
   it.each([
@@ -886,7 +920,7 @@ describe('resolveRemixAccess for a link-only post', () => {
     const tables = { tables: { posts: [{ ...LINK_ONLY_POST, ...change }] } };
 
     await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
-    await expect(ask({ linkOnlyAccess: 'creation-id' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ sourcePostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
   });
 
   // A public mature post's creation is never public, so the public branch refuses it; the
@@ -895,7 +929,7 @@ describe('resolveRemixAccess for a link-only post', () => {
     const tables = { tables: { posts: [{ ...LINK_ONLY_POST, is_nsfw: true }] } };
 
     await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
-    await expect(ask({ linkOnlyAccess: 'creation-id' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ sourcePostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
   });
 
   // Archiving or removing a creation takes it out of public, which closes a public post's
@@ -907,8 +941,8 @@ describe('resolveRemixAccess for a link-only post', () => {
     const tables = { tables: { generations: [{ id: 'gen-1', archived_at: null, moderation_removed_at: null, ...change }] } };
 
     await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
-    await expect(ask({ linkOnlyAccess: 'creation-id' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
-    await expect(ask({ linkOnlyAccess: 'creation-id', purpose: 'reuse' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ sourcePostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ sourcePostId: 'post-1', purpose: 'reuse' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
   });
 
   it('refuses one whose creation is gone', async () => {

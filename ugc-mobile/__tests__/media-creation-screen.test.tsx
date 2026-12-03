@@ -2120,6 +2120,9 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       expect(authState.api.startGeneration).toHaveBeenCalledTimes(1);
       expect(authState.api.startGeneration.mock.calls[0][0]).toMatchObject({
         modelId: 'seedance-2',
+        // The remix names its creation and the post it was opened from.
+        sourceGenerationId: 'gen-girl',
+        sourcePostId: 'post-girl',
         settings: expect.objectContaining({ referenceMode: 'elements', duration: 4 }),
         inputs: expect.arrayContaining([
           expect.objectContaining({ slot: 'imageReferences', url: 'https://cdn.example.com/girl.png', assetId: 'asset-girl' }),
@@ -6310,6 +6313,30 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       expect(authState.api.getRemixSourceBundle).not.toHaveBeenCalled();
       expect(readCreatorSession()).toMatchObject({ tool: 'video', outcome: 'resumed', referenceCount: 1 });
       expect(thumbnail(tree, 'My girl').props.url).toBe(good);
+    });
+
+    // An original shared by link only starts for the post id alone. A saved remix is kept under
+    // its route's post and creation, so the run it starts later still names that post.
+    it('names the post a saved remix was opened from when its run starts', async () => {
+      const saved = JSON.parse(savedRemix(signed(girlPath, Date.now() + 3_600_000)));
+      draftStorage.getItem.mockImplementation(async (key: string) => (
+        key === creationDraftStorageKey(remixDraftScope('user-123', { generationId: 'gen-girl', postId: 'post-girl' })!)
+          ? JSON.stringify({ ...saved, video: { ...saved.video, sourceGenerationId: 'gen-girl' } })
+          : null
+      ));
+      authState.api.startGeneration.mockResolvedValue({ predictionId: 'pred-1', status: 'starting' } as never);
+
+      const tree = await openRemix();
+      expect(authState.api.getRemixSourceBundle).not.toHaveBeenCalled();
+      await renderer.act(async () => { findPressableByLabelPrefix(tree.root, 'Generate ·').props.onPress(); });
+      await settle();
+
+      expect(authState.api.startGeneration).toHaveBeenCalledTimes(1);
+      expect(authState.api.startGeneration.mock.calls[0][0]).toMatchObject({
+        sourceGenerationId: 'gen-girl',
+        sourcePostId: 'post-girl',
+      });
+      tree.unmount();
     });
 
     it('renews a remix thumbnail from its source when it is retried', async () => {

@@ -233,19 +233,56 @@ describe('importSharedGenerationInputMedia', () => {
   // The review of phase 2, finding 1: the post's "Allow remixes" off stops new remixes only, so a run
   // keeps using the inputs a remix handed the viewer.
   // "Anyone with the link" (owner, 2026-12-02): a link-only post's creation is not
-  // public, and its creator's shared inputs still go to someone who remixes it.
-  it('imports a freely shared input of a link-only post, whose creation is not public', async () => {
-    const stub = createAdminStub({
+  // public, and its creator's shared inputs still go to someone who remixes it. The
+  // run names the post it started from (`sourcePostId`, 2026-12-03): the link is the key.
+  describe('a freely shared input of a link-only post, whose creation is not public', () => {
+    const linkOnlyStub = () => createAdminStub({
       generationRow: { ...SHARING_GENERATION, is_public: false, archived_at: null, moderation_removed_at: null },
       postRows: [{ ...EXPOSED_POST, visibility: 'unlisted' }],
     });
+
+    it('is imported for a run that names the post', async () => {
+      const stub = linkOnlyStub();
+      const result = await importSharedGenerationInputMedia({
+        source: SOURCE_PATH,
+        viewerUserId: VIEWER,
+        sourcePostId: 'post-9',
+        dependencies: createDependencies(stub),
+      });
+
+      expect(result).toMatchObject({ outcome: 'imported', storagePath: `generation_inputs/${DEST_PATH}` });
+    });
+
+    // Someone who once held a link knows the file's path and its creation. The post they held
+    // was deleted and the creation shared again by a new link, which they were never given.
+    it.each([
+      ['names no post', undefined],
+      ['names the post the creation was shared by before', 'post-8'],
+    ])('is refused a run that %s, and nothing is copied', async (_label, sourcePostId) => {
+      const stub = linkOnlyStub();
+      const result = await importSharedGenerationInputMedia({
+        source: SOURCE_PATH,
+        viewerUserId: VIEWER,
+        sourcePostId,
+        dependencies: createDependencies(stub),
+      });
+
+      expect(result).toEqual({ outcome: 'not-eligible' });
+      expect(stub.copy).not.toHaveBeenCalled();
+      expect(stub.createSignedUrl).not.toHaveBeenCalled();
+    });
+  });
+
+  it('imports a public post’s shared input whatever post the run names', async () => {
+    const stub = createAdminStub();
     const result = await importSharedGenerationInputMedia({
       source: SOURCE_PATH,
       viewerUserId: VIEWER,
+      sourcePostId: 'post-8',
       dependencies: createDependencies(stub),
     });
 
-    expect(result).toMatchObject({ outcome: 'imported', storagePath: `generation_inputs/${DEST_PATH}` });
+    expect(result).toMatchObject({ outcome: 'imported' });
   });
 
   it('imports nothing from a creation that is not public and whose post is private', async () => {
@@ -834,13 +871,22 @@ describe('resolveRemixResultMedia', () => {
   });
 
   // Ids are uuids: a path that names none is refused as before, not failed as a read that could be retried.
-  it('answers the result of a link-only post, whose creation is not public', async () => {
-    const stub = resultStub({
+  it('answers the result of a link-only post, whose creation is not public, to a run that names the post', async () => {
+    const linkOnlyStub = () => resultStub({
       generationRow: { ...RESULT_GENERATION, is_public: false, archived_at: null, moderation_removed_at: null },
       postRows: [{ ...VIDEO_POST, visibility: 'unlisted' }],
     });
+    const ask = (sourcePostId?: string) => resolveRemixResultMedia({
+      source: SHOWCASE_RESULT,
+      viewerUserId: VIEWER,
+      sourcePostId,
+      dependencies: createDependencies(linkOnlyStub()),
+    });
 
-    await expect(resolveResult(stub)).resolves.toMatchObject({ outcome: 'resolved' });
+    await expect(ask('post-9')).resolves.toMatchObject({ outcome: 'resolved' });
+    // The creation id alone, or the post it was shared by before, is no key (2026-12-03).
+    await expect(ask()).resolves.toEqual({ outcome: 'not-eligible' });
+    await expect(ask('post-8')).resolves.toEqual({ outcome: 'not-eligible' });
   });
 
   it('refuses a path whose creation or owner segment is no uuid', async () => {

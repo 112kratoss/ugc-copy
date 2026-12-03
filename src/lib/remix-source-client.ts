@@ -190,6 +190,20 @@ export async function fetchRemixSource(
   return data;
 }
 
+/**
+ * The post a remix's run start names (`sourcePostId`): the post the creator page was opened from,
+ * its URL's `remixPost`, sent beside the creation (`sourceGenerationId`) and never without one.
+ * A creation shared by link is a source only to a start that names the post it is shared by now
+ * (`source-generation.ts`), so the link is the key at Generate as it is at Remix. A remix of the
+ * caller's own creation, opened from Studio, has no post to name and needs none.
+ */
+export function remixSourcePostField(
+  remixId: string | null | undefined,
+  remixPostId: string | null | undefined,
+): { sourcePostId?: string } {
+  return remixId && remixPostId ? { sourcePostId: remixPostId } : {};
+}
+
 export function getRemixRestoreWarning(issues: string[]): string | null {
   if (issues.length === 0) {
     return null;

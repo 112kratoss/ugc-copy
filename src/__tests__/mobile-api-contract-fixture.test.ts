@@ -74,8 +74,10 @@ import {
   parseShowcaseSharePayloadForRoute,
   shareShowcasePostForRoute,
 } from '@/lib/showcase-share-service';
+import { remixSourcePostField } from '@/lib/remix-source-client';
+import { SOURCE_NOT_FOUND, SourceGenerationValidationError } from '@/lib/source-generation';
 import { mapGenerationStartRouteError } from '@/lib/unified-generation-route-service';
-import { startUnifiedGenerationForRoute } from '@/lib/unified-generation-start-service';
+import { parseUnifiedGenerationRequest, startUnifiedGenerationForRoute } from '@/lib/unified-generation-start-service';
 
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import mobileApiOperationsV1 from '../../contracts/mobile-api-operations-v1.json';
@@ -515,6 +517,33 @@ describe('shared mobile API v1 contract fixture', () => {
     const shared = mobileApiContract.endpoints.getShowcasePost.responseVariants.sharedByLink.item;
     expect(shared.visibility).toBe('unlisted');
     expect(postViewCountLabels(shared)).toBeNull();
+  });
+
+  // Owner, 2026-12-03: a run started from a remix names the post the remix was opened from, and
+  // an original shared by link starts for that post id alone. The app's half reads the same.
+  it('reads the post a remix names on its start, and refuses a link-only original without it in the fixture words', () => {
+    const { startGeneration } = mobileApiContract.endpoints;
+    const shared = startGeneration.sharedByLink;
+    expect(parseUnifiedGenerationRequest(shared.request)).toMatchObject({
+      sourceGenerationId: shared.request.sourceGenerationId,
+      sourcePostId: shared.request.sourcePostId,
+    });
+    // A start from before the field, and one that sends something that is no post id.
+    expect(parseUnifiedGenerationRequest(startGeneration.request).sourcePostId).toBeNull();
+    expect(parseUnifiedGenerationRequest({ ...shared.request, sourcePostId: 'post-1' }).sourcePostId).toBeNull();
+    // The website's creators send the fixture's field (`remixSourcePostField`).
+    expect(remixSourcePostField(shared.request.sourceGenerationId, shared.request.sourcePostId))
+      .toEqual({ sourcePostId: shared.request.sourcePostId });
+
+    expect(mapGenerationStartRouteError(new SourceGenerationValidationError(SOURCE_NOT_FOUND), {
+      logEvent: 'unified_generation_start_failed',
+      fallbackMessage: 'Failed to start generation.',
+    })).toEqual({ ok: false, status: shared.refused.status, body: shared.refused.response });
+
+    // The per-kind routes start nothing (410), so they read no post id.
+    for (const key of ['startImageGeneration', 'startVideoGeneration', 'startMotionGeneration'] as const) {
+      expect(mobileApiContract.endpoints[key].sharedByLink.startsOn).toBe('startGeneration');
+    }
   });
 
   it('answers the creator page with each post\'s views and the total, as the fixture pins', async () => {

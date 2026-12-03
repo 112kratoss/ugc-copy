@@ -94,6 +94,12 @@ export async function importSharedGenerationInputMedia(params: {
   /** The reference exactly as submitted — a storage path or storage-object URL. */
   source: string;
   viewerUserId: string;
+  /**
+   * The post the run start says it came from (`readSourcePostId`). The key to an input of a
+   * creation shared by link: without it the file's path and its creation's id copy nothing, so
+   * whoever held a link its creator has since ended is refused here as at the start.
+   */
+  sourcePostId?: string | null;
   dependencies?: SharedInputMediaImportDependencies;
 }): Promise<SharedInputMediaImportResult> {
   const location = getCanonicalStoredMediaLocation(params.source, {
@@ -192,8 +198,8 @@ export async function importSharedGenerationInputMedia(params: {
             viewerUserId: params.viewerUserId,
             generation,
             purpose: 'reuse',
-            // A run carries no post id: the file's path came from the remix entry point.
-            linkOnlyAccess: 'creation-id',
+            // A link-only post opens to the run that names it: the path alone is no key.
+            sourcePostId: params.sourcePostId ?? null,
             dependencies: { isOwnOrLinkedAccountId: async () => false },
           });
           authorized = access.allowed && access.includeSharedInputMedia;
@@ -379,6 +385,8 @@ export async function resolveRemixResultMedia(params: {
   /** The reference exactly as submitted — a storage path or storage-object URL. */
   source: string;
   viewerUserId: string;
+  /** The post the run start says it came from: the key to the result of a creation shared by link. */
+  sourcePostId?: string | null;
   dependencies?: SharedInputMediaImportDependencies;
 }): Promise<RemixResultMediaResult> {
   const location = getCanonicalStoredMediaLocation(params.source, {
@@ -414,8 +422,8 @@ export async function resolveRemixResultMedia(params: {
       viewerUserId: params.viewerUserId,
       generation,
       purpose: 'reuse',
-      // A run carries no post id: the file's address came from the remix entry point.
-      linkOnlyAccess: 'creation-id',
+      // A link-only post opens to the run that names it: the file's address alone is no key.
+      sourcePostId: params.sourcePostId ?? null,
       dependencies: { isOwnOrLinkedAccountId: async () => ownedByViewer },
     });
     if (!access.allowed) return { outcome: 'not-eligible' };

@@ -68,7 +68,7 @@ import {
   type SeedanceAssetCollections,
   type SeedanceAssetKind,
 } from '@/lib/seedance-assets';
-import { resolveSourceGenerationId } from '@/lib/source-generation';
+import { readSourcePostId, resolveSourceGenerationId } from '@/lib/source-generation';
 import { probeMediaDurationSeconds } from '@/lib/video-rendition';
 import { catalogRunQuoteInput } from '../../ugc-mobile/lib/model-catalog/protocol';
 
@@ -137,6 +137,11 @@ export type UnifiedGenerationRequest = {
   shots: CatalogGenerationShot[];
   inputs: CatalogGenerationInputAsset[];
   sourceGenerationId: string | null;
+  /**
+   * The post the start says it came from (`readSourcePostId`): the key to a source creation
+   * shared by link, and to its creator's files the run reads. Absent on a start no post led to.
+   */
+  sourcePostId?: string | null;
 };
 
 /** A start body: the run, and the price its caller showed for it when it sends one. */
@@ -370,6 +375,7 @@ export function parseUnifiedGenerationRequest(
     shots: parseShots(body.shots),
     inputs: parseInputs(body.inputs),
     sourceGenerationId: optionalString(body.sourceGenerationId),
+    sourcePostId: readSourcePostId(body.sourcePostId),
     expectedCostCredits,
   };
 }
@@ -670,6 +676,7 @@ export async function dispatchCatalogGenerationAdapter({
   userId,
   clientRequestKeyHash,
   sourceGenerationId,
+  sourcePostId = null,
   resolvedMediaSources,
   recipeCopyReads,
   dependencies,
@@ -682,6 +689,8 @@ export async function dispatchCatalogGenerationAdapter({
   userId: string;
   clientRequestKeyHash: string | null;
   sourceGenerationId: string | null;
+  /** The post the start says it came from (`GenerationMediaSourceOptions.sourcePostId`). */
+  sourcePostId?: string | null;
   /** Links resolved while the run was priced (`resolveBillableInputDurations`), which its start reuses. */
   resolvedMediaSources?: ReadonlyMap<string, string>;
   /** The start's reads of its caller's unlocks, shared with the pricing's resolves (`createRecipeCopyReads`). */
@@ -709,6 +718,7 @@ export async function dispatchCatalogGenerationAdapter({
       shots: request.shots,
       quotedCostCredits: quote.costCredits,
       sourceGenerationId,
+      sourcePostId,
       resolvedMediaSources,
       recipeCopyReads,
     });
@@ -743,6 +753,7 @@ export async function dispatchCatalogGenerationAdapter({
       operationalConfig: operation,
       catalogRevision: quote.catalogRevision,
       sourceGenerationId,
+      sourcePostId,
     });
   }
 
@@ -865,6 +876,7 @@ export async function dispatchCatalogGenerationAdapter({
       operationalConfig: operation,
       catalogRevision: quote.catalogRevision,
       sourceGenerationId,
+      sourcePostId,
       resolvedMediaSources,
       recipeCopyReads,
     });
@@ -913,6 +925,7 @@ export async function dispatchCatalogGenerationAdapter({
       operationalConfig: operation,
       catalogRevision: quote.catalogRevision,
       sourceGenerationId,
+      sourcePostId,
       resolvedMediaSources,
       recipeCopyReads,
     });
@@ -969,7 +982,7 @@ export async function startUnifiedGenerationForRoute(
         adminSupabase,
         userId,
         parsed.sourceGenerationId,
-        { callerIsGuest },
+        { callerIsGuest, sourcePostId: parsed.sourcePostId ?? null },
       );
       // One for the whole start: the pricing's resolves and the run's share each unlock's read.
       const recipeCopyReads = createRecipeCopyReads();
@@ -979,7 +992,7 @@ export async function startUnifiedGenerationForRoute(
           model.id === parsed.modelId && model.kind === parsed.kind
         )),
         operation,
-        resolveInputSource: (url) => resolveInputSource(supabase, url, userId, { recipeCopyReads }),
+        resolveInputSource: (url) => resolveInputSource(supabase, url, userId, { recipeCopyReads, sourcePostId: parsed.sourcePostId ?? null }),
         probeInputDuration,
       });
       const billableQuote = billable.verified.length > 0
@@ -1029,6 +1042,7 @@ export async function startUnifiedGenerationForRoute(
         userId,
         clientRequestKeyHash,
         sourceGenerationId,
+        sourcePostId: parsed.sourcePostId ?? null,
         resolvedMediaSources: billable.resolvedSources,
         recipeCopyReads,
         dependencies: {

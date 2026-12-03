@@ -544,6 +544,10 @@
         "remainingCredits": 112,
         "cost": 8
       },
+      "sharedByLink": {
+        "rule": "A start on this route is retired (410, product decision 21) before anything is read, so it reads no sourcePostId. A remix of an original shared by link starts on POST /api/generations, under startGeneration.sharedByLink.",
+        "startsOn": "startGeneration"
+      },
       "errors": {
         "submissionPending": {
           "status": 409,
@@ -604,6 +608,10 @@
         "status": "processing",
         "remainingCredits": 96,
         "cost": 24
+      },
+      "sharedByLink": {
+        "rule": "A start on this route is retired (410, product decision 21) before anything is read, so it reads no sourcePostId. A remix of an original shared by link starts on POST /api/generations, under startGeneration.sharedByLink.",
+        "startsOn": "startGeneration"
       }
     },
     "getVideoGeneration": {
@@ -657,6 +665,10 @@
         "status": "processing",
         "remainingCredits": 84,
         "cost": 12
+      },
+      "sharedByLink": {
+        "rule": "A start on this route is retired (410, product decision 21) before anything is read, so it reads no sourcePostId. A remix of an original shared by link starts on POST /api/generations, under startGeneration.sharedByLink.",
+        "startsOn": "startGeneration"
       }
     },
     "getMotionGeneration": {
@@ -4503,6 +4515,30 @@
             "appStatus": "waiting",
             "phaseLabel": "Queued · 3 ahead of you",
             "completedAtMs": null
+          }
+        }
+      },
+      "sharedByLink": {
+        "rule": "A run started from a remix names the post the remix was opened from beside its creation (owner, 2026-12-03): sourcePostId, that post's id, sent with sourceGenerationId. For an original shared by link only (\"Anyone with the link\") the run starts from it, is credited to it and is lent its files only when sourcePostId is the post that creation is shared by now. Without the field, or with any other post's id, the answer is refused, in the words every original that cannot be started from gets, so it does not say whether the creation exists. For a public original the field changes nothing, sent or not, and a creation's owner is never refused. A client sends it with every run of a remix that was opened from a post, a reopened saved remix included; a value that is not a post id is read as none.",
+        "request": {
+          "kind": "image",
+          "modelId": "nano-banana",
+          "catalogRevision": "catalog-rev-1",
+          "settings": {
+            "aspectRatio": "1:1",
+            "resolution": "1K"
+          },
+          "prompt": "A clean product shot.",
+          "inputs": [],
+          "sourceGenerationId": "11111111-1111-4111-8111-111111111111",
+          "sourcePostId": "22222222-2222-4222-8222-222222222222",
+          "expectedCostCredits": 8
+        },
+        "refused": {
+          "status": 400,
+          "response": {
+            "code": "INVALID_GENERATION_REQUEST",
+            "error": "We can’t start from this original. It may be private or deleted. If it was shared with you by link, open the link at magicbooklet.com to remix it."
           }
         }
       },

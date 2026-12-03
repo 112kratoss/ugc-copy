@@ -158,6 +158,7 @@ import {
     readRemixInputSlots,
     remixSlotsInputSide,
     withoutRemixInputSlot,
+    remixSourcePostField,
 } from '@/lib/remix-source-client';
 import { isSignedMediaUrlExpiring } from '@/lib/template-run-stable-media';
 import { useRemixLinkRenewal } from '@/lib/use-remix-link-renewal';
@@ -5538,6 +5539,7 @@ function VideoCreator({
                     return asset;
                 }),
                 ...(remixId ? { sourceGenerationId: remixId } : {}),
+                ...remixSourcePostField(remixId, remixPostId),
                 catalogRevision: modelCatalog.catalog?.revision ?? '',
             }, quoteState);
 

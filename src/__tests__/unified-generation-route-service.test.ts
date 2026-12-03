@@ -18,6 +18,7 @@ import { createAdmittedIdentityHeaders, evaluateUserFacingRouteIdentity } from '
 import {
   REMIX_SOURCE_NO_LONGER_REMIXABLE,
   REMIX_SOURCE_NO_LONGER_REMIXABLE_CODE,
+  SOURCE_NOT_FOUND,
   SourceGenerationValidationError,
 } from '@/lib/source-generation';
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
@@ -684,7 +685,7 @@ describe('unified generation route service', () => {
       ['a catalog that changed', new CatalogError('The model catalog changed.', 'CATALOG_CHANGED', 409)],
       ['a measured reference that raised the price', new ReferenceDurationChangedError([], 50, 150)],
       ['a malformed request', new UnifiedGenerationRequestError('Invalid generation request.', 422)],
-      ['an unreadable remix source', new SourceGenerationValidationError('Source generation not found or inaccessible.')],
+      ['an unreadable remix source', new SourceGenerationValidationError(SOURCE_NOT_FOUND)],
       ['a remix source that could not be checked', new SourceGenerationValidationError('Failed to validate the remix source.', 500)],
       ['a reused key', new GenerationStartIdempotencyError('Key reused.', 409, 'IDEMPOTENCY_KEY_REUSED')],
       ['a rejecting adapter', new GenerationProviderAdapterError('Unsupported setting.', 400)],

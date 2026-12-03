@@ -207,9 +207,10 @@ describe('importing a recipe’s copy of a creation’s input into a run', () =>
   });
 
   // "Anyone with the link" (owner, 2026-12-02): a post moved to link-only keeps what its recipe's
-  // holders got. A run carries no post id, so the gate is asked by the creation, as the shared-input
-  // import asks it; Remix by the link hands these copies over, and Generate must take them
-  // (PR 1020's max review, 2026-12-03).
+  // holders got. These copies are read by the purchase, so the gate is asked by the creation
+  // (`linkOnlyAccess: 'purchase'`), where the shared-input import asks by the post a run names;
+  // Remix by the link hands these copies over, and Generate must take them (PR 1020's max review,
+  // 2026-12-03).
   it('imports a copy the buyer holds after the post went link-only, and for no one else', async () => {
     const linkOnly = {
       generations: [{ ...PUBLIC_GENERATION, is_public: false }],
