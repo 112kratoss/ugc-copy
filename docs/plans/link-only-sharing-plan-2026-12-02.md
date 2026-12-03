@@ -434,8 +434,7 @@ read, and to open the one read a link holder needs.
   `sync_post_resource_bundle_exposure` keeps a recipe on offer while its post is public or link-only and not
   archived, applies the listing check only on the way to public, and keeps the marketplace asset unlisted off a
   public post; `apply_post_resource_bundle_mutation` (the small locking wrapper, not the long function under it)
-  puts a recipe saved on a link-only post on offer. One guarded pass puts the recipes already on link-only posts
-  on offer.
+  puts a recipe saved on a link-only post on offer. No stored row is rewritten.
 - The paywall stays app code. `getPostResourceBundleDetailByPostId` reads a recipe's post with the public scope
   for anyone who neither owns nor bought it, so a link-only recipe answers nothing. It gains one option, off by
   default, that a caller sets only when its own request named the post id: the post page, `/api/posts/<id>/
@@ -497,6 +496,8 @@ solutions").
    it read as a draft.
 7. The listing rules (title length, preview, handle and name) wait until the post goes public; on a link-only
    post only the write rules hold (a paid price of 10 tokens or more in steps of 10).
-8. Recipes already sitting as drafts on link-only posts are put on offer by the migration. Their creators were
-   told, before D5, that such a recipe was off while the post was link-only.
+8. A recipe saved on a link-only post before D5 stays a draft until its post's next save or visibility change:
+   the migration rewrites no recipe row (a standing guard, `composer-prompt-boilerplate.test.ts`, refuses one that
+   does, for the revision and sold-content triggers such a write fires). Link-only posts are two days old, so
+   these are few; putting them on offer in one pass is a production write for the owner to ask for.
 9. Agents gain nothing: another account's link-only post reads as carrying no resource.
