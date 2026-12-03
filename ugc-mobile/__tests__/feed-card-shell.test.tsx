@@ -2,7 +2,8 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-import { FeedCardShell } from '../components/feed-card-shell';
+import { FeedCardAction, FeedCardShell } from '../components/feed-card-shell';
+import { themes } from '../lib/theme';
 import {
   CREATOR_PROFILE_PRESS_DELAY_MS,
   creatorProfilePress,
@@ -249,5 +250,51 @@ describe('FeedCardShell remix credit', () => {
     expect(order(tree)).toEqual(['credit', 'body']);
 
     await act(async () => tree.unmount());
+  });
+});
+
+// Foldables and tablets plan, W4: beside the feed, the comment control of the
+// post whose thread is open says so, to the eye and to a screen reader, and is
+// where focus comes back to when the thread closes.
+describe('FeedCardAction as a toggle', () => {
+  const colors = themes.dark.colors;
+  function renderAction(props: Partial<React.ComponentProps<typeof FeedCardAction>> = {}) {
+    let tree!: renderer.ReactTestRenderer;
+    act(() => {
+      tree = renderer.create(
+        <FeedCardAction accessibilityLabel="Comments on Neon koi" icon={null} label="3" onPress={() => {}} {...props} />,
+        { createNodeMock: (element) => ({ host: String(element.type) }) },
+      );
+    });
+    const control = tree.root.find((node) => String(node.type) === 'pressable');
+    const label = tree.root.find((node) => String(node.type) === 'text');
+    return { tree, control, label };
+  }
+
+  it('draws as it always did where it is no toggle', () => {
+    const { control, label } = renderAction();
+    expect(control.props.accessibilityState).toEqual({ disabled: false, busy: false });
+    expect(control.props.style.borderColor).toBe(colors.border);
+    expect(control.props.style).not.toHaveProperty('backgroundColor');
+    expect(label.props.style.color).toBe(colors.faint);
+  });
+
+  it("marks the open thread's control: selected to a screen reader, coral on the selected tint", () => {
+    const { control, label } = renderAction({ selected: true });
+    expect(control.props.accessibilityState).toEqual({ disabled: false, busy: false, selected: true });
+    expect(control.props.style.borderColor).toBe(colors.primary);
+    expect(control.props.style.backgroundColor).toBe(colors.selected);
+    expect(label.props.style.color).toBe(colors.primary);
+
+    const closed = renderAction({ selected: false });
+    expect(closed.control.props.accessibilityState).toEqual({ disabled: false, busy: false, selected: false });
+    expect(closed.control.props.style.borderColor).toBe(colors.border);
+    expect(closed.control.props.style).not.toHaveProperty('backgroundColor');
+  });
+
+  it('hands its control to the ref it is given, where focus comes back to', () => {
+    const controlRef = vi.fn();
+    renderAction({ controlRef });
+    expect(controlRef).toHaveBeenLastCalledWith({ host: 'pressable' });
   });
 });

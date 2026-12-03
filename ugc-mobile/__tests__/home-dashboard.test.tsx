@@ -22,7 +22,15 @@ const routerState = vi.hoisted(() => ({
 
 const platformState = vi.hoisted(() => ({ os: 'ios' as 'ios' | 'android' }));
 
-const navState = vi.hoisted(() => ({ focused: true }));
+const navState = vi.hoisted(() => ({
+  focused: true,
+  // Whether Home is the tab chosen: false once another tab is, still true under a pushed screen.
+  tabSelected: true,
+}));
+
+// Home's thread pane has a suite of its own (home-comments-pane.test.tsx); here it
+// is the props Home hands it, and how many times it was mounted.
+const paneState = vi.hoisted(() => ({ mounts: 0 }));
 
 const queryState = vi.hoisted(() => ({
   // `enabled` of every lane query the screen made, in render order.
@@ -149,7 +157,7 @@ vi.mock('@react-navigation/native', () => ({
 }));
 
 vi.mock('react-native', () => ({
-  AccessibilityInfo: { announceForAccessibility: vi.fn() },
+  AccessibilityInfo: { announceForAccessibility: vi.fn(), sendAccessibilityEvent: vi.fn() },
   ActivityIndicator: (props: MockProps) => React.createElement('activity-indicator', props),
   Alert: { alert: vi.fn() },
   Dimensions: { get: () => ({ width: 390, height: 844, scale: 1, fontScale: 1 }) },
@@ -191,9 +199,18 @@ vi.mock('@/components/home-shelf', () => ({
   HomeShelf: (props: MockProps) => React.createElement('home-shelf', props),
 }));
 
-vi.mock('@/components/comments-sheet', () => ({
-  CommentsSheet: (props: MockProps) => React.createElement('comments-sheet', props),
+vi.mock('@/components/home-comments-pane', () => ({
+  createHomeCommentsCrossing: () => ({ crossing: 'home' }),
+  HomeRailSlot: ({ children, ...props }: MockProps) => React.createElement('home-rail-slot', props, children),
+  HomeCommentsPane: (props: MockProps) => {
+    React.useEffect(() => {
+      paneState.mounts += 1;
+    }, []);
+    return React.createElement('home-comments-pane', props);
+  },
 }));
+
+vi.mock('@/lib/use-tab-selected', () => ({ useTabSelected: () => navState.tabSelected }));
 
 // The overlay, the pill and the notice have suites of their own; here they are
 // the props the screen hands them.
@@ -766,6 +783,9 @@ describe('Home screen', () => {
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     platformState.os = 'ios';
     navState.focused = true;
+    navState.tabSelected = true;
+    paneState.mounts = 0;
+    routerState.params = {};
     authState.user = { id: 'viewer-1' };
     authState.identityUserId = 'viewer-1';
     authState.isLoading = false;
@@ -2300,5 +2320,241 @@ describe('Home screen', () => {
 
     renderer.act(() => header.unmount());
     renderer.act(() => tree.unmount());
+  });
+
+  // Foldables and tablets plan, W4: where the frame holds two panes, a post's
+  // comments open in the rail's place beside the post, and stay the sheet
+  // everywhere else. The pane's own suite is home-comments-pane.test.tsx.
+  describe('comments beside the feed', () => {
+    const WIDE = { width: 1280, height: 800 } as const;
+    type CardComments = {
+      onComments: () => void;
+      commentsOpen?: boolean;
+      onCommentControlRef?: (node: unknown) => void;
+    };
+    const card = (tree: renderer.ReactTestRenderer, index: number) => cardAt(tree, index) as unknown as CardComments;
+    const pane = (tree: renderer.ReactTestRenderer) => hostProps(tree, 'home-comments-pane');
+    const openedId = (tree: renderer.ReactTestRenderer) => (pane(tree).item as { id: string } | null)?.id ?? null;
+    const floating = (tree: renderer.ReactTestRenderer) => tree.root.find((node) => (
+      String(node.type) === 'view' && (node.props.style as { zIndex?: number } | undefined)?.zIndex === 10
+    )).props.style;
+    const shelfMargins = (tree: renderer.ReactTestRenderer) => {
+      const header = renderHeader(tree);
+      const margins = header.root.find((node) => String(node.type) === 'view' && node.props.collapsable === false).props.style;
+      renderer.act(() => header.unmount());
+      return margins;
+    };
+    const redraw = (tree: renderer.ReactTestRenderer, window: { width: number; height: number } = WIDE) => {
+      renderer.act(() => tree.update(homeElementIn(window)));
+    };
+
+    it("opens a post's thread in the rail's place, the column and what floats over it staying where they stood", () => {
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1'), mediaItem('post-2', 'delivery-2')])];
+      // 1280 beside the open sidebar: a frame of 1064, the pair 790 wide from 137.
+      const { tree } = renderHomeIn(WIDE);
+      const railTop = hostProps(tree, 'home-context-rail').topInset as number;
+      expect(pane(tree)).toMatchObject({ item: null, place: { left: 591, width: 336, top: railTop + 10 }, inFront: true });
+      expect(hostProps(tree, 'home-rail-slot')).toMatchObject({ covered: false, place: { left: 591, width: 336 } });
+      expect(card(tree, 0).commentsOpen).toBe(false);
+
+      renderer.act(() => card(tree, 0).onComments());
+
+      expect(openedId(tree)).toBe('post-1');
+      expect(pane(tree).replyToId).toBeNull();
+      // The rail gives way under it; the thread's post is marked on its card.
+      expect(hostProps(tree, 'home-rail-slot').covered).toBe(true);
+      expect(card(tree, 0).commentsOpen).toBe(true);
+      expect(card(tree, 1).commentsOpen).toBe(false);
+      // Nothing of the feed moves: the column, its padding and what floats over it.
+      expect(shelfMargins(tree)).toEqual({ marginLeft: 137, marginRight: 497 });
+      expect(floating(tree)).toMatchObject({ left: 137, right: 497 });
+      expect(routerState.push).not.toHaveBeenCalled();
+
+      // Another post's comments swap in place; its own control closes them.
+      renderer.act(() => card(tree, 1).onComments());
+      expect(openedId(tree)).toBe('post-2');
+      expect(card(tree, 0).commentsOpen).toBe(false);
+      expect(card(tree, 1).commentsOpen).toBe(true);
+      renderer.act(() => card(tree, 1).onComments());
+      expect(openedId(tree)).toBeNull();
+      expect(hostProps(tree, 'home-rail-slot').covered).toBe(false);
+      expect(card(tree, 1).commentsOpen).toBe(false);
+      expect(paneState.mounts).toBe(1);
+
+      renderer.act(() => tree.unmount());
+    });
+
+    it("opens a written post's thread beside it too, where a phone opens the post's page", () => {
+      queryState.pages = [page([textItem('post-1', 'delivery-1')])];
+      const { tree } = renderHomeIn(WIDE);
+
+      renderer.act(() => card(tree, 0).onComments());
+
+      expect(openedId(tree)).toBe('post-1');
+      expect(routerState.push).not.toHaveBeenCalled();
+
+      renderer.act(() => tree.unmount());
+    });
+
+    it.each([
+      ['a phone', { width: 390, height: 844 }],
+      ['an unfolded fold', { width: 701, height: 841 }],
+      ['a tablet held upright', { width: 800, height: 1280 }],
+    ] as const)('keeps the sheet on %s, the cards as they were', (_where, window) => {
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1'), textItem('post-2', 'delivery-2')])];
+      const { tree } = renderHomeIn(window);
+      expect(tree.root.findAll((node) => String(node.type) === 'home-rail-slot')).toHaveLength(0);
+
+      renderer.act(() => card(tree, 0).onComments());
+
+      expect(openedId(tree)).toBe('post-1');
+      expect(pane(tree).place).toBeNull();
+      // The cards are handed nothing new on one pane.
+      expect(card(tree, 0).commentsOpen).toBeUndefined();
+      expect(card(tree, 0).onCommentControlRef).toBeUndefined();
+      // The sheet closes as it always did.
+      renderer.act(() => (pane(tree).onClose as (reason: string) => void)('thread'));
+      expect(openedId(tree)).toBeNull();
+      // A written post's comments open its page, as before.
+      renderer.act(() => card(tree, 1).onComments());
+      expect(openedId(tree)).toBeNull();
+      expect(routerState.push).toHaveBeenCalledTimes(1);
+
+      renderer.act(() => tree.unmount());
+    });
+
+    it("closes when Home's tab is left, and stays under a screen pushed over Home", () => {
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1')])];
+      const { tree } = renderHomeIn(WIDE);
+      renderer.act(() => card(tree, 0).onComments());
+
+      // A post's page or a profile pushed over Home: Home is not in front, the thread waits.
+      navState.focused = false;
+      redraw(tree);
+      expect(openedId(tree)).toBe('post-1');
+      expect(pane(tree).inFront).toBe(false);
+      navState.focused = true;
+      redraw(tree);
+      expect(pane(tree).inFront).toBe(true);
+
+      // Another tab chosen: the thread closes, and Home comes back without it.
+      navState.focused = false;
+      navState.tabSelected = false;
+      redraw(tree);
+      expect(openedId(tree)).toBeNull();
+      navState.focused = true;
+      navState.tabSelected = true;
+      redraw(tree);
+      expect(openedId(tree)).toBeNull();
+
+      renderer.act(() => tree.unmount());
+    });
+
+    it('closes when its post leaves the feed, and stays through a refresh, which ranks the lane afresh', () => {
+      queryState.pages = [
+        page([mediaItem('post-1', 'delivery-1'), mediaItem('post-2', 'delivery-2')]),
+        page([mediaItem('post-3', 'delivery-3')]),
+      ];
+      const { tree } = renderHomeIn(WIDE);
+      renderer.act(() => card(tree, 2).onComments());
+      expect(openedId(tree)).toBe('post-3');
+
+      // A refresh trims the lane to its first page, then reads that page afresh.
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1'), mediaItem('post-2', 'delivery-2')])];
+      redraw(tree);
+      expect(openedId(tree)).toBe('post-3');
+      queryState.pages = [page([mediaItem('post-9', 'delivery-9'), mediaItem('post-1', 'delivery-1')])];
+      redraw(tree);
+      expect(openedId(tree)).toBe('post-3');
+
+      // The open post deleted, hidden or its creator blocked: out of the pages in place.
+      renderer.act(() => card(tree, 1).onComments());
+      expect(openedId(tree)).toBe('post-1');
+      queryState.pages = [page([mediaItem('post-9', 'delivery-9')])];
+      redraw(tree);
+      expect(openedId(tree)).toBeNull();
+
+      renderer.act(() => tree.unmount());
+    });
+
+    it("keeps a thread brought back from sign-in for a post the feed doesn't hold", async () => {
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1'), mediaItem('post-2', 'delivery-2')])];
+      authState.api.getShowcasePost.mockResolvedValue({ item: mediaItem('post-7', 'delivery-7') });
+      routerState.params = { comments: 'post-7', replyTo: 'comment-3' };
+      const { tree } = renderHomeIn(WIDE);
+      await renderer.act(async () => {
+        await settlePromises();
+      });
+      expect(openedId(tree)).toBe('post-7');
+      expect(pane(tree).replyToId).toBe('comment-3');
+
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1')])];
+      redraw(tree);
+      expect(openedId(tree)).toBe('post-7');
+
+      renderer.act(() => tree.unmount());
+    });
+
+    it('hands focus back to the comment control when the reader closes the thread', () => {
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1')])];
+      const { tree } = renderHomeIn(WIDE);
+      const control = { control: 'post-1' };
+      renderer.act(() => card(tree, 0).onCommentControlRef?.(control));
+      const close = (reason: string) => renderer.act(() => (pane(tree).onClose as (why: string) => void)(reason));
+      const focusEvents = vi.mocked(AccessibilityInfo.sendAccessibilityEvent);
+
+      for (const reason of ['control', 'back']) {
+        renderer.act(() => card(tree, 0).onComments());
+        close(reason);
+        expect(openedId(tree)).toBeNull();
+        expect(focusEvents).toHaveBeenLastCalledWith(control, 'focus');
+      }
+      expect(focusEvents).toHaveBeenCalledTimes(2);
+
+      // A sign-in asked for from the thread: focus belongs to the screen it pushes.
+      renderer.act(() => card(tree, 0).onComments());
+      close('thread');
+      expect(openedId(tree)).toBeNull();
+      expect(focusEvents).toHaveBeenCalledTimes(2);
+
+      renderer.act(() => tree.unmount());
+    });
+
+    it("holds the pair's place while the thread is open, with no rail to draw", () => {
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1')])];
+      const { tree } = renderHomeIn(WIDE);
+      renderer.act(() => hostProps(tree, 'home-context-rail').onDrawnChange(false));
+      expect(shelfMargins(tree)).toEqual({ marginLeft: 317, marginRight: 317 });
+
+      renderer.act(() => card(tree, 0).onComments());
+
+      // The thread needs the rail's place: the pair stands as it does beside the rail.
+      expect(shelfMargins(tree)).toEqual({ marginLeft: 137, marginRight: 497 });
+      expect(floating(tree)).toMatchObject({ left: 137, right: 497 });
+
+      renderer.act(() => tree.unmount());
+    });
+
+    it('keeps the thread, in the one pane it was opened in, through a fold and a turn', () => {
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1')])];
+      const { tree } = renderHomeIn(WIDE);
+      renderer.act(() => card(tree, 0).onComments());
+
+      // A wider window: still two panes, the thread in the rail's place there.
+      redraw(tree, { width: 1366, height: 1024 });
+      expect(openedId(tree)).toBe('post-1');
+      expect(pane(tree).place).not.toBeNull();
+      // Turned upright: one pane, the same thread as the sheet.
+      redraw(tree, { width: 800, height: 1280 });
+      expect(openedId(tree)).toBe('post-1');
+      expect(pane(tree).place).toBeNull();
+      // And back.
+      redraw(tree);
+      expect(openedId(tree)).toBe('post-1');
+      expect(pane(tree).place).toMatchObject({ left: 591, width: 336 });
+      expect(paneState.mounts).toBe(1);
+
+      renderer.act(() => tree.unmount());
+    });
   });
 });
