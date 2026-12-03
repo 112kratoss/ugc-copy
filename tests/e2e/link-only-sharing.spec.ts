@@ -115,12 +115,14 @@ test.describe('Studio and the Post Library', () => {
     await menu.getByRole('menuitem', { name: 'Share link' }).click();
 
     await expect(page.getByText('Link copied. Anyone with the link can view and remix it.')).toBeVisible();
-    // One request, for a link-only post under the creation's own title, with none of its inputs.
+    // One request, for a link-only post under the creation's own title, with none of its inputs,
+    // and never over a post the creation already has.
     expect(published).toEqual([{
       generationId: CREATION.id,
       visibility: 'unlisted',
       title: 'Lantern at dusk',
       shareInputMediaForRemix: false,
+      onlyIfUnposted: true,
     }]);
     const copied = new URL(await page.evaluate(() => navigator.clipboard.readText()));
     expect(copied.pathname).toBe('/showcase/post-e2e-share-link');

@@ -860,6 +860,7 @@ describe('CreationsPage', () => {
       visibility: 'unlisted',
       title: 'Lantern at dusk',
       shareInputMediaForRemix: false,
+      onlyIfUnposted: true,
     });
     expect(writeText).toHaveBeenCalledTimes(1);
     const [copiedText] = writeText.mock.calls[0] as unknown as [string];

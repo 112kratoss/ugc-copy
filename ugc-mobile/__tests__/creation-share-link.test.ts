@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
-import { creationShareLinkSheetContent, creationShareLinkTitle, shareCreationByLink } from '@/lib/creation-share-link';
+import { creationShareLinkSheetInput, creationShareLinkTitle, shareCreationByLink } from '@/lib/creation-share-link';
+import { shareLinkContent } from '@/lib/share-sheet-content';
 import { SHARE_CREATION_LINK_FAILED } from '@/lib/post-publish-policy/post-visibility';
 
 const source = {
@@ -125,10 +126,10 @@ describe('what the share sheet is given for a creation shared by link', () => {
   const url = 'https://magicbooklet.com/showcase/post-7?src=creations';
 
   it('is the link alone on Android', () => {
-    expect(creationShareLinkSheetContent(url, 'android')).toEqual({ message: url });
+    expect(shareLinkContent(creationShareLinkSheetInput(url), 'android')).toEqual({ message: url });
   });
 
   it('is the link alone on iOS', () => {
-    expect(creationShareLinkSheetContent(url, 'ios')).toEqual({ url });
+    expect(shareLinkContent(creationShareLinkSheetInput(url), 'ios')).toEqual({ url });
   });
 });

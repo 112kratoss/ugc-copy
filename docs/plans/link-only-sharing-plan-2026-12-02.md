@@ -245,9 +245,60 @@ typecheck, typecheck:scripts, typecheck:tests, the perf self-tests, mobile test 
 The gate passed again on the re-review's fix (01:33 to 01:38, every step). E2E was not run again locally; CI's two
 shards run it.
 
+### Max review (2026-12-03, on the owner's "Start max review")
+
+`/code-review max 1020` in a fresh session: ten finders, a verify and a sweep. Its report is kept whole in
+`archive/link-only-sharing-2026-12/pr-1020-max-review-2026-12-03.md`. No leak into any list was found. The 15
+findings, each fixed or answered (tests first):
+
+| # | Finding | Outcome |
+|---|---|---|
+| 1 | A mature link-only post could be remixed past the adult reveal. | Fixed: `resolveRemixAccess` refuses a mature link-only post for every purpose, and the post read says its Remix is closed (`isLinkOnlyPostRemixClosed`). |
+| 2 | A creation archived by its creator or removed by an operator stayed remixable behind its link-only post. | Fixed: the gate reads the creation (`archived_at`, `moderation_removed_at`) and refuses both; a read that fails throws. |
+| 3 | "Share link" rewrote a post the creation already had. | Fixed: the request carries `onlyIfUnposted`; an existing post is answered 409 `CREATION_ALREADY_POSTED` with its id, its stored visibility and its link where it is on show, and nothing is written. Both clients hand out that link. |
+| 4 | Save was offered on a link-only post and always refused (404). | Fixed: the web page, the web reel and the app offer no Save on one, except to take back a save made while the post was public. |
+| 5 | A link-only creation's shared input files can be copied with the creation id and owner id. | Answered: the accepted limit of the run start (asked by the creation, not the post) reaches the input import too. Make private closes it; it stays open only to a former link holder after the post is deleted and the same creation shared by link again. Closing it is `sourcePostId` on the start routes, both creators and the contract: the owner's open decision. |
+| 6 | The Saved list kept a post that went link-only. | Fixed: Saved reads public posts only. The save stays and shows again when the post is public. |
+| 7 | Recipe copies a Remix hands over were refused at Generate. | Fixed: `generation-reference-copy-import.ts` asks the gate as a reuse by creation id. |
+| 8 | Android: Share link put an untitled creation's whole prompt in the share message. | Fixed: the sheet is given the link alone (`creationShareLinkSheetContent`). |
+| 9 | An agent's repeat `publish_post` that changes visibility turned input sharing off. | Fixed: a visibility-only republish keeps the creation's stored `share_input_media_for_remix`; a composer's request still says. |
+| 10 | The migration drops a live trigger on `posts` under ACCESS EXCLUSIVE with no note. | Answered: the migration now carries "Deployment:" and "Locks:" notes (5 s lock timeout; it fails with nothing applied). A pass-through function would take no table lock and leave a trigger named for a rule that is gone; the drop was kept. |
+| 11 | A retried create answers a request for public with a link-only post, as success. | Answered and pinned: a replay never changes the stored post and answers the visibility the post has, which both composers report and open the post by (`createPost.sharedByLink` in the contract). |
+| 12 | (older) A signed-out reader's post JSON stays edge-cached about 6 minutes after Make private. | Fixed for link-only posts: `/api/showcase/posts/<id>` answers one `private, no-store` to every reader. Public to private keeps the 6 minutes. |
+| 13 | (older) "Posted a remix of your post" is sent about a post made private since. | Answered, unchanged: it tells the post's own creator of a public post made from theirs. |
+| 14 | Raw or wrong visibility words. | Fixed: the app's profile tiles ("Link-only post", "Link only", a link mark where the lock was), the web profile cards, the composer's published banner and the seller page. `/admin` keeps the stored word. |
+| 15 | The mobile contract pinned no link-only answers. | Fixed: `getShowcasePost.responseVariants.sharedByLink`, `createPost.sharedByLink`, `updatePost.sharedByLink` and `visibilityValues` on `getOwnerPost` and `listOwnerPosts`, each held by both suites. |
+
+Lower findings. Fixed: the app's Share link held its double-press guard only until the request ended; the app
+composer reached by Share and saved as link only opened no share sheet; stale words in two comments, the design
+guide, `get_post`'s description, `AGENTS.md` and `.claude/rules/e2e.md` (the applied migration `20261123153250`
+is not edited); the database checks the deleted test had (the NSFW revision on a visibility change, the create
+RPC over an existing post) and a media read of a link-only post (`private_post_media.test.sql`), which only CI
+runs. Answered, unchanged: every Share link expires the cached pages, as any save of a post that is not listed
+does (cost only); a free recipe's prompt on a link-only post is read as a free draft's on a public post is;
+`/marketplace/<recipe id>` redirects to the post and carries no more than its link; a transient gate error fails
+the input import before the bought-recipe path (retryable; the rule for public creations already); and the
+sweep's one candidate, a save that names no visibility on a stored link-only post being checked as public (the
+race rule of 2026-11-17; both composers and the agent layer always name one).
+
+Local gate on the fixes, after merging `origin/main` `90c38d784` (2026-12-03 09:09 to 09:21, at `b6af7df65`): lint,
+typecheck, typecheck:scripts, typecheck:tests, the perf self-tests and mobile typecheck passed; web test failed one
+test of 21,260 and mobile test two of 8,950, all three tests that had not been told of this round's changes (two
+pinned the Share link request without `onlyIfUnposted`; the share-sheet guard asks every `Share.share` for
+`shareLinkContent` at the call site). Fixed, and run again: those files, the whole app suite (569 files, 8,950
+tests) and `tsc` pass. E2E: `link-only-sharing.spec.ts` and `post-visibility-public-identity.spec.ts`, 8 of 8 on
+Playwright's own server (the first now expects `onlyIfUnposted`). The whole E2E suite and the database tests
+(three new assertions) are CI's.
+
+Choices made in these fixes that the owner has not decided in words: no Save on a link-only post; the Saved list
+public-only; a mature link-only post closed to remix; Share link answering the link of a post already on show.
+
 ### Not yet done
 
-- No device check of the app half (Android first, then iPhone): it needs this server change live.
+- No device check of the app half (Android first, then iPhone): it needs this server change live. It now also
+  covers the max review's app changes: no Save on a link-only post, the link mark on profile tiles, the share
+  sheet from the composer for a post saved as link only, and Share link on a creation that already has a post.
+- The owner's open decision: `sourcePostId` at the run start and the input import (finding 5 above).
 - Merge, the live check with two accounts, the OTA (after the web release), each on the owner's word, and this
   file's move to `docs/archive/`.
 - D5 as a phase of its own.

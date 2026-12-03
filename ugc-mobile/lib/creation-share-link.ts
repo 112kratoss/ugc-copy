@@ -1,19 +1,17 @@
 import type { MagicbookletApiClient } from '@/lib/api-client';
 
 import { suggestCreationPostTitle } from './post-publish-policy/post-publish-policy';
-import type { PlatformOSType, ShareContent } from 'react-native';
-
 import { readExistingPostLink, SHARE_CREATION_LINK_FAILED } from './post-publish-policy/post-visibility';
-import { shareLinkContent } from './share-sheet-content';
 
 /**
- * What the share sheet is given: the link alone, on both platforms. The reel's item has no post
- * title yet (its own falls back to the creation's prompt), and Android puts a share's title in the
- * message, so naming it sent an untitled creation's whole prompt, a paid version's included, into
- * the chat above the link. The link's own preview carries the post's title and picture.
+ * What `shareLinkContent` is given for the share sheet: the link with no title, so the sheet holds
+ * the link alone on both platforms. The reel's item has no post title yet (its own falls back to
+ * the creation's prompt), and Android puts a share's title in the message, so naming it sent an
+ * untitled creation's whole prompt, a paid version's included, into the chat above the link. The
+ * link's own preview carries the post's title and picture.
  */
-export function creationShareLinkSheetContent(url: string, os: PlatformOSType): ShareContent {
-  return shareLinkContent({ title: '', url }, os);
+export function creationShareLinkSheetInput(url: string): { title: string; url: string } {
+  return { title: '', url };
 }
 
 /**

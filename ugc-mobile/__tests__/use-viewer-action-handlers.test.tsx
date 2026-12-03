@@ -806,6 +806,8 @@ describe('Share link on a creation with no post', () => {
       visibility: 'unlisted',
       title: 'Lighthouse on a cliff at dusk',
       shareInputMediaForRemix: false,
+      // Never over a post the creation already has.
+      onlyIfUnposted: true,
     });
     // iOS is handed the link alone (`shareLinkContent`), named for where it was shared from.
     expect(mocks.share).toHaveBeenCalledWith({ url: 'https://magicbooklet.com/showcase/post-7?s=my-creations' });

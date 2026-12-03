@@ -5,8 +5,9 @@ import { AccessibilityInfo, Linking, Platform, Share } from 'react-native';
 
 import type { createApiClient, MagicbookletApiClient } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
-import { creationShareLinkSheetContent, shareCreationByLink } from '@/lib/creation-share-link';
+import { creationShareLinkSheetInput, shareCreationByLink } from '@/lib/creation-share-link';
 import { env } from '@/lib/env';
+import { shareLinkContent } from '@/lib/share-sheet-content';
 import { openSignUpSheet } from './join-navigation';
 import { showActionSheet } from '@/lib/action-sheet';
 import { setCachedCreatorProfileBlocked } from '@/lib/creator-profile-view-model';
@@ -309,7 +310,7 @@ export function useViewerActionHandlers({
       .then(() => invalidateProfileStats(queryClient, viewerId))
       .finally(() => { sharingLinkRef.current = false; });
     const url = buildShareUrl(env.siteUrl, made.showcasePath, getViewerShareSourceSurface(item.source));
-    await Share.share(creationShareLinkSheetContent(url, Platform.OS)).catch(() => null);
+    await Share.share(shareLinkContent(creationShareLinkSheetInput(url), Platform.OS)).catch(() => null);
   };
 
   const updateVisibility = async (post: PostLifecyclePost, visibility: 'public' | 'unlisted' | 'private') => {
