@@ -408,3 +408,95 @@ files, 8,991 tests; the app's typecheck. E2E `link-only-sharing.spec.ts`: 5 of 5
 `405b3ff35`; the app's half is still unchecked on a device, as above.
 
 Evidence: `archive/link-only-sharing-2026-12/` beside the repository (screenshots and the local gate's logs).
+
+### D5: a recipe on a link-only post (2026-12-04)
+
+D5 was accepted on 2026-12-02 ("Accept all eight") and left unbuilt; on 2026-12-04 the owner said of it "build it
+in new session then". Branch `link-only-paid-recipe`, cut from `origin/main` `d2dc5d3cc`. This note was written
+before the code; "Built" below it is the record.
+
+#### Design
+
+**How the recipe becomes purchasable without becoming listed.** A recipe has one switch, `status`: `published`
+is "on offer from its post". Until now the database allowed `published` only on a public post. D5 allows it on a
+link-only post too, and nothing else about selling changes: the seven functions that take money or record a sale
+(`unlock_post_resource_bundle_with_credits`, `unlock_free_post_resource_bundle`,
+`get_post_resource_bundle_cash_quote`, `record_post_resource_bundle_cash_order`, `create_mobile_purchase_intent`,
+`complete_mobile_post_resource_purchase`, `complete_mobile_purchase`) ask only for `published` and are not
+touched. A new status ("link only") was the other way; it would have meant editing all seven and every reader of
+the status, for no rule the post's own visibility does not already carry.
+
+"Listed" was never the status alone. Every list asks for a public post as well, each in its own query (the table
+below), so a recipe published on a link-only post is on offer and in no list. The work is to prove that for each
+read, and to open the one read a link holder needs.
+
+- Migration (new): `validate_post_resource_bundle_write` takes `published` on a `public` or `unlisted` post;
+  `sync_post_resource_bundle_exposure` keeps a recipe on offer while its post is public or link-only and not
+  archived, applies the listing check only on the way to public, and keeps the marketplace asset unlisted off a
+  public post; `apply_post_resource_bundle_mutation` (the small locking wrapper, not the long function under it)
+  puts a recipe saved on a link-only post on offer. One guarded pass puts the recipes already on link-only posts
+  on offer.
+- The paywall stays app code. `getPostResourceBundleDetailByPostId` reads a recipe's post with the public scope
+  for anyone who neither owns nor bought it, so a link-only recipe answers nothing. It gains one option, off by
+  default, that a caller sets only when its own request named the post id: the post page, `/api/posts/<id>/
+  resource-bundle`, and the three buy paths (through `isPostResourceBundleBuyWithheld`). The marketplace's detail
+  route reaches the same read by a recipe id and does not set it, so a link-only recipe answers only to its post
+  id, as the post does. What an unpurchased reader gets is `hydrateBundleRows`'s allowlist, unchanged.
+- The remix gate needs no new rule: `resolveRemixAccess` already reaches a link-only post by its post id and asks
+  for the unlock of a `published` recipe. The creation's inputs a bought recipe hands over are held back by the
+  creation's `is_public`, which a link-only post never has; that third gate learns the link-only case (post on
+  show by link, not mature, creation not archived or removed), as the remix gate did in PR 1020.
+
+**Every read of published recipes, and why each stays public-only.**
+
+| Read | Why a link-only recipe is not in it |
+|---|---|
+| `refresh_marketplace_bundle_listings` (the marketplace's table) | `listable` asks `posts.visibility = 'public'` |
+| `list_marketplace_resource_bundles`, `search_recipes_corrected_query` | read `listings.listable` only |
+| `refresh_marketplace_bundle_search_documents`, `rebuild_search_terms` | a document is searched, and its words suggested, only through `listable` |
+| `search_public_posts`, `search_blended_posts` ("has a recipe") | over `post_search_documents`, written for public posts only (`refresh_post_search_documents`) |
+| `list_showcase_top_sales_post_ids` | `posts.visibility = 'public'` |
+| `get_creator_profile_stats` (a profile's recipe count) | its `visible_posts` are public |
+| `get_public_post_resource_bundle_summaries` (a card's recipe chip) | answers for post ids the caller already chose; every feed, grid and search chooses public posts. The read of one post by id (`getShowcasePostById`) is the link itself |
+| `getMarketplaceResourceListFallback`, `loadSellerRecipeCandidates` | hydrate with the public post scope and drop a recipe with no post |
+| `/api/marketplace/resources/<id>` (detail by recipe id) | does not set the by-post-id option, so the public scope answers nothing |
+| `posts-server.ts` summaries, `countGenerationRecipeReferenceItemsByPostId` | keyed by the page's own post ids |
+| Sitemap, profile grids, Saved, feeds | list posts, public only (PR 1020's `link-only-posts-stay-out-of-lists.test.ts`) |
+| The Data API | `post_resource_bundles` grants nothing to `anon` or `authenticated` |
+| Agent tools (`get_post`, `publish_post`) | `toAgentPostResource` tells another account of a recipe only on a public post; no tool makes a link-only post or buys anything |
+| Seller views (`getSellerPostResourceBundleDashboard`, Studio) | the creator's own rows only; marked "Link only" |
+| `list_mobile_store_product_provisioning_gaps` | an operator's report of paid recipes on offer; a link-only one belongs in it |
+
+**What happens on each visibility change.**
+
+| Move | Recipe | Buyers |
+|---|---|---|
+| Private → link-only, or a recipe saved on a link-only post | on offer from the link; not listed; no listing check | none yet |
+| Public → link-only | stays on offer; leaves the marketplace and search at once | keep it |
+| Link-only → public | the listing rules apply now. Passes: listed. Fails with holders: the save is refused with the listing's message (the sold-recipe check the services already make), so the post stays link-only and keeps selling until fixed. Fails with no holders: the post goes public and the recipe is a draft until fixed, as a private post's is today | keep it |
+| Link-only → Private, or the post archived (the link deleted) | draft: new sales stop | keep what they bought, as buyers of a retired recipe do |
+| Private → public | as today | as today |
+| Moderation hides the post | as today: the recipe is drafted, and the reads ask `review_status = 'visible'` | as today |
+
+#### Choices made for the owner (not the owner's words)
+
+Each follows the brief's product rules or the standing word of 2026-12-03 ("go with the recomended or standard
+solutions").
+
+1. A buyer keeps what they bought when the post goes Private or is archived; new sales stop while it is not on
+   show.
+2. A link-only recipe is in no marketplace, search, storefront, feed or sitemap. Its creator sees it in the seller
+   page, Studio and the app's seller dashboard, marked link-only.
+3. A sale through a link is an ordinary sale: same price rules, earnings, payout accounting, purchase records and
+   refunds. No money function changes.
+4. A version of someone's paid recipe shared by link is remixable only through a live paid recipe on its own
+   post, as on a public post.
+5. A mature link-only post stays closed to remix. Its recipe reads as a mature public post's does: after the
+   adult reveal, and its unlock hands over no inputs.
+6. A free recipe on a link-only post is on offer too (claimed by the Remix tap, as on a public post). Before D5
+   it read as a draft.
+7. The listing rules (title length, preview, handle and name) wait until the post goes public; on a link-only
+   post only the write rules hold (a paid price of 10 tokens or more in steps of 10).
+8. Recipes already sitting as drafts on link-only posts are put on offer by the migration. Their creators were
+   told, before D5, that such a recipe was off while the post was link-only.
+9. Agents gain nothing: another account's link-only post reads as carrying no resource.
