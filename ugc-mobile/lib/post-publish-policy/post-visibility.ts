@@ -55,3 +55,24 @@ export const SHARE_CREATION_LINK_COPIED = 'Link copied. Anyone with the link can
 /** Where the clipboard refused the copy: the post is made, and its link is on the card. */
 export const SHARE_CREATION_LINK_MADE = 'Link ready. Copy it from this creation’s menu.';
 export const SHARE_CREATION_LINK_FAILED = 'Could not make a link. Try again.';
+
+/**
+ * Share link is for a creation with no post, and the card it sits on can be out of date (a tab
+ * left open, a reel opened from a push). Its request says `onlyIfUnposted`, and the server writes
+ * nothing over a post the creation already has: it answers 409 with this code, the post's id and,
+ * where that post is on show (public or shared by link, live, visible to moderation), its link.
+ * A post already on show has a link to hand out, so the press still ends with one; a private,
+ * archived or held post has none, and the person is told to open it.
+ */
+export const CREATION_ALREADY_POSTED_CODE = 'CREATION_ALREADY_POSTED';
+export const CREATION_ALREADY_POSTED_MESSAGE = 'This creation already has a post. Open the post to change who can see it.';
+
+/** The link of the post a creation already has, read from that refusal; null for any other answer. */
+export function readExistingPostLink(status: number, body: unknown): { postId: string; showcasePath: string } | null {
+  if (status !== 409 || !body || typeof body !== 'object') return null;
+  const answer = body as { code?: unknown; postId?: unknown; showcasePath?: unknown };
+  if (answer.code !== CREATION_ALREADY_POSTED_CODE) return null;
+  if (typeof answer.postId !== 'string' || !answer.postId) return null;
+  if (typeof answer.showcasePath !== 'string' || !answer.showcasePath.startsWith('/')) return null;
+  return { postId: answer.postId, showcasePath: answer.showcasePath };
+}

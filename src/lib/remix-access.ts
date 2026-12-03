@@ -51,6 +51,8 @@ export type RemixAccessPost = {
   review_status: string | null;
   /** The post's own "Allow remixes" (owner, 2026-11-05); null on a read from before the column. */
   remixes_allowed?: boolean | null;
+  /** The post's mature mark. Read to close a link-only post, whose creation's flag says nothing. */
+  is_nsfw?: boolean | null;
 };
 
 /**
@@ -129,7 +131,45 @@ export type RemixAccessPurpose = 'remix' | 'reuse';
 export type RemixLinkOnlyAccess = 'post-id' | 'creation-id';
 
 const REMIX_POST_SELECT =
-  'id, user_id, generation_id, category, post_format, source_kind, visibility, archived_at, review_status, remixes_allowed';
+  'id, user_id, generation_id, category, post_format, source_kind, visibility, archived_at, review_status, remixes_allowed, is_nsfw';
+
+/**
+ * The state of a link-only post's creation that the gate must read for itself. A public post is
+ * closed by its creation's `is_public`, which archiving it, an operator's removal and a mature mark
+ * all turn off. A link-only post's creation is never public, so that flag says nothing there, and
+ * neither action touches the post (PR 1020's review, 2026-12-03).
+ */
+const LINK_ONLY_CREATION_SELECT = 'archived_at, moderation_removed_at, remix_recipe_mode';
+
+type LinkOnlyCreationRow = {
+  archived_at: string | null;
+  moderation_removed_at: string | null;
+  remix_recipe_mode: string | null;
+};
+
+/** Reads it; a creation that is gone reads as null. A failed read throws. */
+async function loadLinkOnlyCreation(
+  adminSupabase: SupabaseClient,
+  generationId: string,
+): Promise<LinkOnlyCreationRow | null> {
+  const { data, error } = await adminSupabase
+    .from('generations')
+    .select(LINK_ONLY_CREATION_SELECT)
+    .eq('id', generationId)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data as LinkOnlyCreationRow | null;
+}
+
+/**
+ * Whether a link-only post's creation is withdrawn: gone, archived by its creator, or removed by an
+ * operator. Such a creation "lends its copies to nobody" (`generation-reference-copy-import.ts`,
+ * owner 2026-11-04), by whatever link.
+ */
+function linkOnlyCreationWithdrawn(creation: LinkOnlyCreationRow | null): boolean {
+  return !creation || Boolean(creation.archived_at) || Boolean(creation.moderation_removed_at);
+}
 
 const NOT_FOUND = { allowed: false, reason: 'not_found' } as const;
 const TEMPLATE_RESULT = { allowed: false, reason: 'template_result' } as const;
@@ -181,25 +221,26 @@ export function paidTermsCloseRemix(
 }
 
 /**
- * The same question for a post page: would the gate refuse a remix of this post
- * on its paid terms? Asked of a post shared by link, where it is the standing
- * state (a recipe is published only on a public post), so the page offers no
- * Remix that would answer "not found". A read that fails reads as closed.
+ * The gate's question for a page that shows a post shared by link: would it refuse everyone but the
+ * creator a remix of this post? It would for a mature post (the page asks the reveal, the recipe
+ * would hand the result over without it), for a creation archived or removed, and on paid terms,
+ * which there are the standing state (a recipe is published only on a public post). The page asks
+ * so it offers no Remix that would answer "not found". A read that fails reads as closed.
  */
-export async function isPostRemixClosedByPaidTerms(
+export async function isLinkOnlyPostRemixClosed(
   adminSupabase: SupabaseClient,
-  input: { postId: string; generationId: string | null },
+  input: { postId: string; generationId: string | null; isNsfw: boolean },
 ): Promise<boolean> {
   if (!input.generationId) return false;
+  if (input.isNsfw) return true;
   try {
-    const [postBundle, { data, error }] = await Promise.all([
+    const [postBundle, creation] = await Promise.all([
       loadPostBundle(adminSupabase, input.postId),
-      adminSupabase.from('generations').select('remix_recipe_mode').eq('id', input.generationId).maybeSingle(),
+      loadLinkOnlyCreation(adminSupabase, input.generationId),
     ]);
-    if (error) throw error;
-    return paidTermsCloseRemix(postBundle, (data as { remix_recipe_mode?: string | null } | null)?.remix_recipe_mode);
+    return linkOnlyCreationWithdrawn(creation) || paidTermsCloseRemix(postBundle, creation?.remix_recipe_mode);
   } catch (error) {
-    logBackendError('failed_to_read_paid_terms_for_post_remix', { error });
+    logBackendError('failed_to_read_link_only_post_remix_closure', { error });
     return true;
   }
 }
@@ -350,6 +391,17 @@ export async function resolveRemixAccess({
     || (requestedPostId && requestedPostId !== post.id)
   ) {
     return NOT_FOUND;
+  }
+  // What `is_public` settles for a public post, a link-only one is asked directly: a mature post's
+  // recipe would hand its result over past the reveal its page asks, and a creation archived or
+  // removed lends nothing to anybody.
+  if (post.visibility === 'unlisted') {
+    if (post.is_nsfw === true) {
+      return NOT_FOUND;
+    }
+    if (linkOnlyCreationWithdrawn(await loadLinkOnlyCreation(adminSupabase, generation.id))) {
+      return NOT_FOUND;
+    }
   }
 
   // The post must be the creator's: its owner made the generation under their

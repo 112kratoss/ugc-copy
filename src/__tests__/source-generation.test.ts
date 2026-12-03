@@ -481,7 +481,8 @@ describe('remix credit', () => {
  * review). Only a creation with no link-only post answers 400, as before.
  */
 describe('a link-only source', () => {
-  const LINK_ONLY_SOURCE = { ...PUBLIC_SOURCE, is_public: false };
+  // The gate reads a link-only creation's own archive and removal marks (`remix-access.ts`).
+  const LINK_ONLY_SOURCE = { ...PUBLIC_SOURCE, is_public: false, archived_at: null, moderation_removed_at: null };
   const LINK_ONLY_POST = { ...EXPOSED_POST, visibility: 'unlisted' };
 
   function start(rows: Parameters<typeof createSupabaseMock>[0] = {}, caller = REGISTERED) {

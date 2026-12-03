@@ -50,6 +50,10 @@ import {
   REMIX_RECIPE_STAYS_FREE,
   REMIX_RECIPE_STAYS_FREE_CODE,
 } from '../../ugc-mobile/lib/creation-recipe/creation-recipe';
+import {
+  CREATION_ALREADY_POSTED_CODE,
+  CREATION_ALREADY_POSTED_MESSAGE,
+} from '../../ugc-mobile/lib/post-publish-policy/post-visibility';
 
 /** The linked-identity lookup: the guest ids merged into the caller's account. */
 function linkedProfilesQuery(linkedGuestIds: string[]) {
@@ -962,6 +966,114 @@ describe('publishGenerationToShowcaseForRoute', () => {
     }));
     await Promise.resolve();
     expect(requestPostEmbedding).not.toHaveBeenCalled();
+  });
+
+  // "Share link" is offered on a card that reads unposted, and a card can be stale: a Studio tab
+  // left open after posting elsewhere, a reel opened from a push. Its request carries a title, so
+  // it is written as a compose submission and never loads the stored post: over a post already
+  // there it emptied the body and the prompt, reset the title, turned input sharing off and made a
+  // public post link-only with no question asked (PR 1020's max review, 2026-12-03). So Share link
+  // says `onlyIfUnposted`, and a creation that has a post is refused before anything is written.
+  describe('a Share link request for a creation that already has a post', () => {
+    const generation = {
+      id: 'gen-1',
+      user_id: 'user-1',
+      status: 'succeeded',
+      model: 'nano-banana-2',
+      category: 'image',
+      creation_mode: null,
+      output_url: 'generated_images/user-1/example.jpg',
+      showcase_asset_path: 'showcase/gen-1/example.jpg',
+      title: 'Original title',
+      description: 'Original description',
+      prompt: 'Original prompt',
+    };
+    const LIVE_POST = { id: 'post-9', is_nsfw: false, visibility: 'public', archived_at: null, review_status: 'visible', tombstoned_at: null };
+
+    async function shareLink(storedPost: Record<string, unknown> | null, body: Record<string, unknown> = {}) {
+      const adminClient = createAdminClientMock(generation, null, { storedPost });
+      const publishGenerationPostWithResourceBundleAtomically = vi.fn(async () => ({
+        postId: 'post-9',
+        visibility: 'unlisted' as const,
+        bundleId: null,
+        bundleStatus: null,
+      }));
+      const checkPostContent = vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true }));
+      const result = await publishGenerationToShowcaseForRoute({
+        adminSupabase: adminClient.client,
+        body: { generationId: 'gen-1', visibility: 'unlisted', title: 'Lantern at dusk', shareInputMediaForRemix: false, onlyIfUnposted: true, ...body },
+        userId: 'user-1',
+        dependencies: {
+          ensureDurableGenerationMedia: vi.fn(async ({ generation: mediaGeneration }) => ({
+            outputUrl: mediaGeneration.outputUrl,
+            createdLocation: null,
+          })),
+          listSourceToolsCatalog: vi.fn(async () => [
+            { slug: 'magicbooklet', label: 'magicbooklet', models: [], supportedMediaKinds: ['image' as const, 'video' as const] },
+          ]),
+          publishGenerationPostWithResourceBundleAtomically,
+          ensureGenerationPostCoverMedia: vi.fn(async () => ({ outcome: 'created' as const, error: null })),
+          requestPostEmbedding: vi.fn(async () => undefined),
+          checkPostContent,
+        } as unknown as Partial<ShowcasePublishServiceDependencies>,
+      });
+      return { result, publishGenerationPostWithResourceBundleAtomically, checkPostContent };
+    }
+
+    it.each([
+      ['public', { ...LIVE_POST }],
+      ['shared by link', { ...LIVE_POST, visibility: 'unlisted' }],
+    ])('writes nothing over one that is %s, and answers its link', async (_label, storedPost) => {
+      const { result, publishGenerationPostWithResourceBundleAtomically, checkPostContent } = await shareLink(storedPost);
+
+      expect(result).toEqual({
+        ok: false,
+        status: 409,
+        body: {
+          error: CREATION_ALREADY_POSTED_MESSAGE,
+          code: CREATION_ALREADY_POSTED_CODE,
+          postId: 'post-9',
+          visibility: storedPost.visibility,
+          showcasePath: '/showcase/post-9',
+        },
+      });
+      expect(publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+      expect(checkPostContent).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['private', { ...LIVE_POST, visibility: 'private' }],
+      ['archived', { ...LIVE_POST, archived_at: '2026-12-01T00:00:00.000Z' }],
+      ['held by moderation', { ...LIVE_POST, review_status: 'hidden' }],
+    ])('writes nothing over one that is %s, and answers no link', async (_label, storedPost) => {
+      const { result, publishGenerationPostWithResourceBundleAtomically } = await shareLink(storedPost);
+
+      expect(result).toMatchObject({
+        ok: false,
+        status: 409,
+        body: { code: CREATION_ALREADY_POSTED_CODE, postId: 'post-9', showcasePath: null },
+      });
+      expect(publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+    });
+
+    it('makes the post where there is none', async () => {
+      const { result, publishGenerationPostWithResourceBundleAtomically } = await shareLink(null);
+
+      expect(result).toMatchObject({ ok: true, body: { visibility: 'unlisted', postId: 'post-9' } });
+      expect(publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a request without the marker as it was: the composer and Studio name the post they change', async () => {
+      const { result } = await shareLink({ ...LIVE_POST }, { onlyIfUnposted: undefined });
+
+      expect(result).toMatchObject({ ok: true });
+    });
+
+    it('refuses a marker that is no boolean', async () => {
+      const { result } = await shareLink(null, { onlyIfUnposted: 'yes' });
+
+      expect(result).toMatchObject({ ok: false, status: 400 });
+    });
   });
 
   // This endpoint serves the composer and Studio's visibility switch. Only the

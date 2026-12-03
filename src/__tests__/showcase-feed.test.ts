@@ -13,10 +13,10 @@ const nextCacheState = vi.hoisted(() => ({
 
 // The remix gate's paid-terms rule, which the read of one link-only post asks; its own
 // cases are `remix-access.test.ts` and the post page's (`public-post-moderation-boundary`).
-const remixAccessMocks = vi.hoisted(() => ({ isPostRemixClosedByPaidTerms: vi.fn() }));
+const remixAccessMocks = vi.hoisted(() => ({ isLinkOnlyPostRemixClosed: vi.fn() }));
 vi.mock('@/lib/remix-access', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/remix-access')>()),
-  isPostRemixClosedByPaidTerms: remixAccessMocks.isPostRemixClosedByPaidTerms,
+  isLinkOnlyPostRemixClosed: remixAccessMocks.isLinkOnlyPostRemixClosed,
 }));
 
 vi.mock('next/cache', () => ({
@@ -2750,21 +2750,22 @@ describe('showcase feed', () => {
         postsState = [linkOnlyPost()];
         resourceBundlesState = [];
         generationModelsState = [{ id: 'gen-1', model: 'nano-banana-2', category: 'image', workflow_settings: {} }];
-        remixAccessMocks.isPostRemixClosedByPaidTerms.mockReset().mockResolvedValue(false);
+        remixAccessMocks.isLinkOnlyPostRemixClosed.mockReset().mockResolvedValue(false);
       });
 
       it('offers its Remix to whoever holds the link', async () => {
         const { getShowcaseFeedItemById } = await import('@/lib/showcase-feed');
         const item = await getShowcaseFeedItemById({ postId: 'post-link', viewerUserId: 'viewer-1' });
         expect(item).toMatchObject({ visibility: 'unlisted', canRemix: true, remixCapability: 'public', remixTarget: 'image' });
-        expect(remixAccessMocks.isPostRemixClosedByPaidTerms).toHaveBeenCalledWith(expect.anything(), {
+        expect(remixAccessMocks.isLinkOnlyPostRemixClosed).toHaveBeenCalledWith(expect.anything(), {
           postId: 'post-link',
           generationId: 'gen-1',
+          isNsfw: false,
         });
       });
 
       it('offers none where paid terms close it, as the gate would answer', async () => {
-        remixAccessMocks.isPostRemixClosedByPaidTerms.mockResolvedValue(true);
+        remixAccessMocks.isLinkOnlyPostRemixClosed.mockResolvedValue(true);
         const { getShowcaseFeedItemById } = await import('@/lib/showcase-feed');
         for (const viewerUserId of ['viewer-1', null]) {
           const item = await getShowcaseFeedItemById({ postId: 'post-link', viewerUserId });
@@ -2773,18 +2774,18 @@ describe('showcase feed', () => {
       });
 
       it('keeps its creator’s own Remix, and asks nothing for them', async () => {
-        remixAccessMocks.isPostRemixClosedByPaidTerms.mockResolvedValue(true);
+        remixAccessMocks.isLinkOnlyPostRemixClosed.mockResolvedValue(true);
         const { getShowcaseFeedItemById } = await import('@/lib/showcase-feed');
         const item = await getShowcaseFeedItemById({ postId: 'post-link', viewerUserId: 'user-1' });
         expect(item).toMatchObject({ canRemix: true, remixCapability: 'public' });
-        expect(remixAccessMocks.isPostRemixClosedByPaidTerms).not.toHaveBeenCalled();
+        expect(remixAccessMocks.isLinkOnlyPostRemixClosed).not.toHaveBeenCalled();
       });
 
       it('asks nothing of a public post', async () => {
         postsState = [{ ...linkOnlyPost(), visibility: 'public' }];
         const { getShowcaseFeedItemById } = await import('@/lib/showcase-feed');
         await getShowcaseFeedItemById({ postId: 'post-link', viewerUserId: 'viewer-1' });
-        expect(remixAccessMocks.isPostRemixClosedByPaidTerms).not.toHaveBeenCalled();
+        expect(remixAccessMocks.isLinkOnlyPostRemixClosed).not.toHaveBeenCalled();
       });
     });
 

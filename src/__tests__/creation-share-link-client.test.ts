@@ -37,6 +37,8 @@ describe('requestCreationShareLink', () => {
       visibility: 'unlisted',
       title: 'Lantern at dusk',
       shareInputMediaForRemix: false,
+      // Never over a post the creation already has (PR 1020's max review, 2026-12-03).
+      onlyIfUnposted: true,
     });
   });
 
@@ -66,7 +68,26 @@ describe('requestCreationShareLink', () => {
       generationId: 'gen-2',
       visibility: 'unlisted',
       shareInputMediaForRemix: false,
+      onlyIfUnposted: true,
     });
+  });
+
+  // A card can read unposted when it is not. The server writes nothing over the post that is
+  // there, and where that post is on show its link is what the press was for.
+  it('hands out the link of a post the creation already has, where it is on show', async () => {
+    const documented = mobileApiContract.endpoints.publishGeneration.sharedByLink.alreadyPosted;
+    const fetchImpl = vi.fn(async () => answer(documented.status, documented.response));
+
+    await expect(requestCreationShareLink({ generationId: 'gen-5', title: null, accessToken: 'token', fetchImpl }))
+      .resolves.toEqual({ postId: documented.response.postId, showcasePath: documented.response.showcasePath });
+  });
+
+  it('says so where the post it already has is not on show', async () => {
+    const documented = mobileApiContract.endpoints.publishGeneration.sharedByLink.alreadyPosted;
+    const fetchImpl = vi.fn(async () => answer(documented.status, documented.notOnShow));
+
+    await expect(requestCreationShareLink({ generationId: 'gen-5', title: null, accessToken: 'token', fetchImpl }))
+      .rejects.toMatchObject({ name: 'CreationShareLinkError', message: documented.notOnShow.error, status: 409 });
   });
 
   it('throws the server’s words on a refusal', async () => {

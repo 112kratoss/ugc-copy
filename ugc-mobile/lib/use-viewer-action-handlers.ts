@@ -5,7 +5,7 @@ import { AccessibilityInfo, Linking, Platform, Share } from 'react-native';
 
 import type { createApiClient, MagicbookletApiClient } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
-import { shareCreationByLink } from '@/lib/creation-share-link';
+import { creationShareLinkSheetContent, shareCreationByLink } from '@/lib/creation-share-link';
 import { env } from '@/lib/env';
 import { shareLinkContent } from '@/lib/share-sheet-content';
 import { openSignUpSheet } from './join-navigation';
@@ -297,14 +297,20 @@ export function useViewerActionHandlers({
         haptic.error();
         showErrorDialog('Could not make a link', error);
       });
-    sharingLinkRef.current = false;
     const made = shared as Awaited<ReturnType<typeof shareCreationByLink>> | null;
-    if (!made) return;
+    if (!made) {
+      sharingLinkRef.current = false;
+      return;
+    }
     haptic.success();
-    await refreshMedia();
-    await invalidateProfileStats(queryClient, viewerId);
+    // The guard holds until the card reads posted: let go before the refresh, a second press in
+    // that gap asked for a second Share link of a creation that by then had its post.
+    // (A promise chain, not try…finally, which React Compiler skips the whole hook for.)
+    await Promise.resolve(refreshMedia())
+      .then(() => invalidateProfileStats(queryClient, viewerId))
+      .finally(() => { sharingLinkRef.current = false; });
     const url = buildShareUrl(env.siteUrl, made.showcasePath, getViewerShareSourceSurface(item.source));
-    await Share.share(shareLinkContent({ title: item.title, url }, Platform.OS)).catch(() => null);
+    await Share.share(creationShareLinkSheetContent(url, Platform.OS)).catch(() => null);
   };
 
   const updateVisibility = async (post: PostLifecyclePost, visibility: 'public' | 'unlisted' | 'private') => {

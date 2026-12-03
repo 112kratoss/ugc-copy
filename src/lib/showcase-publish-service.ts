@@ -30,6 +30,10 @@ import { creationMaySharePostInputs } from '@/lib/generation-input-media';
 // The composers' words for a creation's post sent with no recipe (remix plan, phase 2).
 import { CREATION_RECIPE_REQUIRED, CREATION_RECIPE_REQUIRED_CODE } from '../../ugc-mobile/lib/creation-recipe/creation-recipe';
 import {
+  CREATION_ALREADY_POSTED_CODE,
+  CREATION_ALREADY_POSTED_MESSAGE,
+} from '../../ugc-mobile/lib/post-publish-policy/post-visibility';
+import {
   BODY_MAX_LENGTH,
   TITLE_MAX_LENGTH,
   deriveTitleFromBody,
@@ -175,6 +179,12 @@ export type ShowcasePublishRequestBody = {
    */
   allowRemixes?: boolean;
   resourceBundle?: PostResourceBundleInput | null;
+  /**
+   * "Share link" (`creation-share-link-client.ts`, the app's `creation-share-link.ts`): make the
+   * post only where the creation has none. Over a post already there nothing is written, and the
+   * answer is 409 `CREATION_ALREADY_POSTED` with that post's id and, where it is on show, its link.
+   */
+  onlyIfUnposted?: boolean;
 };
 
 export type ShowcasePublishServiceDependencies = {
@@ -247,6 +257,10 @@ export type ShowcasePublishServiceResult =
         code?: string;
         actionHref?: string;
         actionLabel?: string;
+        /** `CREATION_ALREADY_POSTED` alone: the post the creation has, and its link where it is on show. */
+        postId?: string;
+        visibility?: string;
+        showcasePath?: string | null;
       };
     };
 
@@ -1079,6 +1093,31 @@ export async function publishGenerationToShowcaseForRoute({
   // The post as it stood, which also says what this publish does to the cached pages (below).
   const existingRating = await adminSupabase.from('posts').select('id, is_nsfw, visibility, archived_at, review_status, tombstoned_at').eq('generation_id', generationId).eq('user_id', userId).maybeSingle();
   if (existingRating.error) throw existingRating.error;
+  // Share link is offered on a card that reads unposted, and a card can be out of date. Its
+  // request carries a title, so it is a compose submission: over a post already there it would
+  // rebuild the post from the creation, emptying its body and prompt, and change who can see it
+  // with no question asked. It says `onlyIfUnposted`, and nothing is written over a post.
+  if (requestBody.onlyIfUnposted !== undefined && typeof requestBody.onlyIfUnposted !== 'boolean') {
+    return { ok: false, status: 400, body: { error: 'onlyIfUnposted must be a boolean.' } };
+  }
+  if (requestBody.onlyIfUnposted === true && existingRating.data && !existingRating.data.tombstoned_at) {
+    const stored = existingRating.data;
+    const onShow = (stored.visibility === 'public' || stored.visibility === 'unlisted')
+      && !stored.archived_at
+      && stored.review_status === 'visible';
+    return {
+      ok: false,
+      status: 409,
+      body: {
+        error: CREATION_ALREADY_POSTED_MESSAGE,
+        code: CREATION_ALREADY_POSTED_CODE,
+        postId: stored.id,
+        visibility: stored.visibility,
+        // A post on show has a link to hand out, so the press still ends with one.
+        showcasePath: onShow ? `/showcase/${stored.id}` : null,
+      },
+    };
+  }
   // A creation's new post carries its recipe (owner, 2026-11-05; remix plan, phase 2): a composer
   // that sends "Allow remixes" offers no post of a creation without one, and is held to it here.
   // An installed app from before sends no switch and still posts without a recipe until its

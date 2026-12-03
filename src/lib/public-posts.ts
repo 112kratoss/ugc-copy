@@ -14,7 +14,7 @@ import {
   type PostRemixTarget,
 } from '@/lib/post-resource-bundles';
 import { getPublicGenerationDetail } from '@/lib/public-generations';
-import { isPostRemixClosedByPaidTerms } from '@/lib/remix-access';
+import { isLinkOnlyPostRemixClosed } from '@/lib/remix-access';
 import { resolveRemixTool } from '@/lib/remix-tools';
 import {
   deriveTitleFromBody,
@@ -522,13 +522,19 @@ export async function getPublicPostDetail(
   });
   // A post shared by link has no live recipe (one is published only on a public
   // post), so a paid one on it, or a creation that is a version of someone's paid
-  // recipe, leaves the remix gate refusing everyone but its creator. The page asks
-  // the gate's own rule and offers no Remix there. Two small reads, on link-only
-  // pages that would otherwise offer one, never on a public post's.
+  // recipe, leaves the remix gate refusing everyone but its creator. So does a mature
+  // mark (the recipe would hand the result over past the reveal) and a creation
+  // archived or removed. The page asks the gate's own rule and offers no Remix there.
+  // Two small reads, on link-only pages that would otherwise offer one, never on a
+  // public post's.
   const closedByPaidTerms = row.visibility === 'unlisted'
     && openRemix.capability !== 'none'
     && viewerUserId !== row.user_id
-    && await isPostRemixClosedByPaidTerms(adminSupabase, { postId: row.id, generationId: row.generation_id });
+    && await isLinkOnlyPostRemixClosed(adminSupabase, {
+      postId: row.id,
+      generationId: row.generation_id,
+      isNsfw: row.is_nsfw === true,
+    });
   const remix: typeof openRemix = closedByPaidTerms ? { capability: 'none', target: null } : openRemix;
 
   // Left out where the creation or the catalog could not be read: unknown, never none.

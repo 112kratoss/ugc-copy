@@ -2,7 +2,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { resolvePostRemixCapability } from '@/lib/post-resource-bundles';
-import { paidTermsCloseRemix, resolveRemixAccess, type RemixAccessGeneration } from '@/lib/remix-access';
+import {
+  isLinkOnlyPostRemixClosed,
+  paidTermsCloseRemix,
+  resolveRemixAccess,
+  type RemixAccessGeneration,
+} from '@/lib/remix-access';
 
 type Row = Record<string, unknown>;
 
@@ -48,11 +53,13 @@ function createClient({
   tables = {},
   errors = {},
 }: {
-  tables?: Partial<Record<'posts' | 'post_resource_bundles' | 'post_resource_bundle_purchases' | 'profiles', Row[]>>;
+  tables?: Partial<Record<'posts' | 'generations' | 'post_resource_bundles' | 'post_resource_bundle_purchases' | 'profiles', Row[]>>;
   errors?: Partial<Record<string, unknown>>;
 } = {}) {
   const rows: Record<string, Row[]> = {
     posts: [EXPOSED_POST],
+    // Read only for a link-only post: whether its creation was archived or removed.
+    generations: [{ id: 'gen-1', archived_at: null, moderation_removed_at: null, remix_recipe_mode: null }],
     post_resource_bundles: [],
     post_resource_bundle_purchases: [],
     profiles: [],
@@ -882,6 +889,46 @@ describe('resolveRemixAccess for a link-only post', () => {
     await expect(ask({ linkOnlyAccess: 'creation-id' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
   });
 
+  // A public mature post's creation is never public, so the public branch refuses it; the
+  // link-only branch has no such flag and must read the post's own mark (review, 2026-12-03).
+  it('refuses a mature one, which would hand the result over past the reveal', async () => {
+    const tables = { tables: { posts: [{ ...LINK_ONLY_POST, is_nsfw: true }] } };
+
+    await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ linkOnlyAccess: 'creation-id' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  // Archiving or removing a creation takes it out of public, which closes a public post's
+  // remix. Nothing touches the post, so a link-only one must ask the creation itself.
+  it.each([
+    ['its creator archived', { archived_at: '2026-12-03T10:00:00.000Z' }],
+    ['an operator removed', { moderation_removed_at: '2026-12-03T10:00:00.000Z' }],
+  ])('refuses one whose creation %s', async (_label, change) => {
+    const tables = { tables: { generations: [{ id: 'gen-1', archived_at: null, moderation_removed_at: null, ...change }] } };
+
+    await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ linkOnlyAccess: 'creation-id' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+    await expect(ask({ linkOnlyAccess: 'creation-id', purpose: 'reuse' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('refuses one whose creation is gone', async () => {
+    await expect(ask({ requestedPostId: 'post-1' }, { tables: { generations: [] } }).decision)
+      .resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+
+  it('throws when the creation cannot be read, so the route answers an error and not a yes', async () => {
+    await expect(ask({ requestedPostId: 'post-1' }, { errors: { generations: { message: 'boom' } } }).decision)
+      .rejects.toEqual({ message: 'boom' });
+  });
+
+  it('does not read the creation for a public post', async () => {
+    const { client, from } = createClient();
+
+    await resolveRemixAccess({ adminSupabase: client, viewerUserId: 'viewer-1', generation: GENERATION, dependencies: notBlocked() });
+
+    expect(from).not.toHaveBeenCalledWith('generations');
+  });
+
   it('refuses when there is a block between the two', async () => {
     const decision = await ask({
       requestedPostId: 'post-1',
@@ -926,6 +973,46 @@ describe('resolveRemixAccess for a link-only post', () => {
     const tables = { tables: { posts: [EXPOSED_POST] } };
 
     await expect(ask({ requestedPostId: 'post-1' }, tables).decision).resolves.toEqual({ allowed: false, reason: 'not_found' });
+  });
+});
+
+/** What the post page and the app's read of one link-only post ask, so neither offers a Remix the gate refuses. */
+describe('isLinkOnlyPostRemixClosed', () => {
+  const ask = (input: Partial<Parameters<typeof isLinkOnlyPostRemixClosed>[1]> = {}, options: Parameters<typeof createClient>[0] = {}) =>
+    isLinkOnlyPostRemixClosed(createClient(options).client, { postId: 'post-1', generationId: 'gen-1', isNsfw: false, ...input });
+
+  it('is open for an ordinary creation', async () => {
+    await expect(ask()).resolves.toBe(false);
+  });
+
+  it('is open for a post with no creation, which has no Remix to close', async () => {
+    await expect(ask({ generationId: null })).resolves.toBe(false);
+  });
+
+  it('is closed for a mature post, without a read', async () => {
+    const { client, from } = createClient();
+
+    await expect(isLinkOnlyPostRemixClosed(client, { postId: 'post-1', generationId: 'gen-1', isNsfw: true })).resolves.toBe(true);
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['archived by its creator', { archived_at: '2026-12-03T10:00:00.000Z' }],
+    ['removed by an operator', { moderation_removed_at: '2026-12-03T10:00:00.000Z' }],
+    ['a version of a paid recipe', { remix_recipe_mode: 'paid' }],
+  ])('is closed for a creation %s', async (_label, change) => {
+    const generations = [{ id: 'gen-1', archived_at: null, moderation_removed_at: null, remix_recipe_mode: null, ...change }];
+
+    await expect(ask({}, { tables: { generations } })).resolves.toBe(true);
+  });
+
+  it('is closed under a paid recipe still a draft', async () => {
+    await expect(ask({}, { tables: { post_resource_bundles: [{ ...REMIX_RECIPE, status: 'draft' }] } })).resolves.toBe(true);
+  });
+
+  it('is closed when the creation is gone or cannot be read', async () => {
+    await expect(ask({}, { tables: { generations: [] } })).resolves.toBe(true);
+    await expect(ask({}, { errors: { generations: { message: 'boom' } } })).resolves.toBe(true);
   });
 });
 

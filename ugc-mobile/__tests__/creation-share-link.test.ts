@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { creationShareLinkTitle, shareCreationByLink } from '@/lib/creation-share-link';
+import mobileApiContract from '../../contracts/mobile-api-v1.json';
+import { creationShareLinkSheetContent, creationShareLinkTitle, shareCreationByLink } from '@/lib/creation-share-link';
 import { SHARE_CREATION_LINK_FAILED } from '@/lib/post-publish-policy/post-visibility';
 
 const source = {
@@ -47,6 +48,7 @@ describe('sharing a creation by link', () => {
       visibility: 'unlisted',
       title: 'Lighthouse on a cliff at dusk, waves below',
       shareInputMediaForRemix: false,
+      onlyIfUnposted: true,
     });
   });
 
@@ -67,6 +69,7 @@ describe('sharing a creation by link', () => {
       generationId: 'gen-1',
       visibility: 'unlisted',
       shareInputMediaForRemix: false,
+      onlyIfUnposted: true,
     });
   });
 
@@ -84,10 +87,48 @@ describe('sharing a creation by link', () => {
       .rejects.toThrow(SHARE_CREATION_LINK_FAILED);
   });
 
+  // A card can read unposted when it is not (a reel opened from a push, Home's list leaving an
+  // archived post out). The server writes nothing over the post that is there; where that post is
+  // on show, its link is what the press was for (PR 1020's max review, 2026-12-03).
+  it('hands out the link of a post the creation already has, where it is on show', async () => {
+    const documented = mobileApiContract.endpoints.publishGeneration.sharedByLink.alreadyPosted;
+    const publishGeneration = vi.fn(async () => {
+      throw Object.assign(new Error(documented.response.error), { status: documented.status, details: documented.response });
+    });
+
+    await expect(shareCreationByLink({ api: { publishGeneration }, generationId: 'gen-1', titleSource: source }))
+      .resolves.toEqual({ postId: documented.response.postId, showcasePath: documented.response.showcasePath });
+  });
+
+  it('passes on the refusal where the post it already has is not on show', async () => {
+    const documented = mobileApiContract.endpoints.publishGeneration.sharedByLink.alreadyPosted;
+    const publishGeneration = vi.fn(async () => {
+      throw Object.assign(new Error(documented.notOnShow.error), { status: documented.status, details: documented.notOnShow });
+    });
+
+    await expect(shareCreationByLink({ api: { publishGeneration }, generationId: 'gen-1', titleSource: source }))
+      .rejects.toThrow(documented.notOnShow.error);
+  });
+
   it("passes on the server's own refusal", async () => {
     const publishGeneration = vi.fn(async () => { throw new Error('This creation cannot be shared.'); });
 
     await expect(shareCreationByLink({ api: { publishGeneration }, generationId: 'gen-1', titleSource: source }))
       .rejects.toThrow('This creation cannot be shared.');
+  });
+});
+
+// The link goes out alone. A reel item's title falls back to the creation's prompt, and Android
+// puts a share's title in the message: an untitled creation's whole prompt, a paid version's
+// included, went into the chat above the link (PR 1020's max review, 2026-12-03).
+describe('what the share sheet is given for a creation shared by link', () => {
+  const url = 'https://magicbooklet.com/showcase/post-7?src=creations';
+
+  it('is the link alone on Android', () => {
+    expect(creationShareLinkSheetContent(url, 'android')).toEqual({ message: url });
+  });
+
+  it('is the link alone on iOS', () => {
+    expect(creationShareLinkSheetContent(url, 'ios')).toEqual({ url });
   });
 });

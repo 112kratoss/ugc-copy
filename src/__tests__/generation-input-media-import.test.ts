@@ -36,6 +36,7 @@ const EXPOSED_POST = {
   visibility: 'public',
   archived_at: null,
   review_status: 'visible',
+  is_nsfw: false,
 };
 
 const PAID_REMIX_RECIPE = {
@@ -235,7 +236,7 @@ describe('importSharedGenerationInputMedia', () => {
   // public, and its creator's shared inputs still go to someone who remixes it.
   it('imports a freely shared input of a link-only post, whose creation is not public', async () => {
     const stub = createAdminStub({
-      generationRow: { ...SHARING_GENERATION, is_public: false },
+      generationRow: { ...SHARING_GENERATION, is_public: false, archived_at: null, moderation_removed_at: null },
       postRows: [{ ...EXPOSED_POST, visibility: 'unlisted' }],
     });
     const result = await importSharedGenerationInputMedia({
@@ -835,7 +836,7 @@ describe('resolveRemixResultMedia', () => {
   // Ids are uuids: a path that names none is refused as before, not failed as a read that could be retried.
   it('answers the result of a link-only post, whose creation is not public', async () => {
     const stub = resultStub({
-      generationRow: { ...RESULT_GENERATION, is_public: false },
+      generationRow: { ...RESULT_GENERATION, is_public: false, archived_at: null, moderation_removed_at: null },
       postRows: [{ ...VIDEO_POST, visibility: 'unlisted' }],
     });
 

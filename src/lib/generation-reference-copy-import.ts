@@ -91,7 +91,15 @@ async function readRecipeCopyAccess(
     if (viewer.error) throw viewer.error;
     if (!viewer.data.user || isGuestUser(viewer.data.user)) return { outcome: 'not-eligible' };
 
-    const access = await resolveRemixAccess({ adminSupabase, viewerUserId, generation, purpose: 'reuse' });
+    const access = await resolveRemixAccess({
+      adminSupabase,
+      viewerUserId,
+      generation,
+      purpose: 'reuse',
+      // A run carries no post id. A post moved to link-only keeps what its recipe's holders got:
+      // the copies are theirs by the purchase read below, whichever way the post is reached.
+      linkOnlyAccess: 'creation-id',
+    });
     // The owner's run reads their own files; a post with no recipe holds no copies.
     if (!access.allowed || access.basis === 'owner' || !access.recipe) return { outcome: 'not-eligible' };
 

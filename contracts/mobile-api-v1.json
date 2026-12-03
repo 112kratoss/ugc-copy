@@ -3550,12 +3550,13 @@
         "referencesNotCopied": 0
       },
       "sharedByLink": {
-        "rule": "\"Share link\" on a creation with no post (owner, 2026-12-02). visibility \"unlisted\" makes a post shared by link (\"Anyone with the link\"): in no feed, search, profile or sitemap, opened by its own post id by whoever holds the link, who may remix it while its creator allows remixes. The request carries no recipe, no inputs and no allowRemixes, so no recipe is asked for. A client hands out a link only for an answer whose visibility is \"unlisted\".",
+        "rule": "\"Share link\" on a creation with no post (owner, 2026-12-02). visibility \"unlisted\" makes a post shared by link (\"Anyone with the link\"): in no feed, search, profile or sitemap, opened by its own post id by whoever holds the link, who may remix it while its creator allows remixes. The request carries no recipe, no inputs and no allowRemixes, so no recipe is asked for. The request says onlyIfUnposted: a creation that already has a post is answered alreadyPosted, never rewritten. A client hands out a link only for an answer whose visibility is \"unlisted\", or for the link alreadyPosted carries.",
         "request": {
           "generationId": "generation-1",
           "visibility": "unlisted",
           "title": "Lantern at dusk",
-          "shareInputMediaForRemix": false
+          "shareInputMediaForRemix": false,
+          "onlyIfUnposted": true
         },
         "response": {
           "success": true,
@@ -3567,6 +3568,24 @@
           "resourceBundlePath": "/showcase/post-1#recipe",
           "resourceBundleStatus": null,
           "message": "Anyone with the link can see this post"
+        },
+        "alreadyPosted": {
+          "rule": "The request says onlyIfUnposted, so nothing is written over a post the creation already has (a card can read unposted when it is not: a tab left open, a reel opened from a push). The answer is 409 with the post's id and stored visibility. showcasePath is its link where the post is on show (public or shared by link, not archived, visible to moderation), and a client hands that link out as the press's result; it is null for a private, archived or held post, and the client says the error.",
+          "status": 409,
+          "response": {
+            "error": "This creation already has a post. Open the post to change who can see it.",
+            "code": "CREATION_ALREADY_POSTED",
+            "postId": "post-1",
+            "visibility": "public",
+            "showcasePath": "/showcase/post-1"
+          },
+          "notOnShow": {
+            "error": "This creation already has a post. Open the post to change who can see it.",
+            "code": "CREATION_ALREADY_POSTED",
+            "postId": "post-1",
+            "visibility": "private",
+            "showcasePath": null
+          }
         }
       },
       "errors": {

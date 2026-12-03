@@ -1,7 +1,20 @@
 import type { MagicbookletApiClient } from '@/lib/api-client';
 
 import { suggestCreationPostTitle } from './post-publish-policy/post-publish-policy';
-import { SHARE_CREATION_LINK_FAILED } from './post-publish-policy/post-visibility';
+import type { PlatformOSType, ShareContent } from 'react-native';
+
+import { readExistingPostLink, SHARE_CREATION_LINK_FAILED } from './post-publish-policy/post-visibility';
+import { shareLinkContent } from './share-sheet-content';
+
+/**
+ * What the share sheet is given: the link alone, on both platforms. The reel's item has no post
+ * title yet (its own falls back to the creation's prompt), and Android puts a share's title in the
+ * message, so naming it sent an untitled creation's whole prompt, a paid version's included, into
+ * the chat above the link. The link's own preview carries the post's title and picture.
+ */
+export function creationShareLinkSheetContent(url: string, os: PlatformOSType): ShareContent {
+  return shareLinkContent({ title: '', url }, os);
+}
 
 /**
  * "Share link" on a creation that has no post yet (owner, 2026-12-02): one press
@@ -53,12 +66,23 @@ export async function shareCreationByLink({
   titleSource: CreationPostTitleSource | null | undefined;
 }): Promise<{ postId: string; showcasePath: string }> {
   const title = titleSource ? creationShareLinkTitle(titleSource) : '';
-  const response = await api.publishGeneration({
-    generationId,
-    visibility: 'unlisted',
-    ...(title ? { title } : {}),
-    shareInputMediaForRemix: false,
-  });
+  let response: Awaited<ReturnType<typeof api.publishGeneration>>;
+  try {
+    response = await api.publishGeneration({
+      generationId,
+      visibility: 'unlisted',
+      ...(title ? { title } : {}),
+      shareInputMediaForRemix: false,
+      // Never over a post the creation already has: the card this sits on can be out of date.
+      onlyIfUnposted: true,
+    });
+  } catch (error) {
+    // The post it already has, where that post is on show: its link is what the press was for.
+    const refusal = error as { status?: unknown; details?: unknown } | null;
+    const existing = readExistingPostLink(typeof refusal?.status === 'number' ? refusal.status : 0, refusal?.details);
+    if (existing) return existing;
+    throw error;
+  }
   // Only a post shared by link has a link to hand out: any other answer made none.
   if (!response.postId || response.visibility !== 'unlisted') {
     throw new Error(SHARE_CREATION_LINK_FAILED);

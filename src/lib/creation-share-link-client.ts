@@ -1,5 +1,5 @@
 import { readJsonResponse } from '@/lib/read-json-response';
-import { SHARE_CREATION_LINK_FAILED } from '../../ugc-mobile/lib/post-publish-policy/post-visibility';
+import { readExistingPostLink, SHARE_CREATION_LINK_FAILED } from '../../ugc-mobile/lib/post-publish-policy/post-visibility';
 
 /**
  * "Share link" on a creation that has no post yet (owner, 2026-12-02): one request
@@ -45,6 +45,8 @@ export async function requestCreationShareLink({
       visibility: 'unlisted',
       ...(trimmedTitle ? { title: trimmedTitle } : {}),
       shareInputMediaForRemix: false,
+      // Never over a post the creation already has: the card this sits on can be out of date.
+      onlyIfUnposted: true,
     }),
   });
   const data = await readJsonResponse(response) as {
@@ -54,6 +56,9 @@ export async function requestCreationShareLink({
     visibility?: string;
     showcasePath?: string | null;
   };
+  // The post it already has, where that post is on show: its link is what the press was for.
+  const existing = readExistingPostLink(response.status, data);
+  if (existing) return existing;
   if (!response.ok || data.success !== true) {
     throw new CreationShareLinkError(data.error || SHARE_CREATION_LINK_FAILED, response.status);
   }
