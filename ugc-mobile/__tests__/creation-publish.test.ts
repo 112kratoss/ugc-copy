@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   applyNewPostToCaches,
+  describeKeptDraftOpened,
   invalidatePostCaches,
   publishCreationDraft,
   startCreationDraft,
@@ -206,6 +207,27 @@ describe('what a new post moves in the caches', () => {
     }
     // Only the Recent timeline of the feed is read again, never a ranked lane.
     expect(invalidate.mock.calls.some(([filters]) => typeof filters?.predicate === 'function')).toBe(true);
+  });
+});
+
+describe('what the composer says as it opens on a kept draft', () => {
+  it('says the unfinished post was recovered, and names media that could not be', () => {
+    expect(describeKeptDraftOpened(null, { handedOver: false })).toEqual({
+      tone: 'neutral',
+      title: 'Draft restored',
+      body: 'Your unfinished post was recovered on this device.',
+    });
+    expect(describeKeptDraftOpened('One photo is gone.', { handedOver: false })).toEqual({
+      tone: 'danger',
+      title: 'Some media could not be restored',
+      body: 'One photo is gone.',
+    });
+  });
+
+  it('says nothing of a draft handed over from the creator’s card, but still names lost media', () => {
+    expect(describeKeptDraftOpened(null, { handedOver: true })).toBeNull();
+    expect(describeKeptDraftOpened('One photo is gone.', { handedOver: true })?.title)
+      .toBe('Some media could not be restored');
   });
 });
 
