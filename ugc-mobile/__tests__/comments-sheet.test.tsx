@@ -599,6 +599,42 @@ describe("post comments beside Home's feed", () => {
     expect(tree.root.findAll((node) => (node.props.style as { inset?: unknown } | undefined)?.inset === 0)).toHaveLength(0);
   });
 
+  it('in the panel, puts the order control under the heading when the two do not fit, never breaking the heading', () => {
+    // At font scale 1.3 in the 336pt panel the heading broke as "Comments ·"
+    // over "2" beside Top and Newest (Pixel 9a emulator, 1280 × 800, W4). The
+    // row wraps there instead, the heading at its own width; the sheet's row is
+    // as it always was. The heading grows but never shrinks: Yoga gives the
+    // one child of a row that does both a zero basis, which always fits, and
+    // the row then never wrapped (seen on the emulator with grow and shrink).
+    pages = [page([comment()])];
+    const headingAndRow = (root: renderer.ReactTestInstance) => {
+      const isHeading = (node: renderer.ReactTestInstance) =>
+        String(node.type) === 'text' && node.props.accessibilityRole === 'header';
+      const heading = root.find(isHeading);
+      const rows = root.findAll((node) => String(node.type) === 'view' && node.findAll(isHeading).length > 0);
+      return { heading: heading.props.style as Record<string, unknown>, row: rows[rows.length - 1].props.style as Record<string, unknown> };
+    };
+
+    let panel!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      panel = renderer.create(besideElement('panel'));
+    });
+    const inPanel = headingAndRow(panel.root);
+    expect(inPanel.row).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+    expect(inPanel.heading).toMatchObject({ flexGrow: 1, flexShrink: 0 });
+    expect(inPanel.heading).not.toHaveProperty('flex');
+    expect(inPanel.heading).not.toHaveProperty('flexBasis');
+    renderer.act(() => panel.unmount());
+
+    let sheet!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      sheet = renderer.create(besideElement('sheet'));
+    });
+    const inSheet = headingAndRow(sheet.root);
+    expect(inSheet.row).not.toHaveProperty('flexWrap');
+    expect(inSheet.heading).toMatchObject({ flex: 1, minWidth: 0 });
+  });
+
   it("keeps the reel's panel on the page's ground", () => {
     pages = [page([comment()])];
     let reel!: renderer.ReactTestRenderer;

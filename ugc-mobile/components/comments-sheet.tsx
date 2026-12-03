@@ -1050,8 +1050,30 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
           {postTitle}
         </Text>
       ) : null}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: appTheme.spacing.compact }}>
-        <Text accessibilityRole="header" style={{ flex: 1, minWidth: 0, color: theme.colors.text, ...appTheme.type.cardTitle }}>
+      {/* A panel is narrow (336pt beside Home's feed): where the heading and
+          the order control do not fit on one line, as at a large text size, the
+          control goes under the heading rather than break it ("Comments ·"
+          over "2"). The heading starts at its own width and takes the line's
+          room once there: it grows but never shrinks, since Yoga gives a row's
+          one child that does both (as `flex: 1` does) a zero basis, which
+          always fits, and the row never wraps. */}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: appTheme.spacing.compact,
+          ...(presentation === 'panel' ? { flexWrap: 'wrap' as const } : null),
+        }}
+      >
+        <Text
+          accessibilityRole="header"
+          style={{
+            ...(presentation === 'panel' ? { flexGrow: 1, flexShrink: 0 } : { flex: 1 }),
+            minWidth: 0,
+            color: theme.colors.text,
+            ...appTheme.type.cardTitle,
+          }}
+        >
           {serverCommentCount > 0 ? `Comments · ${serverCommentCount}` : 'Comments'}
         </Text>
         {showSort ? <CommentSortControl value={sort} onChange={selectSort} /> : null}
