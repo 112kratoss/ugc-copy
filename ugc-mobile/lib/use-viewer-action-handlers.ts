@@ -75,6 +75,12 @@ export interface ViewerActionCallbacks {
   onUnlockRemix?: () => void;
   onSourceRefresh: () => void;
   /**
+   * An action that keeps the person waiting on the server, with the menu already put away: called
+   * with its id as it starts and with null as the server answers, so the screen can show the wait
+   * (the Creations card greys its buttons and spins Publish while Share link makes its post).
+   */
+  onPending?: (action: string | null) => void;
+  /**
    * Where sign-in comes back to when a signed-out reader picks an action that
    * needs an account (Report, Block): the screen showing this item. Without
    * it, sign-in ends on Home and the reader has lost the post.
@@ -201,6 +207,7 @@ export function useViewerActionHandlers({
   onReported,
   onUnlockRemix,
   onSourceRefresh,
+  onPending,
   authReturnTo,
 }: ViewerActionCallbacks & { item: ImmersivePreviewItem; onClose?: () => void }) {
   const { api, user, isGuest, identityUserId } = useAuth();
@@ -283,13 +290,16 @@ export function useViewerActionHandlers({
 
   // "Share link" on a creation with no post (owner, 2026-12-02): one press makes
   // a post of it shared by link and hands the link to the share sheet. The
-  // library is read again first, so the card under the sheet already reads Link
-  // only, with the visibility menu and Share a posted creation has. A share
-  // sheet put away is no failure: the post is made and its link is on the card.
+  // screen is told of the wait (`onPending`) while the post is made, and the
+  // sheet opens as soon as it is: the library's read, which brings the card's
+  // Link only, the visibility menu and Share, starts first and goes on under the
+  // sheet (it took seconds on a device, with nothing on screen). A share sheet
+  // put away is no failure: the post is made and its link is on the card.
   const sharingLinkRef = useRef(false);
   const shareCreationLink = async () => {
     if (sharingLinkRef.current) return;
     sharingLinkRef.current = true;
+    onPending?.('share-link');
     let shared: Awaited<ReturnType<typeof shareCreationByLink>> | null = null;
     await shareCreationByLink({ api, generationId: item.id, titleSource: item.postTitleSource })
       .then((made) => { shared = made; })
@@ -297,20 +307,24 @@ export function useViewerActionHandlers({
         haptic.error();
         showErrorDialog('Could not make a link', error);
       });
+    onPending?.(null);
     const made = shared as Awaited<ReturnType<typeof shareCreationByLink>> | null;
     if (!made) {
       sharingLinkRef.current = false;
       return;
     }
     haptic.success();
-    // The guard holds until the card reads posted: let go before the refresh, a second press in
-    // that gap asked for a second Share link of a creation that by then had its post.
-    // (A promise chain, not try…finally, which React Compiler skips the whole hook for.)
-    await Promise.resolve(refreshMedia())
+    // A read that fails leaves the card as it was, and the next read brings the post.
+    const refreshed = Promise.resolve(refreshMedia())
       .then(() => invalidateProfileStats(queryClient, viewerId))
-      .finally(() => { sharingLinkRef.current = false; });
+      .catch(() => null);
     const url = buildShareUrl(env.siteUrl, made.showcasePath, getViewerShareSourceSurface(item.source));
-    await Share.share(shareLinkContent(creationShareLinkSheetInput(url), Platform.OS)).catch(() => null);
+    const sheet = Share.share(shareLinkContent(creationShareLinkSheetInput(url), Platform.OS)).catch(() => null);
+    // The guard holds until the card reads posted as well as until the sheet is answered: let go
+    // before the read, and a second press asked for a second Share link of a creation that by
+    // then had its post. (Not try…finally, which React Compiler skips the whole hook for.)
+    await Promise.all([refreshed, sheet]);
+    sharingLinkRef.current = false;
   };
 
   const updateVisibility = async (post: PostLifecyclePost, visibility: 'public' | 'unlisted' | 'private') => {

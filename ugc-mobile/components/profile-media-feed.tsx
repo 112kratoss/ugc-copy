@@ -161,6 +161,9 @@ export function ProfileMediaFeedScreen() {
   const [commentsOpenItemId, setCommentsOpenItemId] = useState<string | null>(null);
   const [commentsReplyToId, setCommentsReplyToId] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  // Whose card `pendingAction` is, where the action told the feed (`onPending`): Share link, so
+  // that card's Publish spins while every card's buttons grey.
+  const [pendingItemId, setPendingItemId] = useState<string | null>(null);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   // An audio creation scrolled right off the screen has no control left to stop
   // it with. Left alone it played on until the list reused its row, at no point
@@ -643,6 +646,10 @@ export function ProfileMediaFeedScreen() {
       if (cards.every((card) => card.id === item.id)) leaveFeed();
     },
     onSourceRefresh: () => void library.refetch(),
+    onPending: (action) => {
+      setPendingAction(action);
+      setPendingItemId(action ? item.id : null);
+    },
     authReturnTo,
   });
 
@@ -683,7 +690,7 @@ export function ProfileMediaFeedScreen() {
             : card.sourceUnavailable
               ? 'unavailable'
               : card.item.mediaKind ?? 'image'}
-        extraData={{ activeVideoId, isFocused, pendingAction }}
+        extraData={{ activeVideoId, isFocused, pendingAction, pendingItemId }}
         maintainVisibleContentPosition={{ disabled: true }}
         onLoad={() => {
           setListReady(true);
@@ -732,6 +739,7 @@ export function ProfileMediaFeedScreen() {
             screenFocused={isFocused}
             mediaWatchdog={isFocused}
             pendingAction={pendingAction}
+            pendingItemAction={pendingItemId === card.id ? pendingAction : null}
             onOpen={(zoom) => openItem(card.item, { zoom })}
             onReadMore={() => openItem(card.item, {
               initialPage: 'details',

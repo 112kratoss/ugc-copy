@@ -57,6 +57,7 @@ const revalidationState = vi.hoisted(() => ({
 
 type CardActions = {
   onShare: () => void;
+  onPending?: (action: string | null) => void;
   onDeleted?: (id: string) => void;
   onRecreate: () => void;
   onComments?: () => void;
@@ -68,7 +69,7 @@ type CommentsSheetProps = { postId: string; visible: boolean; authReturnTo?: str
 const feedState = vi.hoisted(() => ({
   callbacksFor: null as null | ((item: unknown) => CardActions),
   // What each drawn card was handed, by card id.
-  cards: new Map<string, { onAction: (action: string) => void }>(),
+  cards: new Map<string, { onAction: (action: string) => void; pendingAction: string | null; pendingItemAction?: string | null }>(),
   // What the comments sheet was last handed, while it is drawn.
   commentsSheet: null as null | CommentsSheetProps,
 }));
@@ -236,12 +237,14 @@ vi.mock('@/components/comments-sheet', () => ({
 vi.mock('@/components/feed-pagination-footer', () => ({ FeedLoadMoreErrorFooter: nothing }));
 vi.mock('@/components/media-zoom', () => ({ MediaZoomSurface: passThrough }));
 vi.mock('@/components/profile-feed-card', () => ({
-  ProfileFeedCardView: ({ card, onAction, screenFocused }: {
+  ProfileFeedCardView: ({ card, onAction, screenFocused, pendingAction, pendingItemAction }: {
     card: { id: string };
     onAction: (action: string) => void;
     screenFocused: boolean;
+    pendingAction: string | null;
+    pendingItemAction?: string | null;
   }) => {
-    if (screenFocused) feedState.cards.set(card.id, { onAction });
+    if (screenFocused) feedState.cards.set(card.id, { onAction, pendingAction, pendingItemAction });
     else drawLog.entries.push(`opened:${card.id}`);
     return null;
   },
@@ -493,6 +496,24 @@ describe("an archived creation's card", () => {
     renderFeed();
     await act(async () => { await revalidationState.options!.refresh(); });
     expect(refreshProfileLibraryHead).toHaveBeenCalledWith(expect.objectContaining({ library: 'Posts', archived: false }));
+  });
+});
+
+// Share link is picked from the ••• menu, which is put away at the press, and its post took
+// seconds to make with nothing on screen: the cards show the wait as a visibility change does.
+describe('a creation whose link is being made', () => {
+  it("greys every card's buttons, marks the one whose link it is, and lets go when the link is made", () => {
+    routerState.params = { source: 'profile-creations' };
+    libraryState.items = [creation('gen-1'), creation('gen-2')];
+    renderFeed();
+
+    act(() => { feedState.callbacksFor!(libraryState.items[0]).onPending?.('share-link'); });
+    expect(feedState.cards.get('gen-1')).toMatchObject({ pendingAction: 'share-link', pendingItemAction: 'share-link' });
+    expect(feedState.cards.get('gen-2')).toMatchObject({ pendingAction: 'share-link', pendingItemAction: null });
+
+    act(() => { feedState.callbacksFor!(libraryState.items[0]).onPending?.(null); });
+    expect(feedState.cards.get('gen-1')).toMatchObject({ pendingAction: null, pendingItemAction: null });
+    expect(feedState.cards.get('gen-2')).toMatchObject({ pendingAction: null, pendingItemAction: null });
   });
 });
 

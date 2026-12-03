@@ -35,9 +35,9 @@ vi.mock('lucide-react-native', () => {
 });
 vi.mock('@/components/audio-creation-player', () => ({ AudioCreationPlayer: () => null }));
 vi.mock('@/components/feed-card-shell', () => ({
-  FeedCardAction: () => null,
-  FeedCardShell: ({ media, openAccessibilityLabel }: Props) => (
-    React.createElement('card-shell', { openAccessibilityLabel }, media as React.ReactNode)
+  FeedCardAction: (props: Props) => React.createElement('card-action', props),
+  FeedCardShell: ({ media, actions, openAccessibilityLabel }: Props) => (
+    React.createElement('card-shell', { openAccessibilityLabel }, media as React.ReactNode, actions as React.ReactNode)
   ),
 }));
 vi.mock('@/components/viewer-actions-menu', () => ({ ViewerActionsMenu: () => null }));
@@ -69,7 +69,7 @@ function creation(overrides: Partial<GenerationListItem>): GenerationListItem {
   };
 }
 
-function render(item: GenerationListItem) {
+function render(item: GenerationListItem, pending: { pendingAction?: string | null; pendingItemAction?: string | null } = {}) {
   const [preview] = buildImmersiveGenerationItems('profile-creations', [item], { creatorLabel: '@luna' });
   let tree!: renderer.ReactTestRenderer;
   renderer.act(() => {
@@ -79,7 +79,8 @@ function render(item: GenerationListItem) {
         contentWidth={390}
         showActiveVideo={false}
         screenFocused
-        pendingAction={null}
+        pendingAction={pending.pendingAction ?? null}
+        pendingItemAction={pending.pendingItemAction ?? null}
         onOpen={vi.fn()}
         onReadMore={vi.fn()}
         onActionsOpen={vi.fn()}
@@ -111,5 +112,36 @@ describe('a creation that made several files, on the card feed', () => {
 
     expect(outputsBadges(tree)).toHaveLength(0);
     expect(tree.root.findByType('card-shell' as never).props.openAccessibilityLabel).toBe('Open Four takes');
+  });
+});
+
+// Share link makes the creation's post from the ••• menu, which is put away at the press: the
+// card shows the wait as a visibility change does, its buttons greyed, and Publish, the card's
+// own way to post it, spins.
+describe("a creation's card while Share link makes its post", () => {
+  function actions(tree: renderer.ReactTestRenderer) {
+    return tree.root.findAll((node) => String(node.type) === 'card-action');
+  }
+  const publish = (tree: renderer.ReactTestRenderer) => actions(tree).find((node) => String(node.props.accessibilityLabel).startsWith('Publish this creation'));
+
+  it('spins Publish on the card whose link is being made, and greys the rest', () => {
+    const tree = render(creation({}), { pendingAction: 'share-link', pendingItemAction: 'share-link' });
+
+    expect(publish(tree)?.props.loading).toBe(true);
+    for (const action of actions(tree)) expect(action.props.disabled).toBe(true);
+  });
+
+  it("greys another card's buttons without spinning its Publish", () => {
+    const tree = render(creation({}), { pendingAction: 'share-link', pendingItemAction: null });
+
+    expect(publish(tree)?.props.loading).toBe(false);
+    expect(publish(tree)?.props.disabled).toBe(true);
+  });
+
+  it('spins nothing with nothing in flight', () => {
+    const tree = render(creation({}));
+
+    expect(publish(tree)?.props.loading).toBe(false);
+    expect(publish(tree)?.props.disabled).toBe(false);
   });
 });
