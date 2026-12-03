@@ -15,8 +15,12 @@ import type { ColorScheme } from '@/lib/theme';
  * wrapper, which requires the module at import and would crash a build that
  * predates it. There the bar simply keeps its launch colour.
  */
-type NavigationBarModule = {
-  setButtonStyleAsync(style: 'light' | 'dark'): Promise<void>;
+export type NavigationBarModule = {
+  /**
+   * expo-navigation-bar 58: `'dark'` gives dark buttons over a light bar,
+   * `'light'` light ones. It replaced SDK 55's `setButtonStyleAsync`, removed in 58.
+   */
+  setStyle?: (style: 'light' | 'dark') => Promise<void>;
 };
 
 let navigationBar: NavigationBarModule | null | undefined;
@@ -69,8 +73,23 @@ function applyTopSurface(setButtonStyle: (style: 'light' | 'dark') => void) {
   }
 }
 
+/**
+ * A module without `setStyle`, or a call that throws or rejects, leaves the bar
+ * at the colour it has. This runs in the root layout's effect, where a throw
+ * fails the app's first render: SDK 58's dev client opened on "undefined is not
+ * a function" while the call still named `setButtonStyleAsync`.
+ */
+export function setNavigationBarButtonStyle(module: NavigationBarModule | null, style: 'light' | 'dark') {
+  if (typeof module?.setStyle !== 'function') return;
+  try {
+    void module.setStyle(style).catch(() => undefined);
+  } catch {
+    // The bar keeps the colour it has.
+  }
+}
+
 function setNativeButtonStyle(style: 'light' | 'dark') {
-  void readNavigationBarModule()?.setButtonStyleAsync(style).catch(() => undefined);
+  setNavigationBarButtonStyle(readNavigationBarModule(), style);
 }
 
 /**
