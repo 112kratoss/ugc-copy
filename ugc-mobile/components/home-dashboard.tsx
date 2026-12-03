@@ -1361,6 +1361,7 @@ export function HomeDashboard() {
                 credits={credits}
                 askToSignUp={signUpNeededToCreate({ credits, hasUser: Boolean(user) })}
                 promiseWelcomeCredits={welcomePromise}
+                menuInHeader={shell.navigation === 'dock'}
                 onMenuPress={sideMenu.open}
                 onSearchPress={(from) => openSearchScreenFrom(from, 'button')}
               />
@@ -1552,6 +1553,7 @@ function HomeTopBar({
   credits,
   askToSignUp,
   promiseWelcomeCredits,
+  menuInHeader,
   onMenuPress,
   onSearchPress,
 }: {
@@ -1560,6 +1562,12 @@ function HomeTopBar({
   askToSignUp: boolean;
   /** Whether that way in may still promise the welcome credits on this phone (`lib/welcome-promise.ts`). */
   promiseWelcomeCredits: boolean;
+  /**
+   * The ☰ leads the row on the dock. Beside the rail or the sidebar the menu
+   * is the navigation's, at its foot (`MagicSideRail`), and the header does
+   * not offer it twice: the web hides its ☰ from 768px for the same reason.
+   */
+  menuInHeader: boolean;
   onMenuPress: () => void;
   /** Opens search out of the magnifier, which it is handed (lib/search-entrance.ts). */
   onSearchPress: (from: View | null) => void;
@@ -1568,16 +1576,18 @@ function HomeTopBar({
   const searchControl = useRef<View>(null);
   return (
     <View style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-      <TopBarControl
-        accessibilityLabel={WORKSPACE_SIDE_MENU_LABEL}
-        onPress={() => {
-          haptic.select();
-          onMenuPress();
-        }}
-        style={{ width: 48 }}
-      >
-        <WorkspaceSideMenuGlyph size={appTheme.icon.default} color={theme.colors.text} />
-      </TopBarControl>
+      {menuInHeader ? (
+        <TopBarControl
+          accessibilityLabel={WORKSPACE_SIDE_MENU_LABEL}
+          onPress={() => {
+            haptic.select();
+            onMenuPress();
+          }}
+          style={{ width: 48 }}
+        >
+          <WorkspaceSideMenuGlyph size={appTheme.icon.default} color={theme.colors.text} />
+        </TopBarControl>
+      ) : null}
 
       {/* The title slot is deliberately empty. Toolbars: "Don't title windows
           with your app name … it doesn't work well as a title", and Branding

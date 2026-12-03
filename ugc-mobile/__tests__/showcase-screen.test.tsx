@@ -6,12 +6,15 @@ import type { InfiniteData } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { AccessibilityInfo, Alert } from 'react-native';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type MockProps = { children?: React.ReactNode; style?: unknown } & Record<string, unknown>;
 
 /** The window the screen is drawn in: a phone unless a test widens it. */
 const mockWindow = vi.hoisted(() => ({ width: 390 }));
+
+/** The workspace menu's opener the gesture layer hands the header: none unless a test mounts one. */
+const sideMenuLayer = vi.hoisted(() => ({ opener: null as null | { open: () => void } }));
 
 const queryState = vi.hoisted(() => ({
   /** The lane query's `enabled`, as the screen last passed it. */
@@ -209,7 +212,7 @@ vi.mock('@/components/workspace-side-menu-gesture-layer', () => ({
   WorkspaceSideMenuGestureLayer: ({ children, ...props }: MockProps) =>
     React.createElement('workspace-side-menu-gesture-layer', props, children),
   WorkspaceSideMenuGlyph: (props: MockProps) => React.createElement('workspace-side-menu-glyph', props),
-  useWorkspaceSideMenu: () => null,
+  useWorkspaceSideMenu: () => sideMenuLayer.opener,
 }));
 
 vi.mock('@/components/reveal', () => ({
@@ -243,6 +246,8 @@ vi.mock('@/lib/motion', () => ({
 }));
 
 import ShowcaseScreen, { partitionAspectRatiosByViewport } from '../app/(tabs)/showcase';
+import { AppShellContext } from '../lib/app-shell-context';
+import { appShellFor, type WindowSize } from '../lib/app-shell-layout';
 import { resetAutoplayPreferenceForTests, type AutoplayPreference } from '../lib/autoplay-preference';
 import { CREATOR_PROFILE_PRESS_DELAY_MS, setCreatorProfilePreparer } from '../lib/creator-profile-opening';
 import { createFeedVideoActivationStore, FeedVideoActivationContext } from '../lib/feed-video-activation';
@@ -1570,6 +1575,65 @@ describe('Showcase screen', () => {
     } finally {
       resetAutoplayPreferenceForTests();
     }
+  });
+});
+
+/**
+ * Foldables and tablets plan, W3: beside the rail or the sidebar the side menu
+ * is the navigation's, at its foot (`MagicSideRail`), so Explore's header does
+ * not offer it a second time and its title starts at the frame's gutter. A
+ * phone's dock keeps the menu in the header.
+ */
+describe("Explore's header beside the rail or the sidebar", () => {
+  beforeEach(() => {
+    searchScreenOpener.reset();
+    authState.isLoading = false;
+    sideMenuLayer.opener = { open: vi.fn() };
+  });
+
+  afterEach(() => {
+    sideMenuLayer.opener = null;
+  });
+
+  function headerIn(window: WindowSize) {
+    let tree: renderer.ReactTestRenderer | undefined;
+    renderer.act(() => {
+      tree = renderer.create(
+        <AppShellContext.Provider value={appShellFor(window)}>
+          <ShowcaseScreen />
+        </AppShellContext.Provider>,
+      );
+    });
+    const header = renderAlone(hostElement(tree!, 'flash-list').props.ListHeaderComponent);
+    renderer.act(() => tree!.unmount());
+    return header;
+  }
+
+  it.each([
+    ['the dock, a window under 600pt', { width: 599, height: 900 }, 1],
+    ['the rail, at 701 × 841', { width: 701, height: 841 }, 0],
+    ['the sidebar, at 1280 × 800', { width: 1280, height: 800 }, 0],
+  ] as const)('offers the side menu from the header only on %s', (_where, window, menuButtons) => {
+    const header = headerIn(window);
+    const menu = header.root.findAll((node) => (
+      String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Open workspace menu'
+    ));
+    expect(menu).toHaveLength(menuButtons);
+
+    // The title row: the menu first where there is one, then the title, which
+    // otherwise leads the row from the list's own padding, the gutter.
+    const title = header.root.find((node) => (
+      String(node.type) === 'text' && node.props.accessibilityRole === 'header' && node.props.children === 'Explore'
+    ));
+    let row = title.parent;
+    while (row && String(row.type) !== 'view') row = row.parent;
+    const leading = (row!.children as renderer.ReactTestInstance[])[0];
+    if (menuButtons) {
+      expect(leading.findAll((node) => node.props.accessibilityLabel === 'Open workspace menu').length).toBeGreaterThan(0);
+    } else {
+      expect(leading.findAll((node) => node === title)).toHaveLength(1);
+    }
+    renderer.act(() => header.unmount());
   });
 });
 

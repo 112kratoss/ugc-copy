@@ -63,7 +63,8 @@ describe('profileGridLayout', () => {
     expect(profileGridLayout(600).columns).toBe(4);
     expect(profileGridLayout(701).columns).toBe(4);
     expect(profileGridLayout(800).columns).toBe(5);
-    expect(profileGridLayout(1024).columns).toBe(6);
+    // Seven of 134 since W3's cell of 150 (six of 158 before).
+    expect(profileGridLayout(1024).columns).toBe(7);
     expect(profileGridLayout(1280).columns).toBe(8);
     expect(profileGridLayout(3000).columns).toBe(8);
   });

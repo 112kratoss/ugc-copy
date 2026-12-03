@@ -151,7 +151,9 @@ vi.mock('@/lib/tab-bar-layout', async () =>
 // the hook is stubbed rather than dragging an auth provider and a query client
 // into a test about tab presses. `badgeValue` lets a case opt into a badge.
 let badgeValue: string | null = null;
-vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { id: 'member' }, credits: 10 }) }));
+// A member with credits unless a case makes it a guest with nothing to spend.
+const account = vi.hoisted(() => ({ user: { id: 'member' } as { id: string } | null, credits: 10 as number | null }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => account }));
 
 vi.mock('@/lib/use-notification-badge', () => ({
   useTabBarBadge: () => badgeValue,
@@ -168,6 +170,7 @@ vi.mock('@/lib/use-active-generations', () => ({
 
 import { MagicCreateMenu } from '../components/magic-create-menu';
 import { MagicTabBar } from '../components/magic-tab-bar';
+import { CREATE_MENU_ACTIONS } from '../lib/create-menu-view-model';
 import { AppShellContext } from '../lib/app-shell-context';
 import { appShellFor, RAIL_WIDTH, SIDEBAR_WIDTH, type WindowSize } from '../lib/app-shell-layout';
 import { appTheme, themes } from '../lib/theme';
@@ -940,7 +943,23 @@ describe('MagicTabBar beside the tab screens', () => {
 
     let tree: ReturnType<typeof renderer.create> | undefined;
     renderer.act(() => {
-      tree = renderer.create(element(window, { hidden, sidebarFolded }));
+      tree = renderer.create(element(window, { hidden, sidebarFolded }), {
+        // What a press and the menu measure, as the window reads them: the
+        // rail's Create control, the menu's own layer, and its panel.
+        createNodeMock: (node) => {
+          const props = node.props as { accessibilityLabel?: string; testID?: string };
+          if (String(node.type) === 'pressable' && String(props.accessibilityLabel).startsWith('Open create menu')) {
+            return { measureInWindow: (done: (...box: number[]) => void) => done(12, 40, 56, 52) };
+          }
+          if (props.testID === 'create-menu-layer') {
+            return { measureInWindow: (done: (...box: number[]) => void) => done(0, 0, window.width, window.height) };
+          }
+          if (props.testID === 'create-menu-popover') {
+            return { measure: (done: (...box: number[]) => void) => done(0, 0, 360, 276) };
+          }
+          return null;
+        },
+      });
     });
     const update = (size: WindowSize, options: Omit<ShellOptions, 'activeIndex'> = {}) => {
       renderer.act(() => {
@@ -1041,6 +1060,119 @@ describe('MagicTabBar beside the tab screens', () => {
     press(tree, 'Generate');
     expect(navigation.jumpTo).toHaveBeenCalledWith('creator');
     expect(routerState.push).not.toHaveBeenCalled();
+  });
+
+  // Foldables and tablets plan, W3: beside the navigation the menu opens at
+  // the Create control, as a menu beside it, not as a sheet from the foot of
+  // a wide window.
+  const popover = (tree: ReturnType<typeof renderer.create>) => (
+    hosts(tree.root.findAllByProps({ testID: 'create-menu-popover' }))
+  );
+  const flat = (style: unknown): Record<string, unknown> => (
+    Array.isArray(style) ? Object.assign({}, ...style.map(flat)) : ((style ?? {}) as Record<string, unknown>)
+  );
+
+  it.each([
+    ['the rail', { width: 701, height: 841 }, RAIL_WIDTH],
+    ['the sidebar', { width: 1280, height: 800 }, SIDEBAR_WIDTH],
+  ])('opens the create menu beside %s, at its Create control', (_where, window, navigationWidth) => {
+    const { tree, navigation } = renderInShell(window);
+    press(tree, 'Open create menu');
+
+    const [panel] = popover(tree);
+    expect(flat(panel.props.style)).toMatchObject({
+      left: navigationWidth + appTheme.spacing.compact,
+      top: 40,
+      transformOrigin: [0, 26, 0],
+    });
+    expect(tree.root.findByProps({ accessibilityLabel: 'Open create menu' }).props.accessibilityState).toMatchObject({ expanded: true });
+
+    press(tree, 'Generate');
+    expect(navigation.jumpTo).toHaveBeenCalledWith('creator');
+  });
+
+  it("keeps the dock's sheet on a phone's window", () => {
+    const { tree } = renderInShell({ width: 599, height: 900 });
+    press(tree, 'Open create menu');
+    expect(popover(tree)).toHaveLength(0);
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Generate' }).length).toBeGreaterThan(0);
+  });
+
+  it('turns an open menu into the sheet while a fold takes away the control it opened at', () => {
+    const { tree, update } = renderInShell({ width: 1280, height: 800 });
+    const mounts = menuMounts.count;
+    press(tree, 'Open create menu');
+    expect(popover(tree)).toHaveLength(1);
+
+    // Folded shut to the outer screen: the dock, and the menu at its foot.
+    update({ width: 411, height: 923 });
+    expect(popover(tree)).toHaveLength(0);
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Generate' }).length).toBeGreaterThan(0);
+
+    // Opened out again: the control is back where it was read, and so is the menu.
+    update({ width: 1280, height: 800 });
+    expect(popover(tree)).toHaveLength(1);
+
+    // Turned: the control moved, and the menu is the sheet until it is opened anew.
+    update({ width: 800, height: 1280 });
+    expect(popover(tree)).toHaveLength(0);
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Generate' }).length).toBeGreaterThan(0);
+    expect(menuMounts.count).toBe(mounts);
+  });
+
+  // The parts only a signed-in account sees, in both forms beside the screens:
+  // the running ring on the Create disc, Alerts' badge, and the create menu's
+  // entries. Drawn from the seams the dock's own tests use (the generation
+  // count, the badge and the account are inputs here), with no account behind
+  // them and nothing written anywhere.
+  it.each([
+    ['the rail', { width: 701, height: 841 }],
+    ['the sidebar', { width: 1280, height: 800 }],
+  ])("draws a signed-in account's parts in %s", (_where, window) => {
+    runningGenerations = 2;
+    badgeValue = '3';
+    const { tree } = renderInShell(window);
+    const pressable = (label: string) => {
+      const found = hosts(tree.root.findAllByProps({ accessibilityLabel: label }))
+        .filter((node) => String(node.type) === 'pressable');
+      expect(found).toHaveLength(1);
+      return found[0];
+    };
+
+    // The ring turns around the disc while runs are in flight, and is said.
+    const create = pressable('Open create menu, 2 creations in progress');
+    expect(create.props.accessibilityState).toMatchObject({ busy: true, expanded: false });
+    expect(create.findAll((node) => node.props.testID === 'generation-ring').length).toBeGreaterThan(0);
+
+    // Alerts' count, drawn on the place and said with its name.
+    const alerts = pressable('Alerts, 3 unread');
+    expect(alerts.findAll((node) => String(node.type) === 'text' && node.props.children === '3')).toHaveLength(1);
+
+    // The menu's entries, in the menu beside the navigation, as the dock's sheet offers them.
+    press(tree, 'Open create menu, 2 creations in progress');
+    const [panel] = popover(tree);
+    for (const action of CREATE_MENU_ACTIONS) {
+      const [entry] = panel.findAll((node) => (
+        String(node.type) === 'pressable' && node.props.accessibilityLabel === action.label
+      ));
+      expect(entry.props).toMatchObject({ accessibilityRole: 'button', accessibilityHint: action.body });
+    }
+    expect(pressable('Open create menu, 2 creations in progress').props.accessibilityState).toMatchObject({ expanded: true });
+  });
+
+  it('sends a guest with nothing to spend to sign up from the rail, as from the dock', () => {
+    account.user = null;
+    account.credits = 0;
+    try {
+      const { tree } = renderInShell({ width: 701, height: 841 });
+      press(tree, 'Open create menu');
+      expect(popover(tree)).toHaveLength(0);
+      expect(tree.root.findAllByProps({ accessibilityLabel: 'Generate' })).toHaveLength(0);
+      expect(routerState.push).toHaveBeenCalledWith({ pathname: '/join', params: { returnTo: '/(tabs)/creator' } });
+    } finally {
+      account.user = { id: 'member' };
+      account.credits = 10;
+    }
   });
 
   it('marks the focused place and badges Alerts beside the screens too', () => {
