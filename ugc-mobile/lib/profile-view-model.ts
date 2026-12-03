@@ -23,6 +23,7 @@ import {
 import { formatCompactCount, formatRelativeTime } from './home-view-model';
 import { currentInviteShareCode } from './invite-share-code-state';
 import { withInviteShareCode } from './invite-share-link/invite-share-link';
+import type { WarmImage } from './media-image-warmup';
 import { mediaItemAspectRatio } from './media-zoom-transition';
 import { POST_VISIBILITY_WORDS } from './post-publish-policy/post-visibility';
 import { FREE_RECIPE_LABEL, UNKNOWN_AMOUNT_LABEL, formatUnlockCreditPrice } from './pricing';
@@ -566,6 +567,24 @@ export function generationToProfileMediaCard(item: GenerationListItem): ProfileM
     artVariant: kind === 'text' ? 'tree' : kind === 'motion' ? 'runner' : kind === 'video' ? 'city' : 'kingdom',
     href: '/profile',
   };
+}
+
+/**
+ * The picture a tile draws, under the key it is cached by, or null for a tile
+ * that draws a plate. `previewState` is the whole answer, so the tile does not
+ * second-guess it. It used to fall through to "any image card can paint its own
+ * media", which reached past a state that had already decided otherwise: a
+ * creation whose poster job failed would pull its full-size original into a grid
+ * cell, which is the egress the 720px derivative exists to avoid. Where there is
+ * no poster there is a plate.
+ */
+export function profileTileImage(item: ProfileMediaCard): WarmImage | null {
+  const url = item.previewState === 'videoPoster'
+    ? item.previewUrl
+    : item.previewState === 'image'
+      ? item.previewUrl ?? item.mediaUrl
+      : null;
+  return url ? { url, cacheKey: item.previewCacheKey ?? item.id } : null;
 }
 
 export function ownerPostToProfileMediaCard(item: OwnerPostListItem): ProfileMediaCard {

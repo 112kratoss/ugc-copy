@@ -209,6 +209,12 @@ vi.mock('@/components/feed-undo-notice', () => ({
   FeedUndoNotice: (props: MockProps) => React.createElement('feed-undo-notice', props),
 }));
 
+// The rail has a suite of its own (home-context-rail.test.tsx); here it is
+// where Home mounts it and what Home does with its answer.
+vi.mock('@/components/home-context-rail', () => ({
+  HomeContextRail: (props: MockProps) => React.createElement('home-context-rail', props),
+}));
+
 vi.mock('@/components/feed-feedback-sheet', () => ({
   FeedFeedbackSheet: (props: MockProps) => React.createElement('feed-feedback-sheet', props),
 }));
@@ -2201,6 +2207,74 @@ describe('Home screen', () => {
     // Search and the balance keep their place at the row's end either way.
     expect(controls('Search creators, posts, and recipes')).toHaveLength(1);
     expect(controls('Open credits')).toHaveLength(1);
+
+    renderer.act(() => header.unmount());
+    renderer.act(() => tree.unmount());
+  });
+
+  // Foldables and tablets plan, W2: the context rail stands beside the column
+  // where the frame holds two panes (`homePanes`). A phone and a one-pane frame
+  // never mount it, so they never run its readers.
+  it.each([
+    ['a phone', { width: 411, height: 914 }, false],
+    ['a phone held sideways', { width: 914, height: 411 }, false],
+    ['an unfolded fold', { width: 701, height: 841 }, false],
+    ['a tablet held upright', { width: 800, height: 1280 }, false],
+    ['a tablet held sideways', { width: 1280, height: 800 }, true],
+  ] as const)('mounts the context rail only in two panes: %s', (_where, window, mounted) => {
+    const { tree } = renderHomeIn(window);
+
+    expect(tree.root.findAll((node) => String(node.type) === 'home-context-rail')).toHaveLength(mounted ? 1 : 0);
+
+    renderer.act(() => tree.unmount());
+  });
+
+  it("stands the column at the pair's left edge beside the rail, which takes the sign-up ask and the renders line", () => {
+    authState.user = null;
+    authState.identityUserId = 'guest-1';
+    activeGenerationState.count = 2;
+    // 1280 beside the open sidebar: a frame of 1064, the pair 790 wide from 137.
+    const { tree } = renderHomeIn({ width: 1280, height: 800 });
+    const floating = () => tree.root.find((node) => String(node.type) === 'view' && (node.props.style as { zIndex?: number } | undefined)?.zIndex === 10).props.style;
+    const rail = hostProps(tree, 'home-context-rail');
+    expect(rail.bottomPadding).toBeGreaterThan(0);
+    let header = renderHeader(tree);
+
+    expect(hostProps(header, 'home-shelf').activeRenders).toBe(0);
+    expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in for 25 free credits' })).toHaveLength(0);
+    // No balance in its place: a guest with nothing to spend has none.
+    expect(header.root.findAllByProps({ accessibilityLabel: 'Open credits' })).toHaveLength(0);
+    const shelfBox = header.root.find((node) => String(node.type) === 'view' && node.props.collapsable === false).props.style;
+    expect(shelfBox).toEqual({ marginLeft: 137, marginRight: 497 });
+    expect(floating()).toMatchObject({ left: 137, right: 497 });
+    renderer.act(() => header.unmount());
+
+    // A rail with nothing to draw: the column is centred as in one pane, and the
+    // ask and the renders line come back to it.
+    renderer.act(() => rail.onDrawnChange(false));
+    header = renderHeader(tree);
+    expect(hostProps(header, 'home-shelf').activeRenders).toBe(2);
+    expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in for 25 free credits' }).length).toBeGreaterThan(0);
+    expect(header.root.find((node) => String(node.type) === 'view' && node.props.collapsable === false).props.style)
+      .toEqual({ marginLeft: 317, marginRight: 317 });
+    expect(floating()).toMatchObject({ left: 0, right: 0 });
+
+    renderer.act(() => header.unmount());
+    renderer.act(() => tree.unmount());
+  });
+
+  it('keeps a one-pane frame as it was: the column centred, the ask in the top bar, the floating pieces over the frame', () => {
+    authState.user = null;
+    authState.identityUserId = 'guest-1';
+    // 800 wide upright beside the sidebar: a frame of 584, the column 77 in from each side.
+    const { tree } = renderHomeIn({ width: 800, height: 1280 });
+    const header = renderHeader(tree);
+
+    expect(header.root.find((node) => String(node.type) === 'view' && node.props.collapsable === false).props.style)
+      .toEqual({ marginLeft: 77, marginRight: 77 });
+    expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in for 25 free credits' }).length).toBeGreaterThan(0);
+    expect(tree.root.find((node) => String(node.type) === 'view' && (node.props.style as { zIndex?: number } | undefined)?.zIndex === 10).props.style)
+      .toMatchObject({ left: 0, right: 0 });
 
     renderer.act(() => header.unmount());
     renderer.act(() => tree.unmount());

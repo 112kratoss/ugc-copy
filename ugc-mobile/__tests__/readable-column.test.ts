@@ -185,6 +185,28 @@ describe('the feed picture cap', () => {
     expect(card).toContain('const mediaCapped = mediaFrame.width < mediaWidth;');
     expect(card).toContain('style={mediaCapped ? CAPPED_MEDIA_PLACE : undefined}');
   });
+
+  it("stands Home's column beside the context rail by the place, and mounts the rail only in two panes", () => {
+    const dashboard = source('components/home-dashboard.tsx');
+    expect(dashboard).toContain('const panes = homePanes(width, frameHeight);');
+    expect(dashboard).toContain('const place = homeColumnPlace(column, width, panes, railDrawn);');
+    // Every part of the column is padded by the place, left and right: a
+    // symmetric margin would centre a part in the frame, under the rail.
+    expect(dashboard).not.toMatch(/paddingHorizontal: columnPadding\b/);
+    expect(dashboard).not.toContain('marginHorizontal: column.inset');
+    expect(dashboard).toContain("style={{ marginLeft: place.left, marginRight: place.right }}");
+    expect(dashboard.match(/paddingLeft: columnPaddingLeft, paddingRight: columnPaddingRight/g)).toHaveLength(4);
+    // A phone never runs the rail's readers: it is mounted in two panes alone.
+    expect(dashboard).toMatch(/\{panes\.panes === 2 \? \(\s*<View[^>]*>\s*<HomeContextRail/);
+    expect(dashboard.match(/<HomeContextRail\b/g)).toHaveLength(1);
+    // What floats over the feed floats over its column beside a drawn rail.
+    expect(dashboard).toContain('left: railShown ? place.left : 0,');
+    expect(dashboard).toContain('right: railShown ? place.right : 0,');
+    const rail = source('components/home-context-rail.tsx');
+    // A pane of its own, which leaves the status bar's tap to the feed.
+    expect(rail).toContain('scrollsToTop={false}');
+    expect(rail).toContain('role="region"');
+  });
 });
 
 describe('screens in the readable column', () => {

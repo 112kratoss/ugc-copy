@@ -7,6 +7,8 @@ import {
   homeRailModelHref,
   homeRailModels,
   homeRailWorkspace,
+  type HomeRailModels,
+  type HomeRailWorkspace,
 } from '../lib/home-context-rail-view-model';
 import type { ModelCatalogSummary } from '../lib/model-catalog/protocol';
 import { generationToProfileMediaCard } from '../lib/profile-view-model';
@@ -131,8 +133,8 @@ describe("the rail's models block", () => {
 });
 
 describe("the rail's blocks", () => {
-  const ready = { state: 'ready', running: [], moreRunning: 0, recent: [generationToProfileMediaCard(made('a'))] } as const;
-  const models = { state: 'ready', heading: 'What’s new', models: [summary('a', 'image', 0, 'New')] } as const;
+  const ready: HomeRailWorkspace = { state: 'ready', running: [], moreRunning: 0, recent: [generationToProfileMediaCard(made('a'))] };
+  const models: HomeRailModels = { state: 'ready', heading: 'What’s new', models: [summary('a', 'image', 0, 'New')] };
 
   it('reads sign-up, then the workspace, then the models, and leaves out a block with nothing to say', () => {
     expect(homeRailBlocks({ signUp: true, workspace: ready, models })).toEqual(['sign-up', 'workspace', 'models']);

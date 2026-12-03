@@ -1,0 +1,308 @@
+(global as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import React from 'react';
+import renderer from 'react-test-renderer';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+type MockProps = { children?: React.ReactNode; style?: unknown } & Record<string, unknown>;
+
+const routerPush = vi.hoisted(() => vi.fn());
+const session = vi.hoisted(() => ({
+  user: null as { id: string } | null,
+  isGuest: false,
+  identityUserId: null as string | null,
+  credits: null as number | null,
+  api: { listGenerations: vi.fn() },
+}));
+const catalog = vi.hoisted(() => ({
+  status: 'ready' as 'loading' | 'ready' | 'unavailable',
+  summaries: [] as unknown[],
+  retry: vi.fn(),
+}));
+const shell = vi.hoisted(() => ({ welcomePromise: true, activeCount: 0 }));
+
+vi.mock('react-native', () => ({
+  ActivityIndicator: (props: MockProps) => React.createElement('activity-indicator', props),
+  Pressable: ({ children, style, ...props }: MockProps) => React.createElement('pressable', {
+    ...props,
+    style: typeof style === 'function' ? (style as (state: { pressed: boolean }) => unknown)({ pressed: false }) : style,
+  }, children),
+  ScrollView: ({ children, ...props }: MockProps) => React.createElement('scrollview', props, children),
+  View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
+}));
+vi.mock('expo-router', () => ({ router: { push: routerPush } }));
+vi.mock('lucide-react-native', () => {
+  const icon = (name: string) => (props: MockProps) => React.createElement('icon', { ...props, name });
+  return {
+    AudioLines: icon('AudioLines'),
+    ChevronRight: icon('ChevronRight'),
+    ImageIcon: icon('ImageIcon'),
+    Play: icon('Play'),
+    Rocket: icon('Rocket'),
+    Type: icon('Type'),
+  };
+});
+vi.mock('@/components/media-preview', () => ({
+  StableMediaImage: (props: MockProps) => React.createElement('stable-image', props),
+}));
+vi.mock('@/components/skeleton', () => ({
+  SkeletonBone: (props: MockProps) => React.createElement('skeleton-bone', props),
+}));
+vi.mock('@/components/ui', () => ({
+  AppText: ({ children, heading, ...props }: MockProps) => React.createElement('text', { ...props, accessibilityRole: heading ? 'header' : props.accessibilityRole }, children),
+  Card: ({ children, ...props }: MockProps) => React.createElement('card', props, children),
+  PrimaryButton: (props: MockProps) => React.createElement('primary-button', props),
+  SecondaryButton: (props: MockProps) => React.createElement('secondary-button', props),
+}));
+vi.mock('@/lib/theme-context', async () => {
+  const { themes } = await import('../lib/theme');
+  return { useAppTheme: () => themes.dark };
+});
+vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => session }));
+vi.mock('@/lib/welcome-promise', () => ({ useWelcomePromise: () => shell.welcomePromise }));
+vi.mock('@/lib/use-active-generations', () => ({ useActiveGenerationCount: () => shell.activeCount }));
+vi.mock('@/lib/use-profile-media-revalidation', () => ({ useProfileMediaRevalidation: () => undefined }));
+vi.mock('@/lib/home-rail-models', () => ({ useHomeRailModels: () => catalog }));
+
+import { HOME_CONTEXT_RAIL_LABEL, HomeContextRail } from '../components/home-context-rail';
+import { MIN_HIT_TARGET_PT } from '../lib/hit-target';
+import { immersiveViewerHref, profileMediaFeedHref } from '../lib/immersive-preview-view-model';
+import { JOIN_ROUTE } from '../lib/join-navigation';
+import type { ModelCatalogSummary } from '../lib/model-catalog/protocol';
+import { HOME_CONTEXT_RAIL_WIDTH } from '../lib/readable-column';
+import type { GenerationListItem } from '../lib/types';
+
+// Five and a half minutes before the library's page is read: "5 min ago" on its rows.
+const STARTED_AT = new Date(Date.now() - 5.5 * 60_000).toISOString();
+
+function run(id: string, overrides: Partial<GenerationListItem> = {}): GenerationListItem {
+  return { id, output_url: null, status: 'processing', created_at: STARTED_AT, model: 'kling-3.0-video', category: 'video', ...overrides };
+}
+
+function made(id: string, overrides: Partial<GenerationListItem> = {}): GenerationListItem {
+  return run(id, {
+    status: 'succeeded',
+    category: 'image',
+    model: 'nano-banana-pro',
+    title: `Title ${id}`,
+    output_url: `https://example.test/${id}.png`,
+    preview_url: `https://example.test/${id}-poster.webp`,
+    completed_at: '2026-12-03T10:02:00Z',
+    ...overrides,
+  });
+}
+
+function summary(id: string, kind: ModelCatalogSummary['kind'], sortOrder: number, badge: string | null = null): ModelCatalogSummary {
+  return { id, kind, displayName: `Model ${id}`, description: `${id} description`, badge, recommended: false, sortOrder };
+}
+
+const MODELS = [summary('img', 'image', 0), summary('vid-new', 'video', 3, 'New'), summary('mot', 'motion', 1)];
+
+let client: QueryClient;
+const drawn = vi.fn();
+
+async function renderRail() {
+  let tree!: renderer.ReactTestRenderer;
+  await renderer.act(async () => {
+    tree = renderer.create(
+      <QueryClientProvider client={client}>
+        <HomeContextRail topInset={24} bottomPadding={120} onDrawnChange={drawn} />
+      </QueryClientProvider>
+    );
+  });
+  // The library's first page answers.
+  await renderer.act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  return tree;
+}
+
+const byType = (tree: renderer.ReactTestRenderer, type: string) => tree.root.findAll((node) => String(node.type) === type);
+const headings = (tree: renderer.ReactTestRenderer) => byType(tree, 'text')
+  .filter((node) => node.props.accessibilityRole === 'header')
+  .map((node) => node.props.children);
+const pressables = (tree: renderer.ReactTestRenderer) => byType(tree, 'pressable');
+const pressable = (tree: renderer.ReactTestRenderer, label: string) => {
+  const found = pressables(tree).find((node) => node.props.accessibilityLabel === label);
+  if (!found) throw new Error(`No control labelled “${label}”: ${pressables(tree).map((node) => node.props.accessibilityLabel).join(' | ')}`);
+  return found;
+};
+
+beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  routerPush.mockReset();
+  drawn.mockReset();
+  catalog.retry.mockReset();
+  catalog.status = 'ready';
+  catalog.summaries = MODELS;
+  shell.welcomePromise = true;
+  shell.activeCount = 0;
+  session.user = null;
+  session.isGuest = false;
+  session.identityUserId = null;
+  session.credits = null;
+  session.api.listGenerations.mockReset();
+});
+
+describe("Home's context rail, signed in", () => {
+  beforeEach(() => {
+    session.user = { id: 'user-1' };
+    session.identityUserId = 'user-1';
+    session.credits = 120;
+    session.api.listGenerations.mockResolvedValue({
+      generations: [run('running-1'), made('made-1'), run('queued-1', { status: 'pending' }), made('made-2', { category: 'video', preview_url: null, output_url: 'https://example.test/clip.mp4' })],
+      nextCursor: null,
+    });
+  });
+
+  it('lists the running runs, the newest creations and the models, in that order, in a labelled region', async () => {
+    const tree = await renderRail();
+
+    const region = tree.root.find((node) => node.props.testID === 'home-context-rail');
+    expect(region.props.role).toBe('region');
+    expect(region.props.accessibilityLabel).toBe(HOME_CONTEXT_RAIL_LABEL);
+    // The status bar's tap is the feed's.
+    expect(region.props.scrollsToTop).toBe(false);
+    expect(headings(tree)).toEqual(['Your creations', 'What’s new']);
+    expect(pressables(tree).map((node) => node.props.accessibilityLabel)).toEqual([
+      'See all',
+      'Video, rendering, started 5 min ago',
+      'Video, queued 5 min ago',
+      'Image, Title made-1',
+      'Video, Title made-2',
+      'Model vid-new, Video, New',
+    ]);
+    // A creation draws its poster, never its source; one without a poster draws a plate.
+    expect(byType(tree, 'stable-image').map((node) => node.props.url)).toEqual(['https://example.test/made-1-poster.webp']);
+    expect(drawn).toHaveBeenLastCalledWith(true);
+  });
+
+  it("reads Profile's library under Profile's key, so neither asks twice", async () => {
+    await renderRail();
+
+    expect(session.api.listGenerations).toHaveBeenCalledTimes(1);
+    expect(session.api.listGenerations).toHaveBeenCalledWith(true, { cursor: undefined, limit: 24 });
+    expect(client.getQueryData(['profile-generations', 'user-1'])).toBeDefined();
+  });
+
+  it('opens what each row opens elsewhere', async () => {
+    const tree = await renderRail();
+
+    renderer.act(() => {
+      pressable(tree, 'Video, rendering, started 5 min ago').props.onPress();
+      pressable(tree, 'Image, Title made-1').props.onPress();
+      pressable(tree, 'Model vid-new, Video, New').props.onPress();
+      pressable(tree, 'See all').props.onPress();
+    });
+
+    expect(routerPush.mock.calls.map(([href]) => href)).toEqual([
+      immersiveViewerHref({ source: 'profile-creations', initialId: 'running-1' }),
+      profileMediaFeedHref({ source: 'profile-creations', initialId: 'made-1' }),
+      '/create/video?model=vid-new',
+      { pathname: '/profile', params: { tab: 'Creations' } },
+    ]);
+  });
+
+  it('gives every control a 44pt target and fits its tiles to the rail', async () => {
+    const tree = await renderRail();
+
+    for (const node of pressables(tree)) {
+      const style = node.props.style as { minHeight?: number; height?: number; width?: number };
+      expect(style.minHeight ?? style.height ?? 0, node.props.accessibilityLabel as string).toBeGreaterThanOrEqual(MIN_HIT_TARGET_PT);
+    }
+    const tiles = pressables(tree).filter((node) => (node.props.style as { width?: number }).width);
+    const rowWidth = tiles.slice(0, 3).reduce((sum, node) => sum + (node.props.style as { width: number }).width, 0) + 2 * 8;
+    expect(rowWidth).toBeLessThanOrEqual(HOME_CONTEXT_RAIL_WIDTH - 2 - 32);
+  });
+
+  it('waits on bones, offers a retry when the library fails, and reads again on it', async () => {
+    let fail = true;
+    session.api.listGenerations.mockImplementation(async () => {
+      if (fail) throw new Error('offline');
+      return { generations: [made('made-1')], nextCursor: null };
+    });
+    catalog.status = 'loading';
+    catalog.summaries = [];
+
+    const tree = await renderRail();
+    expect(byType(tree, 'secondary-button').map((node) => node.props.label)).toEqual(['Try again']);
+    expect(byType(tree, 'view').filter((node) => node.props.accessibilityLabel === 'Loading models')).toHaveLength(1);
+
+    fail = false;
+    await renderer.act(async () => {
+      (byType(tree, 'secondary-button')[0].props.onPress as () => void)();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(pressables(tree).map((node) => node.props.accessibilityLabel)).toContain('Image, Title made-1');
+  });
+
+  it('offers the catalog a retry when it never came', async () => {
+    catalog.status = 'unavailable';
+    catalog.summaries = [];
+    const tree = await renderRail();
+
+    const retry = byType(tree, 'secondary-button').find((node) => node.props.label === 'Try again');
+    renderer.act(() => {
+      (retry?.props.onPress as () => void)();
+    });
+    expect(catalog.retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws nothing and says so when no block has anything to say', async () => {
+    session.api.listGenerations.mockResolvedValue({ generations: [run('failed', { status: 'failed' })], nextCursor: null });
+    catalog.summaries = [];
+
+    const tree = await renderRail();
+
+    expect(tree.toJSON()).toBeNull();
+    expect(drawn).toHaveBeenLastCalledWith(false);
+  });
+});
+
+describe("Home's context rail, signed out", () => {
+  it('asks the visitor to sign up with the welcome promise, then lists the models, and reads no library', async () => {
+    const tree = await renderRail();
+
+    expect(headings(tree)).toEqual(['Join free and get 25 credits', 'What’s new']);
+    const signIn = byType(tree, 'primary-button')[0];
+    expect(signIn.props.label).toBe('Sign in');
+    expect(signIn.props.accessibilityLabel).toBe('Sign in for 25 free credits');
+    renderer.act(() => {
+      (signIn.props.onPress as () => void)();
+    });
+    expect(routerPush).toHaveBeenCalledWith(expect.objectContaining({ pathname: JOIN_ROUTE }));
+    expect(session.api.listGenerations).not.toHaveBeenCalled();
+  });
+
+  it('makes no promise once an account has signed in on this phone', async () => {
+    shell.welcomePromise = false;
+    const tree = await renderRail();
+
+    expect(headings(tree)[0]).toBe('Sign in to create');
+    expect(byType(tree, 'primary-button')[0].props.accessibilityLabel).toBe('Sign in');
+  });
+
+  it("shows a guest its own creations under the ask, as Profile lists them", async () => {
+    session.isGuest = true;
+    session.identityUserId = 'guest-1';
+    session.api.listGenerations.mockResolvedValue({ generations: [made('guest-made')], nextCursor: null });
+
+    const tree = await renderRail();
+
+    expect(headings(tree)).toEqual(['Join free and get 25 credits', 'Your creations', 'What’s new']);
+    expect(client.getQueryData(['profile-generations', 'guest-1'])).toBeDefined();
+  });
+
+  it('leaves the ask to the balance of a guest who holds credits', async () => {
+    session.isGuest = true;
+    session.identityUserId = 'guest-1';
+    session.credits = 40;
+    session.api.listGenerations.mockResolvedValue({ generations: [], nextCursor: null });
+
+    const tree = await renderRail();
+
+    expect(headings(tree)).toEqual(['What’s new']);
+  });
+});
