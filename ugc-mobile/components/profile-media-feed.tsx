@@ -161,9 +161,11 @@ export function ProfileMediaFeedScreen() {
   const [commentsOpenItemId, setCommentsOpenItemId] = useState<string | null>(null);
   const [commentsReplyToId, setCommentsReplyToId] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
-  // Whose card `pendingAction` is, where the action told the feed (`onPending`): Share link, so
-  // that card's Publish spins while every card's buttons grey.
-  const [pendingItemId, setPendingItemId] = useState<string | null>(null);
+  // The creations whose link is being made (`onPending`), apart from `pendingAction`, which a
+  // visibility change owns: each one's Publish spins, and every card's buttons grey until the
+  // last of them is answered. A second Share link, or a visibility change, ends neither wait.
+  const [linkPendingIds, setLinkPendingIds] = useState<readonly string[]>([]);
+  const feedPendingAction = pendingAction ?? (linkPendingIds.length ? 'share-link' : null);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   // An audio creation scrolled right off the screen has no control left to stop
   // it with. Left alone it played on until the list reused its row, at no point
@@ -647,8 +649,10 @@ export function ProfileMediaFeedScreen() {
     },
     onSourceRefresh: () => void library.refetch(),
     onPending: (action) => {
-      setPendingAction(action);
-      setPendingItemId(action ? item.id : null);
+      setLinkPendingIds((ids) => {
+        const others = ids.filter((id) => id !== item.id);
+        return action ? [...others, item.id] : others;
+      });
     },
     authReturnTo,
   });
@@ -690,7 +694,7 @@ export function ProfileMediaFeedScreen() {
             : card.sourceUnavailable
               ? 'unavailable'
               : card.item.mediaKind ?? 'image'}
-        extraData={{ activeVideoId, isFocused, pendingAction, pendingItemId }}
+        extraData={{ activeVideoId, isFocused, feedPendingAction, linkPendingIds }}
         maintainVisibleContentPosition={{ disabled: true }}
         onLoad={() => {
           setListReady(true);
@@ -738,8 +742,8 @@ export function ProfileMediaFeedScreen() {
             showActiveVideo={isFocused && activeVideoId === card.id}
             screenFocused={isFocused}
             mediaWatchdog={isFocused}
-            pendingAction={pendingAction}
-            pendingItemAction={pendingItemId === card.id ? pendingAction : null}
+            pendingAction={feedPendingAction}
+            pendingItemAction={linkPendingIds.includes(card.id) ? 'share-link' : null}
             onOpen={(zoom) => openItem(card.item, { zoom })}
             onReadMore={() => openItem(card.item, {
               initialPage: 'details',
@@ -756,7 +760,7 @@ export function ProfileMediaFeedScreen() {
           place={openingCardStand.place}
           cardWidth={cardWidth}
           horizontalPadding={horizontalPadding}
-          pendingAction={pendingAction}
+          pendingAction={feedPendingAction}
           leaving={landing.phase === 'landed'}
           landedTop={openedCardLandedTop}
           onLeft={handOverOpeningCard}

@@ -299,31 +299,42 @@ export function useViewerActionHandlers({
   const shareCreationLink = async () => {
     if (sharingLinkRef.current) return;
     sharingLinkRef.current = true;
+    // The screen is told the wait is over once, whichever way the link's making ends.
+    let waiting = true;
+    const endWait = () => {
+      if (!waiting) return;
+      waiting = false;
+      onPending?.(null);
+    };
     onPending?.('share-link');
-    let shared: Awaited<ReturnType<typeof shareCreationByLink>> | null = null;
-    await shareCreationByLink({ api, generationId: item.id, titleSource: item.postTitleSource })
-      .then((made) => { shared = made; })
-      .catch((error: unknown) => {
-        haptic.error();
-        showErrorDialog('Could not make a link', error);
-      });
-    onPending?.(null);
-    const made = shared as Awaited<ReturnType<typeof shareCreationByLink>> | null;
-    if (!made) {
-      sharingLinkRef.current = false;
-      return;
-    }
-    haptic.success();
-    // A read that fails leaves the card as it was, and the next read brings the post.
-    const refreshed = Promise.resolve(refreshMedia())
-      .then(() => invalidateProfileStats(queryClient, viewerId))
-      .catch(() => null);
-    const url = buildShareUrl(env.siteUrl, made.showcasePath, getViewerShareSourceSurface(item.source));
-    const sheet = Share.share(shareLinkContent(creationShareLinkSheetInput(url), Platform.OS)).catch(() => null);
-    // The guard holds until the card reads posted as well as until the sheet is answered: let go
-    // before the read, and a second press asked for a second Share link of a creation that by
-    // then had its post. (Not try…finally, which React Compiler skips the whole hook for.)
-    await Promise.all([refreshed, sheet]);
+    const makeAndShare = async () => {
+      let shared: Awaited<ReturnType<typeof shareCreationByLink>> | null = null;
+      await shareCreationByLink({ api, generationId: item.id, titleSource: item.postTitleSource })
+        .then((made) => { shared = made; })
+        .catch((error: unknown) => {
+          haptic.error();
+          showErrorDialog('Could not make a link', error);
+        });
+      endWait();
+      const made = shared as Awaited<ReturnType<typeof shareCreationByLink>> | null;
+      if (!made) return;
+      haptic.success();
+      // A read that fails leaves the card as it was, and the next read brings the post.
+      const refreshed = Promise.resolve(refreshMedia())
+        .then(() => invalidateProfileStats(queryClient, viewerId))
+        .catch(() => null);
+      const url = buildShareUrl(env.siteUrl, made.showcasePath, getViewerShareSourceSurface(item.source));
+      const sheet = Share.share(shareLinkContent(creationShareLinkSheetInput(url), Platform.OS)).catch(() => null);
+      // The guard holds until the card reads posted as well as until the sheet is answered: let go
+      // before the read, and a second press asked for a second Share link of a creation that by
+      // then had its post.
+      await Promise.all([refreshed, sheet]);
+    };
+    // Whatever throws on the way (a link that cannot be built, a share sheet that will not open),
+    // the wait ends and the guard lets go: left held, Share link did nothing until the screen was
+    // mounted again. (Not try…finally, which React Compiler skips the whole hook for.)
+    await makeAndShare().catch(() => null);
+    endWait();
     sharingLinkRef.current = false;
   };
 

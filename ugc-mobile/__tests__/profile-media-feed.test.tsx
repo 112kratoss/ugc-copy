@@ -515,6 +515,27 @@ describe('a creation whose link is being made', () => {
     expect(feedState.cards.get('gen-1')).toMatchObject({ pendingAction: null, pendingItemAction: null });
     expect(feedState.cards.get('gen-2')).toMatchObject({ pendingAction: null, pendingItemAction: null });
   });
+
+  // One wait was kept for the whole feed: a second creation's Share link took the first one's
+  // spinner, and the first one's answer let every button go while the second was still being made.
+  it('keeps each creation its own wait when two links are made at once', () => {
+    routerState.params = { source: 'profile-creations' };
+    libraryState.items = [creation('gen-1'), creation('gen-2')];
+    renderFeed();
+
+    act(() => { feedState.callbacksFor!(libraryState.items[0]).onPending?.('share-link'); });
+    act(() => { feedState.callbacksFor!(libraryState.items[1]).onPending?.('share-link'); });
+    expect(feedState.cards.get('gen-1')).toMatchObject({ pendingAction: 'share-link', pendingItemAction: 'share-link' });
+    expect(feedState.cards.get('gen-2')).toMatchObject({ pendingAction: 'share-link', pendingItemAction: 'share-link' });
+
+    act(() => { feedState.callbacksFor!(libraryState.items[0]).onPending?.(null); });
+    expect(feedState.cards.get('gen-1')).toMatchObject({ pendingAction: 'share-link', pendingItemAction: null });
+    expect(feedState.cards.get('gen-2')).toMatchObject({ pendingAction: 'share-link', pendingItemAction: 'share-link' });
+
+    act(() => { feedState.callbacksFor!(libraryState.items[1]).onPending?.(null); });
+    expect(feedState.cards.get('gen-1')).toMatchObject({ pendingAction: null, pendingItemAction: null });
+    expect(feedState.cards.get('gen-2')).toMatchObject({ pendingAction: null, pendingItemAction: null });
+  });
 });
 
 describe('a creation deleted from the feed', () => {

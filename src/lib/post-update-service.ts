@@ -1,4 +1,4 @@
-import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE, type PostModerationMedia } from '@/lib/post-content-moderation';
+import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import { postMediaStorageBucket, removePostMediaObjects } from '@/lib/post-media-storage';
 import 'server-only';
 import { secureNsfwPostMedia } from '@/lib/nsfw-media-security';
@@ -733,27 +733,6 @@ function buildStoredBundleForQualityCheck(row: BundleStatusRow): PostResourceBun
       items: Array.isArray(row.resource_items) ? row.resource_items : [],
     } as NonNullable<PostResourceBundleInput['resources']>,
   };
-}
-
-/** The pictures and clips of a post, as the post content check reads them (`post-content-moderation`). */
-function postModerationMedia(items: ReadonlyArray<{
-  mediaKind: string | null | undefined;
-  storagePath: string | null | undefined;
-  displayStoragePath?: string | null;
-  previewStoragePath?: string | null;
-  renditionStoragePath?: string | null;
-}>): PostModerationMedia[] {
-  return items.flatMap((item): PostModerationMedia[] => {
-    if (item.mediaKind === 'image') {
-      const storagePath = item.displayStoragePath ?? item.previewStoragePath ?? item.storagePath;
-      return storagePath ? [{ storagePath, kind: 'image' }] : [];
-    }
-    if (item.mediaKind === 'video') {
-      const storagePath = item.renditionStoragePath ?? item.storagePath;
-      return storagePath ? [{ storagePath, kind: 'video' }] : [];
-    }
-    return [];
-  });
 }
 
 async function loadOwnedPostMedia(
@@ -1845,25 +1824,9 @@ export async function updateOwnerPostForRoute({
     if (nextVisibility !== 'private' && (startsShowing || uncovering || wordsChanged)) {
       // A post staying mature is read from its words, for minors alone.
       const minorsOnly = nextIsNsfw;
-      const readsMedia = !minorsOnly && (startsShowing || uncovering);
-      const storedMedia: PostModerationMedia[] = !readsMedia
-        ? []
-        : post.output_url
-          ? [{
-            storagePath: post.output_url,
-            kind: normalizeGenerationShowcaseCategory(post.category) === 'image' ? 'image' : 'video',
-          }]
-          : postModerationMedia((await loadOwnedPostMedia(adminSupabase, postId)).map((row) => ({
-            mediaKind: row.media_kind,
-            storagePath: row.storage_path,
-            displayStoragePath: row.display_storage_path,
-            previewStoragePath: row.preview_storage_path,
-            renditionStoragePath: row.rendition_storage_path,
-          })));
       const contentCheck = await resolvedDependencies.checkPostContent({
         adminSupabase,
         texts: [nextTitle, nextDescription, nextBody, post.prompt],
-        media: storedMedia,
         context: { postId, userId: ownerUserId },
         minorsOnly,
       });
@@ -2118,24 +2081,6 @@ export async function updateOwnerPostForRoute({
         return preparedResult.error;
       }
       preparedMedia = preparedResult.prepared;
-      // New pictures or clips in the save are checked too, before the write.
-      if (preparedMedia && nextVisibility !== 'private' && !nextIsNsfw) {
-        const contentCheck = await resolvedDependencies.checkPostContent({
-          adminSupabase,
-          texts: [],
-          media: postModerationMedia(preparedMedia.mediaItems),
-          context: { postId, userId: ownerUserId },
-        });
-        if (contentCheck.minors) {
-          logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
-          await rollbackPreparedEditedPostMedia(adminSupabase, preparedMedia);
-          return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
-        }
-        if (postNeedsCover(contentCheck)) {
-          nextIsNsfw = true;
-          updatePayload.is_nsfw = true;
-        }
-      }
     }
 
     try {

@@ -1140,7 +1140,6 @@ export async function publishGenerationToShowcaseForRoute({
   // A post going public that OpenAI rates sexual is published mature, whatever
   // was asked (owner, 2026-11-30; `post-content-moderation`): the apps' feeds
   // show every post, and the website's generation is open.
-  const outputKind = detectedCategory ?? normalizeGenerationShowcaseCategory(generation.category);
   const contentCheck = shouldExposePost
     ? await resolvedDependencies.checkPostContent({
       // Marked mature by its creator: its words, for minors alone.
@@ -1148,9 +1147,6 @@ export async function publishGenerationToShowcaseForRoute({
       adminSupabase,
       texts: [resolvedTitle, sanitizedPublicContent.description, sanitizedPublicContent.body, generation.prompt],
       context: { generationId, userId },
-      media: generation.output_url && outputKind
-        ? [{ storagePath: generation.output_url, kind: outputKind === 'image' ? 'image' : 'video' }]
-        : [],
     })
     : null;
   if (contentCheck?.minors) {

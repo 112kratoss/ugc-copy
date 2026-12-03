@@ -900,6 +900,25 @@ describe('Share link on a creation with no post', () => {
     expect(onPending.mock.calls).toEqual([['share-link'], [null]]);
   });
 
+  // The guard and the wait were let go only on the paths that returned: a share sheet that threw
+  // as it opened left Share link dead, and every card grey, until the screen was mounted again.
+  it('lets go of the wait and the guard when the share sheet cannot open', async () => {
+    mocks.auth.api.publishGeneration.mockResolvedValueOnce(answer).mockResolvedValueOnce(answer);
+    mocks.share
+      .mockImplementationOnce(() => { throw new Error('No share sheet.'); })
+      .mockResolvedValueOnce({ action: 'sharedAction' });
+    const onPending = vi.fn();
+    const handlers = mountHandlers(creationItem({ postTitleSource: titleSource }), { onPending });
+
+    handlers.handleAction('share-link');
+    await vi.waitFor(() => expect(mocks.share).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onPending.mock.calls).toEqual([['share-link'], [null]]);
+
+    handlers.handleAction('share-link');
+    await vi.waitFor(() => expect(mocks.share).toHaveBeenCalledTimes(2));
+  });
+
   it("says the server's reason when no link was made, and opens no share sheet", async () => {
     const refused = new Error('This creation cannot be shared.');
     mocks.auth.api.publishGeneration.mockRejectedValueOnce(refused);

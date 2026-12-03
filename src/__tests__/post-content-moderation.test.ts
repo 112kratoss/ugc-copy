@@ -99,6 +99,23 @@ describe('checkPostContent', () => {
       .resolves.toEqual({ sexual: false, minors: false, checked: false, configured: true });
   });
 
+  // A post with no words at all (a picture posted with an empty title and caption) has nothing to
+  // read: it is answered for, uncovered, and no request is made for it.
+  it('answers for a post with no words without asking, and leaves it uncovered', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    try {
+      const verdict = await checkPostContent({ adminSupabase: storageMock().client, texts: [null, '   ', undefined] });
+      expect(verdict).toEqual({ sexual: false, minors: false, checked: true, configured: true });
+      expect(postNeedsCover(verdict)).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('is clean when OpenAI allows everything it was shown', async () => {
     const allowed = vi.fn(async () => ({ outcome: 'allowed' as const }));
     await expect(checkPostContent({

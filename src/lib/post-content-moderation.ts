@@ -43,9 +43,9 @@ import { applyPostModerationAction } from '@/lib/moderation-ops';
  */
 
 /**
- * A post's picture or clip, as the callers name it. Not read since 2026-12-03
- * (see above); kept so the callers say what a post shows if the files are read
- * again.
+ * A picture or clip, as a caller names it. Not read since 2026-12-03 (see
+ * above), and the posting callers no longer name any: only the template publish
+ * (`media-template-service`) still hands over its example.
  */
 export type PostModerationMedia = {
   /**

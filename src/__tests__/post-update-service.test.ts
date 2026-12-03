@@ -843,8 +843,8 @@ describe('updateOwnerPostForRoute', () => {
       const retitled = await save({ title: 'Lighting notes, revised' }, false, shown);
       expect(retitled.checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
         texts: expect.arrayContaining(['Lighting notes, revised']),
-        media: [],
       }));
+      expect(retitled.checkPostContent).not.toHaveBeenCalledWith(expect.objectContaining({ media: expect.anything() }));
       const untouched = await save({ allowRemixes: true }, false, shown);
       expect(untouched.checkPostContent).not.toHaveBeenCalled();
     });
@@ -874,7 +874,7 @@ describe('updateOwnerPostForRoute', () => {
 
     it('reads a retitled mature post for minors alone, and nothing of a private one', async () => {
       const mature = await save({ title: 'Lighting notes, revised' }, true);
-      expect(mature.checkPostContent).toHaveBeenCalledWith(expect.objectContaining({ minorsOnly: true, media: [] }));
+      expect(mature.checkPostContent).toHaveBeenCalledWith(expect.objectContaining({ minorsOnly: true }));
       expect((await save({ visibility: 'private', isNsfw: false }, true, { ...textPost, visibility: 'private' })).checkPostContent)
         .not.toHaveBeenCalled();
     });
