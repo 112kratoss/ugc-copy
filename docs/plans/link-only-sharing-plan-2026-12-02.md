@@ -1,7 +1,8 @@
 # Link-only sharing: "Anyone with the link" can view and remix
 
 Status 2026-12-03: built on branch `link-only-sharing`, pushed as PR 1020 on the owner's word ("Push and open PR"),
-reviewed once and its findings fixed or answered (section 6); not merged. The owner accepted D1 to D8 as recommended ("Accept all eight") and then said "Start building"; D9 was built
+reviewed twice and its findings fixed or answered (section 6); merged 2026-12-03 on the owner's word ("Merge PR
+1020") as squash commit `16f3d76a5`. The owner accepted D1 to D8 as recommended ("Accept all eight") and then said "Start building"; D9 was built
 as yes, as said before the start. D5 is not built (section 6). What was built, what differs from this plan and what
 is left is section 6; sections 1 to 5 are the plan as it was written. A follow-up of 2026-12-03, on branch
 `link-only-source-post-id`, has a run start name its post (section 6, "Follow-up: a run start names its post").
@@ -309,7 +310,9 @@ public-only; a mature link-only post closed to remix; Share link answering the l
 The owner's open decision from the max review (finding 5, and the "asked by the creation" limit above), decided
 the same day: "i dont want to keep the work waiting .so i think we can proceed", and "you can start new session if
 need". Built on branch `link-only-source-post-id`, cut from `link-only-sharing` at `d2516c66a`, as a small PR of
-its own that lands before the app's OTA. PR 1020 merges as it is.
+its own that lands before the app's OTA. PR 1020 merged as it was (squash commit `16f3d76a5`, 2026-12-03), and
+the branch was then rebased onto `origin/main` at that commit, so it carries this follow-up's commits alone and
+its PR is based on `main`.
 
 **Rule.** A run started from a remix sends `sourcePostId`, the post the remix was opened from, beside
 `sourceGenerationId`. For an original shared by link the start, its remix credit and both input imports (the
@@ -373,6 +376,11 @@ typecheck:scripts, typecheck:tests, the perf self-tests, the app suite (569 file
 typecheck passed. The web suite failed one test of 21,286, `generate-image-route.test.ts`, which pinned the old
 refusal's words ("Source generation"); brought to the new sentence and the whole web suite run again: 1,485
 files, 21,286 tests passed, none failed. E2E `link-only-sharing.spec.ts`: 5 of 5 on Playwright's own server.
+
+**Local gate after the rebase onto main** (2026-12-03, on `16f3d76a5` plus this follow-up's four commits; main
+also holds #1022, an app-only change): every step passed. Web suite 1,485 files, 21,286 tests; lint; typecheck,
+typecheck:scripts and typecheck:tests; the perf self-tests; the app suite 569 files, 8,991 tests; the app's
+typecheck. E2E `link-only-sharing.spec.ts`: 5 of 5.
 
 **Not verified.** The app's half on a device: what it changes is the body of a Generate request, and the dev
 clients hold a real account on production, where a Generate spends credits, so it is proven by the app's
