@@ -20,7 +20,9 @@ const catalog = vi.hoisted(() => ({
   summaries: [] as unknown[],
   retry: vi.fn(),
 }));
-const shell = vi.hoisted(() => ({ welcomePromise: true, activeCount: 0 }));
+// What the rail hands Profile's revalidation gate (`useProfileMediaRevalidation`).
+type Revalidation = { enabled: boolean; scope: string; hasData: boolean; isFetching: boolean; isStale: boolean; refresh: () => Promise<unknown> };
+const shell = vi.hoisted(() => ({ welcomePromise: true, activeCount: 0, revalidation: null as Revalidation | null }));
 
 vi.mock('react-native', () => ({
   ActivityIndicator: (props: MockProps) => React.createElement('activity-indicator', props),
@@ -63,7 +65,11 @@ vi.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 vi.mock('@/lib/auth', () => ({ useAuth: () => session }));
 vi.mock('@/lib/welcome-promise', () => ({ useWelcomePromise: () => shell.welcomePromise }));
 vi.mock('@/lib/use-active-generations', () => ({ useActiveGenerationCount: () => shell.activeCount }));
-vi.mock('@/lib/use-profile-media-revalidation', () => ({ useProfileMediaRevalidation: () => undefined }));
+vi.mock('@/lib/use-profile-media-revalidation', () => ({
+  useProfileMediaRevalidation: (args: Revalidation) => {
+    shell.revalidation = args;
+  },
+}));
 vi.mock('@/lib/home-rail-models', () => ({ useHomeRailModels: () => catalog }));
 
 import { HOME_CONTEXT_RAIL_LABEL, HomeContextRail } from '../components/home-context-rail';
@@ -103,20 +109,33 @@ const MODELS = [summary('img', 'image', 0), summary('vid-new', 'video', 3, 'New'
 let client: QueryClient;
 const drawn = vi.fn();
 
+const railElement = () => (
+  <QueryClientProvider client={client}>
+    <HomeContextRail topInset={24} bottomPadding={120} onDrawnChange={drawn} />
+  </QueryClientProvider>
+);
+
 async function renderRail() {
   let tree!: renderer.ReactTestRenderer;
   await renderer.act(async () => {
-    tree = renderer.create(
-      <QueryClientProvider client={client}>
-        <HomeContextRail topInset={24} bottomPadding={120} onDrawnChange={drawn} />
-      </QueryClientProvider>
-    );
+    tree = renderer.create(railElement());
   });
   // The library's first page answers.
   await renderer.act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   return tree;
+}
+
+// Home renders the rail again (the mocked hooks are read anew), and what that
+// starts answers.
+async function rerenderRail(tree: renderer.ReactTestRenderer) {
+  await renderer.act(async () => {
+    tree.update(railElement());
+  });
+  await renderer.act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 }
 
 const byType = (tree: renderer.ReactTestRenderer, type: string) => tree.root.findAll((node) => String(node.type) === type);
@@ -139,6 +158,7 @@ beforeEach(() => {
   catalog.summaries = MODELS;
   shell.welcomePromise = true;
   shell.activeCount = 0;
+  shell.revalidation = null;
   session.user = null;
   session.isGuest = false;
   session.identityUserId = null;
@@ -185,6 +205,44 @@ describe("Home's context rail, signed in", () => {
     expect(session.api.listGenerations).toHaveBeenCalledTimes(1);
     expect(session.api.listGenerations).toHaveBeenCalledWith(true, { cursor: undefined, limit: 24 });
     expect(client.getQueryData(['profile-generations', 'user-1'])).toBeDefined();
+  });
+
+  it("reads the library's head again when a run ends, so the finished creation takes the running row's place", async () => {
+    shell.activeCount = 2;
+    const tree = await renderRail();
+    expect(session.api.listGenerations).toHaveBeenCalledTimes(1);
+
+    // Both runs finish: the count Home and the tab bar read drops.
+    session.api.listGenerations.mockResolvedValue({ generations: [made('running-1', { title: 'Finished' }), made('made-1')], nextCursor: null });
+    shell.activeCount = 0;
+    await rerenderRail(tree);
+
+    // Profile's head read (`refreshProfileLibraryHead`), merged under Profile's key.
+    expect(session.api.listGenerations).toHaveBeenCalledTimes(2);
+    expect(session.api.listGenerations).toHaveBeenLastCalledWith(true, { limit: 24 });
+    const labels = pressables(tree).map((node) => node.props.accessibilityLabel);
+    expect(labels).toContain('Image, Finished');
+    expect(labels).not.toContain('Video, rendering, started 5 min ago');
+    expect(labels).not.toContain('Video, queued 5 min ago');
+
+    // A render of Home that leaves the count where it was reads nothing.
+    await rerenderRail(tree);
+    expect(session.api.listGenerations).toHaveBeenCalledTimes(2);
+  });
+
+  it("hands Profile's revalidation gate the library's state and a head read under Profile's key", async () => {
+    await renderRail();
+
+    expect(shell.revalidation).toMatchObject({ enabled: true, scope: 'Creations', hasData: true, isFetching: false });
+    session.api.listGenerations.mockResolvedValue({ generations: [made('made-new'), made('made-1')], nextCursor: null });
+    await renderer.act(async () => {
+      await shell.revalidation?.refresh();
+    });
+
+    expect(session.api.listGenerations).toHaveBeenCalledTimes(2);
+    expect(session.api.listGenerations).toHaveBeenLastCalledWith(true, { limit: 24 });
+    const cached = client.getQueryData<{ pages: { generations: { id: string }[] }[] }>(['profile-generations', 'user-1']);
+    expect(cached?.pages[0].generations.map((item) => item.id)).toEqual(['made-new', 'made-1']);
   });
 
   it('opens what each row opens elsewhere', async () => {
@@ -301,6 +359,8 @@ describe("Home's context rail, signed out", () => {
     });
     expect(routerPush).toHaveBeenCalledWith(expect.objectContaining({ pathname: JOIN_ROUTE }));
     expect(session.api.listGenerations).not.toHaveBeenCalled();
+    // No library, so Profile's gate is told there is nothing to keep fresh.
+    expect(shell.revalidation).toMatchObject({ enabled: false, hasData: false });
   });
 
   it('makes no promise once an account has signed in on this phone', async () => {
