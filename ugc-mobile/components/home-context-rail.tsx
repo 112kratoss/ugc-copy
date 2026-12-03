@@ -11,7 +11,7 @@ import { AppText, Card, PrimaryButton, SecondaryButton } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { getGenerationKind, getGenerationLabel } from '@/lib/generation-media';
-import { verticalHitSlop } from '@/lib/hit-target';
+import { MIN_HIT_TARGET_PT } from '@/lib/hit-target';
 import {
   HOME_RAIL_RECENT_LIMIT,
   homeRailBlocks,
@@ -238,14 +238,28 @@ function SignUpCard({ promiseWelcomeCredits }: { promiseWelcomeCredits: boolean 
 }
 
 /**
- * A block's title, with its See all on the same line. The line is the title's
- * own height, so every block's title sits at its card's top as the sign-up
- * card's does, and See all reaches 44pt by slop (`lib/hit-target.ts`).
+ * A block's title, with its See all on the same line. The row is 44pt tall, so
+ * See all's own box is (a slop reaches no further than the parent's bounds on
+ * Android), and it gives the extra back in its margins: in the card it takes the
+ * title's line, so every block's title sits at its card's top as the sign-up
+ * card's does. The 10pt it reaches each side stay inside the card's padding
+ * above and its gap below.
  */
+const HEADING_ROW_MARGIN = -(MIN_HIT_TARGET_PT - appTheme.type.cardTitle.lineHeight) / 2;
+
 function BlockHeading({ title, action }: { title: string; action?: { label: string; hint: string; onPress: () => void } }) {
   const theme = useAppTheme();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: appTheme.spacing.compact }}>
+    <View
+      style={{
+        minHeight: MIN_HIT_TARGET_PT,
+        marginVertical: HEADING_ROW_MARGIN,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: appTheme.spacing.compact,
+      }}
+    >
       <AppText heading variant="cardTitle" numberOfLines={1} style={{ flexShrink: 1 }}>{title}</AppText>
       {action ? (
         <Pressable
@@ -253,9 +267,8 @@ function BlockHeading({ title, action }: { title: string; action?: { label: stri
           accessibilityLabel={action.label}
           accessibilityHint={action.hint}
           onPress={action.onPress}
-          hitSlop={verticalHitSlop(appTheme.type.cardTitle.lineHeight)}
           style={({ pressed }) => ({
-            minHeight: appTheme.type.cardTitle.lineHeight,
+            alignSelf: 'stretch',
             flexDirection: 'row',
             alignItems: 'center',
             gap: 2,

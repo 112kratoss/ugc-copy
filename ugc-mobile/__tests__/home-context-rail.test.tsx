@@ -208,18 +208,37 @@ describe("Home's context rail, signed in", () => {
   it('gives every control a 44pt hit region and fits its tiles to the rail', async () => {
     const tree = await renderRail();
 
-    // The region that answers a tap: the control's height and any slop around it (lib/hit-target.ts).
+    // The region that answers a tap is the control's own laid-out box. Slop is not
+    // counted: on Android it reaches no further than the parent's bounds, and a
+    // touch outside the parent is dropped before its children are asked (#1025's
+    // review, finding 3). A control that stretches takes its row's height.
+    type Box = { minHeight?: number; height?: number; alignSelf?: string; marginVertical?: number; flexDirection?: string };
+    const hostParent = (node: renderer.ReactTestInstance) => {
+      let parent = node.parent;
+      while (parent && typeof parent.type !== 'string') parent = parent.parent;
+      return parent;
+    };
     for (const node of pressables(tree)) {
-      const style = node.props.style as { minHeight?: number; height?: number; width?: number };
-      const slop = node.props.hitSlop as { top?: number; bottom?: number } | undefined;
-      const region = (style.minHeight ?? style.height ?? 0) + (slop?.top ?? 0) + (slop?.bottom ?? 0);
-      expect(region, node.props.accessibilityLabel as string).toBeGreaterThanOrEqual(MIN_HIT_TARGET_PT);
+      const style = node.props.style as Box;
+      const row = hostParent(node)?.props.style as Box | undefined;
+      const height = style.minHeight ?? style.height ?? (style.alignSelf === 'stretch' ? row?.minHeight : undefined) ?? 0;
+      expect(height, node.props.accessibilityLabel as string).toBeGreaterThanOrEqual(MIN_HIT_TARGET_PT);
     }
-    // Every block's title sits at its card's top, as the sign-up card's does: no row is held taller for See all.
+    // Every block's title sits at its card's top, as the sign-up card's does: the
+    // row is 44pt tall for See all and gives the room back in its margins, so it
+    // takes the title's line in the card.
     const headingRows = byType(tree, 'view').filter((node) => node.findAll((child) => child.props.heading === true && child.props.variant === 'cardTitle').length === 1
-      && node.props.style && (node.props.style as { flexDirection?: string }).flexDirection === 'row');
+      && (node.props.style as Box | undefined)?.flexDirection === 'row');
     expect(headingRows.length).toBeGreaterThan(0);
-    for (const row of headingRows) expect((row.props.style as { minHeight?: number }).minHeight).toBeUndefined();
+    for (const row of headingRows) {
+      const style = row.props.style as Box;
+      expect(style.minHeight).toBe(MIN_HIT_TARGET_PT);
+      expect((style.minHeight ?? 0) + 2 * (style.marginVertical ?? 0)).toBe(24);
+    }
+    // See all is laid out to the row's height, not lifted to it by slop.
+    const seeAll = pressable(tree, 'See all');
+    expect((seeAll.props.style as Box).alignSelf).toBe('stretch');
+    expect(seeAll.props.hitSlop).toBeUndefined();
     const tiles = pressables(tree).filter((node) => (node.props.style as { width?: number }).width);
     const rowWidth = tiles.slice(0, 3).reduce((sum, node) => sum + (node.props.style as { width: number }).width, 0) + 2 * 8;
     expect(rowWidth).toBeLessThanOrEqual(HOME_CONTEXT_RAIL_WIDTH - 2 - 32);
