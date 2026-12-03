@@ -510,9 +510,9 @@ describe('shared mobile API v1 contract fixture', () => {
   // "Anyone with the link" (owner, 2026-12-02): the owner reads say a post's visibility in one of
   // three stored words, and a post shared by link shows no view count (review finding 15).
   it('pins the three visibilities an owner read answers, and no views on a post shared by link', () => {
-    expect(contract.endpoints.listOwnerPosts.visibilityValues).toEqual([...POST_VISIBILITY_CHOICES]);
-    expect(contract.endpoints.getOwnerPost.visibilityValues).toEqual([...POST_VISIBILITY_CHOICES]);
-    const shared = contract.endpoints.getShowcasePost.responseVariants.sharedByLink.item;
+    expect(mobileApiContract.endpoints.listOwnerPosts.visibilityValues).toEqual([...POST_VISIBILITY_CHOICES]);
+    expect(mobileApiContract.endpoints.getOwnerPost.visibilityValues).toEqual([...POST_VISIBILITY_CHOICES]);
+    const shared = mobileApiContract.endpoints.getShowcasePost.responseVariants.sharedByLink.item;
     expect(shared.visibility).toBe('unlisted');
     expect(postViewCountLabels(shared)).toBeNull();
   });

@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(14);
+select plan(15);
 select is((select public from storage.buckets where id = 'post_media'), false, 'uploaded originals and derivatives are private');
 insert into auth.users (id, email, aud, role, raw_app_meta_data, raw_user_meta_data, created_at)
 values ('a9100000-0000-4000-8000-000000000001','media-owner@example.invalid','authenticated','authenticated','{}','{}', now()),
@@ -19,6 +19,11 @@ select ok(not public.can_read_private_post_media('private-posts/b9100000-0000-40
 select ok(not public.can_read_private_post_media('private-posts/b9100000-0000-4000-8000-000000000001/orphan.jpg','a9100000-0000-4000-8000-000000000001'), 'prefix alone does not authorize an orphan');
 update public.posts set visibility='public' where id='b9100000-0000-4000-8000-000000000001';
 select ok(public.can_read_private_post_media('private-posts/b9100000-0000-4000-8000-000000000001/photo.preview.webp',null), 'public derivative serves signed out');
+-- "Anyone with the link" (20261202162302_link_only_posts.sql): the post's page is read by whoever
+-- holds the link, signed in or not, so its media are signed for them as a public post's are.
+update public.posts set visibility='unlisted' where id='b9100000-0000-4000-8000-000000000001';
+select ok(public.can_read_private_post_media('private-posts/b9100000-0000-4000-8000-000000000001/photo.jpg',null), 'a post shared by link serves its media signed out');
+update public.posts set visibility='public' where id='b9100000-0000-4000-8000-000000000001';
 update public.posts set archived_at=now() where id='b9100000-0000-4000-8000-000000000001';
 select ok(not public.can_read_private_post_media('private-posts/b9100000-0000-4000-8000-000000000001/photo.jpg',null), 'archive immediately prevents new signatures');
 update public.posts set archived_at=null,review_status='hidden' where id='b9100000-0000-4000-8000-000000000001';

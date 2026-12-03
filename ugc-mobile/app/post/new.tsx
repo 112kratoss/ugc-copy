@@ -3106,7 +3106,8 @@ function NewPostComposer() {
         // Publishing has already succeeded at this point: a dismissed or failed
         // share must never be reported as a failed publish.
         setTimeout(() => {
-          if (!shareAfterPublish || response.visibility !== 'public') {
+          // A post saved as "Anyone with the link" has a link too, and Share was pressed for one.
+          if (!shareAfterPublish || (response.visibility !== 'public' && response.visibility !== 'unlisted')) {
             leaveComposer();
             return;
           }
@@ -3116,7 +3117,8 @@ function NewPostComposer() {
               const title = (context?.submittedDraft ?? draft).title.trim() || 'My creation';
               const url = buildShareUrl(env.siteUrl, `/showcase/${targetPostId}`, 'my-creations');
               const result = await Share.share(shareLinkContent({ title, url }, Platform.OS));
-              if (result.action === Share.sharedAction) {
+              // Share visits are counted on public posts alone.
+              if (result.action === Share.sharedAction && response.visibility === 'public') {
                 await api
                   .shareShowcasePost(targetPostId, { sourceSurface: 'my-creations' })
                   .catch(() => null);

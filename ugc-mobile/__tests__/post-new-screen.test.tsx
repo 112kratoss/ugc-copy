@@ -1843,6 +1843,18 @@ describe('mobile external post composer', () => {
       expect(routerState.replace).toHaveBeenCalled();
     });
 
+    // Saved as "Anyone with the link" from the composer Share opened: the link is what Share was
+    // for, so the sheet opens on it. Its visits are counted on public posts only, so none is sent.
+    it('shares the link of a post saved as link only, and records no share visit', async () => {
+      await publishWithShareIntent({ postId: 'post-127', visibility: 'unlisted' });
+
+      expect(shareState.share).toHaveBeenCalledWith({
+        url: 'https://magicbooklet.com/showcase/post-127?s=my-creations',
+      });
+      expect(authState.api.shareShowcasePost).not.toHaveBeenCalled();
+      expect(routerState.replace).toHaveBeenCalled();
+    });
+
     it('records nothing when the viewer dismisses the sheet, but still navigates', async () => {
       shareState.share.mockResolvedValueOnce({ action: 'dismissedAction' });
       await publishWithShareIntent({ postId: 'post-125', visibility: 'public' });

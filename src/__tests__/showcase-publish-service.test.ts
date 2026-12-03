@@ -1088,7 +1088,7 @@ describe('publishGenerationToShowcaseForRoute', () => {
       }));
       const result = await publishGenerationToShowcaseForRoute({
         adminSupabase: adminClient.client,
-        body: { generationId: 'gen-1', ...body },
+        body: { generationId: 'gen-1', ...body } as ShowcasePublishRequestBody,
         userId: 'user-1',
         dependencies: {
           ensureDurableGenerationMedia: vi.fn(async ({ generation: mediaGeneration }) => ({

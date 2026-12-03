@@ -16,7 +16,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(19);
+select plan(22);
 
 insert into auth.users (id, email, aud, role, raw_app_meta_data, raw_user_meta_data, created_at)
 values
@@ -53,6 +53,14 @@ select is(
   'unlisted',
   'a private post updated to unlisted is stored unlisted'
 );
+-- Private to unlisted is a change of who sees the post now, so a reveal of the
+-- revision before it opens nothing (it was no change while unlisted was stored
+-- as private).
+select is(
+  (select nsfw_revision from public.posts where id = 'd1220000-0000-4000-8000-00000000d002'::uuid),
+  2::bigint,
+  'and the change advances the NSFW revision'
+);
 
 -- 3. The create RPC, as the create and publish services call it.
 select is(
@@ -72,6 +80,35 @@ select is(
   )).visibility),
   'unlisted',
   'the create RPC answers unlisted for a new post asked for as unlisted'
+);
+select is(
+  (select visibility from public.posts where id = 'd1220000-0000-4000-8000-00000000d003'::uuid),
+  'unlisted',
+  'and stores it unlisted'
+);
+
+-- The same RPC over a post that exists (ON CONFLICT), as a publish over a
+-- creation's public post does.
+update public.posts set visibility = 'public'
+where id = 'd1220000-0000-4000-8000-00000000d003'::uuid;
+
+select is(
+  (select (public.upsert_post_with_resource_bundle(
+    jsonb_build_object(
+      'id', 'd1220000-0000-4000-8000-00000000d003',
+      'user_id', 'd1200000-0000-4000-8000-00000000d001',
+      'visibility', 'unlisted',
+      'category', 'text',
+      'post_format', 'text',
+      'source_kind', 'external',
+      'title', 'Created link-only',
+      'body', 'Asked for unlisted through the create RPC.'
+    ),
+    null,
+    false
+  )).visibility),
+  'unlisted',
+  'the create RPC answers unlisted when it rewrites an existing public post as unlisted'
 );
 select is(
   (select visibility from public.posts where id = 'd1220000-0000-4000-8000-00000000d003'::uuid),
