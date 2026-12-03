@@ -37,6 +37,11 @@ describe('link-only posts', () => {
       .toBeLessThan(sql.indexOf('DROP FUNCTION IF EXISTS public.store_unlisted_post_as_private()'));
   });
 
+  it('says what the trigger drop locks, as the earlier drop of a posts trigger does', () => {
+    expect(sql).toMatch(/-- Locks: ACCESS EXCLUSIVE on posts for the DROP TRIGGER/);
+    expect(sql).toMatch(/-- Deployment: applies before the code that writes unlisted/);
+  });
+
   it('rewrites no stored row and leaves the CHECK alone', () => {
     expect(body).not.toMatch(/\bUPDATE public\.posts\s+SET visibility/i);
     expect(body).not.toMatch(/ALTER TABLE/i);

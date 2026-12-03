@@ -16,6 +16,19 @@
 --   * every list of posts keeps asking for 'public': a link-only post is in no
 --     feed, search, profile or sitemap.
 --   * no stored row is rewritten. Production holds no unlisted post.
+--
+-- Deployment: applies before the code that writes unlisted; the app live during
+-- the release sends no unlisted, so nothing changes for it.
+--
+-- Locks: ACCESS EXCLUSIVE on posts for the DROP TRIGGER, held to this file's
+-- commit: no row is read or rewritten and what follows only defines functions,
+-- so a few milliseconds. It waits behind any read of posts already running and
+-- holds later reads while it waits, for 5 s at most (lock_timeout), after which
+-- the migration fails with nothing applied and the release stops before any
+-- code is deployed. Replacing the function with a pass-through would take no
+-- table lock, and would leave a trigger named for a rule that is gone firing on
+-- every write of a post; the drop was chosen, as 20261123070741 replaced a
+-- trigger on posts under the same lock.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';

@@ -104,7 +104,7 @@ const MISSING_POST_RESOURCE_BUNDLES_SCHEMA_ERROR =
 // `archived_at` and `moderation_removed_at` say whether anything of the
 // creation, its exact prompt or its saved inputs, may go into its recipe
 // (`creationMaySharePostInputs`).
-const GENERATION_SELECT_WITH_SHOWCASE_ASSET = 'id, user_id, status, model, category, creation_mode, output_url, showcase_asset_path, title, description, prompt, template_run_id, template_run_step_id, preset_version_id, archived_at, moderation_removed_at';
+const GENERATION_SELECT_WITH_SHOWCASE_ASSET = 'id, user_id, status, model, category, creation_mode, output_url, showcase_asset_path, title, description, prompt, template_run_id, template_run_step_id, preset_version_id, archived_at, moderation_removed_at, share_input_media_for_remix';
 // The legacy variant serves schemas that predate `showcase_asset_path`, which
 // also predate the template system — so it omits the template columns too and
 // such rows publish as ordinary generations.
@@ -112,6 +112,7 @@ const GENERATION_SELECT_WITHOUT_SHOWCASE_ASSET = 'id, user_id, status, model, ca
 
 type GenerationRow = {
   id: string;
+  share_input_media_for_remix?: boolean | null;
   user_id: string;
   status: string;
   model: string;
@@ -726,9 +727,6 @@ export async function publishGenerationToShowcaseForRoute({
   const effectiveVisibility = requestedVisibility;
   const shouldExposePost = effectiveVisibility !== 'private';
   const effectiveIsPublic = effectiveVisibility === 'public';
-  // A link-only post hands its creator's inputs to whoever remixes it from the
-  // link, as a public one does (`resolveRemixAccess` decides who that is).
-  const effectiveShareInputMediaForRemix = shouldExposePost && requestBody.shareInputMediaForRemix === true;
   const hasRequestedResourceBundlePayload = !recipeLocked
     && Object.prototype.hasOwnProperty.call(requestBody, 'resourceBundle');
   // Editors echo owner reads back, and reads merge generation-derived
@@ -1169,7 +1167,15 @@ export async function publishGenerationToShowcaseForRoute({
   if (isNsfw && existingRating.data) await secureNsfwPostMedia(adminSupabase, existingRating.data.id, userId);
   const updatePayload: { is_public: boolean; [key: string]: unknown } = {
     is_public: effectiveIsPublic && !isNsfw,
-    share_input_media_for_remix: effectiveShareInputMediaForRemix,
+    // A link-only post hands its creator's inputs to whoever remixes it from the link, as a public
+    // one does (`resolveRemixAccess` decides who that is). A visibility change alone (Studio's
+    // switch, an agent's repeat publish_post) names no switch and keeps what the creation has:
+    // link-only to public is no reason to stop sharing them. A composer's request says.
+    share_input_media_for_remix: shouldExposePost && (
+      !isComposeSubmission && requestBody.shareInputMediaForRemix === undefined
+        ? generation.share_input_media_for_remix === true
+        : requestBody.shareInputMediaForRemix === true
+    ),
   };
 
   let nextShowcaseAssetPath = hasShowcaseAssetColumn ? generation.showcase_asset_path ?? null : null;

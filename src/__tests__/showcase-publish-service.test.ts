@@ -1069,6 +1069,52 @@ describe('publishGenerationToShowcaseForRoute', () => {
       expect(result).toMatchObject({ ok: true });
     });
 
+    // An agent's repeat publish_post and Studio's switch send the visibility alone.
+    it.each([
+      ['keeps input sharing on a change to public that does not name it', { visibility: 'public' }, true],
+      ['ends it on a change to private', { visibility: 'private' }, false],
+      ['ends it where the request says so', { visibility: 'public', shareInputMediaForRemix: false }, false],
+    ])('%s', async (_label, body, shared) => {
+      const adminClient = createAdminClientMock(
+        { ...generation, share_input_media_for_remix: true },
+        null,
+        { storedPost: { ...LIVE_POST, visibility: 'unlisted' } },
+      );
+      const publishGenerationPostWithResourceBundleAtomically = vi.fn(async () => ({
+        postId: 'post-9',
+        visibility: body.visibility as 'public' | 'private',
+        bundleId: null,
+        bundleStatus: null,
+      }));
+      const result = await publishGenerationToShowcaseForRoute({
+        adminSupabase: adminClient.client,
+        body: { generationId: 'gen-1', ...body },
+        userId: 'user-1',
+        dependencies: {
+          ensureDurableGenerationMedia: vi.fn(async ({ generation: mediaGeneration }) => ({
+            outputUrl: mediaGeneration.outputUrl,
+            createdLocation: null,
+          })),
+          listSourceToolsCatalog: vi.fn(async () => [
+            { slug: 'magicbooklet', label: 'magicbooklet', models: [], supportedMediaKinds: ['image' as const, 'video' as const] },
+          ]),
+          loadExistingGenerationPostContent: vi.fn(async () => ({
+            title: 'Lantern at dusk', body: null, description: null, category: 'image', prompt: null, is_nsfw: false, resourceBundle: null,
+          })),
+          getMarketplaceQualityErrorForPostBundle: vi.fn(async () => null),
+          publishGenerationPostWithResourceBundleAtomically,
+          ensureGenerationPostCoverMedia: vi.fn(async () => ({ outcome: 'created' as const, error: null })),
+          requestPostEmbedding: vi.fn(async () => undefined),
+          checkPostContent: vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true })),
+        } as unknown as Partial<ShowcasePublishServiceDependencies>,
+      });
+
+      expect(result).toMatchObject({ ok: true });
+      expect(publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+        generationUpdate: expect.objectContaining({ share_input_media_for_remix: shared }),
+      }));
+    });
+
     it('refuses a marker that is no boolean', async () => {
       const { result } = await shareLink(null, { onlyIfUnposted: 'yes' });
 
