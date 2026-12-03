@@ -19,11 +19,13 @@ import {
 import {
   AGENT_POST_NO_RESOURCE,
   agentPostState,
+  agentPostVisibility,
   countPostMediaForAgent,
   readPostForAgent,
   type AgentPostResource,
   type AgentPostState,
   type AgentPostView,
+  type AgentPostVisibility,
 } from '@/lib/agent-post-read';
 import { agentPublishSendsRecipe, buildAgentPublishRequest } from '@/lib/agent-publish-request';
 import {
@@ -236,7 +238,7 @@ export type CreationForPublish = {
   /** Set where an operator removed the creation: it does not exist for an agent. */
   moderationRemovedAt: string | null;
   /** The post this creation already has, where it has one, with its state as the post page reads it. */
-  post: { id: string; visibility: 'public' | 'private'; state: AgentPostState } | null;
+  post: { id: string; visibility: AgentPostVisibility; state: AgentPostState } | null;
 };
 
 export async function readCreationForPublish(
@@ -281,7 +283,7 @@ export async function readCreationForPublish(
     archivedAt: row.archived_at,
     moderationRemovedAt: row.moderation_removed_at,
     post: existing
-      ? { id: existing.id, visibility: existing.visibility === 'public' ? 'public' : 'private', state: agentPostState(existing) }
+      ? { id: existing.id, visibility: agentPostVisibility(existing.visibility), state: agentPostState(existing) }
       : null,
   };
 }
@@ -1410,6 +1412,7 @@ function postView(post: AgentPostView, context: McpToolContext): Record<string, 
 function describeState(post: AgentPostView): string {
   switch (post.state) {
     case 'live': return 'live: public, on the creator\'s profile and in the showcase';
+    case 'link_only': return 'shared by link: anyone with the link can see it, and it is on no list, search or feed';
     case 'private': return 'private: on the creator\'s profile, visible to them alone';
     case 'archived': return 'archived by the creator, off every public surface';
     case 'hidden': return 'hidden by moderation';
@@ -1633,7 +1636,7 @@ type RepeatTarget = {
 function refuseRepeatBeyondVisibility(args: PublishPostArgs, target: RepeatTarget): CallToolResult | null {
   const named = `Post ${target.postId}`;
   const unchanged = 'Nothing was changed.';
-  if (target.state !== 'live' && target.state !== 'private') {
+  if (target.state !== 'live' && target.state !== 'private' && target.state !== 'link_only') {
     return toolFailure(
       'CONFLICT',
       `${named} is ${target.state}, and its visibility is not changed while it is. ${REPEAT_STATE_REASON[target.state] ?? ''} ${unchanged}`,
@@ -1719,10 +1722,23 @@ function repeatNotes(args: PublishPostArgs, target: RepeatTarget): string {
 }
 
 /** How an existing post's state reads in a sentence: its visibility, and what else holds it back. */
-function describeExistingState(existing: { visibility: 'public' | 'private'; state: AgentPostState }): string {
+function describeExistingState(existing: { visibility: AgentPostVisibility; state: AgentPostState }): string {
   if (existing.state === 'live') return 'live, public';
   if (existing.state === 'private') return 'private';
+  if (existing.state === 'link_only') return 'shared by link: anyone with the link can see it, and it is on no list';
   return `${existing.visibility}, but ${existing.state}`;
+}
+
+/**
+ * What a repeat can do for a post that is not public, said in the answer that changed nothing.
+ * A post shared by link ("Anyone with the link", made on the website or in the app, never by an
+ * agent) is open to whoever holds its address, so the answer says how to end that.
+ */
+function repeatVisibilityHint(state: AgentPostState, same: string): string {
+  const again = same ? `Publish again with ${same} and visibility` : 'Publish again with visibility';
+  if (state === 'private') return `${again} public to make it public.`;
+  if (state === 'link_only') return `${again} public to list it, or private to end the link.`;
+  return '';
 }
 
 /** The composer's field names, as the tool's arguments name them. */
@@ -1921,7 +1937,7 @@ async function publishComposedPost(args: PublishPostArgs, context: McpToolContex
           `${isText ? 'This text post is' : 'These uploads are'} already published as post ${postId} (${describeExistingState(existing)}): ${url}. Nothing was changed.`,
           describeResource(existing.resource, existing.state === 'live'),
           asksToChangeResource ? 'A resource and its price are changed on the website, not by publishing again.' : '',
-          existing.state === 'private' ? `Publish again with ${same} and visibility public to make it public.` : '',
+          repeatVisibilityHint(existing.state, same),
         ].filter(Boolean).join(' '),
         {
           post_id: postId,
@@ -2169,6 +2185,7 @@ const publishPostTool = defineTool({
           [
             `Creation ${generationId} is already published as post ${existing.id} (${describeExistingState(existing)}): ${url}. Nothing was changed; its text and recipe stay as the creator left them.`,
             args.resource_price_tokens !== undefined ? 'A recipe\'s price is changed on the website, not by publishing again.' : '',
+            existing.state === 'link_only' ? repeatVisibilityHint(existing.state, '') : '',
           ].filter(Boolean).join(' '),
           {
             post_id: existing.id,
@@ -2327,7 +2344,7 @@ const getPostTool = defineTool({
   title: 'Read a post',
   description: [
     'Read one post by post_id: the creator\'s own in any state, or anyone\'s while it is live.',
-    'Returns its state (live, private, archived, hidden by moderation, or removed), post_url, title, visibility, whether remixes are allowed, and the counts the post page shows (saves, comments, remixes, shares, views).',
+    'Returns its state (live, link_only for one its creator shared by link on the website or in the app, private, archived, hidden by moderation, or removed), post_url, title, visibility, whether remixes are allowed, and the counts the post page shows (saves, comments, remixes, shares, views).',
     'Call it after publish_post to confirm a post or before delete_post. A post that is not the creator\'s and not live answers NOT_FOUND.',
     'generation_id names the creation behind the post; it is null for a post made from uploads and for a text post (format text), which list_creations does not list.',
     'resource_access (none, free or paid), resource_price_tokens and resource_status (draft, or published while on offer) say whether the post carries a resource, a creation\'s recipe or the cards of a text or upload post, and at what price. What a resource holds is never returned: people read it on the post once they have unlocked it.',

@@ -100,7 +100,7 @@ async function handleShowcasePostResolveGET(
  * same resolver when no post has the id and redirects; the app reads posts by
  * id only, so it asks here when that read answers 404 and moves to the post it
  * is told. A post id answers with itself. Only a live post is found: public
- * (or an old unlisted one), not archived, and visible under moderation.
+ * or shared by link, not archived, and visible under moderation.
  */
 export async function getShowcasePostResolveRouteResponse({
   context,

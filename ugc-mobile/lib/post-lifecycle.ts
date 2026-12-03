@@ -7,6 +7,7 @@ import {
   type PostLifecycleSubject,
   type PostLifecycleVisibility,
 } from './post-lifecycle-policy';
+import { POST_VISIBILITY_CHOICES, POST_VISIBILITY_WORDS } from './post-publish-policy/post-visibility';
 import { isPublicIdentityRefusal } from './public-identity';
 import { requestPublicIdentity, type PublicIdentityOutcome } from './public-identity-prompt';
 import type { OwnerPostBundleSummary } from './types';
@@ -30,13 +31,10 @@ export interface PostLifecyclePost extends PostLifecycleSubject {
 
 type Confirm = (confirmation: PostLifecycleConfirmation) => Promise<boolean>;
 
-// Decision 12 (2026-10-17): a post is Public or Private. Unlisted is no longer
-// offered; the server stores a requested one as private, and an old unlisted
-// post reads as Private in the picker below.
-export const POST_VISIBILITY_OPTIONS: ReadonlyArray<{ value: PostLifecycleVisibility; label: string }> = [
-  { value: 'public', label: 'Public' },
-  { value: 'private', label: 'Private' },
-];
+// A post is public, shared by link ("Anyone with the link", stored as
+// `unlisted`; owner, 2026-12-02) or private, in the shared words.
+export const POST_VISIBILITY_OPTIONS: ReadonlyArray<{ value: PostLifecycleVisibility; label: string }> =
+  POST_VISIBILITY_CHOICES.map((value) => ({ value, label: POST_VISIBILITY_WORDS[value].label }));
 
 export function normalizePostLifecycleVisibility(value: string | null | undefined): PostLifecycleVisibility {
   return value === 'public' || value === 'unlisted' ? value : 'private';
@@ -145,9 +143,7 @@ export function pickPostVisibility(
   current: PostLifecycleVisibility,
   onPick: (next: PostLifecycleVisibility) => void,
 ) {
-  // An unlisted post reads as Private: the server stores a requested unlisted
-  // as private now, and moved the old ones there.
-  const shown = current === 'unlisted' ? 'private' : current;
+  const shown = current;
   showActionSheet({
     title: 'Change visibility',
     message: 'Choose who can see this post.',

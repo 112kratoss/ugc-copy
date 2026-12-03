@@ -101,7 +101,7 @@ async function prepareRecipeSubmission({
   previewText = 'Includes the prompt and the light plan.',
   workflowPrompt,
 }: {
-  visibility?: 'public' | 'private';
+  visibility?: 'public' | 'unlisted' | 'private';
   cardText?: string;
   previewText?: string;
   /** Adds a workflow card whose graph's prompt node says this. */
@@ -619,7 +619,7 @@ describe('publishPreparedPost', () => {
   });
 
   it('creates a public post OpenAI rates sexual as mature, and asks nothing of a private one', async () => {
-    const run = async (visibility: 'public' | 'private') => {
+    const run = async (visibility: 'public' | 'unlisted' | 'private') => {
       const prepared = await prepareRecipeSubmission({ visibility, cardText: 'A calm studio portrait.' });
       const createPostWithResourceBundleAtomically = vi.fn(async () => ({
         postId: 'post-checked',
@@ -648,6 +648,13 @@ describe('publishPreparedPost', () => {
     const listed = await run('public');
     expect(listed.checkPostContent).toHaveBeenCalledTimes(1);
     expect(listed.createPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
+      post: expect.objectContaining({ is_nsfw: true }),
+    }));
+
+    // A post shared by link is on show to whoever holds the link, so it is read too.
+    const byLink = await run('unlisted');
+    expect(byLink.checkPostContent).toHaveBeenCalledTimes(1);
+    expect(byLink.createPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
       post: expect.objectContaining({ is_nsfw: true }),
     }));
 

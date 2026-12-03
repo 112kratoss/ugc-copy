@@ -9,6 +9,7 @@ import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 const mocks = vi.hoisted(() => ({
   router: { push: vi.fn() },
   announce: vi.fn(),
+  share: vi.fn(),
   showActionSheet: vi.fn(),
   showConfirmDialog: vi.fn(),
   showErrorDialog: vi.fn(),
@@ -28,6 +29,7 @@ const mocks = vi.hoisted(() => ({
       archiveGeneration: vi.fn(),
       restoreGeneration: vi.fn(),
       deleteGeneration: vi.fn(),
+      publishGeneration: vi.fn(),
     },
   },
   queryClient: { setQueryData: vi.fn(), setQueriesData: vi.fn(), invalidateQueries: vi.fn() },
@@ -38,7 +40,9 @@ vi.mock('react-native', () => ({
   AccessibilityInfo: { announceForAccessibility: mocks.announce },
   Linking: { openURL: vi.fn() },
   Platform: { OS: 'ios' },
+  Share: { share: mocks.share, sharedAction: 'sharedAction' },
 }));
+vi.mock('@/lib/env', () => ({ env: { siteUrl: 'https://magicbooklet.com/' } }));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => mocks.queryClient }));
 vi.mock('@/lib/auth', () => ({ useAuth: () => mocks.auth }));
 vi.mock('@/lib/action-sheet', () => ({ showActionSheet: mocks.showActionSheet }));
@@ -775,5 +779,88 @@ describe("a guest's own creations", () => {
 
     await vi.waitFor(() => expect(removeGenerationFromCaches).toHaveBeenCalledWith(mocks.queryClient, 'guest-1', 'gen-1'));
     expect(mocks.router.push).not.toHaveBeenCalled();
+  });
+});
+
+// Owner, 2026-12-02: a creation with no post is shared by link in one press.
+describe('Share link on a creation with no post', () => {
+  const titleSource = { title: null, prompt: 'A lighthouse on a cliff at dusk', model: 'nano-banana', category: 'image', creationMode: null };
+  const answer = {
+    success: true,
+    postId: 'post-7',
+    visibility: 'unlisted',
+    showcasePath: '/showcase/post-7',
+    ownerPath: null,
+    resourceBundlePath: null,
+  };
+
+  it('makes a post shared by link, hands its link to the share sheet, and reads the library again', async () => {
+    mocks.auth.api.publishGeneration.mockResolvedValueOnce(answer);
+    mocks.share.mockResolvedValueOnce({ action: 'sharedAction' });
+    const onSourceRefresh = vi.fn();
+    mountHandlers(creationItem({ postTitleSource: titleSource }), { onSourceRefresh }).handleAction('share-link');
+
+    await vi.waitFor(() => expect(onSourceRefresh).toHaveBeenCalledTimes(1));
+    expect(mocks.auth.api.publishGeneration).toHaveBeenCalledWith({
+      generationId: 'gen-1',
+      visibility: 'unlisted',
+      title: 'Lighthouse on a cliff at dusk',
+      shareInputMediaForRemix: false,
+      // Never over a post the creation already has.
+      onlyIfUnposted: true,
+    });
+    // iOS is handed the link alone (`shareLinkContent`), named for where it was shared from.
+    expect(mocks.share).toHaveBeenCalledWith({ url: 'https://magicbooklet.com/showcase/post-7?s=my-creations' });
+    expect(refreshViewerMediaCaches).toHaveBeenCalledWith(mocks.queryClient, 'viewer-1');
+    // The creation's card reads Link only before the share sheet is answered.
+    expect(vi.mocked(refreshViewerMediaCaches).mock.invocationCallOrder[0])
+      .toBeLessThan(mocks.share.mock.invocationCallOrder[0]);
+    expect(mocks.queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['profile', 'viewer-1'] });
+    expect(mocks.showErrorDialog).not.toHaveBeenCalled();
+  });
+
+  it('asks once for two presses', async () => {
+    let settle!: (value: typeof answer) => void;
+    mocks.auth.api.publishGeneration.mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
+    mocks.share.mockResolvedValue({ action: 'dismissedAction' });
+    const handlers = mountHandlers(creationItem({ postTitleSource: titleSource }));
+
+    handlers.handleAction('share-link');
+    handlers.handleAction('share-link');
+    settle(answer);
+
+    await vi.waitFor(() => expect(mocks.share).toHaveBeenCalledTimes(1));
+    expect(mocks.auth.api.publishGeneration).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the server's reason when no link was made, and opens no share sheet", async () => {
+    const refused = new Error('This creation cannot be shared.');
+    mocks.auth.api.publishGeneration.mockRejectedValueOnce(refused);
+    mountHandlers(creationItem({ postTitleSource: titleSource })).handleAction('share-link');
+
+    await vi.waitFor(() => expect(mocks.showErrorDialog).toHaveBeenCalledWith('Could not make a link', refused));
+    expect(haptic.error).toHaveBeenCalledTimes(1);
+    expect(mocks.share).not.toHaveBeenCalled();
+    expect(refreshViewerMediaCaches).not.toHaveBeenCalled();
+  });
+
+  it('a dismissed share sheet is no error: the post is made and its link stays on the card', async () => {
+    mocks.auth.api.publishGeneration.mockResolvedValueOnce(answer);
+    mocks.share.mockRejectedValueOnce(new Error('User did not share'));
+    const onSourceRefresh = vi.fn();
+    mountHandlers(creationItem({ postTitleSource: titleSource }), { onSourceRefresh }).handleAction('share-link');
+
+    await vi.waitFor(() => expect(mocks.share).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(mocks.showErrorDialog).not.toHaveBeenCalled();
+    expect(onSourceRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks a guest to sign up and makes no post', () => {
+    asGuest();
+    mountHandlers(creationItem({ postTitleSource: titleSource }), { authReturnTo: '/viewer' }).handleAction('share-link');
+
+    expect(mocks.router.push).toHaveBeenCalledWith({ pathname: '/join', params: { returnTo: '/viewer' } });
+    expect(mocks.auth.api.publishGeneration).not.toHaveBeenCalled();
   });
 });

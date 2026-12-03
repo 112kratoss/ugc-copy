@@ -121,6 +121,8 @@ export function getSellerRecipeState(recipe: SellerRecipe): SellerRecipeState {
     else if (review === 'flagged') causes.push({ label: 'Flagged for review', tone: 'warning' });
     else if (review !== 'visible') causes.push({ label: 'In review', tone: 'warning' });
     if (post.archivedAt) causes.push({ label: 'Archived post', tone: 'neutral' });
+    // A recipe is on sale from a public post alone: one shared by link is said to be that, not private.
+    else if (post.visibility === 'unlisted') causes.push({ label: 'Link-only post', tone: 'neutral' });
     else if (post.visibility !== 'public') causes.push({ label: 'Private post', tone: 'neutral' });
   }
   // The listing check's first issue says what to fix, whatever else holds.

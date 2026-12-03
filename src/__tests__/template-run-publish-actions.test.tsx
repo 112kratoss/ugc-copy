@@ -150,7 +150,7 @@ describe('template run publish actions', () => {
 
   it.each([
     ['public', 'Published to Explore'],
-    ['unlisted', 'Saved as an unlisted post'],
+    ['unlisted', 'Shared by link'],
   ] as const)('opens and shares the %s post a result already has instead of publishing it again', async (visibility, title) => {
     const share = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'share', { configurable: true, value: share });

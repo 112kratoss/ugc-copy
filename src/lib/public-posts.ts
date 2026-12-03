@@ -14,6 +14,7 @@ import {
   type PostRemixTarget,
 } from '@/lib/post-resource-bundles';
 import { getPublicGenerationDetail } from '@/lib/public-generations';
+import { isLinkOnlyPostRemixClosed } from '@/lib/remix-access';
 import { resolveRemixTool } from '@/lib/remix-tools';
 import {
   deriveTitleFromBody,
@@ -239,7 +240,10 @@ export async function getPostReferenceForShowcaseId(
       .select('id, user_id, generation_id, visibility, category, prompt, source_kind, archived_at, review_status')
       .eq('generation_id', id)
       .is('archived_at', null)
-      .in('visibility', ['public', 'unlisted'])
+      // By its creation's id only a public post opens: a post shared by link is
+      // let into by its link, which names the post, and a creation's id can be
+      // learned elsewhere (a remix keeps the id of what it came from).
+      .eq('visibility', 'public')
       .eq('review_status', 'visible')
       .maybeSingle();
 
@@ -500,7 +504,7 @@ export async function getPublicPostDetail(
     (row.post_format === 'text' ? 'Untitled Note' : 'Untitled Creation');
   const description = publicContent.description;
 
-  const remix = resolvePostRemixCapability({
+  const openRemix = resolvePostRemixCapability({
     generationId: row.generation_id,
     postFormat: row.post_format,
     category: row.category,
@@ -516,6 +520,22 @@ export async function getPublicPostDetail(
         }
       : null,
   });
+  // A post shared by link has no live recipe (one is published only on a public
+  // post), so a paid one on it, or a creation that is a version of someone's paid
+  // recipe, leaves the remix gate refusing everyone but its creator. So does a mature
+  // mark (the recipe would hand the result over past the reveal) and a creation
+  // archived or removed. The page asks the gate's own rule and offers no Remix there.
+  // Two small reads, on link-only pages that would otherwise offer one, never on a
+  // public post's.
+  const closedByPaidTerms = row.visibility === 'unlisted'
+    && openRemix.capability !== 'none'
+    && viewerUserId !== row.user_id
+    && await isLinkOnlyPostRemixClosed(adminSupabase, {
+      postId: row.id,
+      generationId: row.generation_id,
+      isNsfw: row.is_nsfw === true,
+    });
+  const remix: typeof openRemix = closedByPaidTerms ? { capability: 'none', target: null } : openRemix;
 
   // Left out where the creation or the catalog could not be read: unknown, never none.
   const generationSetup = publicPostGenerationSetup(

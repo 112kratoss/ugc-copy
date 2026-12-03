@@ -27,11 +27,20 @@ describe('post lifecycle confirmation policy', () => {
       });
     });
 
-    it('asks before taking a post with a listed recipe unlisted, since that demotes the recipe too', () => {
+    it('asks before sharing a post with a listed recipe by link only, since that demotes the recipe too', () => {
       expect(getPostLifecycleConfirmation({ type: 'visibility', next: 'unlisted' }, publicPost(listedRecipe))).toEqual({
-        title: 'Make this post unlisted?',
+        title: 'Share this post by link only?',
+        message: 'Its recipe comes off the marketplace until the post is public again. People with the link can view the post, but not remix it, while its paid recipe is off.',
+        confirmLabel: 'Share by link only',
+      });
+      // A free recipe guards no prompt: the post stays remixable by link.
+      expect(getPostLifecycleConfirmation(
+        { type: 'visibility', next: 'unlisted' },
+        publicPost({ accessMode: 'free', status: 'published', salesCount: 0 }),
+      )).toEqual({
+        title: 'Share this post by link only?',
         message: 'Its recipe comes off the marketplace until the post is public again.',
-        confirmLabel: 'Make unlisted',
+        confirmLabel: 'Share by link only',
       });
     });
 

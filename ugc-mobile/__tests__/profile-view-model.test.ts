@@ -81,6 +81,39 @@ describe('profile view model media cards', () => {
     });
   });
 
+  // "Anyone with the link" is never called Unlisted, the stored word (review finding 14, 2026-12-03).
+  it('names a post shared by link in the words the pickers use', () => {
+    const creation = {
+      id: 'gen-linked',
+      output_url: 'https://cdn.example.com/a.png',
+      status: 'succeeded',
+      created_at: '2026-12-02T10:00:00.000Z',
+      completed_at: '2026-12-02T10:01:00.000Z',
+      model: 'nano-banana-2',
+      category: 'image',
+      media: null,
+      linked_post_id: 'post-1',
+      linked_post_visibility: 'unlisted',
+    } as unknown as GenerationListItem;
+    expect(generationToProfileMediaCard(creation).linkedPostLabel).toBe('Link-only post');
+
+    const post = {
+      id: 'post-1',
+      title: 'Lantern',
+      visibility: 'unlisted',
+      createdAt: '2026-12-02T10:00:00.000Z',
+      updatedAt: '2026-12-02T10:00:00.000Z',
+      category: 'image',
+      postFormat: 'media',
+      mediaUrl: 'https://cdn.example.com/a.png',
+      mediaKind: 'image',
+      mediaItems: [],
+    } as unknown as OwnerPostListItem;
+    expect(ownerPostToProfileMediaCard(post).visibilityLabel).toBe('Link only');
+    expect(ownerPostToProfileMediaCard({ ...post, visibility: 'public' } as OwnerPostListItem).visibilityLabel).toBe('Public');
+    expect(ownerPostToProfileMediaCard({ ...post, visibility: 'private' } as OwnerPostListItem).visibilityLabel).toBe('Private');
+  });
+
   it('maps generation previewUrl so video creation tiles can render persisted posters', () => {
     const item: GenerationListItem = {
       id: 'gen-video-1',

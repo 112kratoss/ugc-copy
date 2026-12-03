@@ -313,12 +313,12 @@ describe('CreationsPage', () => {
     expect(within(filters).getByRole('link', { name: 'Private (1)' })).toHaveAttribute('aria-current', 'true');
     expect(within(filters).getByRole('link', { name: 'Archived (1)' })).toHaveAttribute('href', '/creations?view=posts&visibility=archived');
     expect(within(filters).getByRole('link', { name: 'Public (1)' })).not.toHaveAttribute('aria-current');
-    // Unlisted was dropped on 2026-10-17 (decision 12): no chip for a state
+    // Link only ("Anyone with the link", stored unlisted) has no chip while
     // no post is in.
-    expect(within(filters).queryByRole('link', { name: /^Unlisted/ })).not.toBeInTheDocument();
+    expect(within(filters).queryByRole('link', { name: /^Link only/ })).not.toBeInTheDocument();
   });
 
-  it('keeps the Unlisted filter while a post saved as unlisted is left', async () => {
+  it('offers the Link only filter while a post shared by link is left', async () => {
     navigationState.searchParams = new URLSearchParams('view=posts');
     stubStudioFetch((url) => {
       if (url.startsWith('/api/generations')) {
@@ -359,7 +359,7 @@ describe('CreationsPage', () => {
 
     expect(await screen.findByText('Old link post')).toBeInTheDocument();
     const filters = screen.getByRole('group', { name: 'Filter posts by visibility' });
-    expect(within(filters).getByRole('link', { name: 'Unlisted (1)' })).toHaveAttribute(
+    expect(within(filters).getByRole('link', { name: 'Link only (1)' })).toHaveAttribute(
       'href',
       '/creations?view=posts&visibility=unlisted',
     );
@@ -810,6 +810,95 @@ describe('CreationsPage', () => {
     await waitFor(() => expect(filters()).toEqual(['All (2)', 'Images (2)']));
     expect(screen.queryByTestId('creation-card-gen-clip-1')).not.toBeInTheDocument();
     expect(screen.getByTestId('archived-card-gen-clip-1')).toBeInTheDocument();
+  });
+
+  // "Share link" on a creation with no post (owner, 2026-12-02): one press makes a post of it
+  // shared by link ("Anyone with the link"), copies the link, and the card reads Link only.
+  it('shares an unposted creation by link in one press', async () => {
+    let shared = false;
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const fetchMock = stubStudioFetch((url, init) => {
+      if (url === GENERATIONS_PAGE_URL) {
+        return Promise.resolve(jsonResponse({
+          generations: [makeGeneration({
+            id: 'gen-share-1',
+            title: 'Lantern at dusk',
+            ...(shared
+              ? {
+                  linked_post_id: 'post-share-1',
+                  linked_post_title: 'Lantern at dusk',
+                  linked_post_visibility: 'unlisted',
+                  linked_post_archived_at: null,
+                }
+              : {}),
+          })],
+          pagination: { limit: 36, hasMore: false, nextCursor: null },
+        }));
+      }
+      if (url === '/api/showcase/publish' && init?.method === 'POST') {
+        shared = true;
+        return Promise.resolve(jsonResponse({
+          success: true,
+          postId: 'post-share-1',
+          visibility: 'unlisted',
+          showcasePath: '/showcase/post-share-1',
+        }));
+      }
+      return null;
+    });
+
+    render(<><CreationsPage /><FeedbackViewport /></>);
+
+    expect(await screen.findByText('Lantern at dusk')).toBeInTheDocument();
+    await chooseCardAction('Lantern at dusk', 'Share link');
+
+    expect(await screen.findByText('Link copied. Anyone with the link can view and remix it.')).toBeInTheDocument();
+    const publish = fetchMock.mock.calls.find(([input]) => String(input) === '/api/showcase/publish');
+    expect(JSON.parse(String(publish?.[1]?.body))).toEqual({
+      generationId: 'gen-share-1',
+      visibility: 'unlisted',
+      title: 'Lantern at dusk',
+      shareInputMediaForRemix: false,
+      onlyIfUnposted: true,
+    });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const [copiedText] = writeText.mock.calls[0] as unknown as [string];
+    const copied = new URL(copiedText);
+    expect(copied.pathname).toBe('/showcase/post-share-1');
+
+    // The card is a posted creation's now: its badge, and no second Share link.
+    const card = await screen.findByTestId('creation-card-gen-share-1');
+    await waitFor(() => expect(within(card).getByText('Link only')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Lantern at dusk' }));
+    const menu = await screen.findByRole('menu', { name: 'More actions for Lantern at dusk' });
+    expect(within(menu).queryByRole('menuitem', { name: 'Share link' })).not.toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Copy post link' })).toBeInTheDocument();
+  });
+
+  it('says so when a creation could not be shared by link, and makes no copy', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    stubStudioFetch((url, init) => {
+      if (url === GENERATIONS_PAGE_URL) {
+        return Promise.resolve(jsonResponse({
+          generations: [makeGeneration({ id: 'gen-share-2', title: 'Refused one' })],
+          pagination: { limit: 36, hasMore: false, nextCursor: null },
+        }));
+      }
+      if (url === '/api/showcase/publish' && init?.method === 'POST') {
+        return Promise.resolve(jsonResponse({ error: 'This post cannot be shown.' }, { status: 400 }));
+      }
+      return null;
+    });
+
+    render(<><CreationsPage /><FeedbackViewport /></>);
+
+    expect(await screen.findByText('Refused one')).toBeInTheDocument();
+    await chooseCardAction('Refused one', 'Share link');
+
+    expect(await screen.findByText('This post cannot be shown.')).toBeInTheDocument();
+    expect(writeText).not.toHaveBeenCalled();
   });
 
   // Review of #836 (finding 1): the list's cursor counts rows, so after a delete with more pages
@@ -1290,7 +1379,7 @@ describe('CreationsPage', () => {
 
       // Every page loaded: each number is a total.
       expect(screen.getByText('5 POSTS · 2 ARCHIVED')).toBeInTheDocument();
-      expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Unlisted (1)', 'Private (2)', 'Archived (2)']);
+      expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Link only (1)', 'Private (2)', 'Archived (2)']);
       // And the snapshot a return to Studio draws first says so.
       expect(readSnapshot().postsComplete).toBe(true);
     });
@@ -1345,7 +1434,7 @@ describe('CreationsPage', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'Load more posts' }));
         expect(await screen.findByText('Post e')).toBeInTheDocument();
-        expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Unlisted (1)', 'Private (2)', 'Archived (2)']);
+        expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Link only (1)', 'Private (2)', 'Archived (2)']);
       });
 
       it("moves a visibility's total with a change made here while pages wait", async () => {
@@ -1480,7 +1569,7 @@ describe('CreationsPage', () => {
 
         expect(await screen.findByText('Post e')).toBeInTheDocument();
         expect(screen.getByText('5 POSTS · 2 ARCHIVED')).toBeInTheDocument();
-        expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Unlisted (1)', 'Private (2)', 'Archived (2)']);
+        expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Link only (1)', 'Private (2)', 'Archived (2)']);
       });
 
       it('draws no visibility number from a snapshot that does not say its library was whole', async () => {
@@ -1492,7 +1581,7 @@ describe('CreationsPage', () => {
 
         expect(await screen.findByText('Post e')).toBeInTheDocument();
         expect(screen.getByText('5 POSTS · 2 ARCHIVED')).toBeInTheDocument();
-        expect(postFilters()).toEqual(['All (5)', 'Public', 'Unlisted', 'Private', 'Archived (2)']);
+        expect(postFilters()).toEqual(['All (5)', 'Public', 'Link only', 'Private', 'Archived (2)']);
       });
     });
 
@@ -1506,7 +1595,7 @@ describe('CreationsPage', () => {
         expect(await screen.findByText('5 POSTS · 2 ARCHIVED')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Load more posts' }));
         expect(await screen.findByText(shownFromSecondPage)).toBeInTheDocument();
-        expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Unlisted (1)', 'Private (2)', 'Archived (2)']);
+        expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Link only (1)', 'Private (2)', 'Archived (2)']);
       };
 
       it('moves a post archived here from one total to the other while the archive is on its way, and back when it fails', async () => {
@@ -1525,7 +1614,7 @@ describe('CreationsPage', () => {
 
         // On its way: archived here at once, and its totals with it.
         expect(await screen.findByText('4 POSTS · 3 ARCHIVED')).toBeInTheDocument();
-        expect(postFilters()).toEqual(['All (4)', 'Public (1)', 'Unlisted (1)', 'Private (2)', 'Archived (3)']);
+        expect(postFilters()).toEqual(['All (4)', 'Public (1)', 'Link only (1)', 'Private (2)', 'Archived (3)']);
         expect(readSnapshot().profile?.stats).toMatchObject({ posts: 4, archivedPosts: 3 });
 
         await act(async () => {
@@ -1535,7 +1624,7 @@ describe('CreationsPage', () => {
         // The archive failed: the post and the totals are back where they were.
         expect(await screen.findByText('Could not archive the post.')).toBeInTheDocument();
         expect(screen.getByText('5 POSTS · 2 ARCHIVED')).toBeInTheDocument();
-        expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Unlisted (1)', 'Private (2)', 'Archived (2)']);
+        expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Link only (1)', 'Private (2)', 'Archived (2)']);
         expect(readSnapshot().profile?.stats).toMatchObject({ posts: 5, archivedPosts: 2 });
       });
 
@@ -1555,7 +1644,7 @@ describe('CreationsPage', () => {
         expect(await screen.findByText('Post deleted. Buyers keep access to its recipe.')).toBeInTheDocument();
         expect(screen.queryByText('Post c')).not.toBeInTheDocument();
         expect(screen.getByText('4 POSTS · 2 ARCHIVED')).toBeInTheDocument();
-        expect(postFilters()).toEqual(['All (4)', 'Public (2)', 'Unlisted (1)', 'Private (1)', 'Archived (2)']);
+        expect(postFilters()).toEqual(['All (4)', 'Public (2)', 'Link only (1)', 'Private (1)', 'Archived (2)']);
       });
 
       it('takes an archived post deleted here out of the archived total', async () => {
@@ -1571,7 +1660,7 @@ describe('CreationsPage', () => {
         expect(await screen.findByText('Post deleted.')).toBeInTheDocument();
         expect(screen.queryByText('Post d')).not.toBeInTheDocument();
         expect(screen.getByText('5 POSTS · 1 ARCHIVED')).toBeInTheDocument();
-        expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Unlisted (1)', 'Private (2)', 'Archived (1)']);
+        expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Link only (1)', 'Private (2)', 'Archived (1)']);
       });
 
       it('keeps the counts right after an archive, a restore and a delete', async () => {
@@ -1587,7 +1676,7 @@ describe('CreationsPage', () => {
           .getByRole('button', { name: 'Archive' }));
         expect(await screen.findByText('Post archived. Find it under Archived.')).toBeInTheDocument();
         expect(screen.getByText('4 POSTS · 3 ARCHIVED')).toBeInTheDocument();
-        expect(postFilters()).toEqual(['All (4)', 'Public (1)', 'Unlisted (1)', 'Private (2)', 'Archived (3)']);
+        expect(postFilters()).toEqual(['All (4)', 'Public (1)', 'Link only (1)', 'Private (2)', 'Archived (3)']);
         // The snapshot a return to Studio draws first holds the moved totals.
         expect(readSnapshot().profile?.stats).toMatchObject({ posts: 4, archivedPosts: 3 });
 
@@ -1597,7 +1686,7 @@ describe('CreationsPage', () => {
         await chooseCardAction('Post d', 'Restore post');
         expect(await screen.findByText('Post restored.')).toBeInTheDocument();
         expect(screen.getByText('5 POSTS · 2 ARCHIVED')).toBeInTheDocument();
-        expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Unlisted (1)', 'Private (2)', 'Archived (2)']);
+        expect(postFilters()).toEqual(['All (5)', 'Public (2)', 'Link only (1)', 'Private (2)', 'Archived (2)']);
 
         navigationState.searchParams = new URLSearchParams('view=posts');
         rerender(page());
@@ -1606,7 +1695,7 @@ describe('CreationsPage', () => {
           .getByRole('button', { name: 'Delete' }));
         expect(await screen.findByText('Post deleted.')).toBeInTheDocument();
         expect(screen.getByText('4 POSTS · 2 ARCHIVED')).toBeInTheDocument();
-        expect(postFilters()).toEqual(['All (4)', 'Public (2)', 'Unlisted (1)', 'Private (1)', 'Archived (2)']);
+        expect(postFilters()).toEqual(['All (4)', 'Public (2)', 'Link only (1)', 'Private (1)', 'Archived (2)']);
       });
     });
   });
@@ -1979,13 +2068,13 @@ describe('CreationsPage', () => {
     render(<><CreationsPage /><FeedbackViewport /></>);
 
     expect(await screen.findByText('Public portrait post')).toBeInTheDocument();
-    // One control with the two states (decision 12, 2026-10-17); it reads the current one.
+    // One control with the three states; it reads the current one.
     const trigger = screen.getByRole('button', { name: 'Visibility of Public portrait post: Public' });
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
     fireEvent.click(trigger);
     const menu = await screen.findByRole('menu', { name: 'Visibility of Public portrait post' });
     expect(within(menu).getByRole('menuitemradio', { name: /public/i })).toHaveAttribute('aria-checked', 'true');
-    expect(within(menu).getAllByRole('menuitemradio')).toHaveLength(2);
+    expect(within(menu).getAllByRole('menuitemradio')).toHaveLength(3);
     fireEvent.click(within(menu).getByRole('menuitemradio', { name: /private/i }));
 
     // The card moves before the server answers, and the All filter keeps it.

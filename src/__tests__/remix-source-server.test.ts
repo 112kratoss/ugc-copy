@@ -1591,6 +1591,67 @@ describe("a catalog picture run's own media in its settings", () => {
       expect(bundle).not.toHaveProperty('inputMedia');
     });
 
+    // An input that is another creation of the creator's names it (`source_generation_id`).
+    // That creation may be one they shared by link: a run started from its id is counted on
+    // its post, so the id is the creator's to tell, by that post's link (PR 1020's re-review).
+    it.each([
+      ['a remix of shared inputs', { ...PUBLIC_ACCESS, includeSharedInputMedia: true }],
+      ["a bought recipe's remix", { ...PUBLIC_ACCESS, basis: 'unlocked', recipeEntitled: true }],
+    ])('hands %s the copy of an input that was another creation, never that creation’s id', async (_, access) => {
+      const fromAnotherCreation = () => keptInput().map((item) => ({ ...item, sourceGenerationId: 'gen-private-7' }));
+      mocks.resolveRemixAccess.mockResolvedValue(access);
+      mocks.loadGenerationInputMediaMap.mockResolvedValue(new Map([['gen-1', fromAnotherCreation()]]));
+      mocks.loadGenerationRecipeRemixInputMediaByPostId.mockResolvedValue(fromAnotherCreation());
+
+      const bundle = await loadRemixSourceBundle(request('post-verified'), 'gen-1', { postId: 'post-verified' });
+
+      expect(bundle.inputs.image?.elements).toEqual([{ ...RESTORED_ELEMENT, id: 'row-0' }]);
+      expect(JSON.stringify(bundle)).not.toContain('gen-private-7');
+    });
+
+    // A run from before inputs were kept has no copy: its settings name the creation an input
+    // came from, and that id is the remix's only handle on it. A start reads such an input only
+    // while its creation is public, so the id is told only then.
+    describe('for a run that kept no copy', () => {
+      const SHARED = { ...PUBLIC_ACCESS, includeSharedInputMedia: true };
+      const legacyInput = () => [{
+        id: 'legacy-0',
+        generationId: 'gen-1',
+        mediaType: 'image',
+        role: 'reference_image',
+        label: 'Reference result',
+        url: 'https://signed.example/legacy-0.jpg',
+        storagePath: null,
+        sourceGenerationId: 'gen-private-7',
+        sortOrder: 0,
+        metadata: { legacy: true },
+      }];
+
+      it.each([
+        ['not public', false, null],
+        ['public', true, 'gen-private-7'],
+      ])('tells a remix of shared inputs the creation an input came from only while it is public (%s)', async (_label, isPublic, told) => {
+        // The fixture answers every creation read with this row: the input's creation too.
+        mocks.generation = { ...mocks.generation, is_public: isPublic };
+        mocks.resolveRemixAccess.mockResolvedValue(SHARED);
+        mocks.buildLegacyGenerationInputMedia.mockResolvedValue(legacyInput());
+
+        const bundle = await loadRemixSourceBundle(request('post-verified'), 'gen-1', { postId: 'post-verified' });
+
+        expect(bundle.inputs.image?.elements).toEqual([expect.objectContaining({ sourceGenerationId: told })]);
+        expect(JSON.stringify(bundle).includes('gen-private-7')).toBe(told !== null);
+      });
+    });
+
+    it('gives the owner the creation an input came from', async () => {
+      mocks.resolveRemixAccess.mockResolvedValue(OWNER_ACCESS);
+      mocks.loadGenerationInputMediaMap.mockResolvedValue(new Map([['gen-1', keptInput().map((item) => ({ ...item, sourceGenerationId: 'gen-private-7' }))]]));
+
+      const bundle = await loadRemixSourceBundle(request(), 'gen-1');
+
+      expect(bundle.inputs.image?.elements).toEqual([{ ...RESTORED_ELEMENT, sourceGenerationId: 'gen-private-7' }]);
+    });
+
     it('still gives the owner the rows themselves', async () => {
       mocks.resolveRemixAccess.mockResolvedValue(OWNER_ACCESS);
       mocks.loadGenerationInputMediaMap.mockResolvedValue(new Map([['gen-1', keptInput()]]));

@@ -373,27 +373,45 @@ describe('comment menu', () => {
 });
 
 describe('post visibility choices', () => {
-  // A post is public or private (product decisions 2026-10-17, item 12): the
-  // server stores a requested unlisted as private, so an old unlisted post is
-  // shown as the private post it becomes on its next save.
-  it('offers Public and Private only, checking the current one', () => {
+  // A post is public, shared by link or private (owner, 2026-12-02: "Anyone with
+  // the link" is back, stored as `unlisted`), in the words the web's menu says
+  // (lib/post-publish-policy/post-visibility.ts).
+  it('offers the three choices, widest first, checking the current one', () => {
     expect(postVisibilityChoices('public', noop).map((row) => [row.label, row.checked])).toEqual([
       ['Public', true],
+      ['Anyone with the link', false],
       ['Private', false],
     ]);
     expect(postVisibilityChoices('unlisted', noop).map((row) => [row.label, row.checked])).toEqual([
       ['Public', false],
-      ['Private', true],
+      ['Anyone with the link', true],
+      ['Private', false],
+    ]);
+  });
+
+  it('says under each what it means', () => {
+    expect(postVisibilityChoices('public', noop).map((row) => row.subtitle)).toEqual([
+      'In Explore and the feed.',
+      'Not in Explore or the feed. People with the link can view and remix it.',
+      'Only you.',
     ]);
   });
 
   it('changes nothing when the current value is chosen again', () => {
     const onPick = vi.fn();
-    const [publicRow, privateRow] = postVisibilityChoices('unlisted', onPick);
-    privateRow.onSelect();
+    const [publicRow, linkRow, privateRow] = postVisibilityChoices('unlisted', onPick);
+    linkRow.onSelect();
     expect(onPick).not.toHaveBeenCalled();
     publicRow.onSelect();
     expect(onPick).toHaveBeenCalledWith('public');
+    privateRow.onSelect();
+    expect(onPick).toHaveBeenLastCalledWith('private');
+  });
+
+  it('sets a post shared by link', () => {
+    const onPick = vi.fn();
+    postVisibilityChoices('private', onPick)[1].onSelect();
+    expect(onPick).toHaveBeenCalledWith('unlisted');
   });
 
   it("is titled with the composer's question", () => {
@@ -427,6 +445,22 @@ describe('viewer menu', () => {
     expect(onAction.mock.calls).toEqual([['share'], ['download']]);
   });
 
+  it('says under Share link what the press makes, since it makes a post', () => {
+    const menu = buildViewerActionsMenu({
+      item: viewerItem({ sourceType: 'generation' }),
+      actions: ['publish', 'share-link', 'recreate'],
+      onAction: noop,
+    });
+
+    const toPost = menu.sections.find((section) => section.title === 'Creation to post');
+    expect(toPost?.items.map((row) => row.label)).toEqual(['Post this creation', 'Share link']);
+    const shareLink = toPost?.items[1];
+    if (shareLink?.kind !== 'action') throw new Error('expected an action row');
+    expect(shareLink.subtitle).toBe('Makes a link anyone can open and remix. Not in Explore or the feed.');
+    expect(shareLink.systemImage).toBe('link');
+    expect(shareLink.disabled).toBeFalsy();
+  });
+
   it('turns Change visibility into a pick-one submenu, with the picker sheet as its flat stand-in', () => {
     const onAction = vi.fn();
     const onPickVisibility = vi.fn();
@@ -443,10 +477,13 @@ describe('viewer menu', () => {
     if (submenu?.kind !== 'submenu') throw new Error('expected a submenu');
     expect(submenu.items.map((row) => [row.label, row.checked])).toEqual([
       ['Public', true],
+      ['Anyone with the link', false],
       ['Private', false],
     ]);
     submenu.items[1].onSelect();
-    expect(onPickVisibility).toHaveBeenCalledWith('private');
+    expect(onPickVisibility).toHaveBeenCalledWith('unlisted');
+    submenu.items[2].onSelect();
+    expect(onPickVisibility).toHaveBeenLastCalledWith('private');
     submenu.onSelectFlat?.();
     expect(onAction).toHaveBeenCalledWith('change-visibility');
   });

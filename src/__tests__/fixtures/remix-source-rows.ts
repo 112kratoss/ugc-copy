@@ -15,6 +15,7 @@ export function exposedPostOf(source: Source) {
     visibility: 'public',
     archived_at: null,
     review_status: 'visible',
+    is_nsfw: false,
   };
 }
 

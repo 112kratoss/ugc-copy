@@ -10,6 +10,8 @@ import {
   type SaveShowcasePostOptions,
 } from '../lib/api-client';
 import { isCreationLibraryMember } from '../lib/creation-library';
+import { shareCreationByLink } from '../lib/creation-share-link';
+import { POST_VISIBILITY_CHOICES, POST_VISIBILITY_WORDS, readPostVisibilityChoice } from '../lib/post-publish-policy/post-visibility';
 import {
   SEARCH_FILTER_PARAMS,
   SEARCH_PROBE_PARAM,
@@ -41,6 +43,7 @@ import { postViewCountLabels, viewCountLabels, VIEW_COUNT_TOTAL_LABEL } from '..
 import { buildShowcaseFeedEventRequest } from '../lib/showcase-feed-events';
 import { getShowcaseRemixAccess } from '../lib/showcase-remix-access';
 import type {
+  CreatePostResponse,
   InsufficientCreditsResponse,
   ShowcaseFeedEventRequest,
   ShowcaseFeedEventType,
@@ -163,6 +166,53 @@ function withAbsoluteMediaRoutes(value: unknown, base: string): unknown {
   }
   return value;
 }
+
+// Owner, 2026-12-02: "Share link" on a creation with no post. The web's half
+// sends and reads the same (`src/lib/creation-share-link-client.ts`).
+it('shares a creation by link with the request and the answer the contract documents', async () => {
+  const documented = mobileApiContract.endpoints.publishGeneration.sharedByLink;
+  const publishGeneration = vi.fn(async () => documented.response as unknown as CreatePostResponse);
+
+  const made = await shareCreationByLink({
+    api: { publishGeneration },
+    generationId: documented.request.generationId,
+    titleSource: { title: documented.request.title, prompt: null, model: null, category: null, creationMode: null },
+  });
+
+  expect(publishGeneration).toHaveBeenCalledWith(documented.request);
+  expect(made).toEqual({ postId: documented.response.postId, showcasePath: documented.response.showcasePath });
+  // The answer is one the app's own client reads: a link is handed out for `unlisted` alone.
+  expect(documented.response.visibility).toBe('unlisted');
+});
+
+// Review finding 15 (PR 1020): the answers a post shared by link gets, as the app reads them.
+it('reads a post shared by link as the contract pins it: no comments, no new save, no views, Remix on', async () => {
+  const { item } = await clientForEndpoint('getShowcasePost').getShowcasePost('post-1');
+  const shared = mobileApiContract.endpoints.getShowcasePost.responseVariants.sharedByLink.item;
+  const [reelItem] = buildImmersiveShowcaseItems('showcase-feed', [{ ...item, ...shared } as typeof item]);
+
+  expect(reelItem.canComment).toBe(false);
+  expect(reelItem.canSave).toBe(false);
+  expect(reelItem.availableActions).not.toContain('save');
+  expect(reelItem.availableActions).not.toContain('comment');
+  expect(reelItem.viewLabels).toBeNull();
+  expect(shared).toMatchObject({ canRemix: true, remixCapability: 'public' });
+});
+
+it('names the visibility a create, an update and the owner reads answer for a post shared by link', () => {
+  const { createPost, updatePost, listOwnerPosts, getOwnerPost } = mobileApiContract.endpoints;
+  for (const answer of [createPost.sharedByLink.response, updatePost.sharedByLink.response]) {
+    expect(readPostVisibilityChoice(answer.visibility)).toBe('unlisted');
+    expect(answer.showcasePath).toBe(`/showcase/${answer.postId}`);
+  }
+  expect(listOwnerPosts.visibilityValues).toEqual([...POST_VISIBILITY_CHOICES]);
+  expect(getOwnerPost.visibilityValues).toEqual([...POST_VISIBILITY_CHOICES]);
+  // Each has words of its own, and the stored one is never among them.
+  const names = POST_VISIBILITY_CHOICES.map((choice) => POST_VISIBILITY_WORDS[choice].shortLabel);
+  expect(names).toEqual(['Public', 'Link only', 'Private']);
+  const post = listOwnerPosts.response.posts[0] as unknown as Parameters<typeof ownerPostToProfileMediaCard>[0];
+  expect(ownerPostToProfileMediaCard({ ...post, visibility: 'unlisted' }).visibilityLabel).toBe('Link only');
+});
 
 // #677's review: the composers learn what a creation's save put into its
 // recipe beside what they sent, and offer only the saved inputs its copy takes.

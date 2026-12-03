@@ -39,6 +39,7 @@ export default function ShowcaseDetailEngagementRow({
   viewLabels = null,
   shareVisitCount,
   showComments,
+  savesOpen = true,
   recipeRemix = null,
   creatorRemixMark,
   creatorCanRemix = false,
@@ -62,6 +63,11 @@ export default function ShowcaseDetailEngagementRow({
   shareVisitCount: number;
   /** Comments only mount on public posts; the anchor follows them. */
   showComments: boolean;
+  /**
+   * Saves are of public posts alone (the server refuses any other), so a post shared by link
+   * offers no Save. One made while it was public is the saver's own row and can be taken back.
+   */
+  savesOpen?: boolean;
   /**
    * The post's Remix comes with its recipe and this viewer has not got it
    * (S1): Remix is drawn with the recipe's price, as the feed's is (B-F3). A
@@ -230,7 +236,7 @@ export default function ShowcaseDetailEngagementRow({
         ) : null}
         {/* The count opens the remixes posted from this post (owner, 2026-11-05). */}
         {remixCount > 0 ? <PostRemixes postId={postId} remixCount={remixCount} /> : null}
-        <button
+        {savesOpen || isSaved ? <button
           type="button"
           onClick={() => void toggleSave(postId)}
           aria-pressed={isSaved}
@@ -241,7 +247,7 @@ export default function ShowcaseDetailEngagementRow({
         >
           <Heart className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
           {liveSaveCount > 0 ? formatCompactCount(liveSaveCount) : 'Save'}
-        </button>
+        </button> : null}
         {isCommentsShown ? (
           <a
             href="#comments"

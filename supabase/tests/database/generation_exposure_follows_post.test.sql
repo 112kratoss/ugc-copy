@@ -102,7 +102,8 @@ select is(
   'serving the post''s new derivative'
 );
 
--- 3. Unlisted is stored private (product decision 12, 2026-10-17).
+-- 3. Unlisted ("Anyone with the link", owner 2026-12-02) is stored as asked:
+--    its creation is not public, and the copy its page serves stays.
 select public.update_post_with_resource_bundle(
   'e3000000-0000-4000-8000-00000000e001'::uuid,
   'e1000000-0000-4000-8000-00000000e001'::uuid,
@@ -116,8 +117,8 @@ select is(
 );
 select is(
   (select showcase_asset_path from public.generations where id = 'e2000000-0000-4000-8000-00000000e001'::uuid),
-  null,
-  'and serves no derivative, being stored private'
+  'showcase/e2000000-0000-4000-8000-00000000e001/one.def456.jpg',
+  'and keeps the derivative its page serves to whoever holds the link'
 );
 
 select public.update_post_with_resource_bundle(

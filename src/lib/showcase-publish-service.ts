@@ -30,6 +30,10 @@ import { creationMaySharePostInputs } from '@/lib/generation-input-media';
 // The composers' words for a creation's post sent with no recipe (remix plan, phase 2).
 import { CREATION_RECIPE_REQUIRED, CREATION_RECIPE_REQUIRED_CODE } from '../../ugc-mobile/lib/creation-recipe/creation-recipe';
 import {
+  CREATION_ALREADY_POSTED_CODE,
+  CREATION_ALREADY_POSTED_MESSAGE,
+} from '../../ugc-mobile/lib/post-publish-policy/post-visibility';
+import {
   BODY_MAX_LENGTH,
   TITLE_MAX_LENGTH,
   deriveTitleFromBody,
@@ -40,7 +44,7 @@ import { listSourceToolsCatalog } from '@/lib/source-tools-server';
 import { normalizeSourceToolInputWithCatalog } from '@/lib/source-tools';
 import { replacePostSourceTools } from '@/lib/post-source-tools-server';
 import { buildGenerationPostSourceTools } from '@/lib/generation-post-source-tools';
-import { MAGICBOOKLET_SOURCE_KIND } from '@/lib/showcase';
+import { MAGICBOOKLET_SOURCE_KIND, type ShowcaseVisibility } from '@/lib/showcase';
 import {
   fetchWithProviderTimeout,
 } from '@/lib/provider-fetch';
@@ -100,7 +104,7 @@ const MISSING_POST_RESOURCE_BUNDLES_SCHEMA_ERROR =
 // `archived_at` and `moderation_removed_at` say whether anything of the
 // creation, its exact prompt or its saved inputs, may go into its recipe
 // (`creationMaySharePostInputs`).
-const GENERATION_SELECT_WITH_SHOWCASE_ASSET = 'id, user_id, status, model, category, creation_mode, output_url, showcase_asset_path, title, description, prompt, template_run_id, template_run_step_id, preset_version_id, archived_at, moderation_removed_at';
+const GENERATION_SELECT_WITH_SHOWCASE_ASSET = 'id, user_id, status, model, category, creation_mode, output_url, showcase_asset_path, title, description, prompt, template_run_id, template_run_step_id, preset_version_id, archived_at, moderation_removed_at, share_input_media_for_remix';
 // The legacy variant serves schemas that predate `showcase_asset_path`, which
 // also predate the template system — so it omits the template columns too and
 // such rows publish as ordinary generations.
@@ -108,6 +112,7 @@ const GENERATION_SELECT_WITHOUT_SHOWCASE_ASSET = 'id, user_id, status, model, ca
 
 type GenerationRow = {
   id: string;
+  share_input_media_for_remix?: boolean | null;
   user_id: string;
   status: string;
   model: string;
@@ -147,7 +152,7 @@ export type ShowcasePublishRequestBody = {
   isNsfw?: boolean;
   generationId: string;
   isPublic?: boolean;
-  /** Installed apps can still send 'unlisted'; it is stored and answered as 'private'. */
+  /** `unlisted` is "Anyone with the link" (owner, 2026-12-02): stored and answered as asked. */
   visibility?: 'public' | 'unlisted' | 'private';
   title?: string;
   description?: string;
@@ -175,6 +180,12 @@ export type ShowcasePublishRequestBody = {
    */
   allowRemixes?: boolean;
   resourceBundle?: PostResourceBundleInput | null;
+  /**
+   * "Share link" (`creation-share-link-client.ts`, the app's `creation-share-link.ts`): make the
+   * post only where the creation has none. Over a post already there nothing is written, and the
+   * answer is 409 `CREATION_ALREADY_POSTED` with that post's id and, where it is on show, its link.
+   */
+  onlyIfUnposted?: boolean;
 };
 
 export type ShowcasePublishServiceDependencies = {
@@ -220,7 +231,7 @@ export type ShowcasePublishServiceResult =
       body: {
         success: true;
         isPublic: boolean;
-        visibility: 'public' | 'private';
+        visibility: ShowcaseVisibility;
         postId: string | null;
         showcasePath: string | null;
         ownerPath: string | null;
@@ -247,6 +258,10 @@ export type ShowcasePublishServiceResult =
         code?: string;
         actionHref?: string;
         actionLabel?: string;
+        /** `CREATION_ALREADY_POSTED` alone: the post the creation has, and its link where it is on show. */
+        postId?: string;
+        visibility?: string;
+        showcasePath?: string | null;
       };
     };
 
@@ -299,16 +314,12 @@ function normalizeTextValue(value: unknown): string | null {
   return typeof value === 'string' ? value.trim() : null;
 }
 
-function normalizeRequestedVisibility(value: unknown, legacyIsPublic?: boolean): 'public' | 'private' {
-  if (value === 'public' || value === 'private') {
+function normalizeRequestedVisibility(value: unknown, legacyIsPublic?: boolean): ShowcaseVisibility {
+  // Unlisted is "Anyone with the link" (owner, 2026-12-02, undoing product
+  // decision 12 of 2026-10-17): stored as asked. Its page opens for whoever
+  // holds the link and it is in no feed, search or profile.
+  if (value === 'public' || value === 'private' || value === 'unlisted') {
     return value;
-  }
-
-  // Unlisted was dropped (product decision 12, 2026-10-17): a post is public
-  // or private. Installed apps and Studio's old menu can still ask for it, and
-  // get a private post, the safe reading of "only people with the link".
-  if (value === 'unlisted') {
-    return 'private';
   }
 
   return legacyIsPublic ? 'public' : 'private';
@@ -716,7 +727,6 @@ export async function publishGenerationToShowcaseForRoute({
   const effectiveVisibility = requestedVisibility;
   const shouldExposePost = effectiveVisibility !== 'private';
   const effectiveIsPublic = effectiveVisibility === 'public';
-  const effectiveShareInputMediaForRemix = effectiveIsPublic && requestBody.shareInputMediaForRemix === true;
   const hasRequestedResourceBundlePayload = !recipeLocked
     && Object.prototype.hasOwnProperty.call(requestBody, 'resourceBundle');
   // Editors echo owner reads back, and reads merge generation-derived
@@ -839,10 +849,11 @@ export async function publishGenerationToShowcaseForRoute({
     ? effectiveResourceBundle
     : frozenSoldBundleForRepublish;
   // The creation's remix terms (owner, 2026-11-05: paid stays paid), read where
-  // the post goes public or a caller asks for the prompt on the post. A read that
-  // fails refuses, so a paid prompt never goes out free by accident.
+  // the post goes on show (public, or shared by link) or a caller asks for the
+  // prompt on the post. A read that fails refuses, so a paid prompt never goes
+  // out free by accident.
   let remixTerms: Awaited<ReturnType<typeof loadRemixRecipeTerms>> | null = null;
-  if (!recipeLocked && (effectiveVisibility === 'public' || requestBody.exposePromptPublic === true)) {
+  if (!recipeLocked && (shouldExposePost || requestBody.exposePromptPublic === true)) {
     try {
       remixTerms = await resolvedDependencies.loadRemixRecipeTerms(adminSupabase, generationId);
     } catch (error) {
@@ -970,9 +981,14 @@ export async function publishGenerationToShowcaseForRoute({
   const recipeForTitle = effectiveHasResourceBundlePayload
     ? effectiveResourceBundle
     : existingPost?.resourceBundle ?? frozenSoldBundleForRepublish;
+  // A version of someone's paid recipe shared by link goes out with no live
+  // recipe to hold its prompt back (a recipe is a draft off a public post, and
+  // such a post has no Remix: `remix-access.ts`), so its terms keep the prompt
+  // out of the title as a paid recipe would.
+  const paidVersionSharedByLink = effectiveVisibility === 'unlisted' && remixTerms?.mode === 'paid';
   const resolvedTitle = titleForRecipePost({
     title: titleAsGiven,
-    promptPrivate: recipeKeepsPromptPrivate(recipeForTitle?.accessMode),
+    promptPrivate: recipeKeepsPromptPrivate(recipeForTitle?.accessMode) || paidVersionSharedByLink,
     source: {
       prompt: generation.prompt,
       model: generation.model,
@@ -1075,6 +1091,31 @@ export async function publishGenerationToShowcaseForRoute({
   // The post as it stood, which also says what this publish does to the cached pages (below).
   const existingRating = await adminSupabase.from('posts').select('id, is_nsfw, visibility, archived_at, review_status, tombstoned_at').eq('generation_id', generationId).eq('user_id', userId).maybeSingle();
   if (existingRating.error) throw existingRating.error;
+  // Share link is offered on a card that reads unposted, and a card can be out of date. Its
+  // request carries a title, so it is a compose submission: over a post already there it would
+  // rebuild the post from the creation, emptying its body and prompt, and change who can see it
+  // with no question asked. It says `onlyIfUnposted`, and nothing is written over a post.
+  if (requestBody.onlyIfUnposted !== undefined && typeof requestBody.onlyIfUnposted !== 'boolean') {
+    return { ok: false, status: 400, body: { error: 'onlyIfUnposted must be a boolean.' } };
+  }
+  if (requestBody.onlyIfUnposted === true && existingRating.data && !existingRating.data.tombstoned_at) {
+    const stored = existingRating.data;
+    const onShow = (stored.visibility === 'public' || stored.visibility === 'unlisted')
+      && !stored.archived_at
+      && stored.review_status === 'visible';
+    return {
+      ok: false,
+      status: 409,
+      body: {
+        error: CREATION_ALREADY_POSTED_MESSAGE,
+        code: CREATION_ALREADY_POSTED_CODE,
+        postId: stored.id,
+        visibility: stored.visibility,
+        // A post on show has a link to hand out, so the press still ends with one.
+        showcasePath: onShow ? `/showcase/${stored.id}` : null,
+      },
+    };
+  }
   // A creation's new post carries its recipe (owner, 2026-11-05; remix plan, phase 2): a composer
   // that sends "Allow remixes" offers no post of a creation without one, and is held to it here.
   // An installed app from before sends no switch and still posts without a recipe until its
@@ -1126,7 +1167,15 @@ export async function publishGenerationToShowcaseForRoute({
   if (isNsfw && existingRating.data) await secureNsfwPostMedia(adminSupabase, existingRating.data.id, userId);
   const updatePayload: { is_public: boolean; [key: string]: unknown } = {
     is_public: effectiveIsPublic && !isNsfw,
-    share_input_media_for_remix: effectiveShareInputMediaForRemix,
+    // A link-only post hands its creator's inputs to whoever remixes it from the link, as a public
+    // one does (`resolveRemixAccess` decides who that is). A visibility change alone (Studio's
+    // switch, an agent's repeat publish_post) names no switch and keeps what the creation has:
+    // link-only to public is no reason to stop sharing them. A composer's request says.
+    share_input_media_for_remix: shouldExposePost && (
+      !isComposeSubmission && requestBody.shareInputMediaForRemix === undefined
+        ? generation.share_input_media_for_remix === true
+        : requestBody.shareInputMediaForRemix === true
+    ),
   };
 
   let nextShowcaseAssetPath = hasShowcaseAssetColumn ? generation.showcase_asset_path ?? null : null;
@@ -1471,7 +1520,9 @@ export async function publishGenerationToShowcaseForRoute({
       message:
         effectiveVisibility === 'public'
           ? 'Successfully published to showcase'
-          : 'Saved as a private post',
+          : effectiveVisibility === 'unlisted'
+            ? 'Anyone with the link can see this post'
+            : 'Saved as a private post',
       ...recipeReport,
     },
   };

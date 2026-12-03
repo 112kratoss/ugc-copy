@@ -265,7 +265,7 @@ describe('createOwnerPostForRoute', () => {
       return { db, client: client as unknown as SupabaseClient };
     }
 
-    function visibilityForm(visibility: 'public' | 'private' = 'public') {
+    function visibilityForm(visibility: 'public' | 'unlisted' | 'private' = 'public') {
       const form = new FormData();
       form.set('visibility', visibility);
       return form;
@@ -288,7 +288,7 @@ describe('createOwnerPostForRoute', () => {
       return { publishPreparedPost, release };
     }
 
-    function create(database: ReturnType<typeof memoryDatabase>, publishPreparedPost: unknown, options: { userId?: string; now?: number; visibility?: 'public' | 'private' } = {}) {
+    function create(database: ReturnType<typeof memoryDatabase>, publishPreparedPost: unknown, options: { userId?: string; now?: number; visibility?: 'public' | 'unlisted' | 'private' } = {}) {
       return createOwnerPostForRoute({
         adminSupabase: database.client,
         ownerUserId: options.userId ?? 'user-1',
@@ -414,6 +414,30 @@ describe('createOwnerPostForRoute', () => {
       expect(database.db.rateLimitCalls).toBe(rpcCallsBefore);
 
       expect(await create(database, vi.fn(), { visibility: 'private' })).toMatchObject({ ok: true, body: { visibility: 'private' } });
+    });
+
+    // A link-only publish whose answer was lost, then the same key sent again asking for public (or
+    // the reverse): a replay never changes the stored post, and its answer names the visibility the
+    // post has, which is what both composers report and land on (review finding 11, 2026-12-03).
+    it.each([
+      ['unlisted', 'public'],
+      ['public', 'unlisted'],
+    ] as const)('answers a post that is %s with its own visibility when the retry asks for %s', async (stored, asked) => {
+      const database = memoryDatabase();
+      const first = heldPublish(database);
+      first.release();
+      await create(database, first.publishPreparedPost);
+      database.db.posts[0].visibility = stored;
+      const publish = vi.fn();
+
+      const answer = await create(database, publish, { visibility: asked });
+      expect(answer).toMatchObject({ ok: true, body: { visibility: stored } });
+      if (stored === 'unlisted') {
+        const documented = mobileApiContract.endpoints.createPost.sharedByLink.response;
+        expect(answer.ok && answer.body).toEqual({ ...documented, postId: database.db.posts[0].id, showcasePath: `/showcase/${database.db.posts[0].id}`, ownerPath: `/post/${database.db.posts[0].id}/edit`, resourceBundlePath: `/showcase/${database.db.posts[0].id}#recipe` });
+      }
+      expect(database.db.posts[0].visibility).toBe(stored);
+      expect(publish).not.toHaveBeenCalled();
     });
 
     // A post made private, then the same key sent again asking for public: it stays private.

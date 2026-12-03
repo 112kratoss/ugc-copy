@@ -343,8 +343,9 @@ it the media goes alone. The rules the owner set (2026-11-09):
   `title` the tool sends the title the web's Publish starts from (the creation's own, else one
   suggested from its prompt), so an agent's post is the web's post.
 - **A republish changes nothing but the visibility.** Publishing a creation that already has a
-  post returns that post with `already_published: true` and its real `state` (live, private,
-  archived, hidden, removed); only an explicit `visibility` that differs changes the post's
+  post returns that post with `already_published: true` and its real `state` (live, link_only, private,
+  archived, hidden, removed; `link_only` is a post its creator shared by link on the website or in the
+  app, which no agent tool makes, and which a repeat with `visibility: private` ends); only an explicit `visibility` that differs changes the post's
   visibility (through the service's own visibility-only path, which keeps the post's text and
   recipe). The post's text is never rewritten by a second publish, and the audit row of an
   unchanged republish names no post, so the moderation list never counts a post the creator

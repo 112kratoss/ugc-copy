@@ -444,6 +444,23 @@ describe('immersive preview view model', () => {
     expect(listed.canComment).toBe(true);
   });
 
+  // The server takes saves of public posts only: Save on a post shared by link filled the heart,
+  // was answered 404 and emptied it again (PR 1020's max review, 2026-12-03). A save made while
+  // the post was public can still be taken back.
+  it('offers no Save on a post shared by link, and still lets a save of it be taken back', () => {
+    const [unlisted, heldSave, listed] = buildImmersiveShowcaseItems('showcase-feed', [
+      showcaseItem({ id: 'post-unlisted', visibility: 'unlisted' }),
+      showcaseItem({ id: 'post-unlisted-saved', visibility: 'unlisted', isSaved: true }),
+      showcaseItem({ id: 'post-public', visibility: 'public' }),
+    ]);
+    expect(unlisted.canSave).toBe(false);
+    expect(unlisted.availableActions).not.toContain('save');
+    expect(heldSave.canSave).toBe(true);
+    expect(heldSave.availableActions).toContain('unsave');
+    expect(listed.canSave).toBe(true);
+    expect(listed.availableActions).toContain('save');
+  });
+
   it('maps owner post bundle metadata for viewer details', () => {
     const [item] = buildImmersiveOwnerPostItems('profile-posts', [
       ownerPost({
@@ -745,7 +762,7 @@ describe('immersive preview view model', () => {
         showcaseItem({ id: 'post-unlisted', visibility: 'unlisted' }),
         showcaseItem({ id: 'post-public', visibility: 'public' }),
       ]);
-      expect(unlisted.availableActions).toEqual(['save', 'share', 'view-details']);
+      expect(unlisted.availableActions).toEqual(['share', 'view-details']);
       expect(listed.availableActions).toEqual(['save', 'comment', 'share', 'view-details']);
       expect([...unlisted.availableActions, ...listed.availableActions]).not.toContain('open-original');
     });
@@ -839,8 +856,24 @@ describe('immersive preview view model', () => {
       const [item] = buildImmersiveGenerationItems('profile-creations', [
         generation({ id: 'unposted-gen', linked_post_id: null, archived_at: null }),
       ], { creatorLabel: '@batman' });
-      expect(item.availableActions).toEqual(['publish', 'recreate', 'archive', 'delete-creation', 'download', 'view-details']);
+      // Share link sits beside Post: one press makes a post shared by link (owner, 2026-12-02).
+      expect(item.availableActions).toEqual(['publish', 'share-link', 'recreate', 'archive', 'delete-creation', 'download', 'view-details']);
       expect(item.disabledActions).toEqual({});
+      // What that post's title is suggested from, as the composer's is.
+      expect(item.postTitleSource).toEqual({
+        title: 'Portrait',
+        prompt: 'Create a cinematic portrait',
+        model: 'test-model',
+        category: 'image',
+        creationMode: null,
+      });
+    });
+
+    it('offers no Share link once a creation has a post', () => {
+      const [item] = buildImmersiveGenerationItems('profile-creations', [
+        generation({ id: 'posted-gen', linked_post_id: 'post-1', linked_post_visibility: 'unlisted', archived_at: null }),
+      ], { creatorLabel: '@batman' });
+      expect(item.availableActions).not.toContain('share-link');
     });
 
     it('offers a failed run another go, and nothing it cannot do', () => {

@@ -2813,6 +2813,19 @@
         }
       },
       "responseVariants": {
+        "sharedByLink": {
+          "rule": "A post shared by link is read by its id by whoever holds the link, signed in or not, and by no list. Its item says visibility unlisted; it takes no comments and no new saves, shows no view count, and offers its Remix as a public post does. Its answer is private, no-store for every reader.",
+          "cacheControl": "private, no-store",
+          "item": {
+            "id": "post-link",
+            "visibility": "unlisted",
+            "viewCount": 128,
+            "isSaved": false,
+            "canRemix": true,
+            "remixCapability": "public",
+            "remixTarget": "image"
+          }
+        },
         "templateResult": {
           "success": true,
           "item": {
@@ -3549,6 +3562,45 @@
         ],
         "referencesNotCopied": 0
       },
+      "sharedByLink": {
+        "rule": "\"Share link\" on a creation with no post (owner, 2026-12-02). visibility \"unlisted\" makes a post shared by link (\"Anyone with the link\"): in no feed, search, profile or sitemap, opened by its own post id by whoever holds the link, who may remix it while its creator allows remixes. The request carries no recipe, no inputs and no allowRemixes, so no recipe is asked for. The request says onlyIfUnposted: a creation that already has a post is answered alreadyPosted, never rewritten. A client hands out a link only for an answer whose visibility is \"unlisted\", or for the link alreadyPosted carries.",
+        "request": {
+          "generationId": "generation-1",
+          "visibility": "unlisted",
+          "title": "Lantern at dusk",
+          "shareInputMediaForRemix": false,
+          "onlyIfUnposted": true
+        },
+        "response": {
+          "success": true,
+          "isPublic": false,
+          "visibility": "unlisted",
+          "postId": "post-1",
+          "showcasePath": "/showcase/post-1",
+          "ownerPath": "/post/post-1/edit",
+          "resourceBundlePath": "/showcase/post-1#recipe",
+          "resourceBundleStatus": null,
+          "message": "Anyone with the link can see this post"
+        },
+        "alreadyPosted": {
+          "rule": "The request says onlyIfUnposted, so nothing is written over a post the creation already has (a card can read unposted when it is not: a tab left open, a reel opened from a push). The answer is 409 with the post's id and stored visibility. showcasePath is its link where the post is on show (public or shared by link, not archived, visible to moderation), and a client hands that link out as the press's result; it is null for a private, archived or held post, and the client says the error.",
+          "status": 409,
+          "response": {
+            "error": "This creation already has a post. Open the post to change who can see it.",
+            "code": "CREATION_ALREADY_POSTED",
+            "postId": "post-1",
+            "visibility": "public",
+            "showcasePath": "/showcase/post-1"
+          },
+          "notOnShow": {
+            "error": "This creation already has a post. Open the post to change who can see it.",
+            "code": "CREATION_ALREADY_POSTED",
+            "postId": "post-1",
+            "visibility": "private",
+            "showcasePath": null
+          }
+        }
+      },
       "errors": {
         "recipeTitleTooShort": {
           "status": 400,
@@ -3624,6 +3676,21 @@
         "ownerPath": "/posts/post-1",
         "resourceBundlePath": "/marketplace/resources/resource-1",
         "message": "Post created."
+      },
+      "sharedByLink": {
+        "rule": "A create that asks for unlisted makes a post shared by link (\"Anyone with the link\"), answered in the shape of any create with that visibility and the path its link opens. A replay of its key answers the post with the visibility it has, whichever of public and unlisted the retry asks for.",
+        "request": {
+          "visibility": "unlisted"
+        },
+        "response": {
+          "success": true,
+          "postId": "post-1",
+          "visibility": "unlisted",
+          "showcasePath": "/showcase/post-1",
+          "ownerPath": "/post/post-1/edit",
+          "resourceBundlePath": "/showcase/post-1#recipe",
+          "resourceBundleStatus": null
+        }
       },
       "idempotency": {
         "header": "Idempotency-Key",
@@ -4630,6 +4697,7 @@
       "path": "/api/posts",
       "auth": "required",
       "cacheControl": "private, no-store",
+      "visibilityValues": ["public", "unlisted", "private"],
       "response": {
         "success": true,
         "posts": [
@@ -4713,6 +4781,7 @@
       "path": "/api/posts/:postId",
       "auth": "required",
       "cacheControl": "private, no-store",
+      "visibilityValues": ["public", "unlisted", "private"],
       "response": {
         "success": true,
         "post": {
@@ -4818,6 +4887,18 @@
           }
         ],
         "referencesNotCopied": 0
+      },
+      "sharedByLink": {
+        "rule": "A post set to \"Anyone with the link\" (stored unlisted, owner 2026-12-02) is answered with that visibility and the path its link opens. It is in no feed, search, profile or sitemap; making it private takes the link back.",
+        "request": {
+          "visibility": "unlisted"
+        },
+        "response": {
+          "success": true,
+          "postId": "post-1",
+          "visibility": "unlisted",
+          "showcasePath": "/showcase/post-1"
+        }
       },
       "errors": {
         "postDeleted": {

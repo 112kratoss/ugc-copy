@@ -97,6 +97,22 @@ describe('ShowcaseDetailEngagementRow', () => {
     expect(visits.querySelector('svg.lucide-eye')).toBeNull();
   });
 
+  it('offers no Save on a post shared by link, and keeps one already made so it can be taken back', async () => {
+    // The server takes saves of public posts only: a Save there was always refused.
+    const { unmount } = render(<ShowcaseDetailEngagementRow {...rowProps({ savesOpen: false })} />);
+    expect(screen.queryByRole('button', { name: /save shared creation/i })).not.toBeInTheDocument();
+    unmount();
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/showcase/saved-state')) {
+        return { ok: true, json: async () => ['post-1'] } as Response;
+      }
+      return { ok: true, json: async () => ({ success: true, isSaved: false, saveCount: 3 }) } as Response;
+    }));
+    render(<ShowcaseDetailEngagementRow {...rowProps({ savesOpen: false })} />);
+    expect(await screen.findByRole('button', { name: /remove save from shared creation/i })).toBeInTheDocument();
+  });
+
   it('draws no views at 0 or where the post shows none', () => {
     const { container, rerender } = render(<ShowcaseDetailEngagementRow {...rowProps()} />);
     expect(container.querySelector('[data-post-view-count]')).toBeNull();

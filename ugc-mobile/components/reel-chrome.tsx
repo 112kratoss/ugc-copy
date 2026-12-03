@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { FileText, Globe, Heart, Images, Lock, LockKeyhole, MessageCircle, MoreHorizontal, Repeat2, Wand2 } from 'lucide-react-native';
+import { FileText, Globe, Heart, Images, Link2, Lock, LockKeyhole, MessageCircle, MoreHorizontal, Repeat2, Wand2 } from 'lucide-react-native';
 import { cloneElement, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ActivityIndicator, Animated, Easing, Pressable, Text, View } from 'react-native';
 
@@ -247,12 +247,15 @@ export function ReelSlideChrome({
 
     // Ownership slots — publish, visibility, unlock — all delegate to the
     // same action ids the More sheet uses, so there is one code path per action.
+    // Shared by link is neither locked nor on show: it gets the link's own mark.
+    const ownerVisibility = item.visibility ?? item.linkedPostVisibility;
+    const NotPublicMark = ownerVisibility === 'unlisted' ? Link2 : LockKeyhole;
     const ownerIcon = slot.id === 'publish'
       ? <Globe size={26} color="#050505" />
       : slot.id === 'unlock'
         ? <Wand2 size={26} color={theme.colors.success} />
-        : (item.visibility ?? item.linkedPostVisibility) === 'private' || (item.visibility ?? item.linkedPostVisibility) === 'unlisted'
-          ? <LockKeyhole size={26} color={theme.colors.warning} />
+        : ownerVisibility === 'private' || ownerVisibility === 'unlisted'
+          ? <NotPublicMark size={26} color={theme.colors.warning} />
           : <Globe size={26} color="#ffffff" />;
 
     return (

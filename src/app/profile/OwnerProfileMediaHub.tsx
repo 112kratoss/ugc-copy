@@ -1,6 +1,7 @@
 'use client';
 
 import { readJsonResponse } from '@/lib/read-json-response';
+import { POST_VISIBILITY_WORDS } from '../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -212,6 +213,14 @@ function mapOwnerPostToFeedItem(post: OwnerPost, creator: ShowcaseCreator): Show
     // Remix, whatever its recipe's kinds say (owner, 2026-11-17).
     canRemix: Boolean(post.generationId),
   };
+}
+
+/**
+ * A post's visibility as its card says it, in the card's lower case. A post shared by link is
+ * "link only", the pickers' short name for it, never the stored `unlisted`.
+ */
+function visibilityWord(visibility: string) {
+  return visibility === 'unlisted' ? POST_VISIBILITY_WORDS.unlisted.shortLabel.toLowerCase() : visibility;
 }
 
 function formatShortDate(value: string): string {
@@ -876,14 +885,14 @@ export default function OwnerProfileMediaHub({
                   <MediaCard
                     key={post.id}
                     title={post.title}
-                    subtitle={`${post.visibility} · ${formatShortDate(post.updatedAt)}`}
+                    subtitle={`${visibilityWord(post.visibility)} · ${formatShortDate(post.updatedAt)}`}
                     mediaUrl={post.mediaUrl}
                     unavailable={Boolean(post.mediaItems?.[0]?.sourceUnavailableAt)}
                     previewUrl={post.mediaItems?.[0]?.previewUrl}
                     renditionUrl={post.mediaItems?.[0]?.renditionUrl}
                     mediaKind={post.mediaKind}
                     textBody={post.postFormat === 'text' ? post.body || post.description : undefined}
-                    badges={[post.visibility, ...(recipeLabel ? [recipeLabel] : [])]}
+                    badges={[visibilityWord(post.visibility), ...(recipeLabel ? [recipeLabel] : [])]}
                     views={postViewCountLabels({
                       viewCount: post.viewCount,
                       visibility: post.visibility,

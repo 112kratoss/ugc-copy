@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export interface AnchoredMenuPosition {
   top: number;
@@ -10,11 +10,37 @@ export interface AnchoredMenuPosition {
 const MENU_GAP_PX = 8;
 
 /**
+ * The top of a menu of a known height: under its trigger where it fits there,
+ * above it where it would run off the bottom of the window and fits above, and
+ * otherwise as low as keeps its last item in the window, never above the top.
+ * The menu is fixed and closes at any scroll, so an item below the fold could
+ * not be reached at all.
+ */
+export function anchoredMenuTop({
+  triggerTop,
+  triggerBottom,
+  menuHeight,
+  viewportHeight,
+}: {
+  triggerTop: number;
+  triggerBottom: number;
+  menuHeight: number;
+  viewportHeight: number;
+}): number {
+  const below = triggerBottom + MENU_GAP_PX;
+  if (below + menuHeight <= viewportHeight - MENU_GAP_PX) return below;
+  const above = triggerTop - MENU_GAP_PX - menuHeight;
+  if (above >= MENU_GAP_PX) return above;
+  return Math.max(MENU_GAP_PX, viewportHeight - MENU_GAP_PX - menuHeight);
+}
+
+/**
  * Open/close state and viewport placement for a menu portaled to the body.
  *
  * The cards these menus sit in clip overflow for their rounded corners and
  * would cut a nested popover off after the first item, so the menu renders
- * at the body and is positioned from the trigger's rect. The position doubles
+ * at the body and is positioned from the trigger's rect: under it, or above it
+ * near the bottom of the window (`anchoredMenuTop`). The position doubles
  * as the open state. A fixed menu cannot follow its trigger through a scroll
  * or resize, so either closes it; a pointer down outside the trigger or the
  * menu closes it too.
@@ -52,6 +78,25 @@ export function useAnchoredMenu({
     );
     setPosition({ top: rect.bottom + MENU_GAP_PX, left });
   }, [align, width]);
+
+  // Opened under the trigger, then placed by its own height before the browser
+  // paints it (`anchoredMenuTop`). The second pass finds the same top and stops.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!position || !menu || !rect) {
+      return;
+    }
+    const top = anchoredMenuTop({
+      triggerTop: rect.top,
+      triggerBottom: rect.bottom,
+      menuHeight: menu.offsetHeight,
+      viewportHeight: window.innerHeight,
+    });
+    if (top !== position.top) {
+      setPosition({ top, left: position.left });
+    }
+  }, [position]);
 
   useEffect(() => {
     if (!isOpen) {

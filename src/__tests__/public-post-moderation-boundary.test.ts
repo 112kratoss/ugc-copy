@@ -36,7 +36,10 @@ import {
   getPostReferenceForShowcaseId,
   getPublicPostDetail,
 } from '@/lib/public-posts';
-import { findPublicPostReferenceByIdOrGenerationId } from '@/lib/posts-server';
+import {
+  findPublicPostReferenceByIdOrGenerationId,
+  findRemixablePostReferenceByIdOrGenerationId,
+} from '@/lib/posts-server';
 import { postgrestSelect } from './fixtures/postgrest-select';
 
 function createServiceClientMock(posts: PostRow[]) {
@@ -121,6 +124,89 @@ describe('public post moderation boundary', () => {
   );
 });
 
+/**
+ * The post a remix names (`POST /api/showcase/remix`). A link-only post
+ * ("Anyone with the link", owner 2026-12-02) answers to its own id alone: the
+ * link is what lets someone in, and a creation id can be learned elsewhere.
+ */
+describe('the post a remix names', () => {
+  const post = (overrides: Partial<PostRow> = {}): PostRow => ({
+    id: 'post-1',
+    generation_id: 'gen-1',
+    visibility: 'public',
+    archived_at: null,
+    review_status: 'visible',
+    category: 'image',
+    prompt: null,
+    source_kind: 'magicbooklet',
+    user_id: 'user-1',
+    ...overrides,
+  });
+  const find = (row: PostRow, id: string) => {
+    helperMocks.createServiceClient.mockReturnValue(createServiceClientMock([row]));
+    return findRemixablePostReferenceByIdOrGenerationId(id);
+  };
+
+  beforeEach(() => {
+    helperMocks.createServiceClient.mockReset();
+  });
+
+  it('finds a public post by its id or by its creation’s', async () => {
+    await expect(find(post(), 'post-1')).resolves.toMatchObject({ id: 'post-1' });
+    await expect(find(post(), 'gen-1')).resolves.toMatchObject({ id: 'post-1' });
+  });
+
+  it('finds a link-only post by its own id, and not by its creation’s', async () => {
+    await expect(find(post({ visibility: 'unlisted' }), 'post-1')).resolves.toMatchObject({ id: 'post-1', visibility: 'unlisted' });
+    await expect(find(post({ visibility: 'unlisted' }), 'gen-1')).resolves.toBeNull();
+  });
+
+  it.each([
+    ['private', { visibility: 'private' }],
+    ['archived', { visibility: 'unlisted', archived_at: '2026-12-02T10:00:00.000Z' }],
+    ['held for review', { visibility: 'unlisted', review_status: 'flagged' }],
+    ['hidden', { visibility: 'unlisted', review_status: 'hidden' }],
+  ] as Array<[string, Partial<PostRow>]>)('finds no %s post', async (_label, overrides) => {
+    await expect(find(post(overrides), 'post-1')).resolves.toBeNull();
+  });
+});
+
+// The link is what lets someone into a post shared by link (owner, 2026-12-02), and
+// the link names the post. A creation's id can be learned elsewhere (a remix keeps
+// the id of what it came from), so the page opens a link-only post by its own id only.
+describe('the post a page address names', () => {
+  const post = (overrides: Partial<PostRow> = {}): PostRow => ({
+    id: 'post-1',
+    generation_id: 'gen-1',
+    visibility: 'public',
+    archived_at: null,
+    review_status: 'visible',
+    category: 'image',
+    prompt: null,
+    source_kind: 'magicbooklet',
+    user_id: 'user-1',
+    ...overrides,
+  });
+  const open = (row: PostRow, id: string) => {
+    helperMocks.createServiceClient.mockReturnValue(createServiceClientMock([row]));
+    return getPostReferenceForShowcaseId(id);
+  };
+
+  beforeEach(() => {
+    helperMocks.createServiceClient.mockReset();
+  });
+
+  it('opens a public post by its id or by its creation’s', async () => {
+    await expect(open(post(), 'post-1')).resolves.toMatchObject({ id: 'post-1' });
+    await expect(open(post(), 'gen-1')).resolves.toMatchObject({ id: 'post-1' });
+  });
+
+  it('opens a link-only post by its own id, and not by its creation’s', async () => {
+    await expect(open(post({ visibility: 'unlisted' }), 'post-1')).resolves.toMatchObject({ id: 'post-1', visibility: 'unlisted' });
+    await expect(open(post({ visibility: 'unlisted' }), 'gen-1')).resolves.toBeNull();
+  });
+});
+
 describe('public post detail read', () => {
   function postRow(overrides: Record<string, unknown> = {}) {
     return {
@@ -161,7 +247,7 @@ describe('public post detail read', () => {
   function useClientFor(
     row: Record<string, unknown>,
     generation: Record<string, unknown> | { error: unknown } | null = null,
-    options: { revealedTo?: string } = {},
+    options: { revealedTo?: string; bundle?: Record<string, unknown> } = {},
   ) {
     const client = {
       from(table: string) {
@@ -182,7 +268,9 @@ describe('public post detail read', () => {
                 ? row
                 : table === 'generations' && generation
                   ? postgrestSelect(generation as Record<string, unknown>, selected)
-                  : null,
+                  : table === 'post_resource_bundles' && options.bundle
+                    ? postgrestSelect(options.bundle, selected)
+                    : null,
               error: null,
             };
           },
@@ -359,6 +447,89 @@ describe('public post detail read', () => {
       });
       const other = await getPublicPostDetail('post-1', { viewerUserId: 'viewer-2', revealNsfw: true });
       expect(other).toMatchObject({ nsfwRevealed: false, generationSetup: [] });
+    });
+  });
+
+  /**
+   * A post shared by link ("Anyone with the link", owner 2026-12-02) offers its Remix
+   * as a public one does, except where the remix gate (`resolveRemixAccess`) would
+   * refuse whoever pressed it: a paid recipe is live only on a public post, so one on
+   * a link-only post guards nothing yet, and a version of someone's paid recipe is
+   * remixed only through a live paid recipe. The page asks the gate's own rule.
+   */
+  describe('a post shared by link', () => {
+    const linkOnly = (overrides: Record<string, unknown> = {}) =>
+      postRow({ generation_id: 'gen-1', category: 'image', visibility: 'unlisted', ...overrides });
+    const creation = (overrides: Record<string, unknown> = {}) => ({
+      model: 'nano-banana-pro',
+      template_run_id: null,
+      template_run_step_id: null,
+      remix_recipe_mode: null,
+      ...overrides,
+    });
+
+    it('offers its Remix to whoever holds the link', async () => {
+      useClientFor(linkOnly(), creation());
+      await expect(getPublicPostDetail('post-1', { viewerUserId: 'viewer-1' })).resolves.toMatchObject({
+        visibility: 'unlisted',
+        canRemix: true,
+        remixCapability: 'public',
+        remixTarget: 'image',
+      });
+    });
+
+    it('offers none on a version of a paid recipe, which the gate would refuse', async () => {
+      useClientFor(linkOnly(), creation({ remix_recipe_mode: 'paid' }));
+      await expect(getPublicPostDetail('post-1', { viewerUserId: 'viewer-1' })).resolves.toMatchObject({
+        canRemix: false,
+        remixCapability: 'none',
+        remixTarget: null,
+      });
+      // A visitor with no account is told the same before being asked to sign in.
+      await expect(getPublicPostDetail('post-1')).resolves.toMatchObject({ canRemix: false, remixCapability: 'none' });
+    });
+
+    it('offers none while its paid recipe is not live', async () => {
+      useClientFor(linkOnly(), creation(), {
+        bundle: { id: 'bundle-1', owner_user_id: 'user-1', status: 'draft', allow_remix: true, access_mode: 'paid', retired_at: null },
+      });
+      await expect(getPublicPostDetail('post-1', { viewerUserId: 'viewer-1' })).resolves.toMatchObject({
+        canRemix: false,
+        remixCapability: 'none',
+      });
+    });
+
+    it.each([
+      ['a free recipe still a draft', { status: 'draft', access_mode: 'free', retired_at: null }],
+      ['a paid recipe its creator took down', { status: 'retired', access_mode: 'paid', retired_at: '2026-11-30T00:00:00.000Z' }],
+    ])('keeps its Remix beside %s', async (_label, bundle) => {
+      useClientFor(linkOnly(), creation(), {
+        bundle: { id: 'bundle-1', owner_user_id: 'user-1', allow_remix: true, ...bundle },
+      });
+      await expect(getPublicPostDetail('post-1', { viewerUserId: 'viewer-1' })).resolves.toMatchObject({
+        canRemix: true,
+        remixCapability: 'public',
+      });
+    });
+
+    it('keeps its creator’s own Remix, who restores their own creation', async () => {
+      useClientFor(linkOnly(), creation({ remix_recipe_mode: 'paid' }));
+      await expect(getPublicPostDetail('post-1', { viewerUserId: 'user-1' })).resolves.toMatchObject({
+        canRemix: true,
+        remixCapability: 'public',
+      });
+    });
+
+    it('asks nothing more of a public post', async () => {
+      const tables: string[] = [];
+      useClientFor(postRow({ generation_id: 'gen-1', category: 'image' }), creation());
+      const client = helperMocks.createServiceClient.getMockImplementation()!() as { from(table: string): unknown };
+      helperMocks.createServiceClient.mockReturnValue({
+        ...client,
+        from: (table: string) => { tables.push(table); return client.from(table); },
+      });
+      await getPublicPostDetail('post-1', { viewerUserId: 'viewer-1' });
+      expect(tables).not.toContain('post_resource_bundles');
     });
   });
 

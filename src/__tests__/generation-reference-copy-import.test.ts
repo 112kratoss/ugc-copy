@@ -60,6 +60,7 @@ const EXPOSED_POST = {
   visibility: 'public',
   archived_at: null,
   review_status: 'visible',
+  is_nsfw: false,
 };
 const RECIPE = {
   id: 'bundle-1',
@@ -201,6 +202,23 @@ describe('importing a recipe’s copy of a creation’s input into a run', () =>
 
     await expect(importAs(VIEWER, SOURCE, setUp({ tables: retired }))).resolves.toMatchObject({ outcome: 'imported' });
     const neverBought = setUp({ tables: { ...retired, post_resource_bundle_purchases: [{ id: 'p', bundle_id: 'bundle-1', buyer_user_id: 'someone-else' }] } });
+    await expect(importAs(VIEWER, SOURCE, neverBought)).resolves.toEqual({ outcome: 'not-eligible' });
+    expect(neverBought.copy).not.toHaveBeenCalled();
+  });
+
+  // "Anyone with the link" (owner, 2026-12-02): a post moved to link-only keeps what its recipe's
+  // holders got. A run carries no post id, so the gate is asked by the creation, as the shared-input
+  // import asks it; Remix by the link hands these copies over, and Generate must take them
+  // (PR 1020's max review, 2026-12-03).
+  it('imports a copy the buyer holds after the post went link-only, and for no one else', async () => {
+    const linkOnly = {
+      generations: [{ ...PUBLIC_GENERATION, is_public: false }],
+      posts: [{ ...EXPOSED_POST, visibility: 'unlisted' }],
+      post_resource_bundles: [{ ...RECIPE, status: 'retired' }],
+    };
+
+    await expect(importAs(VIEWER, SOURCE, setUp({ tables: linkOnly }))).resolves.toMatchObject({ outcome: 'imported' });
+    const neverBought = setUp({ tables: { ...linkOnly, post_resource_bundle_purchases: [{ id: 'p', bundle_id: 'bundle-1', buyer_user_id: 'someone-else' }] } });
     await expect(importAs(VIEWER, SOURCE, neverBought)).resolves.toEqual({ outcome: 'not-eligible' });
     expect(neverBought.copy).not.toHaveBeenCalled();
   });

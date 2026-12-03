@@ -172,6 +172,7 @@ describe('immersive viewer actions', () => {
   it('uses clear source-aware labels for owner and creation commands', () => {
     expect(getViewerActionLabel('save')).toBe('Save');
     expect(getViewerActionLabel('publish')).toBe('Post this creation');
+    expect(getViewerActionLabel('share-link')).toBe('Share link');
     expect(getViewerActionLabel('edit-post')).toBe('Edit post');
     expect(getViewerActionLabel('view-linked')).toBe('View linked post');
     expect(getViewerActionLabel('view-details')).toBe('View details');
@@ -265,6 +266,7 @@ describe('immersive viewer actions', () => {
 
   it('groups creation-to-post actions separately from general media actions', () => {
     expect(getViewerActionGroupLabel('publish')).toBe('Creation to post');
+    expect(getViewerActionGroupLabel('share-link')).toBe('Creation to post');
     expect(getViewerActionGroupLabel('view-linked')).toBe('Creation to post');
     expect(getViewerActionGroupLabel('change-linked-visibility')).toBe('Creation to post');
     expect(getViewerActionGroupLabel('edit-post')).toBe('Your post');

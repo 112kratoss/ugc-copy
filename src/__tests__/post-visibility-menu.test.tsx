@@ -5,8 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import PostVisibilityMenu from '@/components/PostVisibilityMenu';
 
 describe('PostVisibilityMenu', () => {
-  // A post is public or private since 2026-10-17 (decision 12).
-  it('names the trigger after the current state and exposes a radio menu of public and private', async () => {
+  // Public, anyone with the link (stored `unlisted`, owner 2026-12-02), private.
+  it('names the trigger after the current state and exposes a radio menu of the three states', async () => {
     const onChange = vi.fn();
     render(<PostVisibilityMenu value="private" onChange={onChange} label="Visibility of Sunset" />);
 
@@ -21,27 +21,30 @@ describe('PostVisibilityMenu', () => {
     expect(trigger).toHaveAttribute('aria-controls', menu.id);
 
     const items = within(menu).getAllByRole('menuitemradio');
-    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true']);
     expect(items[0]).toHaveTextContent('Public');
     expect(items[0]).toHaveTextContent('In Explore and the feed.');
-    expect(items[1]).toHaveTextContent('Private');
-    expect(items[1]).toHaveTextContent('Only you.');
+    expect(items[1]).toHaveTextContent('Anyone with the link');
+    expect(items[1]).toHaveTextContent('Not in Explore or the feed. People with the link can view and remix it.');
+    expect(items[2]).toHaveTextContent('Private');
+    expect(items[2]).toHaveTextContent('Only you.');
   });
 
-  // The server stores a requested unlisted post as private; one saved before
-  // then reads as what it is now, not as the first option.
-  it('reads a post saved as unlisted as private, and offers no Unlisted', async () => {
+  it('reads a post shared by link as that, and sets one to it', async () => {
     const onChange = vi.fn();
-    render(<PostVisibilityMenu value="unlisted" onChange={onChange} label="Visibility of Sunset" />);
+    const view = render(<PostVisibilityMenu value="unlisted" onChange={onChange} label="Visibility of Sunset" />);
 
-    const trigger = screen.getByRole('button', { name: 'Visibility of Sunset: Private' });
+    const trigger = screen.getByRole('button', { name: 'Visibility of Sunset: Anyone with the link' });
     fireEvent.click(trigger);
     const menu = await screen.findByRole('menu', { name: 'Visibility of Sunset' });
-
-    expect(within(menu).queryByRole('menuitemradio', { name: /unlisted/i })).not.toBeInTheDocument();
-    expect(within(menu).getByRole('menuitemradio', { name: /private/i })).toHaveAttribute('aria-checked', 'true');
-    fireEvent.click(within(menu).getByRole('menuitemradio', { name: /public/i }));
+    expect(within(menu).getByRole('menuitemradio', { name: /anyone with the link/i })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: /^public/i }));
     expect(onChange).toHaveBeenCalledWith('public');
+
+    view.rerender(<PostVisibilityMenu value="private" onChange={onChange} label="Visibility of Sunset" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Visibility of Sunset: Private' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitemradio', { name: /anyone with the link/i }));
+    expect(onChange).toHaveBeenLastCalledWith('unlisted');
   });
 
   it('reports a new choice, closes, and does nothing for the current one', async () => {
@@ -78,11 +81,11 @@ describe('PostVisibilityMenu', () => {
     expect(items[0]).toHaveFocus();
     fireEvent.keyDown(menu, { key: 'ArrowUp' });
     // Wraps around from the first item to the last.
-    expect(items[1]).toHaveFocus();
+    expect(items[2]).toHaveFocus();
     fireEvent.keyDown(menu, { key: 'Home' });
     expect(items[0]).toHaveFocus();
     fireEvent.keyDown(menu, { key: 'End' });
-    expect(items[1]).toHaveFocus();
+    expect(items[2]).toHaveFocus();
     fireEvent.keyDown(menu, { key: 'Home' });
     expect(items[0]).toHaveFocus();
 

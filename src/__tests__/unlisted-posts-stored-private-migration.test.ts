@@ -9,8 +9,12 @@ const MIGRATION_PATH = path.join(process.cwd(), 'supabase/migrations', MIGRATION
  * Product decision 12 (2026-10-17): a post is public or private. The API maps
  * a requested unlisted to private before it writes; this migration holds
  * every other writer to the same rule and moves any stored unlisted post.
- * The behaviour is asserted by pgTAP (unlisted_posts_stored_private.test.sql);
- * this pins the migration's shape.
+ * This pins the migration's shape.
+ *
+ * Superseded on 2026-12-02: 20261202162302_link_only_posts.sql drops this
+ * trigger and its function, and unlisted is stored as asked again
+ * (link-only-posts-migration.test.ts, pgTAP link_only_posts.test.sql). The file
+ * itself is history and is never edited, so its shape still holds.
  */
 describe('store unlisted posts as private', () => {
   const sql = existsSync(MIGRATION_PATH) ? readFileSync(MIGRATION_PATH, 'utf8') : '';

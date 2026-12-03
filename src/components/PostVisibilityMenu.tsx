@@ -2,36 +2,47 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Globe, Loader2, LockKeyhole } from 'lucide-react';
+import { Check, ChevronDown, Globe, Link2, Loader2, LockKeyhole } from 'lucide-react';
 
 import { useAnchoredMenu } from '@/components/useAnchoredMenu';
 import type { PostVisibility } from '@/lib/post-lifecycle-client';
+import {
+  POST_VISIBILITY_CHOICES,
+  POST_VISIBILITY_WORDS,
+} from '../../ugc-mobile/lib/post-publish-policy/post-visibility';
+
+const OPTION_ICON: Record<PostVisibility, typeof Globe> = {
+  public: Globe,
+  unlisted: Link2,
+  private: LockKeyhole,
+};
 
 /**
- * What a post can be set to: public or private (decision 12, 2026-10-17).
- * The server stores a requested unlisted post as private.
+ * What a post can be set to: public, anyone with the link (stored `unlisted`,
+ * owner 2026-12-02) or private, in the order and words both clients share.
  */
-type SelectablePostVisibility = Exclude<PostVisibility, 'unlisted'>;
-
 export const POST_VISIBILITY_OPTIONS: ReadonlyArray<{
-  value: SelectablePostVisibility;
+  value: PostVisibility;
   label: string;
   hint: string;
   Icon: typeof Globe;
-}> = [
-  { value: 'public', label: 'Public', hint: 'In Explore and the feed.', Icon: Globe },
-  { value: 'private', label: 'Private', hint: 'Only you.', Icon: LockKeyhole },
-];
+}> = POST_VISIBILITY_CHOICES.map((value) => ({
+  value,
+  label: POST_VISIBILITY_WORDS[value].label,
+  hint: POST_VISIBILITY_WORDS[value].hint,
+  Icon: OPTION_ICON[value],
+}));
 
-const TRIGGER_TONE_CLASS: Record<SelectablePostVisibility, string> = {
+const TRIGGER_TONE_CLASS: Record<PostVisibility, string> = {
   public: 'border-sky-400/25 bg-sky-500/10 text-sky-100 hover:border-sky-300/35 hover:bg-sky-500/15',
+  // Violet utilities the sheets already hold (the supplement has a size ceiling).
+  unlisted: 'border-violet-500/25 bg-violet-500/10 text-violet-100 hover:bg-violet-500/20',
   private: 'border-white/12 bg-white/[0.05] text-zinc-200 hover:border-white/20 hover:bg-white/[0.08]',
 };
 
 interface PostVisibilityMenuProps {
-  /** A post saved as unlisted before 2026-10-17 reads as private. */
   value: PostVisibility;
-  onChange: (next: SelectablePostVisibility) => void;
+  onChange: (next: PostVisibility) => void;
   disabled?: boolean;
   /** A change is in flight: the trigger shows a spinner and stays disabled. */
   pending?: boolean;
@@ -42,16 +53,16 @@ interface PostVisibilityMenuProps {
   size?: 'sm' | 'md';
 }
 
-const MENU_WIDTH_PX = 256;
+const MENU_WIDTH_PX = 288;
 
 /**
  * The one visibility control for an owned post: a trigger showing the
- * current state and a menu of the two states with what each means.
+ * current state and a menu of the three states with what each means.
  * Rendered on the showcase detail page and in Studio, so it avoids responsive
  * display utilities (see the CSS note in globals.css).
  */
 export default function PostVisibilityMenu({
-  value: storedValue,
+  value,
   onChange,
   disabled = false,
   pending = false,
@@ -59,8 +70,6 @@ export default function PostVisibilityMenu({
   label = 'Change visibility',
   size = 'md',
 }: PostVisibilityMenuProps) {
-  // The private post the server now stores an old unlisted one as.
-  const value: SelectablePostVisibility = storedValue === 'unlisted' ? 'private' : storedValue;
   const { isOpen, position, open: openMenu, close, rootRef, triggerRef, menuRef } = useAnchoredMenu({
     align,
     width: MENU_WIDTH_PX,
@@ -95,7 +104,7 @@ export default function PostVisibilityMenu({
     itemRefs.current[nextIndex]?.focus();
   };
 
-  const choose = (next: SelectablePostVisibility) => {
+  const choose = (next: PostVisibility) => {
     close(true);
     if (next !== value) {
       onChange(next);
