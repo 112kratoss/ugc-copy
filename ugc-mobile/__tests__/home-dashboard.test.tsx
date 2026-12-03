@@ -409,6 +409,8 @@ vi.mock('@/lib/feed-attention-view-model', async (importOriginal) => {
 });
 
 import { HomeDashboard } from '../components/home-dashboard';
+import { AppShellContext } from '../lib/app-shell-context';
+import { appShellFor, type WindowSize } from '../lib/app-shell-layout';
 import { endWelcomePromise, resetWelcomePromiseForTests } from '../lib/welcome-promise';
 
 // The phone's welcome-credit record is a module singleton: each test starts on a fresh launch.
@@ -516,6 +518,21 @@ function renderHome() {
     tree = renderer.create(<HomeDashboard />, {
       createNodeMock: (element) => (String(element.type) === 'flash-list' ? list : null),
     });
+  });
+  return { tree: tree!, list };
+}
+
+/** Home in the tabs' shell at this window: beside the rail or the sidebar from 600pt (`appShellFor`). */
+function renderHomeIn(window: WindowSize) {
+  const list = { recomputeViewableItems: vi.fn(), scrollToOffset: vi.fn() };
+  let tree: renderer.ReactTestRenderer | undefined;
+  renderer.act(() => {
+    tree = renderer.create(
+      <AppShellContext.Provider value={appShellFor(window)}>
+        <HomeDashboard />
+      </AppShellContext.Provider>,
+      { createNodeMock: (element) => (String(element.type) === 'flash-list' ? list : null) },
+    );
   });
   return { tree: tree!, list };
 }
@@ -2161,6 +2178,29 @@ describe('Home screen', () => {
     expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in for 25 free credits' })).toHaveLength(0);
     expect(header.root.findAllByProps({ accessibilityLabel: 'Sign in' }).length).toBeGreaterThan(0);
     expect(JSON.stringify(header.toJSON())).not.toContain('25 free credits');
+
+    renderer.act(() => header.unmount());
+    renderer.act(() => tree.unmount());
+  });
+
+  // Foldables and tablets plan, W3: beside the rail or the sidebar the menu is
+  // the navigation's, at its foot (`MagicSideRail`), so the header does not
+  // offer it a second time. A phone's dock keeps it in the header.
+  it.each([
+    ['the dock, a window under 600pt', { width: 599, height: 900 }, 1],
+    ['the rail, at 701 × 841', { width: 701, height: 841 }, 0],
+    ['the sidebar, at 1280 × 800', { width: 1280, height: 800 }, 0],
+  ] as const)("offers the side menu from Home's header only on %s", (_where, window, menuButtons) => {
+    const { tree } = renderHomeIn(window);
+    const header = renderHeader(tree);
+    const controls = (label: string) => header.root.findAll((node) => (
+      String(node.type) === 'pressable' && node.props.accessibilityLabel === label
+    ));
+
+    expect(controls('Open workspace menu')).toHaveLength(menuButtons);
+    // Search and the balance keep their place at the row's end either way.
+    expect(controls('Search creators, posts, and recipes')).toHaveLength(1);
+    expect(controls('Open credits')).toHaveLength(1);
 
     renderer.act(() => header.unmount());
     renderer.act(() => tree.unmount());

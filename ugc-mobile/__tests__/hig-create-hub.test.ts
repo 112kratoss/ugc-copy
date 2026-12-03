@@ -43,12 +43,22 @@ describe('S8 — the create menu', () => {
 
   it('keeps the way out that N2 gave it', () => {
     // A menu dismisses by tapping outside; this one also has a grabber with a
-    // real drag and a Close button, and answers Android's back key.
-    expect(menu).toContain('useSheetDismissDrag({ onDismiss: onClose, visible })');
+    // real drag and a Close button, and answers Android's back key. The sheet
+    // (the dock's form) is the menu whenever no Create control beside the
+    // window is known, and its drag is armed while it is the one up (W3).
+    expect(menu).toContain('const sheetVisible = visible && beside === null;');
+    expect(menu).toContain('useSheetDismissDrag({ onDismiss: onClose, visible: sheetVisible })');
     expect(menu).toContain('{...drag.contentPanHandlers}');
     expect(menu).toContain('<SheetGrabber drag={drag} />');
     expect(menu).toContain('<IconButton icon={CloseGlyph} label="Close create menu"');
     expect(menu).toContain("BackHandler.addEventListener('hardwareBackPress'");
+  });
+
+  it('gives the menu beside the rail or the sidebar the same way out, but the drag (W3)', () => {
+    // No grabber beside the navigation: a press anywhere outside closes it as
+    // the finger lands, and the Close button and the back key are the sheet's.
+    expect(menu).toContain('<Pressable accessible={false} onPressIn={onClose} style={{ flex: 1 }} />');
+    expect(menu).toContain('<CloseMenuButton onPress={onClose} />');
   });
 });
 

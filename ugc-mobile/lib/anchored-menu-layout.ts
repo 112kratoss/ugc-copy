@@ -94,3 +94,42 @@ export function placeAnchoredMenu({
     },
   };
 }
+
+export interface MenuBesidePlacement {
+  left: number;
+  top: number;
+  /** The point of the panel that stays still while it grows: on its leading edge, level with the control's centre. */
+  origin: { x: number; y: number };
+}
+
+/**
+ * Where a menu opened from a control in the side navigation sits: beside the
+ * navigation, never over it, with its top level with the control's so the two
+ * read as one, and grown from the control (the create menu beside the rail
+ * and the sidebar, `components/magic-create-menu.tsx`). `bounds.left` is
+ * where the navigation ends plus a gap, so the navigation and the control stay
+ * in view. A menu too tall to hang from its control slides up until it fits,
+ * as a system menu does, and still spans the control's centre.
+ */
+export function placeMenuBeside({
+  anchor,
+  panel,
+  bounds,
+  gap = MENU_ANCHOR_GAP,
+}: {
+  anchor: MenuRect;
+  panel: { width: number; height: number };
+  bounds: MenuBounds;
+  gap?: number;
+}): MenuBesidePlacement {
+  const left = clamp(Math.max(bounds.left, anchor.x + anchor.width + gap), bounds.left, bounds.right - panel.width);
+  const top = clamp(anchor.y, bounds.top, bounds.bottom - panel.height);
+  return {
+    left,
+    top,
+    origin: {
+      x: clamp(anchor.x + anchor.width / 2 - left, 0, panel.width),
+      y: clamp(anchor.y + anchor.height / 2 - top, 0, panel.height),
+    },
+  };
+}
