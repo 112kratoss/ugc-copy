@@ -52,6 +52,7 @@ import type {
 import { getShowcaseViewerImageUrl } from '../lib/showcase-media';
 import { generationStartRefusalCode, isAmbiguousGenerationStartFailure } from '../lib/generation-attempts';
 import type { CatalogGenerationRequest } from '../lib/generation-model-catalog';
+import { remixSourcePostField } from '../lib/remix-source-link';
 import { describeRestoreOutcome, restoreLandedPurchase } from '../lib/pricing-view-model';
 import { capturePendingReferral, readReferralProgram } from '../lib/referral-attribution';
 
@@ -1637,6 +1638,43 @@ it('sends the start the fixture documents, with its quote’s price, and reads t
   }
 });
 
+
+// Owner, 2026-12-03: a run started from a remix names the post the remix was opened from
+// (`sourcePostId`), and an original shared by link starts for that post id alone. A refusal is
+// final, never taken for a lost answer, and the app says the server's own sentence.
+it('sends the post a remix was opened from with its start, and reads the refusal the fixture pins', async () => {
+  const endpoint = mobileApiContract.endpoints.startGeneration;
+  const shared = endpoint.sharedByLink;
+  const { sourcePostId, ...run } = shared.request;
+  // What the creator adds to a remix's run, and what it leaves off any other.
+  expect(remixSourcePostField(run.sourceGenerationId, sourcePostId)).toEqual({ sourcePostId });
+  expect(remixSourcePostField(endpoint.request.sourceGenerationId, sourcePostId)).toEqual({});
+
+  const asked: unknown[] = [];
+  const answering = (status: number, body: unknown) => createApiClient({
+    baseUrl: 'https://magicbooklet.test',
+    getAccessToken: async () => 'token-1',
+    clientInfo: { appVersion: '1.0.0', apiVersion: 1, catalogSchemaVersion: 2 },
+    fetcher: vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      asked.push(JSON.parse(String(init?.body)));
+      return jsonResponse(body, status);
+    }) as unknown as typeof fetch,
+  });
+  const request = { ...run, ...remixSourcePostField(run.sourceGenerationId, sourcePostId) } as CatalogGenerationRequest;
+
+  await expect(answering(200, endpoint.response).startGeneration!(request, 'image:contract-2')).resolves.toEqual(endpoint.response);
+  expect(asked).toEqual([shared.request]);
+
+  const error = await answering(shared.refused.status, shared.refused.response)
+    .startGeneration!(request, 'image:contract-3').catch((caught: unknown) => caught);
+  expect(error).toMatchObject({ status: shared.refused.status, message: shared.refused.response.error });
+  expect(isAmbiguousGenerationStartFailure(error)).toBe(false);
+  expect(generationStartRefusalCode(error)).toBe(shared.refused.response.code);
+
+  for (const key of ['startImageGeneration', 'startVideoGeneration', 'startMotionGeneration'] as const) {
+    expect(mobileApiContract.endpoints[key].sharedByLink.startsOn).toBe('startGeneration');
+  }
+});
 
 it.each(['updateProfile', 'validateProfile'] as const)('preserves %s invalid-payload errors', async (operation) => {
   const failure = mobileApiContract.profileInvalidPayload;
