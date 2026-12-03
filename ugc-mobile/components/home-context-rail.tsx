@@ -200,6 +200,7 @@ export function HomeContextRailView({
   onRetryWorkspace: () => void;
   onRetryModels: () => void;
 }) {
+  const theme = useAppTheme();
   return (
     <ScrollView
       testID="home-context-rail"
@@ -215,7 +216,13 @@ export function HomeContextRailView({
       contentInsetAdjustmentBehavior="never"
       // The top bar's row starts 10 under the column's top inset (Home's list header).
       contentContainerStyle={{ paddingTop: topInset + 10, paddingBottom: bottomPadding, gap: appTheme.spacing.screen }}
-      style={{ flex: 1 }}
+      // The page's own colour, over nothing but the list's empty side (its rows
+      // and footers keep to the column). On Android the gesture handler finds a
+      // touch's handler by its own walk, which passes a view with no handler and
+      // no background on to what lies under it: a drag from the rail's blank
+      // space, or a gap between its cards, pulled the feed's refresh. A
+      // background makes the rail the touch's view, so its drag is its own.
+      style={{ flex: 1, backgroundColor: theme.colors.background }}
     >
       {blocks.map((block, index) => {
         const first = index === 0;

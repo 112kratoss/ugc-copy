@@ -74,6 +74,7 @@ vi.mock('@/lib/home-rail-models', () => ({ useHomeRailModels: () => catalog }));
 
 import { HOME_CONTEXT_RAIL_LABEL, HomeContextRail } from '../components/home-context-rail';
 import { MIN_HIT_TARGET_PT } from '../lib/hit-target';
+import { themes } from '../lib/theme';
 import { immersiveViewerHref, profileMediaFeedHref } from '../lib/immersive-preview-view-model';
 import { JOIN_ROUTE } from '../lib/join-navigation';
 import type { ModelCatalogSummary } from '../lib/model-catalog/protocol';
@@ -188,6 +189,11 @@ describe("Home's context rail, signed in", () => {
     const region = tree.root.find((node) => node.props.testID === 'home-context-rail');
     // The status bar's tap is the feed's.
     expect(region.props.scrollsToTop).toBe(false);
+    // The page's own colour behind the cards: on Android the gesture handler's
+    // walk passes a view with no handler and no background to what lies under
+    // it, so a drag from the rail's blank space pulled the feed's refresh
+    // (#1025's review, finding 2; reproduced on the emulator).
+    expect(region.props.style).toMatchObject({ flex: 1, backgroundColor: themes.dark.colors.background });
     expect(headings(tree)).toEqual(['Your creations', 'What’s new']);
     // Neither reader speaks a scroll view's label (React Native gives `region`
     // no trait on iOS, and the view is no element), so the rail's name is said
