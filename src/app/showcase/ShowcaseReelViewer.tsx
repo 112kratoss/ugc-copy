@@ -1083,6 +1083,8 @@ export default function ShowcaseReelViewer({
   const remixTakesFreeRecipe = remixIsLocked && isFreeUnlock;
   // A post shared by link takes no comments (the server reads public posts only).
   const canComment = item.visibility !== 'unlisted';
+  // Nor saves: Save is offered on a public post, and a save made while this one was public can be taken back.
+  const canSave = item.visibility !== 'unlisted' || isSaved;
   const commentsAreOpen = canComment && commentsItemId === item.id;
   const commentCount = commentCounts[item.id] ?? item.commentCount;
   const isFollowingCreator = followKey !== null && followStates[followKey] === true;
@@ -1969,7 +1971,7 @@ export default function ShowcaseReelViewer({
 
             <div aria-hidden="true" className="hidden h-8 w-px shrink-0 bg-white/10 sm:block lg:h-px lg:w-10" />
 
-            <button
+            {canSave ? <button
               type="button"
               onClick={() => void onToggleSave(item.id)}
               aria-pressed={isSaved}
@@ -1992,7 +1994,7 @@ export default function ShowcaseReelViewer({
                   {item.saveCount}
                 </motion.span>
               </AnimatePresence>
-            </button>
+            </button> : null}
 
             {canComment ? (
               <button

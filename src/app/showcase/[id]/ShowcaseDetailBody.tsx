@@ -454,6 +454,7 @@ export default function ShowcaseDetailBody({
       viewLabels={viewLabels}
       shareVisitCount={detail.shareVisitCount}
       showComments={commentsAreOpen}
+      savesOpen={visibility !== 'unlisted'}
       recipeRemix={remixWaitsForRead ? null : remixOffer.recipeRemix}
       creatorRemixMark={recipeMark}
       creatorCanRemix={viewer.creatorRemix.canRemix}

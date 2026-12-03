@@ -695,6 +695,9 @@ function showcaseToImmersiveItem(
   const canRecreate = remixAccess === 'open' || remixAccess === 'free-unlock';
   // The server takes comments on public posts only.
   const canComment = item.visibility !== 'unlisted';
+  // And saves of public posts only: no Save on a post shared by link. A save made while the post
+  // was public is the saver's own row, which the server lets them take back.
+  const canSave = item.visibility !== 'unlisted' || isSaved;
   const generationSetup = readGenerationSetup(item.generationSetup);
   const remixCredit = readRemixCredit(item.remixCredit);
   // The post's visibility as far as the list knows it: the read by id says it;
@@ -730,7 +733,7 @@ function showcaseToImmersiveItem(
     viewsCountable: isViewCountShown({ visibility: knownVisibility }),
     canComment,
     isSaved,
-    canSave: true,
+    canSave,
     canShare: true,
     sharePath: `/showcase/${item.id}`,
     recreateTool: toolForShowcaseItem(item),
@@ -780,7 +783,7 @@ function showcaseToImmersiveItem(
       // The creator reaches their own post from the feed, a link or an alert as
       // often as from Profile; the web post page offers Edit there too.
       ...(viewerUserId && item.creator.id === viewerUserId ? ['edit-post'] : []),
-      isSaved ? 'unsave' : 'save',
+      ...(canSave ? [isSaved ? 'unsave' : 'save'] : []),
       // The rail's own rule: a row on a post that takes no comments did nothing.
       ...(canComment ? ['comment'] : []),
       'share',

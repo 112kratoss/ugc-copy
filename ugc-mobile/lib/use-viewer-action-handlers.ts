@@ -7,7 +7,6 @@ import type { createApiClient, MagicbookletApiClient } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import { creationShareLinkSheetContent, shareCreationByLink } from '@/lib/creation-share-link';
 import { env } from '@/lib/env';
-import { shareLinkContent } from '@/lib/share-sheet-content';
 import { openSignUpSheet } from './join-navigation';
 import { showActionSheet } from '@/lib/action-sheet';
 import { setCachedCreatorProfileBlocked } from '@/lib/creator-profile-view-model';

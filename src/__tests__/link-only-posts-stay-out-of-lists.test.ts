@@ -49,25 +49,31 @@ describe('link-only posts stay out of every list', () => {
       'lib/public-posts.ts',
       // The app's read of one post, by id.
       'lib/showcase-feed.ts',
-      // What a viewer saved: the posts they saved, by id.
-      'lib/showcase-saved-media-service.ts',
     ]);
   });
 
   // By the post's own id, never its creation's: the link is what lets someone in,
-  // and a creation's id can be learned elsewhere. The saved list is the one read by
-  // either, of what its own viewer saved.
+  // and a creation's id can be learned elsewhere.
   it('each of them names the post it reads, by the post’s own id', () => {
     for (const [file, chains] of readsByFile) {
       for (const chain of chains) {
-        expect(chain, `${file}: an unlisted read must name its post`).toMatch(
-          /\.eq\('id',|\.in\(saveSource === 'post' \? 'id' : 'generation_id',/,
-        );
-        if (file !== 'lib/showcase-saved-media-service.ts') {
-          expect(chain, `${file}: an unlisted read by a creation's id`).not.toContain("'generation_id'");
-        }
+        expect(chain, `${file}: an unlisted read must name its post`).toMatch(/\.eq\('id',/);
+        expect(chain, `${file}: an unlisted read by a creation's id`).not.toContain("'generation_id'");
       }
     }
+  });
+
+  // The Saved list is a list (PR 1020's max review, 2026-12-03). It took unlisted posts in, by the
+  // post's id or, for an old save of a creation, by the creation's: a post that went link-only
+  // stayed in the lists of everyone who had saved it, and an old creation save handed out the post
+  // id of a link-only post made later, the one thing every other read refuses a creation id. Save
+  // is not offered on a link-only post, so Saved reads public posts alone.
+  it('the Saved list reads public posts alone', () => {
+    const source = readFileSync(path.join(SRC, 'lib/showcase-saved-media-service.ts'), 'utf8');
+    const read = source.slice(source.indexOf(".from('posts')"));
+
+    expect(read.slice(0, read.indexOf('if (postError)'))).toContain(".eq('visibility', 'public')");
+    expect(source).not.toContain("'unlisted'");
   });
 
   // The first case sees one spelling of a filter that takes unlisted posts in. This one reads
