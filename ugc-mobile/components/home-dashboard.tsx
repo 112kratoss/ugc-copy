@@ -1309,6 +1309,20 @@ export function HomeDashboard() {
     </Reveal>
   );
 
+  // What the list ends on: the next page's spinner, its Retry, or the lane's end.
+  const feedFooter = feedQuery.isFetchingNextPage ? (
+    <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+      <ActivityIndicator color={theme.colors.faint} />
+    </View>
+  ) : feedQuery.isFetchNextPageError ? (
+    <FeedLoadMoreErrorFooter onRetry={retryNextPage} />
+  ) : hasItems && !isFirstLoad && !pullRefreshing && feedQuery.hasNextPage === false ? (
+    // A ranked lane stops at 60 posts; the list used to just end.
+    <FeedEndFooter
+      message={activeChipId === 'for-you' ? "You're all caught up." : `You've reached the end of ${activeChip.label}.`}
+    />
+  ) : null;
+
   return (
     // Tiles on this screen are what the reel grows out of and returns to.
     <FeedVideoActivationContext.Provider value={activationStore}>
@@ -1475,17 +1489,10 @@ export function HomeDashboard() {
             )}
           </View>
         )}
-        ListFooterComponent={feedQuery.isFetchingNextPage ? (
-          <View style={{ paddingVertical: 20, alignItems: 'center' }}>
-            <ActivityIndicator color={theme.colors.faint} />
-          </View>
-        ) : feedQuery.isFetchNextPageError ? (
-          <FeedLoadMoreErrorFooter onRetry={retryNextPage} />
-        ) : hasItems && !isFirstLoad && !pullRefreshing && feedQuery.hasNextPage === false ? (
-          // A ranked lane stops at 60 posts; the list used to just end.
-          <FeedEndFooter
-            message={activeChipId === 'for-you' ? "You're all caught up." : `You've reached the end of ${activeChip.label}.`}
-          />
+        ListFooterComponent={feedFooter ? (
+          // In the column like every other part of it: beside the rail the
+          // frame's centre is 180pt right of the column's, under the rail.
+          <View style={{ paddingLeft: columnPaddingLeft, paddingRight: columnPaddingRight }}>{feedFooter}</View>
         ) : null}
       />
       </BookPullArea>

@@ -195,7 +195,15 @@ describe('the feed picture cap', () => {
     expect(dashboard).not.toMatch(/paddingHorizontal: columnPadding\b/);
     expect(dashboard).not.toContain('marginHorizontal: column.inset');
     expect(dashboard).toContain("style={{ marginLeft: place.left, marginRight: place.right }}");
-    expect(dashboard.match(/paddingLeft: columnPaddingLeft, paddingRight: columnPaddingRight/g)).toHaveLength(4);
+    expect(dashboard.match(/paddingLeft: columnPaddingLeft, paddingRight: columnPaddingRight/g)).toHaveLength(5);
+    // The list's footers too (the next page's spinner, its Retry, the lane's
+    // end): beside the rail the frame's centre is 180pt right of the column's,
+    // under the rail, where Retry could not be pressed (#1025's review, finding 1).
+    expect(dashboard).toMatch(
+      /ListFooterComponent=\{feedFooter \? \(\s*(?:\/\/[^\n]*\n\s*)*<View style=\{\{ paddingLeft: columnPaddingLeft, paddingRight: columnPaddingRight \}\}>\{feedFooter\}<\/View>\s*\) : null\}/,
+    );
+    expect(dashboard.match(/<FeedLoadMoreErrorFooter\b|<FeedEndFooter\b|<ActivityIndicator\b/g)).toHaveLength(3);
+    expect(dashboard).toMatch(/const feedFooter = feedQuery\.isFetchingNextPage \? \(/);
     // A phone never runs the rail's readers: it is mounted in two panes alone.
     expect(dashboard).toMatch(/\{panes\.panes === 2 \? \(\s*<View[^>]*>\s*<HomeContextRail/);
     expect(dashboard.match(/<HomeContextRail\b/g)).toHaveLength(1);
