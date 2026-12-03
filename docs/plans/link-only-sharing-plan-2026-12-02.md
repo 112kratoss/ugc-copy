@@ -348,8 +348,9 @@ before.
 
 **An installed app from before this change** sends no `sourcePostId`, so its remix of a post shared by link is
 refused at Generate. It shows the server's sentence as sent: "We can’t start from this original. It may be
-private or deleted. If it was shared with you by link, open the link at magicbooklet.com to remix it, or update
-the app and try again." Nothing is held or charged. Its remixes of public posts are unchanged. This lasts from
+private or deleted. If it was shared with you by link, open the link at magicbooklet.com to remix it." (Until
+the review of PR 1024 it ended "or update the app and try again"; that clause went, see the review below.)
+Nothing is held or charged. Its remixes of public posts are unchanged. This lasts from
 the web release of this change until the OTA that carries the app's half.
 
 **Where it differs from the brief, and choices the owner has not decided in words.**
@@ -386,6 +387,24 @@ typecheck. E2E `link-only-sharing.spec.ts`: 5 of 5.
 clients hold a real account on production, where a Generate spends credits, so it is proven by the app's
 rendered screen tests only and joins the device check above once the server change is live. pgTAP and the
 migration replay were not run (Docker is down on this Mac); this change has no migration. The whole E2E suite
-is CI's. Not pushed: the push, the PR and the `max` review of the diff wait for the owner's word.
+is CI's.
+
+**Pushed and reviewed.** Pushed 2026-12-03 on the owner's word ("Push and open PR") as PR 1024, based on `main`,
+head `405b3ff35`; CI passed there. Reviewed the same day by one reviewer in a fresh session (`/code-review high
+1024`, the owner's standing single-reviewer rule): no security gap, five gaps that do not block. Its report is
+`pr-1024-review-2026-12-03.md` in the archive folder. Outcomes:
+
+| # | Finding | Outcome |
+|---|---|---|
+| 1 | The refusal ended "or update the app and try again": the server is live at merge and the app's half ships later by OTA, so an installed app was pointed at an update that does not exist yet, and an app takes an OTA by itself | Fixed: the sentence ends at the website (`SOURCE_NOT_FOUND`, the contract's literal, the words above). `source-generation.test.ts` pins the sentence and that it names no app and no update |
+| 2 | The main start path's pass-through of `sourcePostId` was held by no test at `generation-services.ts:4825` (the catalog start) and `unified-generation-start-service.ts:756`, `:879`, `:928` (the image, video and motion starts) | Fixed with tests, each seen to fail with its line removed: `generation-services.test.ts` "copies a catalog run’s remixed input under the post the start names", and `unified-generation-start-service.test.ts` "hands the catalog / image / video / motion start the post the run names". Checked the same way and already held: `generation-services.ts:1663`, `:1669`, `:2431`, `:2958`, `:4530` (the remix-input tests of the image, video and motion starts and of `resolveGenerationMediaSource`), the unified start's `:721`, `:985`, `:1045`, and both lines of `generation-input-media-import.ts`. Found by the same check and fixed: the pricing resolve (`:995`) was held only against a missing field, now against a wrong value too ("measures a motion run’s clip under the post the run names"); and the source check of the three per-kind start services (retired routes) was held by nothing, so their "validates source access" tests now start from a creation shared by link |
+| 3 | `linkOnlyAccess: 'purchase'` was kept to its one caller by a comment | Fixed: `link-only-purchase-access-guard.test.ts` fails when any file under `src/` but the gate and `generation-reference-copy-import.ts` names the option (so none can pass it by a variable either), when `'purchase'` is passed anywhere else or more than once, when the gate's default stops being `'post-id'`, and when the one caller answers "entitled" ahead of its purchase read. Seen to fail for each of the four |
+| 4 | An agent's `create_media` has no field for the post, so an agent's remix of a link-only original is refused | Answered, no code: agents are out of scope for link-only sharing (the owner's D7) and the start fails closed. With fix 1 the sentence an agent is told no longer mentions the app. Workflow and template steps name no post either and are lent no link-only file |
+| 5 | A holder of the current link whose remix the gate refuses (a mature, archived or held post, remixes off, a block, or a guest) starts an ordinary run with no credit and no files, where a start that names no post answers 400 | Answered, no code: it is the standing rule for public originals too (a refused remix starts as an ordinary run, except for a holder of the paid recipe), so link-only posts follow it, and nothing of the original is handed over. **A choice the owner has not been asked about for link-only posts** |
+
+**Local gate after the review's fixes** (2026-12-03 16:10 to 16:16): every step passed. Web suite 1,486 files,
+21,297 tests; lint; typecheck, typecheck:scripts and typecheck:tests; the perf self-tests; the app suite 569
+files, 8,991 tests; the app's typecheck. E2E `link-only-sharing.spec.ts`: 5 of 5. The fixes are one commit after
+`405b3ff35`; the app's half is still unchecked on a device, as above.
 
 Evidence: `archive/link-only-sharing-2026-12/` beside the repository (screenshots and the local gate's logs).

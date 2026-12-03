@@ -493,6 +493,15 @@ describe('a link-only source', () => {
   const LINK_ONLY_POST = { ...EXPOSED_POST, id: LINK_POST_ID, visibility: 'unlisted' };
   const NOT_FOUND = { name: 'SourceGenerationValidationError', status: 400, message: SOURCE_NOT_FOUND };
 
+  // The server's half is live before the app's half reaches phones, and an app takes its update by
+  // itself: so the sentence sends a person to the website and never to an app update.
+  it('words the refusal for a person on an installed app: the website, and no app update', () => {
+    expect(SOURCE_NOT_FOUND).toBe(
+      'We can’t start from this original. It may be private or deleted. If it was shared with you by link, open the link at magicbooklet.com to remix it.',
+    );
+    expect(SOURCE_NOT_FOUND).not.toMatch(/\bapp\b|update/i);
+  });
+
   function start(
     rows: Parameters<typeof createSupabaseMock>[0] = {},
     caller: { callerIsGuest: boolean; userId?: string } = REGISTERED,

@@ -7453,6 +7453,63 @@ describe('generation services', () => {
     ]);
   });
 
+  // The catalog start (`kie-task-v1`) resolves every input itself, a remix's restored ones among
+  // them: the post the run names goes with each, or an original shared by link gives it no file.
+  it('copies a catalog run’s remixed input under the post the start names', async () => {
+    const { startCatalogGeneration } = await import('@/lib/generation-services');
+    vi.mocked(fetch).mockImplementation(async () => ({
+      ok: true,
+      json: async () => ({ code: 200, data: { taskId: 'task-catalog-remix-1' } }),
+    }) as Response);
+
+    const keptByCreator = 'generation_inputs/user-2/gen-9/00-reference_image.png';
+    const copyForCaller = 'https://project.supabase.co/storage/v1/object/sign/generation_inputs/user-1/remix-imports/gen-9/00-reference_image.png?token=copy';
+    // The mock is the file's own: other tests have called it by now.
+    sharedImportMocks.importSharedGenerationInputMedia.mockClear();
+    sharedImportMocks.importSharedGenerationInputMedia.mockImplementation((async () => ({
+      outcome: 'imported',
+      storagePath: 'generation_inputs/user-1/remix-imports/gen-9/00-reference_image.png',
+      signedUrl: copyForCaller,
+    })) as never);
+
+    const run = (sourcePostId?: string) => {
+      const { supabase } = createSupabaseMock();
+      return startCatalogGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        operation: {
+          modelId: 'catalog-image-model',
+          kind: 'image',
+          adapterKey: 'kie-task-v1',
+          providerModelMap: { default: 'provider/image' },
+          adapterConfig: { promptField: 'prompt' },
+        },
+        catalogRevision: 'rev-1',
+        prompt: 'The same picture at dusk.',
+        settings: {},
+        inputs: [{ slot: 'imageReferences', kind: 'image', url: keptByCreator }],
+        quotedCostCredits: 40,
+        ...(sourcePostId ? { sourcePostId } : {}),
+      });
+    };
+
+    try {
+      await expect(run('post-shared-by-link')).resolves.toMatchObject({ predictionId: 'task-catalog-remix-1' });
+      expect(sharedImportMocks.importSharedGenerationInputMedia).toHaveBeenCalledTimes(1);
+      expect(sharedImportMocks.importSharedGenerationInputMedia)
+        .toHaveBeenCalledWith({ source: keptByCreator, viewerUserId: 'user-1', sourcePostId: 'post-shared-by-link' });
+
+      // A start that names no post asks with none, never with another run's.
+      sharedImportMocks.importSharedGenerationInputMedia.mockClear();
+      await run();
+      expect(sharedImportMocks.importSharedGenerationInputMedia)
+        .toHaveBeenCalledWith({ source: keptByCreator, viewerUserId: 'user-1', sourcePostId: null });
+    } finally {
+      sharedImportMocks.importSharedGenerationInputMedia.mockImplementation(async () => ({ outcome: 'not-eligible' as const }));
+    }
+  });
+
   it('refuses a Kling O3 subject picture that belongs to someone who shared nothing', async () => {
     const { startVideoGeneration } = await import('@/lib/generation-services');
     const { supabase, rpcCalls } = createSupabaseMock();

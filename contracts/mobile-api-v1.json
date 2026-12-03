@@ -4538,7 +4538,7 @@
           "status": 400,
           "response": {
             "code": "INVALID_GENERATION_REQUEST",
-            "error": "We can’t start from this original. It may be private or deleted. If it was shared with you by link, open the link at magicbooklet.com to remix it, or update the app and try again."
+            "error": "We can’t start from this original. It may be private or deleted. If it was shared with you by link, open the link at magicbooklet.com to remix it."
           }
         }
       },

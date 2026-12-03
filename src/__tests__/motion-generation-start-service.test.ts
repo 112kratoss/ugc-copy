@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createRemixSourceRows } from '@/__tests__/fixtures/remix-source-rows';
+import { createRemixSourceRows, linkOnlyPostOf, linkOnlySource } from '@/__tests__/fixtures/remix-source-rows';
 import { buildGenerationModelCatalog, CatalogError } from '@/lib/generation-model-catalog';
 import {
   MotionGenerationStartValidationError,
@@ -45,13 +45,19 @@ function createClientMock({
   sourceGeneration = null,
   rateLimitAllowed = true,
   existingGeneration = null,
+  sharedByLinkPostId,
 }: {
   sourceGeneration?: SourceGenerationRow | null;
   rateLimitAllowed?: boolean;
   /** The generation that already holds the request key: a start that was accepted. */
   existingGeneration?: ExistingGenerationRow | null;
+  /** The source's only post is one shared by link, under this id. */
+  sharedByLinkPostId?: string;
 } = {}) {
-  const remixSourceRows = createRemixSourceRows(sourceGeneration);
+  const remixSourceRows = createRemixSourceRows(
+    sourceGeneration,
+    sourceGeneration && sharedByLinkPostId ? { posts: [linkOnlyPostOf(sourceGeneration, sharedByLinkPostId)] } : {},
+  );
   const rpc = vi.fn(async (fn: string) => {
     if (fn === 'check_backend_rate_limit') {
       return {
@@ -188,12 +194,14 @@ describe('startMotionGenerationForRoute', () => {
     const userClient = createClientMock();
     // The source-generation row is readable only service-role since the
     // 2026-07-26 grant hardening, so the fixture lives on the admin client.
+    // A creation shared by link, which is a source only to a start that names its post: the
+    // source check has to be handed the post the body names, or this start is refused.
     const adminClient = createClientMock({
-      sourceGeneration: {
+      sourceGeneration: linkOnlySource({
         id: '3f8f0c70-9a54-4f6e-8f5a-1c2d3e4f5a6b',
         user_id: 'creator-1',
-        is_public: true,
-      },
+      }),
+      sharedByLinkPostId: '7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d',
     });
 
     const result = await startMotionGenerationForRoute({

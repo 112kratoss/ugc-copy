@@ -19,6 +19,19 @@ export function exposedPostOf(source: Source) {
   };
 }
 
+/** A source's post shared by link: "Anyone with the link", stored `unlisted`, under an id of its own. */
+export function linkOnlyPostOf(source: Source, postId: string) {
+  return { ...exposedPostOf(source), id: postId, visibility: 'unlisted' };
+}
+
+/**
+ * A creation as the remix gate reads one that is shared by link: not public, with its own
+ * archive and removal marks, which the gate asks of a link-only creation (`remix-access.ts`).
+ */
+export function linkOnlySource<T extends Source>(source: T) {
+  return { ...source, is_public: false, archived_at: null, moderation_removed_at: null };
+}
+
 export type RemixSourceRowOptions = {
   /** The source's post, exposed by default. */
   posts?: Row[];

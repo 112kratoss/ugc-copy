@@ -2278,6 +2278,15 @@ describe('a run started from someone else’s post', () => {
     restoreSink();
   });
 
+  /** One of the four starts a model's run is handed to (`adapterKey`), with a request it takes. */
+  type StartedRun = {
+    kind: 'image' | 'video' | 'motion';
+    adapterKey: 'kie-task-v1' | 'image-v1' | 'video-v1' | 'motion-v1';
+    inputs?: Array<Record<string, unknown>>;
+  };
+  const CATALOG_RUN: StartedRun = { kind: 'video', adapterKey: 'kie-task-v1' };
+  const INPUT_LINK = 'https://media.example.supabase.co/storage/v1/object/sign/generation_inputs/user-1';
+
   async function startFromSource({
     blocks = [],
     callerId = 'user-1',
@@ -2285,6 +2294,7 @@ describe('a run started from someone else’s post', () => {
     source = SOURCE,
     posts,
     sourcePostId,
+    run = CATALOG_RUN,
     startCatalog = vi.fn(async () => ({
       predictionId: 'provider-task',
       generationId: 'generation-1',
@@ -2301,7 +2311,14 @@ describe('a run started from someone else’s post', () => {
     /** The post the start says it came from, where it says. */
     sourcePostId?: string;
     startCatalog?: ReturnType<typeof vi.fn>;
+    /** Which of the four starts the run's model is served by, and what its request holds for it. */
+    run?: StartedRun;
   } = {}) {
+    const started = { predictionId: 'provider-task', generationId: 'generation-1', remainingCredits: 50, cost: 10 };
+    const startImage = vi.fn(async () => started);
+    const startVideo = vi.fn(async () => started);
+    const startMotion = vi.fn(async () => started);
+    const resolveInputSource = vi.fn(async (...call: [unknown, string, string, { sourcePostId?: string | null }?]) => call[1]);
     // The service client: the source, the tables Remix reads, and the start's claim and lock.
     const stored = createStoredRows({ generations: [source], ...remixSourceTables(source, { blocks, ...(posts ? { posts } : {}) }) }, {
       claim_generation_start_request: () => 'claimed',
@@ -2317,11 +2334,12 @@ describe('a run started from someone else’s post', () => {
           headers: { 'Idempotency-Key': 'remix-start-1' },
         }),
         body: {
-          kind: 'video',
+          kind: run.kind,
           modelId: 'catalog-only-video',
           catalogRevision: 'catalog-v2',
           prompt: 'A lighthouse in a storm',
           settings: { duration: 5 },
+          ...(run.inputs ? { inputs: run.inputs } : {}),
           sourceGenerationId: source.id,
           ...(sourcePostId ? { sourcePostId } : {}),
         },
@@ -2335,13 +2353,13 @@ describe('a run started from someone else’s post', () => {
           catalog: {
             schemaVersion: 2,
             revision: 'catalog-v2',
-            defaults: { image: null, video: 'catalog-only-video', motion: null },
+            defaults: { image: null, video: null, motion: null, [run.kind]: 'catalog-only-video' },
             models: [],
           },
           operations: new Map([['catalog-only-video', {
             modelId: 'catalog-only-video',
-            kind: 'video',
-            adapterKey: 'kie-task-v1',
+            kind: run.kind,
+            adapterKey: run.adapterKey,
             providerModelMap: { default: 'provider/catalog-only-video' },
             adapterConfig: {},
             pricingStrategy: 'flat',
@@ -2362,9 +2380,15 @@ describe('a run started from someone else’s post', () => {
         })) as never,
         enforceRateLimit: vi.fn(async () => undefined) as never,
         startCatalog: startCatalog as never,
+        startImage: startImage as never,
+        startVideo: startVideo as never,
+        startMotion: startMotion as never,
+        // A motion run's clip is measured before it is priced: the link it was sent as, five seconds.
+        resolveInputSource: resolveInputSource as never,
+        probeInputDuration: vi.fn(async () => 5),
       },
     );
-    return { outcome, startCatalog };
+    return { outcome, startCatalog, startImage, startVideo, startMotion, resolveInputSource };
   }
 
   it('starts it as a remix of that post when Remix would hand the caller its recipe', async () => {
@@ -2411,6 +2435,58 @@ describe('a run started from someone else’s post', () => {
         sourceGenerationId: SOURCE.id,
         sourcePostId: LINK_POST_ID,
       }));
+    });
+
+    // Each of the four starts copies its creator's kept inputs under the post the run names, so the
+    // one the model's adapter picks has to be handed it: a start left without it is refused every
+    // file of an original shared by link.
+    it.each([
+      ['the catalog start', 'startCatalog', { kind: 'video', adapterKey: 'kie-task-v1' }],
+      ['the image start', 'startImage', { kind: 'image', adapterKey: 'image-v1' }],
+      ['the video start', 'startVideo', { kind: 'video', adapterKey: 'video-v1' }],
+      ['the motion start', 'startMotion', {
+        kind: 'motion',
+        adapterKey: 'motion-v1',
+        inputs: [
+          { slot: 'characterImage', kind: 'image', url: `${INPUT_LINK}/character.png?token=signed` },
+          { slot: 'referenceVideo', kind: 'video', url: `${INPUT_LINK}/reference.mp4?token=signed`, durationSeconds: 5 },
+        ],
+      }],
+    ] as const)('hands %s the post the run names', async (_label, startName, run) => {
+      const starts = await startFromSource({ ...shared, sourcePostId: LINK_POST_ID, run: run as StartedRun });
+
+      expect(starts.outcome).toMatchObject({ success: true, predictionId: 'provider-task' });
+      expect(starts[startName]).toHaveBeenCalledTimes(1);
+      expect(starts[startName]).toHaveBeenCalledWith(expect.objectContaining({
+        sourceGenerationId: SOURCE.id,
+        sourcePostId: LINK_POST_ID,
+      }));
+    });
+
+    // A motion run's clip is resolved once more before the start, to be measured for its price:
+    // a remix's restored clip is its creator's file, copied under the same post.
+    it('measures a motion run’s clip under the post the run names', async () => {
+      const clip = `${INPUT_LINK}/reference.mp4?token=signed`;
+      const { outcome, resolveInputSource } = await startFromSource({
+        ...shared,
+        sourcePostId: LINK_POST_ID,
+        run: {
+          kind: 'motion',
+          adapterKey: 'motion-v1',
+          inputs: [
+            { slot: 'characterImage', kind: 'image', url: `${INPUT_LINK}/character.png?token=signed` },
+            { slot: 'referenceVideo', kind: 'video', url: clip, durationSeconds: 5 },
+          ],
+        },
+      });
+
+      expect(outcome).toMatchObject({ success: true });
+      expect(resolveInputSource).toHaveBeenCalledWith(
+        { label: 'user-client' },
+        clip,
+        'user-1',
+        expect.objectContaining({ sourcePostId: LINK_POST_ID }),
+      );
     });
 
     // Someone who once held a link kept the creation's id. Its post was deleted and the creation

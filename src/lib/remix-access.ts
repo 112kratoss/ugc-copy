@@ -128,7 +128,8 @@ export type RemixAccessPurpose = 'remix' | 'reuse';
  * - `purchase`: by the creation alone, for the one caller that goes on to read the viewer's
  *   purchase of the post's recipe and hands over nothing without it
  *   (`generation-reference-copy-import.ts`). There the purchase is the key, not the link: a post
- *   moved to link-only keeps what its recipe's holders got. No other caller may ask this way.
+ *   moved to link-only keeps what its recipe's holders got. No other caller may ask this way,
+ *   and no other file may name the option: `link-only-purchase-access-guard.test.ts` fails for one.
  */
 export type RemixLinkOnlyAccess = 'post-id' | 'purchase';
 

@@ -26,11 +26,12 @@ export class SourceGenerationValidationError extends Error {
  * exist, someone's private one, and one shared by link whose link the start does not name
  * (`sourcePostId`) all get these words, so the answer never says which. Both clients show a
  * start's refusal as the server words it, an installed app from before `sourcePostId` included,
- * whose remix of a post shared by link is refused here until it updates: so the words say what a
- * person can do.
+ * whose remix of a post shared by link is refused here until it has the app's half: so the words
+ * say what a person can do now, which is the website. They name no app update: the server's half
+ * is live before the app's half reaches phones, and an app takes that update by itself.
  */
 export const SOURCE_NOT_FOUND =
-  'We can’t start from this original. It may be private or deleted. If it was shared with you by link, open the link at magicbooklet.com to remix it, or update the app and try again.';
+  'We can’t start from this original. It may be private or deleted. If it was shared with you by link, open the link at magicbooklet.com to remix it.';
 
 /**
  * The post a start says it came from (`sourcePostId` on every start route): a uuid, trimmed and in
