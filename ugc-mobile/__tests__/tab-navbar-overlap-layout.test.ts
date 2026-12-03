@@ -46,8 +46,10 @@ describe('tab navbar overlap layout', () => {
 
     // Hiding is MagicTabBar's job via the `hidden` prop so route fades keep one
     // stable navigation tree and do not reset the create menu's local state.
+    // Which routes cover it is one list (`TAB_ROUTES_COVERING_NAVIGATION`);
+    // `tabs-layout-scenes.test.tsx` draws the layout and reads `hidden` back.
     expect(source).toContain(
-      "hidden={props.state.routes[props.state.index]?.name === 'creator'}"
+      'hidden={tabRouteCoversNavigation(props.state.routes[props.state.index]?.name)}'
     );
     expect(source).not.toMatch(/\? null\s*:\s*<MagicTabBar/);
   });

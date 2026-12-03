@@ -212,13 +212,13 @@ export function ProfileDashboard({
   // leaves the tab (`lib/use-content-frame.tsx`).
   const { scale } = useWindowDimensions();
   const shell = useAppShell();
-  const { width } = shell.frame;
+  const { width, windowClass } = shell.frame;
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
   const tabBarRoom = tabContentBottomRoom(shell, bottomInset);
   // The grid's columns and slots at this width (`lib/profile-grid-layout.ts`):
   // what the warm-ups below decode for, and how many tiles a row holds.
-  const { columns: gridColumns, slotWidth } = profileGridLayout(width);
+  const { columns: gridColumns, slotWidth } = profileGridLayout(width, windowClass);
 
   const profileQuery = useQuery({
     queryKey: ['profile', user?.id],
@@ -836,17 +836,17 @@ function ProfileMediaList({
   const theme = useAppTheme();
   const listRef = useRef<FlashListRef<ProfileMediaCard>>(null);
   useScrollToTop(listRef);
-  const { width } = useContentFrame();
+  const { width, windowClass } = useContentFrame();
   // Three columns on a phone, as always; more in a wider frame, each tile about
   // a phone's (`lib/profile-grid-layout.ts`). A change of columns keeps the
   // reader's place through FlashList's own `maintainVisibleContentPosition`,
   // which this list leaves on, with rule 5 of `lib/keyed-masonry-layouts.ts`
   // drawing the tiles where its correction lands.
-  const gridLayout = profileGridLayout(width);
+  const gridLayout = profileGridLayout(width, windowClass);
   const { columns, tileWidth: cardWidth, tileHeight: cardHeight } = gridLayout;
   // The header and the empty state read across: in a wider window they sit in
   // the readable column, centred over the grid, lined up with its outer edges.
-  const readableWidth = readableColumnMaxWidth(width);
+  const readableWidth = readableColumnMaxWidth(width, windowClass);
   const readableColumn = readableWidth === null ? undefined : {
     width: '100%' as const,
     maxWidth: readableWidth + gridLayout.headerInset * 2,

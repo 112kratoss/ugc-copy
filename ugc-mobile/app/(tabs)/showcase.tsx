@@ -269,11 +269,11 @@ export default function ShowcaseScreen() {
   // The grid is laid out in the room the navigation leaves, not the window
   // (`lib/use-content-frame.tsx`).
   const shell = useAppShell();
-  const { width } = shell.frame;
+  const { width, windowClass } = shell.frame;
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
   const tabBarRoom = tabContentBottomRoom(shell, bottomInset);
-  const gridLayout = useMemo(() => getShowcaseGridLayout(width), [width]);
+  const gridLayout = useMemo(() => getShowcaseGridLayout(width, windowClass), [width, windowClass]);
   const feedRef = useRef<FlashListRef<ShowcaseMasonryCard>>(null);
   useScrollToTop(feedRef);
   // A block or hide made from a screen pushed over Explore takes posts out of

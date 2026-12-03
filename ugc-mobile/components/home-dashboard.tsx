@@ -178,7 +178,7 @@ export function HomeDashboard() {
   // Laid out in the room the navigation leaves the tab, not the window
   // (`lib/use-content-frame.tsx`).
   const shell = useAppShell();
-  const { width, height: frameHeight } = shell.frame;
+  const { width, height: frameHeight, windowClass } = shell.frame;
   const topInset = resolvedTopInset(insets.top);
   // Under the top bar's row: where the "New posts" pill floats, and where
   // Android's refresh circle and the refresh book come to rest.
@@ -188,10 +188,10 @@ export function HomeDashboard() {
   // Home's column (`lib/readable-column.ts`): a phone's page as it has always
   // been drawn, and on a foldable or a tablet that same page centred in the
   // frame, its pictures no taller than most of the frame's height.
-  const column = homeFeedColumn(width);
+  const column = homeFeedColumn(width, windowClass);
   const pageWidth = column.width;
   const isCompact = pageWidth < 390;
-  const mediaMaxHeight = feedMediaMaxHeight(width, frameHeight);
+  const mediaMaxHeight = feedMediaMaxHeight(width, frameHeight, windowClass);
   const feedRef = useRef<FlashListRef<HomeFeedCard>>(null);
   useScrollToTop(feedRef);
   // A block or hide made from a screen pushed over Home takes posts out of its

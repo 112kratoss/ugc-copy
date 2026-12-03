@@ -94,6 +94,7 @@ import {
 import { hydrateAiDataConsent } from '@/lib/ai-data-consent';
 import { hydrateContentPolicy } from '@/lib/content-policy';
 import { hydrateAppearancePreference, useResolvedColorScheme } from '@/lib/appearance';
+import { hydrateSidebarPreference } from '@/lib/sidebar-preference';
 import { markDisplayFontLoaded } from '@/lib/display-font-ready';
 import { SEARCH_ENTRANCE } from '@/lib/search-entrance';
 import { useNavigationBarSurface } from '@/lib/system-bars';
@@ -224,6 +225,12 @@ AppState.addEventListener('change', (state) => {
 // to Light on a dark phone never shows a dark first frame.
 const appearanceHydration = hydrateAppearancePreference();
 
+// Whether the sidebar was folded to the rail on a tablet or an unfolded phone
+// (lib/sidebar-preference.ts), read beside the Appearance choice and held for
+// by the same splash, so the tabs open on the navigation they were left with
+// and never swap the sidebar for the rail in front of anyone.
+const sidebarHydration = hydrateSidebarPreference();
+
 // Read at launch, so a person who has already allowed AI data sharing gets no
 // wait at all when they first tap Generate. The splash does not wait on it.
 void hydrateAiDataConsent();
@@ -275,7 +282,7 @@ export default AppMetricsRoot.wrap(RootLayout);
 function RootLayoutNav() {
   const reducedMotion = useReducedMotion();
   const [fontsLoaded, fontError] = useFonts({ BricolageGrotesque_700Bold, BricolageGrotesque_800ExtraBold });
-  const [appearanceReady, setAppearanceReady] = useState(false);
+  const [storedChoicesReady, setStoredChoicesReady] = useState(false);
   const scheme = useResolvedColorScheme();
   const theme = themes[scheme];
   // The first-open intro covers the app; screen readers skip what is beneath.
@@ -286,8 +293,8 @@ function RootLayoutNav() {
 
   useEffect(() => {
     let active = true;
-    void appearanceHydration.then(() => {
-      if (active) setAppearanceReady(true);
+    void Promise.all([appearanceHydration, sidebarHydration]).then(() => {
+      if (active) setStoredChoicesReady(true);
     });
     return () => {
       active = false;
@@ -298,12 +305,13 @@ function RootLayoutNav() {
   // Explore to open and the root to draw (lib/side-menu-host.ts).
   const [sideMenu] = useState(createSideMenuStore);
 
-  // The launch splash holds the app back until the faces and the stored
-  // appearance are in, as the native splash used to: the first screen never
-  // swaps fonts or schemes in front of anyone. A face that never arrives holds
+  // The launch splash holds the app back until the faces, the stored
+  // appearance and the sidebar's folded choice are in, as the native splash
+  // used to: the first screen never swaps fonts, schemes or navigation in
+  // front of anyone. A face that never arrives holds
   // it no longer than FONT_SPLASH_FALLBACK_MS.
   const [fontWaitOver, setFontWaitOver] = useState(false);
-  const shellReady = appearanceReady && (fontsLoaded || Boolean(fontError) || fontWaitOver);
+  const shellReady = storedChoicesReady && (fontsLoaded || Boolean(fontError) || fontWaitOver);
 
   // The screens below render before the faces load. Text drawn by then is in
   // the system face, and on Android stays so until it is drawn again: what is

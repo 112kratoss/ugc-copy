@@ -92,8 +92,17 @@ describe('the screen under an open reel', () => {
     expect(tabs).toContain('useSharedValue(navigation.isFocused() ? 0 : 1)');
     expect(tabs).toContain("navigation.addListener('focus', () => covered.set(0))");
     expect(tabs).toContain("navigation.addListener('blur', () => covered.set(1))");
-    expect(tabs.indexOf('<Animated.View style={[styles.fill, underlayStyle]}>')).toBeLessThan(tabs.indexOf('<Tabs'));
-    expect(tabs.indexOf('</Tabs>')).toBeLessThan(tabs.indexOf('</Animated.View>'));
+    // The navigator, with the dock, the rail or the sidebar its bar draws, is
+    // inside that view: the view holds `ShellTabs` once, and only `ShellTabs`
+    // renders `<Tabs>`.
+    const underlay = tabs.slice(
+      tabs.indexOf('<Animated.View style={[styles.fill, underlayStyle]}>'),
+      tabs.indexOf('</Animated.View>'),
+    );
+    expect(underlay).toContain('<ShellTabs />');
+    expect(tabs.split('<ShellTabs').length - 1).toBe(1);
+    expect(tabs.indexOf('<Tabs')).toBeGreaterThan(tabs.indexOf('function ShellTabs()'));
+    expect(tabs.slice(tabs.indexOf('function ShellTabs()'))).toContain('</Tabs>');
   });
 
   // The rule the tabs broke holds for any view over a list (`.claude/rules/mobile-runtime.md`): a new

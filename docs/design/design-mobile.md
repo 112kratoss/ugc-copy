@@ -86,8 +86,8 @@ Use the shared layers before writing anything local:
 - **Primitives:** `components/ui.tsx`.
 - **Motion:** `lib/motion.ts` (`MotionView`, `usePressMotion`, `useReducedMotion`, `useOverlayPresence`).
 - **Haptics:** `lib/haptics.ts`.
-- **Geometry:** `lib/hit-target.ts` for touch reach, `lib/safe-area.ts` for insets, `lib/tab-bar-layout.ts` for the dock's metrics, `lib/window-class.ts` for the window's class and the one two-pane rule (`windowHoldsTwoPanes`).
-- **Chrome:** `components/magic-tab-bar.tsx` (the dock), `magic-create-menu.tsx`, `home-side-menu.tsx`, `top-scrim.tsx`.
+- **Geometry:** `lib/hit-target.ts` for touch reach, `lib/safe-area.ts` for insets, `lib/tab-bar-layout.ts` for the dock's metrics, `lib/window-class.ts` for the window's class and the one two-pane rule (`windowHoldsTwoPanes`), `lib/app-shell-layout.ts` for the navigation's form and the content frame, `lib/side-rail-layout.ts` for the side rail's column.
+- **Chrome:** `components/magic-tab-bar.tsx` (the dock, and the side rail and sidebar it draws through `magic-side-rail.tsx`), `magic-create-menu.tsx`, `home-side-menu.tsx`, `top-scrim.tsx`.
 - **Overlays:** `components/overlay-host.tsx`, `action-sheet.tsx`, `dialog.tsx`, `sheet-chrome.tsx`, `native-menu.tsx` (the ••• menus; Android's is drawn by `anchored-menu.tsx`).
 - **Feeds and media:**
   - `components/feed-card-shell.tsx`, `home-feed-card.tsx`, `reel-chrome.tsx`;
@@ -332,7 +332,7 @@ Use `lucide-react-native`. A Babel plugin rewrites each import to that icon's ow
 
 ### The dock
 
-`components/magic-tab-bar.tsx` draws a floating dock with five places: Home, Explore, the coral Create disc, Alerts and Profile.
+In a window under 600pt wide, every phone held upright, `components/magic-tab-bar.tsx` draws a floating dock with five places: Home, Explore, the coral Create disc, Alerts and Profile.
 
 - Labels are always visible. The active tab takes the coral tint, and Alerts carries the unread badge.
 - **iOS** draws the dock in Liquid Glass where the OS has it, and otherwise a fill tinted from the content behind it. It honours Reduce Transparency.
@@ -341,13 +341,31 @@ Use `lucide-react-native`. A Babel plugin rewrites each import to that icon's ow
 - Credits (`(tabs)/pricing`) is a tab route with no dock button. The credits pill in Home's top bar opens it.
 - Don't add a destination to the dock without removing one.
 
+### The side rail and the sidebar
+
+From 600pt wide the navigation stands at the left of the tab screens in place of the dock. `lib/app-shell-layout.ts` picks the form, and `MagicTabBar` draws it through `components/magic-side-rail.tsx`. Under 600pt it is the dock, exactly as above: phones held upright never change.
+
+- **The rail**, 80pt wide, from 600pt: an unfolded foldable, a tablet in split view, a phone held sideways (too short for the sidebar's list, and the dock would take a quarter of its height). Each icon has its one-word label under it, as in Material's navigation rail, where the window has room for it (spacing, below).
+- **The sidebar**, 216pt wide, from 768pt wide and 480pt tall: a tablet either way up. The labels sit beside the icons, as on the web's sidebar. The button at its head folds it to the rail and opens it again, and the choice is kept on the device (`lib/sidebar-preference.ts`). A window too narrow for the sidebar shows the rail whatever the choice.
+- Both hold the same controls in the same order: the sidebar's fold button, Create with its running ring, Home, Explore, Alerts with its badge, Profile, and at the foot the side menu's button. Create leads, as a rail's main action does in Material. Its menu is the dock's (Create menu below).
+- **One column at two widths** (`lib/side-rail-layout.ts`). The icons keep their place when the sidebar folds: only the surface's width and the labels change, the labels crossfading over 240ms opening and 200ms folding, and a cut under Reduce Motion. The screen beside it is laid out once for its new width, at the start.
+- **The spacing fits the window** (`sideRailColumn`). The column takes the roomiest of four spacings that fits between the top the screens beside it start under (`resolvedTopInset`) and the system's bar at its foot as reported (`reportedBottomInset`: the dock's Android floor of 48 is for a bar that floats over the content, and the rail does not). Places stand 64pt apart, then 56, then 48 without the labels under the icons, then 44 with no space at either end. A tablet gets 64. A phone held sideways gets 48 (the Pixel 9a, 923 × 411) or 44 (a Galaxy S24, 780 × 360), and every control, the menu at the foot included, is on screen with no scroll. Every control is 44pt or more in every spacing, a screen reader names each place by its label in all of them, and the sidebar keeps its labels beside the icons.
+- **What covers it:** Create's workspace keeps the whole window (`CoversNavigation` in `app/(tabs)/creator.tsx`) and hides the rail the dock's way: invisible and inert, never unmounted. The routes that cover it are one list, `TAB_ROUTES_COVERING_NAVIGATION` (`lib/app-shell-layout.ts`), which the tabs layout reads for each scene's margin and for the bar's `hidden`, and which the frame guard holds to the routes that draw `CoversNavigation`. Pushed screens, the reel, sheets, the create menu and the side menu all open over the whole window.
+- The edge drag that opens the side menu starts at the screen's edge beside the rail, not on the rail.
+- TalkBack reads the rail before the screen. The rail's view stands 1pt above the window because Android orders siblings by their left edge, then their top, and the screens' container is as tall as the rail and wider.
+- **Why not the platform's own:**
+  - React Navigation's `tabBarPosition: 'left'` sets every scene beside the bar, Create's included, so Create could not cover it without laying every mounted scene out again at each open.
+  - Expo Router's native tabs offer UIKit's sidebar (`sidebarAdaptable`, through react-native-screens 4.23), but only on iPadOS. They have no Material navigation rail on Android, and they would replace the dock on phones too, with no room for the Create disc and its ring.
+  - So the rail is JavaScript, and it ships by OTA.
+
 ### The content frame
 
 Tab screens are laid out in the **content frame**, the room the navigation leaves them, never in the window. `lib/app-shell-layout.ts` answers it (`appShellFor`): the navigation's form, the width it takes at the side, the frame, and the room a tab screen keeps free at its bottom (`tabContentBottomRoom`, the dock's own numbers beside the dock). The tabs layout provides it, and a screen reads it with `useContentFrame()` (`lib/use-content-frame.tsx`); `useReadableColumn` and `Screen` read it too. Outside the tabs (a pushed screen, the reel, a sheet) the frame is the window.
 
-- Until the side rail (the foldables and tablets plan's W1) the navigation is the dock at every width, so the frame is the whole window and nothing moves.
+- Beside the dock the frame is the whole window. Beside the rail or the sidebar it is the window less their width, which includes the left safe-area inset they pad. A tab screen there keeps only the bottom inset free at its foot (`tabContentBottomRoom`).
+- `AppShellProvider` (`lib/app-shell-provider.tsx`) provides it from the window, the left inset and the sidebar choice. `lib/use-content-frame.tsx`, which the screens import, has no native imports, so a screen's tests load it as it is.
 - A tab screen still reads the window for the text size (`fontScale`) and the pixel density (`scale`), and for anything in the window's coordinates (`measureInWindow`). `__tests__/tab-screens-read-content-frame.test.ts` fails any other window read on a tab screen.
-- What a tab screen opens over the whole window keeps the window: the reel and its zoom, sheets, menus, the side menu and the dock itself.
+- What a tab screen opens over the whole window keeps the window: the reel and its zoom, sheets, menus, the side menu and the navigation itself (the dock, the rail, the sidebar).
 
 ### Create menu
 
