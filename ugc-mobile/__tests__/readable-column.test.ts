@@ -213,7 +213,11 @@ describe('the feed picture cap', () => {
     const rail = source('components/home-context-rail.tsx');
     // A pane of its own, which leaves the status bar's tap to the feed.
     expect(rail).toContain('scrollsToTop={false}');
-    expect(rail).toContain('role="region"');
+    // Its name is said with its first heading, where a reader enters it: neither
+    // reader speaks a scroll view's label, and `region` has no trait on iOS
+    // (#1025's review, finding 7; `home-context-rail.test.tsx` hears it).
+    expect(rail).not.toContain('role="region"');
+    expect(rail).toContain('accessibilityLabel={spokenTitle(title, first)}');
   });
 });
 
