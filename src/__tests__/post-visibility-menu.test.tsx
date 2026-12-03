@@ -49,9 +49,13 @@ describe('PostVisibilityMenu', () => {
 
   it('names a post shared by link in two words on the small trigger, and in full on the large one', () => {
     // A Studio card's linked-post box is about 200px wide: spelled out, the name lay over the
-    // box's label and title (owner, 2026-12-03). The accessible name stays whole on both.
+    // box's label and title (owner, 2026-12-03). The small trigger's accessible name holds the
+    // words on show, then the whole name; the other two choices read the same at both sizes.
     const view = render(<PostVisibilityMenu value="unlisted" onChange={vi.fn()} label="Visibility of Sunset" size="sm" />);
-    expect(screen.getByRole('button', { name: 'Visibility of Sunset: Anyone with the link' })).toHaveTextContent(/^Link only$/);
+    expect(screen.getByRole('button', { name: 'Visibility of Sunset: Link only (Anyone with the link)' }))
+      .toHaveTextContent(/^Link only$/);
+    view.rerender(<PostVisibilityMenu value="private" onChange={vi.fn()} label="Visibility of Sunset" size="sm" />);
+    expect(screen.getByRole('button', { name: 'Visibility of Sunset: Private' })).toHaveTextContent(/^Private$/);
 
     view.rerender(<PostVisibilityMenu value="unlisted" onChange={vi.fn()} label="Visibility of Sunset" />);
     expect(screen.getByRole('button', { name: 'Visibility of Sunset: Anyone with the link' })).toHaveTextContent(/^Anyone with the link$/);

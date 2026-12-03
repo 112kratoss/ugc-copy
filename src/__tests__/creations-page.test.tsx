@@ -868,10 +868,10 @@ describe('CreationsPage', () => {
     expect(copied.pathname).toBe('/showcase/post-share-1');
 
     // The card is a posted creation's now: its badge and its visibility control, both under the
-    // short name (the control's whole name is its accessible one), and no second Share link.
+    // short name (the control's accessible name adds the whole one), and no second Share link.
     const card = await screen.findByTestId('creation-card-gen-share-1');
     await waitFor(() => expect(within(card).getAllByText('Link only')).toHaveLength(2));
-    expect(within(card).getByRole('button', { name: 'Visibility of Lantern at dusk: Anyone with the link' }))
+    expect(within(card).getByRole('button', { name: 'Visibility of Lantern at dusk: Link only (Anyone with the link)' }))
       .toHaveTextContent(/^Link only$/);
     fireEvent.click(screen.getByRole('button', { name: 'More actions for Lantern at dusk' }));
     const menu = await screen.findByRole('menu', { name: 'More actions for Lantern at dusk' });

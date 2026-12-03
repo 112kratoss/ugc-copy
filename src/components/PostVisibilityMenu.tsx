@@ -150,6 +150,12 @@ export default function PostVisibilityMenu({
     ? 'px-3 py-2 text-xs font-medium'
     : 'px-3.5 py-2 text-sm font-medium';
   const CurrentIcon = current.Icon;
+  // The small trigger sits in a Studio card's linked-post box, about 200px wide: spelled out,
+  // "Anyone with the link" lay over the box's label and title (owner, 2026-12-03), so it shows
+  // the short name. Its accessible name starts from the words on show, so a voice command that
+  // says them finds it (WCAG 2.5.3), and adds the whole name where the two differ.
+  const shownName = size === 'sm' ? current.shortLabel : current.label;
+  const spokenName = shownName === current.label ? current.label : `${shownName} (${current.label})`;
 
   return (
     <div ref={rootRef} className="relative inline-flex">
@@ -159,7 +165,7 @@ export default function PostVisibilityMenu({
         aria-haspopup="menu"
         aria-expanded={isOpen}
         aria-controls={isOpen ? menuId : undefined}
-        aria-label={`${label}: ${current.label}`}
+        aria-label={`${label}: ${spokenName}`}
         disabled={isInert}
         onClick={() => (isOpen ? close(false) : open())}
         onKeyDown={(event) => {
@@ -175,10 +181,7 @@ export default function PostVisibilityMenu({
         ) : (
           <CurrentIcon className="h-4 w-4" aria-hidden="true" />
         )}
-        {/* The small trigger sits in a Studio card's linked-post box, about 200px wide: spelled
-            out, "Anyone with the link" lay over the box's label and title (owner, 2026-12-03).
-            Its accessible name and the menu keep the whole name. */}
-        <span className="whitespace-nowrap">{size === 'sm' ? current.shortLabel : current.label}</span>
+        <span className="whitespace-nowrap">{shownName}</span>
         <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
       </button>
 
