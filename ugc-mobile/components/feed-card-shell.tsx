@@ -1,5 +1,5 @@
 import { MoreVertical } from 'lucide-react-native';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { NativeMenuTrigger } from '@/components/native-menu';
@@ -293,24 +293,34 @@ export function FeedCardShell({
 
 export function FeedCardAction({
   accessibilityLabel,
+  controlRef,
   disabled,
   icon,
   label,
   loading,
   onPress,
+  selected,
   tone,
 }: {
   accessibilityLabel: string;
+  /** The control itself, for a host that moves focus back to it (Home's thread beside the feed). */
+  controlRef?: Ref<View>;
   disabled?: boolean;
   icon: ReactNode;
   label?: string;
   /** Swaps the glyph for a spinner and blocks repeat taps while a request is in flight. */
   loading?: boolean;
   onPress: () => void;
+  /**
+   * Set where the action is a toggle: true while what it opens is open beside
+   * the card (the comments beside Home's feed), drawn coral on the selected
+   * tint and said as selected. Left out, the action is the button it always was.
+   */
+  selected?: boolean;
   tone?: 'default' | 'primary' | 'success' | 'warning' | 'commerce';
 }) {
   const theme = useAppTheme();
-  const labelColor = tone === 'primary'
+  const labelColor = selected ? theme.colors.primary : tone === 'primary'
     ? theme.colors.primary
     : tone === 'success'
       ? theme.colors.success
@@ -324,9 +334,12 @@ export function FeedCardAction({
   return (
     <MotionView style={motion.animatedStyle}>
       <Pressable
+        ref={controlRef}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
-        accessibilityState={{ disabled: Boolean(disabled || loading), busy: Boolean(loading) }}
+        accessibilityState={selected === undefined
+          ? { disabled: Boolean(disabled || loading), busy: Boolean(loading) }
+          : { disabled: Boolean(disabled || loading), busy: Boolean(loading), selected }}
         disabled={disabled || loading}
         onPress={onPress}
         onPressIn={motion.onPressIn}
@@ -336,7 +349,8 @@ export function FeedCardAction({
           minWidth: label ? 56 : 44,
           borderRadius: appTheme.radii.pill,
           borderWidth: 1,
-          borderColor: theme.colors.border,
+          borderColor: selected ? theme.colors.primary : theme.colors.border,
+          ...(selected ? { backgroundColor: theme.colors.selected } : null),
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'center',

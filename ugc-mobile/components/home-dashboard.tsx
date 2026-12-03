@@ -7,11 +7,16 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { AccessibilityInfo, ActivityIndicator, Dimensions, Linking, Platform, Pressable, Share, Text, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CommentsSheet } from '@/components/comments-sheet';
 import { SetupReopen } from '@/components/setup-reopen';
 import { FeedFeedbackSheet } from '@/components/feed-feedback-sheet';
 import { FeedEndFooter, FeedLoadMoreErrorFooter } from '@/components/feed-pagination-footer';
 import { FeedUndoNotice, type FeedUndoNoticeModel } from '@/components/feed-undo-notice';
+import {
+  createHomeCommentsCrossing,
+  HomeCommentsPane,
+  HomeRailSlot,
+  type HomeCommentsCloseReason,
+} from '@/components/home-comments-pane';
 import { HomeContextRail } from '@/components/home-context-rail';
 import { GuestMergeBanner } from '@/components/guest-merge-banner';
 import { HomeFeedCardView } from '@/components/home-feed-card';
@@ -51,6 +56,8 @@ import { takeOffHomeShelf } from '@/lib/home-shelf-cache';
 import { homeShelfGuestReturnTo, isHomeShelfInView, readHomeShelfItems } from '@/lib/home-shelf-view-model';
 import { createHomeFeedPlaybackController } from '@/lib/home-feed-playback';
 import { feedMediaMaxHeight, homeColumnPlace, homeFeedColumn, homePanes } from '@/lib/readable-column';
+import { homeCommentsPlace, homeFeedSnapshot, homeThreadPostLeftFeed, type HomeFeedSnapshot } from '@/lib/home-comments-pane';
+import { useTabSelected } from '@/lib/use-tab-selected';
 import { createFeedVideoActivationStore, FeedVideoActivationContext } from '@/lib/feed-video-activation';
 import { useAppForeground } from '@/lib/app-foreground';
 import { buildFeedFeedbackMenu, canHideFeedCreator, isOwnFeedPost } from '@/lib/feed-feedback-menu';
@@ -205,7 +212,24 @@ export function HomeDashboard() {
   // is going while the rail's library loads or has failed.
   const [railListsRunsSaid, setRailListsRuns] = useState(false);
   const railListsRuns = railShown && railListsRunsSaid;
-  const place = homeColumnPlace(column, width, panes, railDrawn);
+  // The post whose thread is open, and the reply it was opened on (a sign-in's way back).
+  const [commentsItem, setCommentsItem] = useState<ShowcaseFeedItem | null>(null);
+  const [commentsReplyToId, setCommentsReplyToId] = useState<string | null>(null);
+  // In two panes a post's comments open in the rail's place, beside the post
+  // (`HomeCommentsPane`, W4 of the foldables and tablets plan); in one pane
+  // they are the comments sheet, as on a phone.
+  const commentsPanel = panes.panes === 2;
+  const commentsBeside = commentsPanel && commentsItem !== null;
+  // The thread's post as the cards read it: only beside the feed, so a phone's
+  // cards are handed nothing new and never drawn again for a sheet.
+  const openThreadId = commentsPanel ? commentsItem?.id ?? null : null;
+  // The thread takes the rail's place, so the pair's place holds while it is
+  // open, drawn rail or not: the column never moves as it opens.
+  const place = homeColumnPlace(column, width, panes, railDrawn || commentsBeside);
+  // What floats over the feed floats over the column beside the rail or the thread.
+  const columnBeside = railShown || commentsBeside;
+  // The value the rail and the thread cross on (`createHomeCommentsCrossing`).
+  const [commentsCrossing] = useState(createHomeCommentsCrossing);
   const pageWidth = column.width;
   const isCompact = pageWidth < 390;
   const mediaMaxHeight = feedMediaMaxHeight(width, frameHeight, windowClass);
@@ -318,8 +342,6 @@ export function HomeDashboard() {
     dispatchPlaybackCandidates();
   }, [dispatchPlaybackCandidates, dispatchPlaybackItems]);
   const [feedbackItem, setFeedbackItem] = useState<ShowcaseFeedItem | null>(null);
-  const [commentsItem, setCommentsItem] = useState<ShowcaseFeedItem | null>(null);
-  const [commentsReplyToId, setCommentsReplyToId] = useState<string | null>(null);
   // The remix request runs before we know where it lands, so the tapped card
   // owns the spinner until navigation takes over.
   const [remixingItemId, setRemixingItemId] = useState<string | null>(null);
@@ -576,6 +598,63 @@ export function HomeDashboard() {
       router.setParams({ comments: undefined, replyTo: undefined } as never);
     })();
   }, [api, feedItems, requestedCommentsPostId, requestedReplyToId]);
+
+  // Each card's comment control beside the feed, by post: where focus comes
+  // back to when the reader closes the thread. A recycled cell's control
+  // leaves the map only if it is still the one held for its post.
+  const commentControlsRef = useRef(new Map<string, View>());
+  const registerCommentControl = useCallback((postId: string, node: View | null) => {
+    if (!node) return undefined;
+    const controls = commentControlsRef.current;
+    controls.set(postId, node);
+    return () => {
+      if (controls.get(postId) === node) controls.delete(postId);
+    };
+  }, []);
+
+  const closeComments = (reason: HomeCommentsCloseReason) => {
+    const postId = commentsItem?.id ?? null;
+    setCommentsReplyToId(null);
+    setCommentsItem(null);
+    // The reader's own close beside the feed hands focus back to the control
+    // that opened the thread. A sign-in asked for from the thread pushes a
+    // screen that takes focus; the sheet's closes are as they always were.
+    if (!commentsPanel || !postId || reason === 'thread') return;
+    const control = commentControlsRef.current.get(postId);
+    if (!control) return;
+    try {
+      AccessibilityInfo.sendAccessibilityEvent(control, 'focus');
+    } catch {
+      // No screen reader API here (a focused test): the control is still there.
+    }
+  };
+
+  // Another tab chosen closes the thread beside the feed: Home comes back
+  // without it. A screen pushed over Home (a post's page, a profile) leaves
+  // the tab chosen, and the thread waits under it.
+  const tabSelected = useTabSelected();
+  useEffect(() => {
+    if (tabSelected || !commentsPanel) return;
+    setCommentsReplyToId(null);
+    setCommentsItem(null);
+  }, [commentsPanel, tabSelected]);
+
+  // The thread's post leaving the feed's data closes it beside the feed:
+  // deleted, hidden, its creator blocked. A refresh, which ranks the first
+  // page afresh, does not (`homeThreadPostLeftFeed`).
+  const feedSnapshot = useMemo(
+    () => homeFeedSnapshot(feedQuery.data?.pages.length, feedItems),
+    [feedItems, feedQuery.data?.pages.length],
+  );
+  const lastFeedSnapshotRef = useRef<HomeFeedSnapshot | null>(null);
+  useEffect(() => {
+    const before = lastFeedSnapshotRef.current;
+    lastFeedSnapshotRef.current = feedSnapshot;
+    if (!commentsPanel || !commentsItem) return;
+    if (!homeThreadPostLeftFeed(before, feedSnapshot, commentsItem.id)) return;
+    setCommentsReplyToId(null);
+    setCommentsItem(null);
+  }, [commentsItem, commentsPanel, feedSnapshot]);
 
   // With the viewer's id, so their own recipe reads "Your recipe" (`homeRecipeChip`).
   const cards = useMemo(() => buildHomeFeedCards(feedItems, undefined, user?.id ?? null), [feedItems, user?.id]);
@@ -1291,6 +1370,14 @@ export function HomeDashboard() {
           onSaved: (isSaved) => recordFeedEvent(card.item, isSaved ? 'save' : 'unsave'),
         })}
         onComments={() => {
+          // Beside the feed the control is a toggle: its own post's thread
+          // closes (focus is on the control already), another post's swaps in,
+          // and a written post's opens there too, beside the post.
+          if (commentsPanel) {
+            setCommentsReplyToId(null);
+            setCommentsItem(openThreadId === card.item.id ? null : card.item);
+            return;
+          }
           if (getHomeFeedCardOpenTarget(card) === 'post') {
             openCard(card, { comments: true });
             return;
@@ -1298,6 +1385,8 @@ export function HomeDashboard() {
           setCommentsReplyToId(null);
           setCommentsItem(card.item);
         }}
+        commentsOpen={commentsPanel ? openThreadId === card.item.id : undefined}
+        onCommentControlRef={commentsPanel ? (node) => registerCommentControl(card.item.id, node) : undefined}
         onRemix={() => void remixItem(card.item)}
         remixLoading={remixingItemId === card.item.id}
         onShare={() => void shareItem(card.item)}
@@ -1507,9 +1596,10 @@ export function HomeDashboard() {
           scroll, pull to refresh and scroll-to-top stay the column's. Mounted
           only in two panes, so a phone never runs its readers. */}
       {panes.panes === 2 ? (
-        <View
-          pointerEvents="box-none"
-          style={{ position: 'absolute', top: 0, bottom: 0, left: panes.railLeft, width: panes.railWidth }}
+        <HomeRailSlot
+          crossing={commentsCrossing}
+          place={{ left: panes.railLeft, width: panes.railWidth }}
+          covered={commentsBeside}
         >
           <HomeContextRail
             topInset={topInset}
@@ -1517,10 +1607,24 @@ export function HomeDashboard() {
             onDrawnChange={setRailDrawn}
             onListsRunsChange={setRailListsRuns}
           />
-        </View>
+        </HomeRailSlot>
       ) : null}
 
       <TopScrim topInset={topInset} />
+
+      {/* A post's comments. In two panes, in the rail's place beside the post,
+          over the top scrim, which would shade its top: a pane of its own that
+          does not scroll under the scrim as the feed does. In one pane, the
+          comments sheet, hosted at the root (`Overlay`). One host for both,
+          so a fold keeps the one thread and its draft. */}
+      <HomeCommentsPane
+        item={commentsItem}
+        replyToId={commentsReplyToId}
+        place={homeCommentsPlace(panes, topInset)}
+        crossing={commentsCrossing}
+        inFront={isFocused}
+        onClose={closeComments}
+      />
 
       {/* What floats over the feed floats over its column: the frame in one
           pane, as before, and the column beside a drawn rail. Always here, so
@@ -1533,8 +1637,8 @@ export function HomeDashboard() {
           position: 'absolute',
           top: 0,
           bottom: 0,
-          left: railShown ? place.left : 0,
-          right: railShown ? place.right : 0,
+          left: columnBeside ? place.left : 0,
+          right: columnBeside ? place.right : 0,
           zIndex: 10,
         }}
       >
@@ -1575,24 +1679,6 @@ export function HomeDashboard() {
         viewerKind={user ? 'member' : 'guest'}
         visible={Boolean(feedbackItem)}
       />
-
-      {commentsItem ? (
-        <CommentsSheet
-          key={commentsItem.id}
-          authReturnTo="/(tabs)/index"
-          postId={commentsItem.id}
-          postCreatorId={commentsItem.creator.id}
-          postTitle={commentsItem.title}
-          commentCount={commentsItem.commentCount}
-          deliveryId={commentsItem.recommendation?.deliveryId ?? null}
-          initialReplyToId={commentsReplyToId}
-          onClose={() => {
-            setCommentsReplyToId(null);
-            setCommentsItem(null);
-          }}
-          visible
-        />
-      ) : null}
 
       <UnlockRemixPrompt
         authReturnTo={unlockRemixItem ? `/post/${unlockRemixItem.id}` : undefined}

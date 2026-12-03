@@ -33,8 +33,17 @@ describe('comment authentication return integration', () => {
       /const actionCallbacksFor = \(item: ImmersivePreviewItem\)[\s\S]*?openItem\(item, \{ comments: true \}\)/
     );
     expect(profileFeedSource).toContain('{...actionCallbacksFor(activeItem)}');
-    expect(homeSource).toContain('<CommentsSheet');
+    // Home's thread host draws the comments sheet in one pane and the same
+    // thread as a panel beside the feed in two (W4); Profile keeps the sheet.
+    const paneSource = readFileSync('components/home-comments-pane.tsx', 'utf8');
+    expect(homeSource).toContain('<HomeCommentsPane');
+    expect(paneSource).toContain("presentation={panel ? 'panel' : 'sheet'}");
     expect(profileFeedSource).toContain('<CommentsSheet');
+    // In one pane a written post still opens its attached thread and media the
+    // sheet; only beside the feed does the panel take both, before either.
+    expect(homeSource).toMatch(
+      /onComments=\{\(\) => \{[\s\S]*?if \(commentsPanel\) \{[\s\S]*?return;\s*\}\s*if \(getHomeFeedCardOpenTarget\(card\) === 'post'\) \{\s*openCard\(card, \{ comments: true \}\);\s*return;\s*\}\s*setCommentsReplyToId\(null\);\s*setCommentsItem\(card\.item\);/
+    );
   });
 
   it('consumes comment and reply return params in the immersive viewer', () => {
@@ -53,7 +62,10 @@ describe('comment authentication return integration', () => {
     expect(source).toContain('useLocalSearchParams');
     expect(source).toContain('setCommentsReplyToId(requestedReplyToId)');
     expect(source).toContain('setCommentsItem(target)');
-    expect(source).toContain('authReturnTo="/(tabs)/index"');
+    // The thread host Home draws, sheet or panel, returns a sign-in to Home.
+    const paneSource = readFileSync('components/home-comments-pane.tsx', 'utf8');
+    expect(source).toContain('<HomeCommentsPane');
+    expect(paneSource).toContain('authReturnTo="/(tabs)/index"');
   });
 
   it('updates viewer comment counts locally instead of reranking the source feed', () => {

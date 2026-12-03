@@ -379,19 +379,24 @@ describe("Home's thread beside the feed", () => {
     vi.useFakeTimers();
     const { tree, update } = mountPane();
 
-    renderer.act(() => vi.advanceTimersByTime(239));
+    renderer.act(() => { vi.advanceTimersByTime(239); });
     expect(mocks.sendAccessibilityEvent).not.toHaveBeenCalled();
-    renderer.act(() => vi.advanceTimersByTime(1));
+    renderer.act(() => { vi.advanceTimersByTime(1); });
     expect(mocks.sendAccessibilityEvent).toHaveBeenCalledWith({ host: 'text', label: 'Comments on Neon koi a' }, 'focus');
 
+    // The swap keeps the header's view and names the new post in it; focus goes there again.
+    const headingNode = mocks.sendAccessibilityEvent.mock.calls[0][0];
     update({ item: post('b') });
-    renderer.act(() => vi.advanceTimersByTime(240));
-    expect(mocks.sendAccessibilityEvent).toHaveBeenLastCalledWith({ host: 'text', label: 'Comments on Neon koi b' }, 'focus');
+    expect(heading(tree)[0].props.accessibilityLabel).toBe('Comments on Neon koi b');
+    renderer.act(() => { vi.advanceTimersByTime(239); });
+    expect(mocks.sendAccessibilityEvent).toHaveBeenCalledTimes(1);
+    renderer.act(() => { vi.advanceTimersByTime(1); });
     expect(mocks.sendAccessibilityEvent).toHaveBeenCalledTimes(2);
+    expect(mocks.sendAccessibilityEvent.mock.calls[1]).toEqual([headingNode, 'focus']);
 
     // A sheet's focus is the sheet's own.
     update({ place: null });
-    renderer.act(() => vi.advanceTimersByTime(1000));
+    renderer.act(() => { vi.advanceTimersByTime(1000); });
     expect(mocks.sendAccessibilityEvent).toHaveBeenCalledTimes(2);
 
     renderer.act(() => tree.unmount());
@@ -405,7 +410,7 @@ describe("Home's thread beside the feed", () => {
     expect(mocks.timings[0].config).toMatchObject({ toValue: 1, duration: 0 });
     const look = flatStyle(surface(tree).props.style);
     expect(look.transform[0].translateX).toEqual({ interpolates: crossing, config: { inputRange: [0, 1], outputRange: [0, 0] } });
-    renderer.act(() => vi.advanceTimersByTime(0));
+    renderer.act(() => { vi.advanceTimersByTime(0); });
     expect(mocks.sendAccessibilityEvent).toHaveBeenCalledWith({ host: 'text', label: 'Comments on Neon koi a' }, 'focus');
 
     renderer.act(() => tree.unmount());
