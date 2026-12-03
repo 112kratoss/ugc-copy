@@ -286,8 +286,11 @@ include ':app'`;
   it('excludes RevenueCat Amazon billing code from the Google Play-only binary', () => {
     const appJson = JSON.parse(readFileSync(join(projectRoot, 'app.json'), 'utf8'));
     const inAppPurchaseSource = readFileSync(join(projectRoot, 'lib/iap.ts'), 'utf8');
+    // The patch is cut for the exact version installed, so a bump without a re-cut fails here.
+    const packageJson = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'));
+    const purchasesVersion = packageJson.dependencies['react-native-purchases'];
     const purchasesPatch = readFileSync(
-      join(projectRoot, 'patches/react-native-purchases+10.1.0.patch'),
+      join(projectRoot, `patches/react-native-purchases+${purchasesVersion}.patch`),
       'utf8'
     );
 
