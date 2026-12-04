@@ -31,8 +31,18 @@
 -- creator name) are asked when a post goes public, not while it is link-only.
 -- A recipe that reaches public from a link-only post already published is
 -- graded there: one that fails goes back to a draft, as a draft from a private
--- post stays one. The services refuse that save first when the recipe has
--- holders, so a selling recipe is not taken off sale by a visibility change.
+-- post stays one, and it has no exception for a recipe people bought. That
+-- demotion is the backstop, not the path: both saves (post-update-service.ts,
+-- showcase-publish-service.ts) grade a link-only post's recipe on offer before
+-- they make the post public, sold or not, and refuse the save with the
+-- listing's message, so the post stays link-only and its recipe keeps
+-- selling. The trigger is reached only by a write that got past them (another
+-- path, or the TypeScript and SQL graders disagreeing), and then the rule it
+-- keeps is the listing's: a recipe that fails the listing rules is not listed
+-- publicly, whoever bought it. Its buyers keep what they bought (reads of a
+-- bought recipe go by the purchase row), and nobody new buys it until its
+-- creator fixes it. Skipping the demotion for a sold recipe would instead put
+-- an ungraded recipe in the marketplace on the strength of one sale by link.
 --
 -- No stored row is written. A recipe saved on a link-only post before this
 -- file (production wrote its first unlisted post on 2026-12-03) stays a draft

@@ -12,7 +12,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(37);
+select plan(43);
 
 -- ─── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -52,7 +52,10 @@ values
    'private', 'text', 'external', 'text', 'Private recipe fixture post', 'A body long enough to read as real public content.'),
   -- 5: private, hidden by moderation.
   ('b5d50005-0000-4000-8000-000000000005'::uuid, 'a5d50001-0000-4000-8000-000000000001'::uuid,
-   'private', 'text', 'external', 'text', 'Hidden recipe fixture post', 'A body long enough to read as real public content.');
+   'private', 'text', 'external', 'text', 'Hidden recipe fixture post', 'A body long enough to read as real public content.'),
+  -- 6: private, with a paid recipe short of the listing rules. Sold from its link, then made public.
+  ('b5d50006-0000-4000-8000-000000000006'::uuid, 'a5d50001-0000-4000-8000-000000000001'::uuid,
+   'private', 'text', 'external', 'text', 'Sold ungraded recipe fixture post', 'A body long enough to read as real public content.');
 
 update public.posts set review_status = 'hidden'
 where id = 'b5d50005-0000-4000-8000-000000000005'::uuid;
@@ -82,7 +85,12 @@ values
   ('c5d50005-0000-4000-8000-000000000005'::uuid, 'b5d50005-0000-4000-8000-000000000005'::uuid,
    'a5d50001-0000-4000-8000-000000000001'::uuid, 'paid', 'draft', 'Hidden recipe fixture post',
    'Its post is hidden in review.', 'A preview long enough to satisfy the marketplace quality gate.',
-   'A hidden prompt that is long enough to count as a real resource.', 500);
+   'A hidden prompt that is long enough to count as a real resource.', 500),
+  -- Its prompt is too short to count as a resource, as the third's is.
+  ('c5d50006-0000-4000-8000-000000000006'::uuid, 'b5d50006-0000-4000-8000-000000000006'::uuid,
+   'a5d50001-0000-4000-8000-000000000001'::uuid, 'paid', 'draft', 'Sold ungraded recipe fixture post',
+   'Sold by link before it was ever graded.', 'A preview long enough to satisfy the marketplace quality gate.',
+   'too short', 500);
 
 create function pg_temp.status(p_bundle_id uuid)
 returns text
@@ -387,6 +395,64 @@ select is(
 select ok(
   not pg_temp.listable('c5d50003-0000-4000-8000-000000000003'::uuid),
   'and that recipe is not listed'
+);
+
+-- ─── A sold recipe that fails the listing rules, on the way to public ───────
+--
+-- The backstop under the services (PR 1031's review, findings 1 and 2). Both
+-- saves grade a link-only post's recipe on offer before they make the post
+-- public and refuse the save, so the post stays link-only and keeps selling
+-- (post-update-service.ts, showcase-publish-service.ts). If a write reaches
+-- the trigger anyway (another path, or the two graders disagreeing), a recipe
+-- that fails the listing rules is still not listed, sold or not: it is a
+-- draft until fixed, and whoever bought it keeps it.
+
+update public.posts set visibility = 'unlisted'
+where id = 'b5d50006-0000-4000-8000-000000000006'::uuid;
+
+select is(
+  pg_temp.status('c5d50006-0000-4000-8000-000000000006'::uuid),
+  'published',
+  'a paid recipe short of the listing rules is on offer from its link'
+);
+select is(
+  public.unlock_post_resource_bundle_with_credits(
+    'a5d50003-0000-4000-8000-000000000003'::uuid,
+    'b5d50006-0000-4000-8000-000000000006'::uuid,
+    500
+  )->>'status',
+  'completed',
+  'and is bought through it'
+);
+
+update public.posts set visibility = 'public'
+where id = 'b5d50006-0000-4000-8000-000000000006'::uuid;
+
+select is(
+  pg_temp.status('c5d50006-0000-4000-8000-000000000006'::uuid),
+  'draft',
+  'a sold recipe short of the listing rules is a draft once its post is public'
+);
+select ok(
+  not pg_temp.listable('c5d50006-0000-4000-8000-000000000006'::uuid)
+  and not pg_temp.in_marketplace('c5d50006-0000-4000-8000-000000000006'::uuid),
+  'so it is not listed: a sale does not carry it past the listing rules'
+);
+select is(
+  (select count(*)::int from public.post_resource_bundle_purchases
+   where bundle_id = 'c5d50006-0000-4000-8000-000000000006'::uuid
+     and buyer_user_id = 'a5d50003-0000-4000-8000-000000000003'::uuid),
+  1,
+  'its buyer keeps the purchase'
+);
+select is(
+  public.unlock_post_resource_bundle_with_credits(
+    'a5d50002-0000-4000-8000-000000000002'::uuid,
+    'b5d50006-0000-4000-8000-000000000006'::uuid,
+    500
+  )->>'status',
+  'not_found',
+  'and nobody new can buy it until it passes'
 );
 
 -- ─── A retired recipe stays retired ─────────────────────────────────────────
