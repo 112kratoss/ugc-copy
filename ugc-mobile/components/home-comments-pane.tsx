@@ -44,9 +44,16 @@ const SHEET_HOST = { position: 'absolute', width: 0, height: 0 } as const;
 /** Why the thread closed: the reader's close, Back, or the thread itself (a sign-in it asked for, the sheet's own closes). */
 export type HomeCommentsCloseReason = 'control' | 'back' | 'thread';
 
+// mobile-runtime.md: a value the native driver animates is its own from the
+// first value. A change of posture sets this one from JS (`setValue`), and
+// before its first native animation that would reach the rail and the panel
+// through setNativeProps, which Fabric applies again at every later layout,
+// over what the native driver has drawn since (as `sheet-chrome`'s values).
+const NATIVE_FROM_THE_START = { useNativeDriver: true };
+
 /** The value the rail and the panel cross on: 0 with the rail in view, 1 with the panel. */
 export function createHomeCommentsCrossing() {
-  return new Animated.Value(0);
+  return new Animated.Value(0, NATIVE_FROM_THE_START);
 }
 
 /**

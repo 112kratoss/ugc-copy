@@ -35,7 +35,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('react-native', () => {
   class Value {
     value: number;
-    constructor(value: number) { this.value = value; }
+    config: unknown;
+    constructor(value: number, config?: unknown) { this.value = value; this.config = config; }
     setValue(next: number) { this.value = next; }
     interpolate(config: unknown) { return { interpolates: this, config }; }
   }
@@ -356,6 +357,17 @@ describe("Home's thread beside the feed", () => {
     expect((crossing as unknown as { value: number }).value).toBe(1);
 
     renderer.act(() => tree.unmount());
+  });
+
+  // mobile-runtime.md: a value a native animation drives is the native
+  // driver's from its first value. A change of posture sets the crossing from
+  // JS, and before its first native animation that reached the views through
+  // setNativeProps, which Fabric applies again at every later layout: after a
+  // fold from the sheet, a sidebar fold could draw the rail faded out again.
+  it("makes the crossing the native driver's from its first value", () => {
+    const crossing = createHomeCommentsCrossing() as unknown as { value: number; config: unknown };
+    expect(crossing.value).toBe(0);
+    expect(crossing.config).toEqual({ useNativeDriver: true });
   });
 
   it("in one pane is the comments sheet, which goes at once when it closes, as on a phone", () => {
