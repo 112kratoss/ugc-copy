@@ -27,21 +27,25 @@ describe('post lifecycle confirmation policy', () => {
       });
     });
 
-    it('asks before sharing a post with a listed recipe by link only, since that demotes the recipe too', () => {
+    // Decision D5 (2026-12-04): a recipe stays on offer from a post shared by link, in no list.
+    it('asks before sharing a post with a listed recipe by link only: it leaves the marketplace and stays on offer', () => {
       expect(getPostLifecycleConfirmation({ type: 'visibility', next: 'unlisted' }, publicPost(listedRecipe))).toEqual({
         title: 'Share this post by link only?',
-        message: 'Its recipe comes off the marketplace until the post is public again. People with the link can view the post, but not remix it, while its paid recipe is off.',
+        message: 'Its recipe comes off the marketplace until the post is public again. People with the link can still unlock it.',
         confirmLabel: 'Share by link only',
       });
-      // A free recipe guards no prompt: the post stays remixable by link.
+      // A free recipe reads the same: it is claimed from the link as from a public post.
       expect(getPostLifecycleConfirmation(
         { type: 'visibility', next: 'unlisted' },
         publicPost({ accessMode: 'free', status: 'published', salesCount: 0 }),
       )).toEqual({
         title: 'Share this post by link only?',
-        message: 'Its recipe comes off the marketplace until the post is public again.',
+        message: 'Its recipe comes off the marketplace until the post is public again. People with the link can still unlock it.',
         confirmLabel: 'Share by link only',
       });
+      expect(getPostLifecycleConfirmation({ type: 'visibility', next: 'unlisted' }, publicPost(soldRecipe))?.message).toBe(
+        'Its recipe comes off the marketplace until the post is public again; buyers keep their unlock. People with the link can still unlock it.',
+      );
     });
 
     it('reassures that buyers keep their unlock when the recipe has sold', () => {
@@ -62,10 +66,25 @@ describe('post lifecycle confirmation policy', () => {
       expect(getPostLifecycleConfirmation({ type: 'visibility', next: 'public' }, { ...privateWithListedRecipe, visibility: 'unlisted' })).toBeNull();
     });
 
-    it('moves between unlisted and private in one click, because the recipe is already demoted', () => {
+    it('asks before taking a link-only post with a recipe on offer private: new sales stop with the link', () => {
       const unlisted: PostLifecycleSubject = { visibility: 'unlisted', archivedAt: null, bundle: listedRecipe };
+      expect(getPostLifecycleConfirmation({ type: 'visibility', next: 'private' }, unlisted)).toEqual({
+        title: 'Make this post private?',
+        message: 'Its link stops working, and its recipe cannot be unlocked until you share the post again.',
+        confirmLabel: 'Make private',
+      });
+      expect(getPostLifecycleConfirmation({ type: 'visibility', next: 'private' }, { ...unlisted, bundle: soldRecipe })?.message).toBe(
+        'Its link stops working, and its recipe cannot be unlocked until you share the post again; buyers keep their unlock.',
+      );
+    });
+
+    it('moves a post whose recipe is a draft, or that has none, between link-only and private in one click', () => {
+      const unlisted: PostLifecycleSubject = { visibility: 'unlisted', archivedAt: null, bundle: draftRecipe };
       expect(getPostLifecycleConfirmation({ type: 'visibility', next: 'private' }, unlisted)).toBeNull();
+      expect(getPostLifecycleConfirmation({ type: 'visibility', next: 'private' }, { ...unlisted, bundle: null })).toBeNull();
       expect(getPostLifecycleConfirmation({ type: 'visibility', next: 'unlisted' }, { ...unlisted, visibility: 'private' })).toBeNull();
+      // A choice of the visibility it already has asks nothing.
+      expect(getPostLifecycleConfirmation({ type: 'visibility', next: 'unlisted' }, { ...unlisted, bundle: listedRecipe })).toBeNull();
     });
   });
 

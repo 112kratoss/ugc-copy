@@ -2167,13 +2167,15 @@ describe('post new view model', () => {
 
   // Listed is public's alone: a post shared by link is held to no listing rule
   // (the server's `post-update-service`, `showcase-publish-service`), so the
-  // composer asks no recipe-length title of it, and says its recipe waits.
+  // composer asks no recipe-length title of it. Its recipe is on offer from the
+  // link (decision D5); a private post's waits.
   it('holds a post shared by link to no listing rule', () => {
     const draft = { ...getDefaultPostComposerDraft(), title: 'Hi', visibility: 'unlisted' as const };
     const withRecipe = { ...draft, resource: { ...draft.resource, accessMode: 'free' as const } };
     expect(isRecipeTitleTooShortToPublish(withRecipe)).toBe(false);
     expect(isRecipeTitleTooShortToPublish({ ...withRecipe, visibility: 'public' })).toBe(true);
-    expect(getPostComposerPreviewStatusLabel(withRecipe)).toBe('This recipe saves as a draft until the post is public.');
+    expect(getPostComposerPreviewStatusLabel(withRecipe)).toBe('People with the link can unlock this recipe. It stays out of the marketplace.');
+    expect(getPostComposerPreviewStatusLabel({ ...withRecipe, visibility: 'private' })).toBe('This recipe saves as a draft until the post is public or shared by link.');
   });
 
   describe('edit payload builder', () => {

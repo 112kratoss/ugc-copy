@@ -1575,6 +1575,188 @@ describe('updateOwnerPostForRoute', () => {
       expect(dependencies.updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
     });
 
+    // PR 1031's review, finding 1: a recipe on offer from a link-only post is
+    // listed when its post goes public only if it passes the listing check
+    // (the posts trigger makes one that fails a draft). With nobody holding it
+    // the save used to go through and take it off sale without a word. The
+    // save is refused with the listing's message, so the post stays link-only,
+    // its recipe stays on offer, and its creator is told what to fix.
+    describe('a link-only post asked to go public', () => {
+      const LISTING_ERROR = 'Add a clearer package preview before publishing a marketplace unlock.';
+      const UNSOLD_ON_OFFER = {
+        id: 'bundle-1',
+        access_mode: 'paid',
+        status: 'published',
+        sales_count: 0,
+        free_unlock_count: 0,
+        summary: 'A recipe sold by link.',
+        preview_text: 'x',
+        prompt_text: 'The prompt it sells.',
+        attachments: [],
+        allow_remix: false,
+        price_usd_cents: 900,
+        resource_items: [],
+        resource_sections: [],
+      };
+      const linkOnlyPost = (bundle: Record<string, unknown> | null, visibility = 'unlisted') => createSupabaseMock({
+        post: {
+          id: 'post-1',
+          user_id: 'user-1',
+          generation_id: null,
+          visibility,
+          title: 'A post shared by link',
+          description: null,
+          prompt: null,
+          body: 'A post with a recipe on offer from its link.',
+          category: 'text',
+          post_format: 'text',
+          source_tool: null,
+          source_tool_slug: null,
+          source_kind: 'manual',
+          archived_at: null,
+          showcase_asset_path: null,
+          output_url: null,
+          review_status: 'visible',
+        },
+        bundle,
+      }).client;
+      // The listing check as it is: it fails the recipe it is handed, and has
+      // nothing to say of a post with none.
+      const failingListing = () => {
+        const dependencies = createDependencies();
+        dependencies.getMarketplaceQualityErrorForPostBundle.mockImplementation(
+          async ({ bundle }) => (bundle && bundle.accessMode !== 'none' ? LISTING_ERROR : null),
+        );
+        return dependencies;
+      };
+
+      it('is refused with the listing error when its unsold recipe would fail the listing check', async () => {
+        const dependencies = failingListing();
+
+        const result = await updateOwnerPostForRoute({
+          adminSupabase: linkOnlyPost(UNSOLD_ON_OFFER),
+          ownerUserId: 'user-1',
+          postId: 'post-1',
+          body: { visibility: 'public' },
+          dependencies,
+        });
+
+        expect(result).toMatchObject({ ok: false, status: 400, body: { error: LISTING_ERROR } });
+        expect(dependencies.getMarketplaceQualityErrorForPostBundle).toHaveBeenCalledWith(
+          expect.objectContaining({
+            post: expect.objectContaining({ visibility: 'public' }),
+            bundle: expect.objectContaining({ accessMode: 'paid', priceUsdCents: 900, previewText: 'x' }),
+          }),
+        );
+        // Nothing is written: the post stays link-only and its recipe on offer.
+        expect(dependencies.updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+      });
+
+      it('is refused the same way for a free recipe on offer', async () => {
+        const dependencies = failingListing();
+
+        const result = await updateOwnerPostForRoute({
+          adminSupabase: linkOnlyPost({ ...UNSOLD_ON_OFFER, access_mode: 'free', price_usd_cents: 0 }),
+          ownerUserId: 'user-1',
+          postId: 'post-1',
+          body: { visibility: 'public' },
+          dependencies,
+        });
+
+        expect(result).toMatchObject({ ok: false, status: 400, body: { error: LISTING_ERROR } });
+        expect(dependencies.updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+      });
+
+      it('goes public when its recipe passes the listing check, which is asked of it', async () => {
+        const dependencies = createDependencies();
+        dependencies.updatePostWithResourceBundleAtomically.mockResolvedValueOnce({
+          postId: 'post-1',
+          visibility: 'public',
+          bundleId: 'bundle-1',
+          bundleStatus: 'published',
+        });
+
+        const result = await updateOwnerPostForRoute({
+          adminSupabase: linkOnlyPost(UNSOLD_ON_OFFER),
+          ownerUserId: 'user-1',
+          postId: 'post-1',
+          body: { visibility: 'public' },
+          dependencies,
+        });
+
+        expect(result).toMatchObject({ ok: true, body: { visibility: 'public', resourceBundleStatus: 'published' } });
+        expect(dependencies.getMarketplaceQualityErrorForPostBundle).toHaveBeenCalledWith(
+          expect.objectContaining({ bundle: expect.objectContaining({ accessMode: 'paid' }) }),
+        );
+      });
+
+      // A recipe that is not on offer has nothing to lose: it stays a draft
+      // until fixed, as a private post's does when it goes public.
+      it('is not held to the listing check for a recipe that is still a draft', async () => {
+        const dependencies = failingListing();
+        dependencies.updatePostWithResourceBundleAtomically.mockResolvedValueOnce({
+          postId: 'post-1',
+          visibility: 'public',
+          bundleId: 'bundle-1',
+          bundleStatus: 'draft',
+        });
+
+        const result = await updateOwnerPostForRoute({
+          adminSupabase: linkOnlyPost({ ...UNSOLD_ON_OFFER, status: 'draft' }),
+          ownerUserId: 'user-1',
+          postId: 'post-1',
+          body: { visibility: 'public' },
+          dependencies,
+        });
+
+        expect(result).toMatchObject({ ok: true, body: { visibility: 'public', resourceBundleStatus: 'draft' } });
+        expect(dependencies.getMarketplaceQualityErrorForPostBundle).toHaveBeenCalledWith(
+          expect.objectContaining({ bundle: null }),
+        );
+      });
+
+      it('leaves a private post going public as it was: an unsold recipe that fails stays a draft', async () => {
+        const dependencies = failingListing();
+        dependencies.updatePostWithResourceBundleAtomically.mockResolvedValueOnce({
+          postId: 'post-1',
+          visibility: 'public',
+          bundleId: 'bundle-1',
+          bundleStatus: 'draft',
+        });
+
+        const result = await updateOwnerPostForRoute({
+          adminSupabase: linkOnlyPost({ ...UNSOLD_ON_OFFER, status: 'draft' }, 'private'),
+          ownerUserId: 'user-1',
+          postId: 'post-1',
+          body: { visibility: 'public' },
+          dependencies,
+        });
+
+        expect(result).toMatchObject({ ok: true, body: { visibility: 'public' } });
+      });
+
+      it('is not asked the listing check while it stays link-only', async () => {
+        const dependencies = failingListing();
+        dependencies.updatePostWithResourceBundleAtomically.mockResolvedValueOnce({
+          postId: 'post-1',
+          visibility: 'unlisted',
+          bundleId: 'bundle-1',
+          bundleStatus: 'published',
+        });
+
+        const result = await updateOwnerPostForRoute({
+          adminSupabase: linkOnlyPost(UNSOLD_ON_OFFER),
+          ownerUserId: 'user-1',
+          postId: 'post-1',
+          body: { visibility: 'unlisted', title: 'A post shared by link, retitled' },
+          dependencies,
+        });
+
+        expect(result).toMatchObject({ ok: true, body: { visibility: 'unlisted' } });
+        expect(dependencies.getMarketplaceQualityErrorForPostBundle).not.toHaveBeenCalled();
+      });
+    });
+
     it('maps a checkout race rejected by the database to a bundle conflict', async () => {
       const { client } = createSupabaseMock({
         // The stale route read saw no sale; the transaction-level guard wins.
@@ -4907,6 +5089,48 @@ describe('a title cut from the prompt of a post with a paid recipe', () => {
       expect(dependencies.updatePostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
         patch: expect.not.objectContaining({ title: 'Image recipe' }),
       }));
+    });
+
+    // Decision D5 (2026-12-04): a post shared by link puts its recipe on offer,
+    // so a recipe it carries keeps the terms a public post's does.
+    it('refuses to share a version of a paid recipe by link with a free recipe', async () => {
+      const { result, dependencies } = await saveRemix(
+        null,
+        { visibility: 'unlisted', resourceBundle: { ...composerRecipe(), accessMode: 'free' } },
+        'paid',
+      );
+
+      expect(result).toMatchObject({ ok: false, status: 400, body: { code: REMIX_RECIPE_MUST_BE_PAID_CODE } });
+      expect(dependencies.updatePostWithResourceBundleAtomically).not.toHaveBeenCalled();
+    });
+
+    it('refuses to share it by link with the free recipe it stored', async () => {
+      const { result } = await saveRemix(storedRecipeRow(composerRecipe()), { visibility: 'unlisted' }, 'paid');
+
+      expect(result).toMatchObject({ ok: false, status: 400, body: { code: REMIX_RECIPE_MUST_BE_PAID_CODE } });
+    });
+
+    it('refuses to sell a remix of a free recipe by link', async () => {
+      const { result } = await saveRemix(null, { visibility: 'unlisted', resourceBundle: paidRecipe() }, 'free');
+
+      expect(result).toMatchObject({ ok: false, status: 400, body: { code: REMIX_RECIPE_STAYS_FREE_CODE } });
+    });
+
+    it('shares a version of a paid recipe by link with the paid recipe it stored', async () => {
+      const { result } = await saveRemix(storedPaidRecipe(), { visibility: 'unlisted' }, 'paid');
+
+      expect(result).toMatchObject({ ok: true });
+    });
+
+    it('saves an edit that leaves the recipe alone on a link-only post that already breaks its terms', async () => {
+      const { result } = await saveRemix(
+        storedRecipeRow(composerRecipe()),
+        { visibility: 'unlisted', description: 'Warmer light, same lantern.' },
+        'paid',
+        { visibility: 'unlisted' },
+      );
+
+      expect(result).toMatchObject({ ok: true });
     });
 
     it('lets a version of a paid recipe go public with the paid recipe it stored', async () => {

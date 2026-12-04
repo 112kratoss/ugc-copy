@@ -19,6 +19,7 @@ import {
 import { useAuth } from '@/lib/auth';
 import { formatUsdCents } from '@/lib/home-view-model';
 import { FREE_RECIPE_LABEL, UNKNOWN_AMOUNT_LABEL, formatUnlockCreditPrice } from '@/lib/pricing';
+import { POST_VISIBILITY_WORDS } from '@/lib/post-publish-policy/post-visibility';
 import { appTheme, type ToolAccent } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import type { OwnerPostBundleSummary, OwnerPostListItem } from '@/lib/types';
@@ -168,6 +169,16 @@ export default function SellerDashboardScreen() {
 type ListingChip = { label: string; accent?: ToolAccent };
 
 /**
+ * A recipe on offer from a post shared by link (decision D5, 2026-12-04): the
+ * people who hold the link unlock it, and no list carries it. The listing check
+ * is the marketplace's, so it is not held against this recipe until its post is
+ * public; the row says "Published · Link only", as the web's sell page does.
+ */
+function sellsByLink(item: OwnerPostListItem) {
+  return item.visibility === 'unlisted' && !item.archivedAt && item.bundle?.status === 'published';
+}
+
+/**
  * Why a listing may not be selling, in the web sell page's words and order:
  * the listing check, an archived post, moderation (audit 03-3). A post its
  * owner deleted while it had buyers is kept for them, and that is all it says
@@ -177,7 +188,7 @@ function listingChips(item: OwnerPostListItem): ListingChip[] {
   if (item.tombstonedAt) return [{ label: 'Deleted · buyers keep access' }];
   const bundle = item.bundle;
   const chips: ListingChip[] = [];
-  if (bundle?.status === 'published' && bundle.quality?.eligible === false) chips.push({ label: 'Needs work', accent: 'danger' });
+  if (bundle?.status === 'published' && bundle.quality?.eligible === false && !sellsByLink(item)) chips.push({ label: 'Needs work', accent: 'danger' });
   if (item.archivedAt) chips.push({ label: 'Archived post' });
   if (bundle?.reviewStatus === 'hidden') chips.push({ label: 'Hidden in review', accent: 'danger' });
   if (bundle?.reviewStatus === 'flagged') chips.push({ label: 'Flagged for review', accent: 'amber' });
@@ -187,7 +198,7 @@ function listingChips(item: OwnerPostListItem): ListingChip[] {
 /** The listing check's first issue, which says what to fix; a draft gets it too, as on the web. */
 function listingIssue(item: OwnerPostListItem) {
   const quality = item.bundle?.quality;
-  if (item.tombstonedAt || !quality || quality.eligible) return null;
+  if (item.tombstonedAt || !quality || quality.eligible || sellsByLink(item)) return null;
   return quality.message ?? 'Improve this listing before it appears in the marketplace.';
 }
 
@@ -222,7 +233,7 @@ function ListingRow({ item }: { item: OwnerPostListItem }) {
   // An archived or deleted post says so in its chip; its own settings no longer apply.
   const statusLine = isDeleted || item.archivedAt
     ? null
-    : `${sentenceLabel(bundle?.status ?? 'draft')} · ${sentenceLabel(item.visibility)}`;
+    : `${sentenceLabel(bundle?.status ?? 'draft')} · ${item.visibility === 'unlisted' ? POST_VISIBILITY_WORDS.unlisted.shortLabel : sentenceLabel(item.visibility)}`;
   // The row's label stands in for everything drawn inside it, so it says all of it.
   const spoken = [title, salesLine, statusLine, ...chips.map((chip) => chip.label), issue].filter(Boolean).join(', ');
 

@@ -126,15 +126,21 @@ export function describeKeptDraftOpened(
 export const MATURE_POST_LABEL = 'Mark as NSFW / mature';
 export const MATURE_POST_DETAIL = 'Cover this post until viewers choose to reveal it. Community rules still apply.';
 
-/** What is said once a new post is made: live, saved with a recipe still a draft, shared by link, or private. */
+/**
+ * What is said once a new post is made: live, shared by link (its recipe, when it has one, on offer
+ * from the link: decision D5), or private, where a recipe waits as a draft.
+ */
 export function describeNewPostSaved(draft: Pick<PostComposerDraft, 'visibility' | 'resource'>): string {
-  return draft.visibility === 'public'
-    ? 'Your post is now live in your profile.'
-    : draft.resource.accessMode !== 'none'
-      ? 'Your post is saved. Its recipe stays a draft until the post is public.'
-      : draft.visibility === 'unlisted'
-        ? 'Your post is saved. Anyone with the link can open it.'
-        : 'Your post is saved to your profile.';
+  const hasRecipe = draft.resource.accessMode !== 'none';
+  if (draft.visibility === 'public') return 'Your post is now live in your profile.';
+  if (draft.visibility === 'unlisted') {
+    return hasRecipe
+      ? 'Your post is saved. Anyone with the link can open it and unlock its recipe.'
+      : 'Your post is saved. Anyone with the link can open it.';
+  }
+  return hasRecipe
+    ? 'Your post is saved. Its recipe stays a draft until the post is public or shared by link.'
+    : 'Your post is saved to your profile.';
 }
 
 /**

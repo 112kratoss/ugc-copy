@@ -108,12 +108,18 @@ type ResourceRow = {
 /**
  * The three facts of a post's resource. A resource its creator removed while people held it
  * stays as a retired row and is no longer the post's. Anyone but the owner is told of one only
- * while it is on offer: a draft is the owner's business.
+ * while it is on offer from a public post: a draft is the owner's business, and so is a resource
+ * on a post shared by link, which is on offer to whoever holds the link (decision D5, 2026-12-04)
+ * and told to no agent but its owner's (D7: agents gain nothing from link-only sharing).
  */
-export function toAgentPostResource(row: ResourceRow | null | undefined, isOwn: boolean): AgentPostResource {
+export function toAgentPostResource(
+  row: ResourceRow | null | undefined,
+  isOwn: boolean,
+  postIsPublic: boolean,
+): AgentPostResource {
   if (!row || row.retired_at || (row.access_mode !== 'free' && row.access_mode !== 'paid')) return AGENT_POST_NO_RESOURCE;
   const status = row.status === 'published' ? 'published' : 'draft';
-  if (!isOwn && status !== 'published') return AGENT_POST_NO_RESOURCE;
+  if (!isOwn && (status !== 'published' || !postIsPublic)) return AGENT_POST_NO_RESOURCE;
   const price = typeof row.price_usd_cents === 'number' && Number.isFinite(row.price_usd_cents) ? Math.max(0, row.price_usd_cents) : 0;
   return { access: row.access_mode, priceTokens: row.access_mode === 'paid' ? price : 0, status };
 }
@@ -183,7 +189,7 @@ export function toAgentPostView(row: PostRow, viewerUserId: string, resource: Re
     },
     createdAt: row.created_at,
     isOwn: row.user_id === viewerUserId,
-    resource: toAgentPostResource(resource, row.user_id === viewerUserId),
+    resource: toAgentPostResource(resource, row.user_id === viewerUserId, agentPostVisibility(row.visibility) === 'public'),
   };
 }
 

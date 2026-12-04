@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   applyNewPostToCaches,
   describeKeptDraftOpened,
+  describeNewPostSaved,
   invalidatePostCaches,
   publishCreationDraft,
   startCreationDraft,
@@ -228,6 +229,35 @@ describe('what the composer says as it opens on a kept draft', () => {
     expect(describeKeptDraftOpened(null, { handedOver: true })).toBeNull();
     expect(describeKeptDraftOpened('One photo is gone.', { handedOver: true })?.title)
       .toBe('Some media could not be restored');
+  });
+});
+
+// The composer and the creator's publish card say the same thing once a post is made. A recipe on
+// a post shared by link is on offer from the link (decision D5, 2026-12-04); on a private post it
+// waits as a draft.
+describe('what is said once a new post is made', () => {
+  const saved = (visibility: PostComposerDraft['visibility'], accessMode: PostComposerDraft['resource']['accessMode']) => {
+    const draft = getDefaultPostComposerDraft();
+    return describeNewPostSaved({ visibility, resource: { ...draft.resource, accessMode } });
+  };
+
+  it('says a public post is live, with or without a recipe', () => {
+    expect(saved('public', 'none')).toBe('Your post is now live in your profile.');
+    expect(saved('public', 'paid')).toBe('Your post is now live in your profile.');
+  });
+
+  it('says a post shared by link can be opened from the link, and its recipe unlocked from it', () => {
+    expect(saved('unlisted', 'none')).toBe('Your post is saved. Anyone with the link can open it.');
+    for (const accessMode of ['free', 'paid'] as const) {
+      expect(saved('unlisted', accessMode)).toBe('Your post is saved. Anyone with the link can open it and unlock its recipe.');
+    }
+  });
+
+  it('says a private post is saved, and that its recipe waits', () => {
+    expect(saved('private', 'none')).toBe('Your post is saved to your profile.');
+    for (const accessMode of ['free', 'paid'] as const) {
+      expect(saved('private', accessMode)).toBe('Your post is saved. Its recipe stays a draft until the post is public or shared by link.');
+    }
   });
 });
 
