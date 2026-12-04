@@ -15,8 +15,9 @@ export const AppShellContext = createContext<AppShellLayout | null>(null);
 
 /**
  * Says that what it draws covers the tabs' navigation, as Create does: the
- * plan's decision D3 has the reel, Create, the composer and every pushed screen
- * cover the rail and the sidebar as they cover the dock. Everything under it is
+ * plan's decision D3 has the reel and Create cover the rail and the sidebar as
+ * they cover the dock (since W7 the other pushed screens stand beside them,
+ * `components/pushed-screen-shell.tsx`). Everything under it is
  * laid out in the window, as outside the tabs: `useContentFrame()` answers the
  * window and `useAppShell()` the dock's shell of it. So a screen drawn both on a
  * tab and on a pushed route (Create's creators, also at `create/[tool]`) lays

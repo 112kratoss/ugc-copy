@@ -132,8 +132,9 @@ export function adaptiveGridColumns(
 
 /**
  * The widest the readable column is drawn: text, cards and controls that a
- * person reads across (Profile's header, a creator page's header), centred in a
- * wider window rather than stretched across it. About a phone held sideways, so
+ * person reads across (Profile's header, a creator page's bio), centred in a
+ * wider window rather than stretched across it; a creator page's card spans its
+ * grid instead, as the web's does (W7). About a phone held sideways, so
  * a line keeps a phone's length (owner's rule for the web's Post Library,
  * 2026-11-07, carried to the app).
  */

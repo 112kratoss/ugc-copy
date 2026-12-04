@@ -28,15 +28,20 @@ const READER =
   /<Screen\b|<SideInsetArea\b|useScreenSideInsets\(|useScreenSidePadding\(|useSideInsets\(|useReelStageSides\(|useSheetPanelFrame\(|<SheetPanel\b/;
 
 /**
- * Routes drawn by a screen component: the file, and the function in it that
- * keeps the screen's root (or its states' roots) clear of the insets.
+ * Routes drawn by a screen component: the file, and each function in it that
+ * draws a root of the screen and keeps it clear of the insets, a state's root
+ * drawn by a function of its own included (`FeedShell`: loading, errors,
+ * empty).
  */
 const DRAWN_BY: Record<string, readonly { file: string; reader: string }[]> = {
   'app/auth.tsx': [{ file: 'components/sign-in-wall.tsx', reader: 'SignInWallBody' }],
   'app/join.tsx': [{ file: 'components/sign-in-wall.tsx', reader: 'SignInWallBody' }],
   'app/creators/[username].tsx': [{ file: 'components/creator-profile-screen.tsx', reader: 'CreatorProfileScreen' }],
   'app/edit-profile.tsx': [{ file: 'components/edit-profile-screen.tsx', reader: 'EditProfileShell' }],
-  'app/profile-media-feed.tsx': [{ file: 'components/profile-media-feed.tsx', reader: 'ProfileMediaFeedScreen' }],
+  'app/profile-media-feed.tsx': [
+    { file: 'components/profile-media-feed.tsx', reader: 'ProfileMediaFeedScreen' },
+    { file: 'components/profile-media-feed.tsx', reader: 'FeedShell' },
+  ],
   'app/search.tsx': [{ file: 'components/explore-search-overlay.tsx', reader: 'ExploreSearchOverlay' }],
   'app/templates/index.tsx': [{ file: 'components/media-template-screens.tsx', reader: 'MediaTemplateCatalogScreen' }],
   'app/templates/[slug].tsx': [
@@ -81,6 +86,17 @@ function functionBody(text: string, name: string): string | null {
   return next < 0 ? text.slice(start) : text.slice(start, start + 1 + next);
 }
 
+/**
+ * The functions of the same file that a screen function returns as its root,
+ * read from its own return statements at its top level or in an `if` block
+ * (two or four spaces in), not from callbacks nested deeper.
+ */
+function rootsDrawnBy(text: string, body: string): string[] {
+  const local = new Set([...text.matchAll(/^(?:export )?(?:default )?function ([A-Z]\w*)/gm)].map((match) => match[1]));
+  const roots = [...body.matchAll(/^ {2,4}(?:if \([^\n]*\) )?return\s*\(?\s*<([A-Z]\w*)/gm)].map((match) => match[1]);
+  return [...new Set(roots.filter((name) => local.has(name)))];
+}
+
 /** A tab scene the tabs layout already stands inside the insets. */
 function isTabScene(route: string) {
   const match = /^app\/\(tabs\)\/([^/]+)\.tsx$/.exec(route);
@@ -116,6 +132,38 @@ describe("screens keep clear of the window's side insets", () => {
       }),
     );
     expect(missing).toEqual([]);
+  });
+
+  // Review of #1034, finding 2: a reader anywhere in the named function passed it, while the
+  // profile media feed's five states drew their root with `FeedShell`, which read nothing.
+  it('names every function of the file that draws a root of the screen', () => {
+    const unnamed = Object.entries(DRAWN_BY).flatMap(([route, readers]) =>
+      readers.flatMap(({ file, reader }) => {
+        const text = source(file);
+        return rootsDrawnBy(text, functionBody(text, reader) ?? '')
+          .filter((root) => !readers.some((named) => named.file === file && named.reader === root))
+          .map((root) => `${route}: ${reader} draws its root with ${root}, not named in ${file}`);
+      }),
+    );
+    expect(unnamed).toEqual([]);
+    const sample = [
+      'function Feed() {',
+      '  if (loading) {',
+      '    return (',
+      '      <Shell />',
+      '    );',
+      '  }',
+      '  const row = () => {',
+      '      return <Row />;',
+      '  };',
+      '  if (empty) return <Shell />;',
+      '  return <Main />;',
+      '}',
+      'function Shell() {}',
+      'function Main() {}',
+      'function Row() {}',
+    ].join('\n');
+    expect(rootsDrawnBy(sample, functionBody(sample, 'Feed')!)).toEqual(['Shell', 'Main']);
   });
 
   it('keeps its lists to routes that exist and need them', () => {

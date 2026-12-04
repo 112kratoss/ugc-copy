@@ -187,7 +187,8 @@ describe("a screen's own error boundary", () => {
 
     for (const { file, source } of layouts) {
       // A layout that draws another kind of navigator (a Slot, native tabs) is named here first.
-      const navigators = source.match(/<(?:Stack|Tabs)(?=[\s>])/g) ?? [];
+      // `ShellStack` is the root's Stack (components/pushed-screen-shell.tsx), which hands the prop on.
+      const navigators = source.match(/<(?:Stack|Tabs|ShellStack)(?=[\s>])/g) ?? [];
       expect(navigators.length, `${file}: draws a Stack or Tabs`).toBeGreaterThan(0);
       // One prop for each navigator, wherever in its tag, and the app's own layout behind the name.
       const props = source.match(/\bscreenLayout=\{screenErrorLayout\}/g) ?? [];

@@ -107,18 +107,43 @@ describe('creatorGridLayout', () => {
         listPadding: today.horizontalPadding,
         tileWidth: today.tileWidth,
         listMaxWidth: today.maxWidth,
+        frameInset: 0,
       });
     }
   });
 
   it('draws the Pixel 9a at 411 as it is: two tiles of 184 on a 430 page', () => {
-    expect(creatorGridLayout(411)).toEqual({ columns: 2, listPadding: 16, tileWidth: 184, listMaxWidth: 430 });
+    expect(creatorGridLayout(411)).toEqual({ columns: 2, listPadding: 16, tileWidth: 184, listMaxWidth: 430, frameInset: 0 });
   });
 
   it('spans a wider window with more columns: three unfolded, four on a tablet upright, six sideways', () => {
     expect(creatorGridLayout(701)).toMatchObject({ columns: 3, listMaxWidth: null });
     expect(creatorGridLayout(800)).toMatchObject({ columns: 4, listMaxWidth: null });
     expect(creatorGridLayout(1280)).toMatchObject({ columns: 6, listMaxWidth: null });
+  });
+
+  it('lays out the room beside the rail or the sidebar by the window\'s class (W7)', () => {
+    // Unfolded beside the rail; a tablet upright beside the sidebar, a room
+    // under 600 that keeps the wider grid, and beside the rail it folds to;
+    // sideways beside each.
+    expect(creatorGridLayout(621, 'medium')).toMatchObject({ columns: 3, listMaxWidth: null });
+    expect(creatorGridLayout(584, 'medium')).toMatchObject({ columns: 3, tileWidth: 174, listMaxWidth: null });
+    expect(creatorGridLayout(720, 'medium')).toMatchObject({ columns: 3 });
+    expect(creatorGridLayout(1064, 'expanded')).toMatchObject({ columns: 5, tileWidth: 196 });
+    expect(creatorGridLayout(1200, 'expanded')).toMatchObject({ columns: 6 });
+  });
+
+  it('pads what spans the page to the tiles\' outer edges in a wider window, and nothing on a phone', () => {
+    expect(creatorGridLayout(411).frameInset).toBe(0);
+    for (const [width, windowClass] of [[584, 'medium'], [701, 'medium'], [1064, 'expanded']] as const) {
+      const layout = creatorGridLayout(width, windowClass);
+      // Every cell pads half a gap: the first tile starts where the frame does.
+      expect(layout.listPadding + layout.frameInset).toBe(layout.listPadding + CREATOR_GRID_GAP / 2);
+      const slot = (width - layout.listPadding * 2) / layout.columns;
+      const tilesEnd = layout.listPadding + slot * (layout.columns - 1) + CREATOR_GRID_GAP / 2 + layout.tileWidth;
+      expect(width - layout.listPadding - layout.frameInset - tilesEnd).toBeGreaterThanOrEqual(0);
+      expect(width - layout.listPadding - layout.frameInset - tilesEnd).toBeLessThan(1);
+    }
   });
 
   it('keeps a tile about the size a phone shows it, filling its slot to the gap', () => {

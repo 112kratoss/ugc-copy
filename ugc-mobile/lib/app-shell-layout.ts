@@ -26,9 +26,10 @@ import {
  * over the bottom of the content and takes nothing from its side, so the frame
  * is the whole window.
  *
- * The navigation surrounds the tab screens only (the plan's decision D3): the
- * reel, Create, the composer and the other pushed screens cover it as they
- * cover the dock, and keep the window (`CoversNavigation`).
+ * The navigation surrounds the tab screens and, since W1b, the screens pushed
+ * over them, which stand beside it (`rootRouteStandsBeside`). The reel, Create,
+ * the composer, onboarding and sign-in cover it as they cover the dock, and
+ * keep the window (`ROOT_ROUTES_KEEPING_THE_WINDOW`, `CoversNavigation`).
  */
 
 /** How the tabs' navigation is drawn: the floating dock, the icon rail, or the labelled sidebar. */
@@ -270,4 +271,81 @@ export function tabContentBottomRoom(shell: AppShellLayout, bottomInset: number)
     };
   }
   return { contentBottomPadding: bottomInset, contentBottomOverlapPadding: bottomInset };
+}
+
+/**
+ * The routes of the root navigator that keep the whole window where the tabs
+ * have the rail or the sidebar (W7; the owner's W1b decision, 2026-12-03: the
+ * sidebar stays beside pushed screens; "Covering stays for the reel, Create,
+ * the composer, onboarding and sign-in"). The tabs draw their own shell, and
+ * the full-screen surfaces cover the navigation as they cover the dock: the
+ * reel, Create's creator screens, the post composer, onboarding, the sign-in
+ * wall and update-required. The composer holds a draft behind a leave guard,
+ * so no rail of tab presses stands beside it. Every other screen pushed over
+ * the tabs opens beside the navigation, in the room the tab screens have
+ * (`rootRouteStandsBeside`).
+ */
+export const ROOT_ROUTES_KEEPING_THE_WINDOW: readonly string[] = [
+  '(tabs)',
+  'viewer',
+  'create/[tool]',
+  'post/new',
+  'onboarding',
+  'auth',
+  'join',
+  'update-required',
+];
+
+/** The pushed routes iOS presents as a sheet of its own, which no rail stands beside. */
+export const ROOT_ROUTES_PRESENTED_AS_SHEETS: readonly string[] = ['edit-profile'];
+
+/**
+ * Whether a root route opens beside the rail or the sidebar, laid out in the
+ * room the tab screens have (`frameLeft`, `frameRight`, `frame`). Never beside
+ * the dock: a phone keeps every screen as it always has. `presentsSheets` is
+ * true where the platform presents a modal route as a sheet (iOS).
+ */
+export function rootRouteStandsBeside(shell: AppShellLayout, route: string | undefined, presentsSheets = false): boolean {
+  if (shell.navigation === 'dock' || route === undefined) return false;
+  if (presentsSheets && ROOT_ROUTES_PRESENTED_AS_SHEETS.includes(route)) return false;
+  return !ROOT_ROUTES_KEEPING_THE_WINDOW.includes(route);
+}
+
+/** What the rail drawn over the root navigator does (`rootRailState`). */
+export type RootRailState = 'beside' | 'under-sheet' | 'under-reel' | 'hidden';
+
+/**
+ * What the rail or the sidebar drawn over the root navigator does, from the
+ * navigator's routes (bottom to top) and the focused one: 'beside' a pushed
+ * screen that stands beside it; 'under-sheet' while a sheet iOS presents over
+ * such a screen is in front, where it stays in view with the screen, beneath
+ * the sheet, and takes no touches; 'under-reel' while a reel opened from such a
+ * screen is in front, where it takes no touches and is hidden with the screen
+ * under the reel, as the tabs' own rail is under a reel opened from a tab;
+ * otherwise 'hidden', over the tabs (which draw their own) and under every
+ * surface that keeps the window.
+ */
+export function rootRailState(
+  shell: AppShellLayout,
+  routes: readonly string[],
+  index: number,
+  presentsSheets = false,
+): RootRailState {
+  const focused = routes[index];
+  // A sheet leaves the screen it was opened from in view beneath it: the rail
+  // stays as that screen has it, with no touches (review of #1035, finding 6).
+  if (presentsSheets && index > 0 && focused !== undefined && ROOT_ROUTES_PRESENTED_AS_SHEETS.includes(focused)) {
+    const beneath = rootRailState(shell, routes, index - 1, presentsSheets);
+    return beneath === 'beside' ? 'under-sheet' : beneath;
+  }
+  if (rootRouteStandsBeside(shell, focused, presentsSheets)) return 'beside';
+  if (focused === 'viewer' && index > 0 && rootRouteStandsBeside(shell, routes[index - 1], presentsSheets)) {
+    return 'under-reel';
+  }
+  return 'hidden';
+}
+
+/** Where a press on a tab of the rail drawn over a pushed screen leads: back to the tabs, at that tab. */
+export function tabRouteHref(route: string): string {
+  return route === 'index' ? '/(tabs)' : `/(tabs)/${route}`;
 }

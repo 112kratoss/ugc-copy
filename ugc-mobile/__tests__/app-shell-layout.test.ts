@@ -1,15 +1,23 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import {
   RAIL_WIDTH,
   SIDEBAR_WIDTH,
   NO_SIDE_INSETS,
+  ROOT_ROUTES_KEEPING_THE_WINDOW,
+  ROOT_ROUTES_PRESENTED_AS_SHEETS,
   appShellFor,
   dockShellFor,
+  rootRailState,
+  rootRouteStandsBeside,
   sideInsetsFor,
   tabContentBottomRoom,
   tabSceneMarginLeft,
   tabSceneMarginRight,
+  tabRouteHref,
   type AppShellLayout,
   type TabNavigation,
 } from '../lib/app-shell-layout';
@@ -322,5 +330,104 @@ describe('tabContentBottomRoom', () => {
       expect(tabContentBottomRoom(shell, 48)).toEqual({ contentBottomPadding: 48, contentBottomOverlapPadding: 48 });
       expect(tabContentBottomRoom(shell, 0)).toEqual({ contentBottomPadding: 0, contentBottomOverlapPadding: 0 });
     }
+  });
+});
+
+// W7: the owner's W1b decision (2026-12-03), the sidebar stays beside pushed screens.
+describe('pushed screens beside the rail or the sidebar', () => {
+  const sidebar = appShellFor({ width: 1280, height: 800 });
+  const rail = appShellFor({ width: 701, height: 841 });
+  const phone = appShellFor({ width: 411, height: 914 });
+  const PUSHED = ['creators/[username]', 'post/[id]', 'settings', 'search', 'credit-history', 'support', 'edit-profile', 'templates/[slug]'];
+  const KEEP_THE_WINDOW = ['(tabs)', 'viewer', 'create/[tool]', 'post/new', 'onboarding', 'auth', 'join', 'update-required'];
+
+  it('stands every pushed screen beside the navigation, and keeps the window for the tabs and the full-screen surfaces', () => {
+    for (const route of PUSHED) {
+      expect(rootRouteStandsBeside(sidebar, route), route).toBe(true);
+      expect(rootRouteStandsBeside(rail, route), route).toBe(true);
+    }
+    for (const route of KEEP_THE_WINDOW) {
+      expect(rootRouteStandsBeside(sidebar, route), route).toBe(false);
+      expect(rootRouteStandsBeside(rail, route), route).toBe(false);
+    }
+    expect(rootRouteStandsBeside(sidebar, undefined)).toBe(false);
+  });
+
+  it('stands nothing beside the dock: a phone keeps every screen as it always has', () => {
+    for (const route of [...PUSHED, ...KEEP_THE_WINDOW]) expect(rootRouteStandsBeside(phone, route), route).toBe(false);
+  });
+
+  it("keeps a screen iOS presents as a sheet off the rail's side", () => {
+    expect(rootRouteStandsBeside(sidebar, 'edit-profile', true)).toBe(false);
+    expect(rootRouteStandsBeside(sidebar, 'settings', true)).toBe(true);
+  });
+
+  it('draws the rail over the root navigator beside a pushed screen, and under a reel opened from one', () => {
+    // Over the tabs the tabs draw their own.
+    expect(rootRailState(sidebar, ['(tabs)'], 0)).toBe('hidden');
+    expect(rootRailState(sidebar, ['(tabs)', 'settings'], 1)).toBe('beside');
+    expect(rootRailState(rail, ['(tabs)', 'creators/[username]', 'post/[id]'], 2)).toBe('beside');
+    // A link opened with nothing under it.
+    expect(rootRailState(sidebar, ['settings'], 0)).toBe('beside');
+    // A reel opened from a pushed screen: the rail is under it, as the tabs' own is under one opened from a tab.
+    expect(rootRailState(sidebar, ['(tabs)', 'creators/[username]', 'viewer'], 2)).toBe('under-reel');
+    expect(rootRailState(sidebar, ['(tabs)', 'viewer'], 1)).toBe('hidden');
+    // The full-screen surfaces cover it.
+    expect(rootRailState(sidebar, ['(tabs)', 'settings', 'create/[tool]'], 2)).toBe('hidden');
+    expect(rootRailState(sidebar, ['(tabs)', 'settings', 'auth'], 2)).toBe('hidden');
+    // A pushed screen under the focused one does not count.
+    expect(rootRailState(sidebar, ['(tabs)', 'settings', 'onboarding'], 2)).toBe('hidden');
+    expect(rootRailState(phone, ['(tabs)', 'settings'], 1)).toBe('hidden');
+    expect(rootRailState(sidebar, [], 0)).toBe('hidden');
+    expect(rootRailState(sidebar, ['(tabs)', 'edit-profile'], 1, true)).toBe('hidden');
+  });
+
+  // The W1b decision (plan, Progress log, 2026-12-03): "Covering stays for the reel, Create, the
+  // composer, onboarding and sign-in." The composer holds a draft behind a leave guard, and a rail of
+  // tab presses beside it would be a way out of it.
+  it('keeps the window for the composer, with no rail beside it, wherever it is opened from', () => {
+    for (const shell of [sidebar, rail]) {
+      expect(rootRouteStandsBeside(shell, 'post/new')).toBe(false);
+      expect(rootRailState(shell, ['(tabs)', 'post/new'], 1)).toBe('hidden');
+      expect(rootRailState(shell, ['(tabs)', 'creators/[username]', 'post/new'], 2)).toBe('hidden');
+      expect(rootRailState(shell, ['post/new'], 0)).toBe('hidden');
+      expect(rootRailState(shell, ['(tabs)', 'post/new', 'viewer'], 2)).toBe('hidden');
+    }
+  });
+
+  // Review of #1035, finding 6: iOS presents edit profile as a sheet over the page it was opened
+  // from, and that page stays in view beneath it, dimmed; so does the rail beside it, taking no
+  // touches, rather than leaving an empty strip.
+  it('keeps the rail of the screen beneath a sheet, under the sheet and taking no touches', () => {
+    for (const shell of [sidebar, rail]) {
+      expect(rootRailState(shell, ['(tabs)', 'creators/[username]', 'edit-profile'], 2, true)).toBe('under-sheet');
+      expect(rootRailState(shell, ['(tabs)', 'settings', 'edit-profile'], 2, true)).toBe('under-sheet');
+      // Over the tabs, which draw their own beneath it, and with nothing beneath it.
+      expect(rootRailState(shell, ['(tabs)', 'edit-profile'], 1, true)).toBe('hidden');
+      expect(rootRailState(shell, ['edit-profile'], 0, true)).toBe('hidden');
+      // Over a reel, as the reel has it.
+      expect(rootRailState(shell, ['(tabs)', 'creators/[username]', 'viewer', 'edit-profile'], 3, true)).toBe('under-reel');
+      // Android lays it out as a pushed screen, beside the rail.
+      expect(rootRailState(shell, ['(tabs)', 'creators/[username]', 'edit-profile'], 2)).toBe('beside');
+    }
+    expect(rootRailState(phone, ['(tabs)', 'creators/[username]', 'edit-profile'], 2, true)).toBe('hidden');
+  });
+
+  // Review of #1035, finding 7: a route renamed in the root navigator and not here would stand
+  // beside the rail, or leave it, silently.
+  it('names only routes of the root navigator', () => {
+    const layout = readFileSync(join(__dirname, '..', 'app', '_layout.tsx'), 'utf8');
+    const navigator = layout.slice(layout.indexOf('<ShellStack'), layout.indexOf('</ShellStack>'));
+    const screens = [...navigator.matchAll(/<Stack\.Screen\s+name="([^"]+)"/g)].map((match) => match[1]);
+    expect(screens.length).toBeGreaterThan(30);
+    for (const route of [...ROOT_ROUTES_KEEPING_THE_WINDOW, ...ROOT_ROUTES_PRESENTED_AS_SHEETS]) {
+      expect(screens, route).toContain(route);
+    }
+  });
+
+  it('leads a press on a tab of that rail back to the tabs, at that tab', () => {
+    expect(tabRouteHref('index')).toBe('/(tabs)');
+    expect(tabRouteHref('studio')).toBe('/(tabs)/studio');
+    expect(tabRouteHref('profile')).toBe('/(tabs)/profile');
   });
 });

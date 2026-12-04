@@ -27,5 +27,11 @@ export function useSideInsets(): SideInsets {
  * in it is clear of them, so `useScreenSideInsets()` answers none there and a
  * `Screen` inside does not keep clear of them a second time. The window's own
  * insets (`useSideInsets`), which sheets read, are not changed by it.
+ *
+ * Context reaches into a React Native `Modal` too, whose content spans the
+ * window: a `Screen` or a `useScreenSideInsets()` reader inside a Modal opened
+ * under a `SideInsetArea` would read none and lay out under the insets.
+ * Content drawn in a Modal reads the window's insets (`useSideInsets`), as the
+ * sheets and the lightbox do (review of #1034, finding 4).
  */
 export const SideInsetsTakenContext = createContext(false);

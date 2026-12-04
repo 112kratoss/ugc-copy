@@ -1,12 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 
-import { transformSync } from '@babel/core';
-import { StackRouter, type ParamListBase, type StackNavigationState } from '@react-navigation/routers';
 import { describe, expect, it } from 'vitest';
 
 import { reelLeaveFor } from '@/lib/reel-leave';
+
+import { rootStackRouter, type StackRouterAction, type StackState } from './mocks/expo-stack-router';
 
 // Review of #947: an Android close keeps the reel's route until the picture
 // has landed, up to half a second after Back, and went back from whatever was
@@ -44,54 +43,6 @@ describe('reelLeaveFor', () => {
 });
 
 const mobileRoot = path.resolve(__dirname, '..');
-const requireFromMobile = createRequire(path.join(mobileRoot, 'package.json'));
-const stackClientPath = path.join(mobileRoot, 'node_modules/expo-router/build/layouts/StackClient.js');
-
-type StackState = StackNavigationState<ParamListBase>;
-type StackRouterType = ReturnType<typeof StackRouter>;
-type StackRouterAction = Parameters<StackRouterType['getStateForAction']>[1];
-type StackRouterOverride = (original: StackRouterType) => Partial<StackRouterType>;
-
-/**
- * Expo Router's own stack router override, the file that ships, its JSX
- * compiled as the app's Babel compiles it, over stand-ins for the views and
- * navigators it builds and the real `StackRouter` that `@react-navigation/native`
- * hands it. Its router code is the module's own; only what draws is stood in.
- */
-function loadStackRouterOverride(): { source: string; stackRouterOverride: StackRouterOverride } {
-  const source = readFileSync(stackClientPath, 'utf8');
-  const { code } = transformSync(source, {
-    babelrc: false,
-    configFile: false,
-    filename: stackClientPath,
-    plugins: [[requireFromMobile.resolve('@babel/plugin-transform-react-jsx'), {
-      pragma: 'react_1.default.createElement',
-      pragmaFrag: 'react_1.default.Fragment',
-    }]],
-  })!;
-  const requireFromStackClient = createRequire(stackClientPath);
-  const standIns: Record<string, unknown> = {
-    react: requireFromStackClient('react'),
-    'nanoid/non-secure': requireFromStackClient('nanoid/non-secure'),
-    '@react-navigation/native': { StackRouter },
-    '../navigationParams': requireFromStackClient('../navigationParams'),
-    '../fork/native-stack/createNativeStackNavigator': { createNativeStackNavigator: () => ({ Navigator: () => null }) },
-    './withLayoutContext': { withLayoutContext: (navigator: unknown) => navigator },
-    '../link/preview/LinkPreviewContext': {},
-    '../useScreens': {},
-    './stack-utils': {},
-    '../utils/children': {},
-    '../views/Protected': {},
-  };
-  const loaded = { exports: {} as { stackRouterOverride?: StackRouterOverride } };
-  const load = (specifier: string) => {
-    if (!(specifier in standIns)) throw new Error(`StackClient.js asked for ${specifier}, which this test has no stand-in for.`);
-    return standIns[specifier];
-  };
-  new Function('require', 'module', 'exports', code!)(load, loaded, loaded.exports);
-  if (!loaded.exports.stackRouterOverride) throw new Error('StackClient.js no longer exports stackRouterOverride.');
-  return { source, stackRouterOverride: loaded.exports.stackRouterOverride };
-}
 
 // The reel's leave run through the router the app's root stack is built with:
 // React Navigation's StackRouter with Expo Router's override laid over it, as
@@ -99,9 +50,7 @@ function loadStackRouterOverride(): { source: string; stackRouterOverride: Stack
 // #947). The action objects alone could pass while the router did something
 // else with them.
 describe("the reel's leave, through the root stack's router", () => {
-  const { source, stackRouterOverride } = loadStackRouterOverride();
-  const original = StackRouter({});
-  const router: StackRouterType = { ...original, ...stackRouterOverride(original) };
+  const { source, router } = rootStackRouter();
   const ROOT_ROUTES = ['(tabs)', 'viewer', 'auth', 'creators/[username]'];
 
   function rootStack(routes: { key: string; name: string }[], routeNames = ROOT_ROUTES): StackState {

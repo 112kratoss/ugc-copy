@@ -1044,12 +1044,14 @@ function FeedShell({
   children: React.ReactNode;
 }) {
   const theme = useAppTheme();
+  // The loading, error, missing and empty states' root: inside the side insets,
+  // as the feed's own root is (review of #1034, finding 1).
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <FeedTopBar title={title} topInset={topInset} />
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: bottomInset, paddingHorizontal: 24 }}>
         {children}
       </View>
-    </View>
+    </SideInsetArea>
   );
 }
