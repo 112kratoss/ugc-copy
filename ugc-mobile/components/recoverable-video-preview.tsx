@@ -1,6 +1,6 @@
 import { useVideoPlayer, VideoView, type VideoPlayer, type VideoPlayerStatus } from 'expo-video';
 import { useIsFocused } from '@react-navigation/native';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { MediaLoadingSparkle } from '@/components/media-loading-sparkle';
@@ -13,6 +13,9 @@ import { useMediaSource } from '@/lib/use-media-source';
 import { useVideoLoadDeadline } from '@/lib/use-video-load-deadline';
 import { useVideoHasBeenReady } from '@/lib/use-video-has-been-ready';
 import { useVideoSourceAfterSurface } from '@/lib/use-video-source-after-surface';
+import { videoAttemptSource, type VideoLoadFailureCause } from '@/lib/video-load-recovery';
+import { watchVideoLoadFailure } from '@/lib/video-load-failure-watch';
+import { useVideoLoadRecovery } from '@/lib/use-video-load-recovery';
 import { appTheme, mediaColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 
@@ -37,9 +40,20 @@ export function RecoverableVideoPreview(props: VideoPreviewProps) {
 }
 
 function VideoPreviewSession(props: VideoPreviewProps) {
-  const [retry, setRetry] = useState({ url: props.url, attempt: 0 });
+  // A failed attempt is followed by another by itself, a moment later, before
+  // "Video couldn’t load" shows, and on iOS every attempt after a failure goes
+  // around expo-video's cache loader, whose 5-second limit on each request
+  // failed it (lib/video-load-recovery.ts). Those keep the link: Retry pressed
+  // renews it.
+  const loads = useVideoLoadRecovery();
+  const [url, setUrl] = useState(props.url);
+  // Whether the next attempt plays by itself: Retry pressed means play, and an
+  // automatic retry carries on as the attempt it replaces would have.
+  const [play, setPlay] = useState(false);
   const [renewing, setRenewing] = useState(false);
   const [renewalFailed, setRenewalFailed] = useState(false);
+  // The next attempt's sparkles carry on from the failed one's, with no wait of their own.
+  const sparkleHandoff = useId();
   const pending = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -49,16 +63,21 @@ function VideoPreviewSession(props: VideoPreviewProps) {
   const retryVideo = async () => {
     if (pending.current) return;
     if (!props.resolveRetryUrl) {
-      setRetry(current => ({ ...current, attempt: current.attempt + 1 }));
+      setPlay(true);
+      loads.retry();
       return;
     }
     pending.current = true;
     setRenewing(true);
     setRenewalFailed(false);
     try {
-      const url = await props.resolveRetryUrl();
-      if (!url.trim()) throw new Error('Missing renewed URL');
-      if (mounted.current) setRetry(current => ({ url, attempt: current.attempt + 1 }));
+      const renewed = await props.resolveRetryUrl();
+      if (!renewed.trim()) throw new Error('Missing renewed URL');
+      if (mounted.current) {
+        setUrl(renewed);
+        setPlay(true);
+        loads.retry();
+      }
     } catch {
       if (mounted.current) setRenewalFailed(true);
     } finally {
@@ -69,9 +88,13 @@ function VideoPreviewSession(props: VideoPreviewProps) {
   return (
     <VideoPreviewAttempt
       {...props}
-      url={retry.url}
-      key={`${retry.url}:${retry.attempt}`}
-      autoPlay={props.autoPlay || retry.attempt > 0}
+      url={url}
+      key={`${url}:${loads.attempt}`}
+      autoPlay={props.autoPlay || play}
+      uncached={loads.uncached}
+      retrying={loads.retrying}
+      onFailure={loads.fail}
+      sparkleHandoff={sparkleHandoff}
       renewing={renewing}
       renewalFailed={renewalFailed}
       onRetry={() => void retryVideo()}
@@ -79,15 +102,34 @@ function VideoPreviewSession(props: VideoPreviewProps) {
   );
 }
 
+type VideoPreviewAttemptProps = VideoPreviewProps & {
+  /** Whether this attempt goes around expo-video's cache (lib/video-load-recovery.ts), read when it starts. */
+  uncached: boolean;
+  /** Whether the next attempt starts by itself: the failed one keeps its sparkles meanwhile, not the card. */
+  retrying: boolean;
+  /** The attempt failed: once per player, from the player's error or the load deadline. */
+  onFailure: (cause: VideoLoadFailureCause) => void;
+  /** Shared by the session's attempts (`MediaLoadingSparkle`'s `handoff`). */
+  sparkleHandoff: string;
+  onRetry: () => void;
+  renewing: boolean;
+  renewalFailed: boolean;
+};
+
 function VideoPreviewAttempt({
-  url, style, nativeControls = true, autoPlay = false, contentFit, onRetry, renewing, renewalFailed,
-}: VideoPreviewProps & { onRetry: () => void; renewing: boolean; renewalFailed: boolean }) {
+  url, style, nativeControls = true, autoPlay = false, contentFit, uncached, retrying, onFailure, sparkleHandoff, onRetry,
+  renewing, renewalFailed,
+}: VideoPreviewAttemptProps) {
   const theme = useAppTheme();
   const isFocused = useIsFocused();
   const { source } = useMediaSource(url);
+  // Decided when the attempt starts: the failure that turns the cache off for
+  // the next attempt must not rebuild this one's player under it.
+  const [cacheOff] = useState(uncached);
   const previousPlayer = useRef<VideoPlayer | null>(null);
   // Cached, because this player loops: uncached, every repeat downloads the
-  // clip again (see cachedVideoSource). Without the feed's forward-buffer cap,
+  // clip again (see cachedVideoSource), so only an iPhone's attempt after a
+  // failed load goes around the cache (videoAttemptSource). Without the feed's forward-buffer cap,
   // on purpose. A capped player stops partway through the file and holds its
   // cache entry open, so a second player on the same clip (the details sheet
   // over a tile, the lightbox over a result) has to download it again.
@@ -95,7 +137,7 @@ function VideoPreviewAttempt({
   // On Android the player is made empty and given its clip once its view has a
   // surface to draw on (see useVideoSourceAfterSurface).
   const afterSurface = Platform.OS === 'android';
-  const player = useVideoPlayer(afterSurface ? null : cachedVideoSource(source), instance => {
+  const player = useVideoPlayer(afterSurface ? null : videoAttemptSource(cachedVideoSource(source), cacheOff), instance => {
     const previous = previousPlayer.current;
     instance.loop = true;
     instance.muted = previous?.muted ?? false;
@@ -118,7 +160,7 @@ function VideoPreviewAttempt({
     else if (previous) instance.pause();
   });
   previousPlayer.current = player;
-  const surface = useVideoSourceAfterSurface(afterSurface ? cachedVideoSource(source) : null, player);
+  const surface = useVideoSourceAfterSurface(afterSurface ? videoAttemptSource(cachedVideoSource(source), cacheOff) : null, player);
   const playback = useNativePreviewPlayback(player, isFocused);
   // Stack navigation keeps earlier screens mounted. Their players must stop
   // even though useVideoPlayer's unmount cleanup has not run yet.
@@ -129,6 +171,25 @@ function VideoPreviewAttempt({
   const timedOut = useVideoLoadDeadline(player, status);
   const hasBeenReady = useVideoHasBeenReady(player);
   const failed = timedOut || status === 'error';
+  // Each player's failure is told once, by its cause, whichever way it came.
+  const failedPlayerRef = useRef<VideoPlayer | null>(null);
+  // The player whose failure has been told. A player found failed can take a
+  // moment to say why (watchVideoLoadFailure), and only the telling decides
+  // whether the next attempt starts by itself, so the card waits for it.
+  const [reportedPlayer, setReportedPlayer] = useState<VideoPlayer | null>(null);
+  const reportFailure = useCallback((failedPlayer: VideoPlayer, cause: VideoLoadFailureCause) => {
+    if (failedPlayerRef.current === failedPlayer) return;
+    failedPlayerRef.current = failedPlayer;
+    setReportedPlayer(failedPlayer);
+    onFailure(cause);
+  }, [onFailure]);
+  // The card waits while the next attempt is on its way by itself.
+  const failureShown = failed && reportedPlayer === player && !retrying;
+  const awaitingAttempt = retrying || (failed && reportedPlayer !== player);
+  useEffect(() => {
+    if (timedOut) reportFailure(player, 'deadline');
+  }, [player, reportFailure, timedOut]);
+  useEffect(() => watchVideoLoadFailure(player, (cause) => reportFailure(player, cause)), [player, reportFailure]);
   // Android's controller shows itself on any paused player, loaded or not: a
   // play button exactly over the spinner, "00:00 · 00:00" under it, and its bar
   // still up beneath the retry card. iOS draws its controls only once there is
@@ -143,6 +204,7 @@ function VideoPreviewAttempt({
   const covered = Platform.OS === 'android' && nativeControls && (failed || !hasBeenReady);
 
   useEffect(() => {
+    // A failure's cause is told by watchVideoLoadFailure above.
     const subscription = player.addListener('statusChange', event => setStatus(event.status));
     setStatus(player.status);
     return () => subscription.remove();
@@ -189,8 +251,13 @@ function VideoPreviewAttempt({
         <View style={{ position: 'absolute', inset: 0, backgroundColor: StyleSheet.flatten(style)?.backgroundColor ?? mediaColors.mediaGround }} />
       ) : null}
       {/* The logo's three sparkles on the player's black screen until the clip can play (owner, 2026-11-23). */}
-      <MediaLoadingSparkle state={mediaSparkleStateFor(status, { shown: !timedOut })} label="Loading video" />
-      {failed ? (
+      {/* Still waiting while the failure is told, and while the next attempt is on its way by itself. */}
+      <MediaLoadingSparkle
+        state={mediaSparkleStateFor(awaitingAttempt ? 'loading' : status, { shown: !timedOut })}
+        label="Loading video"
+        handoff={sparkleHandoff}
+      />
+      {failureShown ? (
         <View style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
           <View style={{ backgroundColor: theme.colors.panel, borderRadius: appTheme.radii.xl, borderCurve: 'continuous', padding: 20, gap: 12 }}>
             <Text accessibilityRole="alert" style={{ color: theme.colors.text, fontSize: 16, textAlign: 'center' }}>

@@ -26,9 +26,17 @@
  * same one. A session is one JS runtime: where a fold makes Android rebuild
  * the activity, `lib/root-remount-reload.ts` reloads the JS, and the next
  * session starts in the new class.
+ *
+ * Loads that fail, before motion or mid-play, are counted too, by cause, with
+ * what came of them (`PlaybackFailures`): which of the two triggers of "Video couldn’t load"
+ * fired, the player's own error or the app's own deadline, and why, and how
+ * often the automatic retries (`lib/video-load-recovery.ts`) spared the reader
+ * the card. Every bucket of a build that counts them carries the counts, zeros
+ * included, so a build that saw no failure reads apart from one that cannot say.
  */
 
 import { windowClassFor, type WindowClass } from './window-class';
+import { VIDEO_LOAD_FAILURE_CAUSES, type VideoLoadFailureCause } from './video-load-recovery';
 
 export type PlaybackSurface = 'feed' | 'viewer';
 export type PlaybackStartKind = 'cold' | 'warm';
@@ -43,6 +51,15 @@ export const PLAYBACK_METRICS_SAMPLE_LIMIT = 32;
 export const PLAYBACK_METRICS_FLUSH_INTERVAL_MS = 10 * 60_000;
 export const PLAYBACK_METRICS_REPORTS_PER_SESSION = 12;
 
+/**
+ * Loads that failed, before motion or mid-play, one count per failed attempt by
+ * its cause, and what came of them: `recovered`, an automatic retry showed motion and the
+ * reader was never shown the failure; `shown`, the reader was shown "Video
+ * couldn’t load". A failure retried and then left (the reader moved on) is
+ * neither.
+ */
+export type PlaybackFailures = Record<VideoLoadFailureCause, number> & { recovered: number; shown: number };
+
 export type PlaybackMetricsBucket = {
   surface: PlaybackSurface;
   kind: PlaybackStartKind;
@@ -53,6 +70,7 @@ export type PlaybackMetricsBucket = {
   stalls: number;
   stallTotalMs: number;
   stallMaxMs: number;
+  failures: PlaybackFailures;
 };
 
 export type PlaybackMetricsReport = {
@@ -147,10 +165,19 @@ function bucketFor(surface: PlaybackSurface, kind: PlaybackStartKind) {
   const id = `${surface}:${kind}`;
   let bucket = buckets.get(id);
   if (!bucket) {
-    bucket = { surface, kind, starts: 0, startTotalMs: 0, startMaxMs: 0, samples: [], stalls: 0, stallTotalMs: 0, stallMaxMs: 0 };
+    bucket = {
+      surface, kind, starts: 0, startTotalMs: 0, startMaxMs: 0, samples: [], stalls: 0, stallTotalMs: 0, stallMaxMs: 0,
+      failures: { timeout: 0, network: 0, response: 0, deadline: 0, other: 0, recovered: 0, shown: 0 },
+    };
     buckets.set(id, bucket);
   }
   return bucket;
+}
+
+function bucketHasMetrics(bucket: PlaybackMetricsBucket) {
+  if (bucket.starts > 0 || bucket.stalls > 0) return true;
+  const { failures } = bucket;
+  return failures.recovered > 0 || failures.shown > 0 || VIDEO_LOAD_FAILURE_CAUSES.some((cause) => failures[cause] > 0);
 }
 
 /**
@@ -218,9 +245,30 @@ export function forgetPlayback(key: string) {
   playbackOf.delete(key);
 }
 
+/**
+ * A load on `surface` failed, before motion or mid-play, for `cause`. A failure
+ * after the player drew is filed as a `warm` start's. `shown`: the reader
+ * was shown "Video couldn’t load", rather than an automatic retry started.
+ */
+export function notePlaybackFailure(at: {
+  surface: PlaybackSurface;
+  kind: PlaybackStartKind;
+  cause: VideoLoadFailureCause;
+  shown: boolean;
+}) {
+  const { failures } = bucketFor(at.surface, at.kind);
+  failures[at.cause] += 1;
+  if (at.shown) failures.shown += 1;
+}
+
+/** An automatic retry on `surface` showed motion after failures the reader was never shown. */
+export function notePlaybackRecovery(at: { surface: PlaybackSurface; kind: PlaybackStartKind }) {
+  bucketFor(at.surface, at.kind).failures.recovered += 1;
+}
+
 function hasMetrics() {
   for (const bucket of buckets.values()) {
-    if (bucket.starts > 0 || bucket.stalls > 0) return true;
+    if (bucketHasMetrics(bucket)) return true;
   }
   return false;
 }
@@ -241,7 +289,7 @@ export function flushPlaybackMetrics() {
     device: reporter.device(),
     ...sessionWindow(),
     spanMs: Math.max(0, now - session.spanFrom),
-    buckets: Array.from(buckets.values()).filter((bucket) => bucket.starts > 0 || bucket.stalls > 0),
+    buckets: Array.from(buckets.values()).filter(bucketHasMetrics),
   };
   buckets.clear();
   session.spanFrom = now;
@@ -279,7 +327,7 @@ export function readPlaybackMetrics() {
   return {
     sessionId: session.id,
     startedAt: session.startedAt,
-    buckets: Array.from(buckets.values()).map((bucket) => ({ ...bucket, samples: bucket.samples.slice() })),
+    buckets: Array.from(buckets.values()).map((bucket) => ({ ...bucket, samples: bucket.samples.slice(), failures: { ...bucket.failures } })),
     sentReports: reporting.sentReports,
     windowClass: session.windowClass,
     windowChanged: session.windowChanged,

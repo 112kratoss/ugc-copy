@@ -7,7 +7,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(22);
+select plan(26);
 
 select has_table('public', 'playback_metrics', 'playback metrics have a table');
 select has_view('public', 'playback_metrics_daily', 'playback metrics have a daily view');
@@ -145,6 +145,54 @@ select is(
     where day = '2026-12-02 00:00:00+00' and platform = 'android' and network = 'wifi' and surface = 'feed' and start_kind = 'cold'),
   3::bigint,
   'the daily view keeps its grain: sessions in every window class, and none, pool into one row'
+);
+
+-- Loads that failed, before motion or mid-play (20261204140424): seven integer counts,
+-- nullable for the builds that send none, never negative, stored all together
+-- or not at all, and allowed on a bucket with no start and no stall.
+
+select is(
+  (select array_agg(column_name::text || ':' || data_type || ':' || is_nullable order by column_name::text collate "C")
+     from information_schema.columns
+    where table_schema = 'public' and table_name = 'playback_metrics'
+      and column_name in ('failed_timeout', 'failed_network', 'failed_response', 'failed_deadline', 'failed_other',
+                          'failures_recovered', 'failures_shown')),
+  array['failed_deadline:integer:YES', 'failed_network:integer:YES', 'failed_other:integer:YES', 'failed_response:integer:YES',
+        'failed_timeout:integer:YES', 'failures_recovered:integer:YES', 'failures_shown:integer:YES'],
+  'playback metrics count failed loads in seven nullable integers'
+);
+
+select throws_ok(
+  $$ insert into public.playback_metrics
+       (session_id, platform, os_version, network, span_ms, surface, start_kind, starts, start_total_ms, start_max_ms, stalls, stall_total_ms, stall_max_ms,
+        failed_timeout, failed_network, failed_response, failed_deadline, failed_other, failures_recovered, failures_shown)
+     values ('abcdefgh-1234', 'ios', '26.1', 'cellular', 1000, 'viewer', 'cold', 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0) $$,
+  '23514',
+  null,
+  'a negative failure count is refused'
+);
+
+select throws_ok(
+  $$ insert into public.playback_metrics
+       (session_id, platform, os_version, network, span_ms, surface, start_kind, starts, start_total_ms, start_max_ms, stalls, stall_total_ms, stall_max_ms,
+        failed_timeout)
+     values ('abcdefgh-1234', 'ios', '26.1', 'cellular', 1000, 'viewer', 'cold', 0, 0, 0, 0, 0, 0, 1) $$,
+  '23514',
+  null,
+  'one failure count without the other six is refused'
+);
+
+insert into public.playback_metrics
+  (received_at, session_id, platform, os_version, network, span_ms, surface, start_kind, starts, start_total_ms, start_max_ms, stalls, stall_total_ms, stall_max_ms,
+   failed_timeout, failed_network, failed_response, failed_deadline, failed_other, failures_recovered, failures_shown)
+values
+  ('2026-12-04 10:00:00+00', 'session-gggg', 'ios', '26.1', 'cellular', 60000, 'viewer', 'cold', 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 1);
+
+select is(
+  (select failed_timeout || '/' || failures_recovered || '/' || failures_shown
+     from public.playback_metrics where session_id = 'session-gggg'),
+  '3/1/1',
+  'a session whose only clip failed stores its failures with no start and no stall'
 );
 
 select is(

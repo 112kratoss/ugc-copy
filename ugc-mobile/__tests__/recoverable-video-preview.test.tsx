@@ -68,6 +68,8 @@ vi.mock('expo-video', () => ({
 }));
 import { RecoverableVideoPreview } from '../components/recoverable-video-preview';
 import { touchBelongsToNativeView } from '../lib/native-touch-owner';
+import { AUTOMATIC_VIDEO_RETRY_DELAYS_MS } from '../lib/video-load-recovery';
+import { VIDEO_FAILURE_EVENT_WAIT_MS } from '../lib/video-load-failure-watch';
 let tree: renderer.ReactTestRenderer | undefined;
 beforeEach(() => { state.initialStatus = 'loading'; state.focused = true; state.os = 'ios'; state.sourceVersion = 0; state.players = []; });
 afterEach(() => { renderer.act(() => tree?.unmount()); tree = undefined; });
@@ -96,6 +98,37 @@ function playerShown(view: renderer.ReactTestRenderer) {
   if (covered === reachable) throw new Error(`The player is half hidden: ${JSON.stringify({ covered, reachable })}`);
   return !covered;
 }
+/** Runs a test on fake timers: a failed load is tried again on a timer. */
+function withFakeTimers(run: () => void | Promise<void>) {
+  return async () => {
+    vi.useFakeTimers();
+    try {
+      await run();
+    } finally {
+      renderer.act(() => tree?.unmount());
+      tree = undefined;
+      vi.useRealTimers();
+    }
+  };
+}
+/**
+ * Fails the attempt on show and each attempt the preview then makes by itself
+ * (lib/video-load-recovery.ts), until it shows the card. A player made while
+ * `state.initialStatus` is 'error' has failed already, and its failure is told
+ * once the wait for an event that never comes here is over.
+ */
+function failUntilTheCardShows() {
+  const failLatest = () => {
+    const player = state.players.at(-1)!;
+    if (player.status === 'error') renderer.act(() => { vi.advanceTimersByTime(VIDEO_FAILURE_EVENT_WAIT_MS); });
+    else renderer.act(() => player.listener?.({ status: 'error' }));
+  };
+  failLatest();
+  for (const delay of AUTOMATIC_VIDEO_RETRY_DELAYS_MS) {
+    renderer.act(() => { vi.advanceTimersByTime(delay); });
+    failLatest();
+  }
+}
 it('shows loading feedback without starting a result preview automatically', () => {
   const view = mount();
   expect(view.root.findByType('loading' as never).props.accessibilityLabel).toBe('Loading video');
@@ -105,33 +138,103 @@ it('shows loading feedback without starting a result preview automatically', () 
   // A clip that can play ends the wait as ready: the sparkles fade as it comes in.
   expect(view.root.findByType('sparkle-end' as never).props.state).toBe('ready');
 });
-it('ends the wait at once, with no fade, when the clip fails', () => {
+it('keeps its sparkles while it tries again by itself, and ends them at once, with no fade, at the card', withFakeTimers(() => {
   const view = mount();
   renderer.act(() => state.players[0].listener?.({ status: 'error' }));
+  expect(view.root.findByType('loading' as never).props.accessibilityLabel).toBe('Loading video');
+  expect(view.root.findAllByType('retry-button' as never)).toHaveLength(0);
+  failUntilTheCardShows();
   expect(view.root.findAllByType('loading' as never)).toHaveLength(0);
   expect(view.root.findByType('sparkle-end' as never).props.state).toBe('gone');
-});
-it('shows an error that occurred before the status listener attached', () => {
+}));
+it('shows an error that occurred before the status listener attached, once the retries fail the same way', withFakeTimers(() => {
   state.initialStatus = 'error';
-  expect(mount().root.findByType('retry-button' as never).props.label).toBe('Retry video');
-});
-it('releases a failed player and starts a fresh attempt on explicit retry', () => {
   const view = mount();
-  const failed = state.players[0];
-  renderer.act(() => failed.listener?.({ status: 'error' }));
+  // Its sparkles stay while the player is given a moment to say why it failed.
+  expect(view.root.findByType('loading' as never).props.accessibilityLabel).toBe('Loading video');
+  expect(view.root.findAllByType('retry-button' as never)).toHaveLength(0);
+  failUntilTheCardShows();
+  expect(view.root.findByType('retry-button' as never).props.label).toBe('Retry video');
+}));
+it('releases a failed player and starts a fresh attempt on explicit retry', withFakeTimers(() => {
+  const view = mount();
+  failUntilTheCardShows();
+  const failed = state.players.at(-1)!;
+  const made = state.players.length;
   renderer.act(() => view.root.findByType('retry-button' as never).props.onPress());
   expect(failed.release).toHaveBeenCalledOnce();
+  expect(state.players).toHaveLength(made + 1);
+  expect(state.players.at(-1)!.play).toHaveBeenCalledOnce();
+  expect(view.root.findAllByType('retry-button' as never)).toHaveLength(0);
+}));
+// expo-video's iOS cache loader gives each request 5 s and fails the whole clip
+// at the first answer slower than that: the same clip played on Retry, and
+// played uncached (2026-12-04, iPhone simulator, a proxy holding answers 6 s).
+it('tries a failed load again by itself, a moment and then longer apart, before it shows the card', withFakeTimers(() => {
+  const view = mount();
+  renderer.act(() => state.players[0].listener?.({ status: 'error' }));
+  renderer.act(() => { vi.advanceTimersByTime(499); });
+  expect(state.players).toHaveLength(1);
+  renderer.act(() => { vi.advanceTimersByTime(1); });
   expect(state.players).toHaveLength(2);
+  expect(state.players[0].release).toHaveBeenCalledOnce();
+  expect(view.root.findAllByType('retry-button' as never)).toHaveLength(0);
+
+  renderer.act(() => state.players[1].listener?.({ status: 'error' }));
+  renderer.act(() => { vi.advanceTimersByTime(1_999); });
+  expect(state.players).toHaveLength(2);
+  renderer.act(() => { vi.advanceTimersByTime(1); });
+  expect(state.players).toHaveLength(3);
+
+  renderer.act(() => state.players[2].listener?.({ status: 'error' }));
+  expect(view.root.findByType('retry-button' as never).props.label).toBe('Retry video');
+  // Then nothing more by itself: the card is the reader's.
+  renderer.act(() => { vi.advanceTimersByTime(60_000); });
+  expect(state.players).toHaveLength(3);
+}));
+it('plays the clip a retry of its own brought in, with no card', withFakeTimers(() => {
+  const view = mount(true);
+  renderer.act(() => state.players[0].listener?.({ status: 'error' }));
+  renderer.act(() => { vi.advanceTimersByTime(500); });
+  renderer.act(() => state.players[1].listener?.({ status: 'readyToPlay' }));
   expect(state.players[1].play).toHaveBeenCalledOnce();
   expect(view.root.findAllByType('retry-button' as never)).toHaveLength(0);
-});
-it('leaves repeated failures actionable and makes no timer-driven attempts', () => {
-  state.initialStatus = 'error';
+  expect(view.root.findByType('sparkle-end' as never).props.state).toBe('ready');
+}));
+it('leaves a retry of its own paused where nothing asked for playback', withFakeTimers(() => {
+  mount();
+  renderer.act(() => state.players[0].listener?.({ status: 'error' }));
+  renderer.act(() => { vi.advanceTimersByTime(500); });
+  expect(state.players[1].play).not.toHaveBeenCalled();
+}));
+it('goes around the iPhone\'s video cache once a load has failed, Retry included', withFakeTimers(() => {
   const view = mount();
+  expect(state.players[0].source).toEqual({ uri: 'https://media.test/video.mp4', useCaching: true });
+  failUntilTheCardShows();
+  expect(state.players.slice(1).map(player => player.source)).toEqual([
+    { uri: 'https://media.test/video.mp4', useCaching: false },
+    { uri: 'https://media.test/video.mp4', useCaching: false },
+  ]);
   renderer.act(() => view.root.findByType('retry-button' as never).props.onPress());
-  expect(view.root.findByType('retry-button' as never).props.label).toBe('Retry video');
-  expect(state.players).toHaveLength(2);
-});
+  expect(state.players.at(-1)!.source).toEqual({ uri: 'https://media.test/video.mp4', useCaching: false });
+}));
+it('tries again by itself after Retry is pressed, as after the first failure', withFakeTimers(() => {
+  const view = mount();
+  failUntilTheCardShows();
+  renderer.act(() => view.root.findByType('retry-button' as never).props.onPress());
+  const made = state.players.length;
+  renderer.act(() => state.players.at(-1)!.listener?.({ status: 'error' }));
+  expect(view.root.findAllByType('retry-button' as never)).toHaveLength(0);
+  renderer.act(() => { vi.advanceTimersByTime(500); });
+  expect(state.players).toHaveLength(made + 1);
+}));
+it('renews no link for a retry of its own: Retry pressed does that', withFakeTimers(() => {
+  const resolveRetryUrl = vi.fn(async () => 'https://media.test/renewed.mp4');
+  renderer.act(() => { tree = renderer.create(<RecoverableVideoPreview url="https://media.test/video.mp4" style={{ height: 300 }} resolveRetryUrl={resolveRetryUrl} />); });
+  failUntilTheCardShows();
+  expect(resolveRetryUrl).not.toHaveBeenCalled();
+  expect(state.players.map(player => (player.source as { uri: string }).uri)).toEqual(Array(3).fill('https://media.test/video.mp4'));
+}));
 it('preserves lightbox autoplay', () => {
   mount(true);
   expect(state.players[0].play).toHaveBeenCalledOnce();
@@ -190,22 +293,25 @@ it('shows the Android player when its clip was ready before the status listener 
   state.initialStatus = 'readyToPlay';
   expect(playerShown(mount())).toBe(true);
 });
-it('covers the Android player under the retry card when its clip fails, before or after it could play', () => {
+it('covers the Android player under the retry card when its clip fails, before or after it could play', withFakeTimers(() => {
   state.os = 'android';
   state.initialStatus = 'error';
   const failedAtOnce = mount();
+  // Covered while it tries again by itself, too.
+  expect(playerShown(failedAtOnce)).toBe(false);
+  failUntilTheCardShows();
   expect(playerShown(failedAtOnce)).toBe(false);
   expect(failedAtOnce.root.findByType('retry-button' as never).props.label).toBe('Retry video');
   renderer.act(() => failedAtOnce.unmount());
 
   state.initialStatus = 'loading';
   const failedLater = mount();
-  const player = state.players[1];
+  const player = state.players.at(-1)!;
   renderer.act(() => player.listener?.({ status: 'readyToPlay' }));
   expect(playerShown(failedLater)).toBe(true);
   renderer.act(() => player.listener?.({ status: 'error' }));
   expect(playerShown(failedLater)).toBe(false);
-});
+}));
 it('covers the Android player when its load times out', () => {
   state.os = 'android';
   vi.useFakeTimers();
@@ -302,7 +408,7 @@ it('lets touches pass a player that has no controls, so a press reaches what hol
   // A real view, or the flattened hierarchy would hand the player its touches back.
   expect(wrapper.props.collapsable).toBe(false);
 });
-it('leaves a player with controls its own touches, and a failed one its retry', () => {
+it('leaves a player with controls its own touches, and a failed one its retry', withFakeTimers(() => {
   const view = mount();
   expect(view.root.findByType('video' as never).props.nativeControls).toBe(true);
   expect(playerWrapper(view).props.pointerEvents).toBe('auto');
@@ -310,12 +416,13 @@ it('leaves a player with controls its own touches, and a failed one its retry', 
   state.initialStatus = 'error';
   renderer.act(() => tree?.unmount());
   renderer.act(() => { tree = renderer.create(<RecoverableVideoPreview url="https://media.test/video.mp4" style={{ height: 72 }} nativeControls={false} />); });
+  failUntilTheCardShows();
   // The retry card is beside the touch-transparent wrapper, not inside it.
   const wrapper = playerWrapper(tree!);
   expect(wrapper.props.pointerEvents).toBe('none');
   expect(wrapper.findAllByType('retry-button' as never)).toHaveLength(0);
   expect(tree!.root.findByType('retry-button' as never).props.label).toBe('Retry video');
-});
+}));
 // On the S24 a finger on play did nothing in the Reference details sheet, and a
 // tap with no movement played (2026-10-05). The sheet's drag takes a touch-down
 // that nothing below it claims, and Android then cancels the touch of a native
@@ -361,15 +468,18 @@ it('does not autoplay a replacement source on a hidden screen', () => {
   expect(state.players[0].play).not.toHaveBeenCalled();
   expect(state.players[0].pause).toHaveBeenCalledOnce();
 });
-it('does not carry a previous retry autoplay decision into a different result', () => {
+it('does not carry a previous retry autoplay decision, or its way around the cache, into a different result', withFakeTimers(() => {
   state.initialStatus = 'error';
   const view = mount();
+  failUntilTheCardShows();
   renderer.act(() => view.root.findByType('retry-button' as never).props.onPress());
   state.initialStatus = 'loading';
   renderer.act(() => view.update(<RecoverableVideoPreview url="https://media.test/another.mp4" style={{ height: 300 }} />));
-  expect(state.players[2].play).not.toHaveBeenCalled();
+  const another = state.players.at(-1)!;
+  expect(another.source).toEqual({ uri: 'https://media.test/another.mp4', useCaching: true });
+  expect(another.play).not.toHaveBeenCalled();
   expect(view.root.findAllByType('retry-button' as never)).toHaveLength(0);
-});
+}));
 
 it('preserves pause, position and audio settings when the effective URL renews', () => {
   const view = mount(true);
@@ -420,54 +530,65 @@ it('does not resume a playing source renewed while its screen is hidden', () => 
   expect(state.players[1].play).not.toHaveBeenCalled();
 });
 
-it('renews once before replacing a failed player and ignores repeated presses while pending', async () => {
+it('renews once before replacing a failed player and ignores repeated presses while pending', withFakeTimers(async () => {
   state.initialStatus = 'error';
   let finish: (url: string) => void = () => undefined;
   const resolveRetryUrl = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
   renderer.act(() => { tree = renderer.create(<RecoverableVideoPreview url="https://media.test/expired.mp4" style={{ height: 300 }} resolveRetryUrl={resolveRetryUrl} />); });
+  failUntilTheCardShows();
+  const made = state.players.length;
   const press = tree!.root.findByType('retry-button' as never).props.onPress;
   renderer.act(() => { press(); press(); });
   expect(resolveRetryUrl).toHaveBeenCalledOnce();
-  expect(state.players).toHaveLength(1);
+  expect(state.players).toHaveLength(made);
   expect(tree!.root.findByType('retry-button' as never).props.disabled).toBe(true);
   expect(tree!.root.findByType('retry-button' as never).props.label).toBe('Refreshing video…');
   state.initialStatus = 'readyToPlay';
   await renderer.act(async () => { finish('https://media.test/renewed.mp4'); });
-  expect(state.players[0].release).toHaveBeenCalledOnce();
-  expect(state.players[1].source).toEqual({ uri: 'https://media.test/renewed.mp4', useCaching: true });
-  expect(state.players[1].play).toHaveBeenCalledOnce();
-});
+  expect(state.players[made - 1].release).toHaveBeenCalledOnce();
+  // Still around the iPhone's cache: the cache's loader is what failed.
+  expect(state.players[made].source).toEqual({ uri: 'https://media.test/renewed.mp4', useCaching: false });
+  expect(state.players[made].play).toHaveBeenCalledOnce();
+}));
 
-it('shows renewal failure without replaying the stale source and permits another retry', async () => {
+it('shows renewal failure without replaying the stale source and permits another retry', withFakeTimers(async () => {
   state.initialStatus = 'error';
   const resolveRetryUrl = vi.fn().mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValueOnce('https://media.test/new.mp4');
   renderer.act(() => { tree = renderer.create(<RecoverableVideoPreview url="https://media.test/expired.mp4" style={{ height: 300 }} resolveRetryUrl={resolveRetryUrl} />); });
+  failUntilTheCardShows();
+  const made = state.players.length;
   await renderer.act(async () => { tree!.root.findByType('retry-button' as never).props.onPress(); });
-  expect(state.players).toHaveLength(1);
+  expect(state.players).toHaveLength(made);
   expect(tree!.root.findByProps({ accessibilityRole: 'alert' }).props.children).toBe('Couldn’t refresh video. Try again.');
   await renderer.act(async () => { tree!.root.findByType('retry-button' as never).props.onPress(); });
-  expect(state.players).toHaveLength(2);
-});
+  expect(state.players).toHaveLength(made + 1);
+}));
 
-it('ignores renewal completing after the selected source changes', async () => {
+it('ignores renewal completing after the selected source changes', withFakeTimers(async () => {
   state.initialStatus = 'error';
   let finish: (url: string) => void = () => undefined;
   const resolveRetryUrl = () => new Promise<string>(resolve => { finish = resolve; });
   renderer.act(() => { tree = renderer.create(<RecoverableVideoPreview url="https://media.test/old.mp4" style={{ height: 300 }} resolveRetryUrl={resolveRetryUrl} />); });
+  failUntilTheCardShows();
+  const made = state.players.length;
   renderer.act(() => { tree!.root.findByType('retry-button' as never).props.onPress(); });
+  state.initialStatus = 'loading';
   renderer.act(() => { tree!.update(<RecoverableVideoPreview url="https://media.test/other.mp4" style={{ height: 300 }} />); });
   await renderer.act(async () => { finish('https://media.test/late.mp4'); });
-  expect(state.players).toHaveLength(2);
-  expect(state.players[1].source).toEqual({ uri: 'https://media.test/other.mp4', useCaching: true });
-  expect(state.players[1].play).not.toHaveBeenCalled();
-});
-it('turns a stalled native load into an actionable retry after 30 seconds', () => {
+  expect(state.players).toHaveLength(made + 1);
+  expect(state.players[made].source).toEqual({ uri: 'https://media.test/other.mp4', useCaching: true });
+  expect(state.players[made].play).not.toHaveBeenCalled();
+}));
+it('turns a stalled native load into an actionable retry after 30 seconds, and tries nothing more by itself', () => {
   vi.useFakeTimers();
   try {
     const view = mount();
     renderer.act(() => { vi.advanceTimersByTime(30_000); });
     expect(view.root.findByType('retry-button' as never).props.label).toBe('Retry video');
     expect(view.root.findAllByType('loading' as never)).toHaveLength(0);
+    // The reader has waited long enough: the card is theirs.
+    renderer.act(() => { vi.advanceTimersByTime(60_000); });
+    expect(state.players).toHaveLength(1);
   } finally { vi.useRealTimers(); }
 });
 it('clears the load deadline once native playback is ready', () => {

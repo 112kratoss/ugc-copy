@@ -3,6 +3,14 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import {
+  INITIAL_VIDEO_LOAD_RECOVERY,
+  recoverFromVideoLoadFailure,
+  recoverOnManualVideoRetry,
+  VIDEO_LOAD_FAILURE_CAUSES,
+  videoAttemptSource,
+} from '../lib/video-load-recovery';
+
 const mobileRoot = path.resolve(__dirname, '..');
 
 function sourceFiles(root: string): string[] {
@@ -99,6 +107,35 @@ describe('video player cache coverage', () => {
     // Caching named only in a comment or in a later argument does not count.
     expect(countVideoPlayers('// useCaching: true\nconst player = useVideoPlayer(source, () => ({ useCaching: true }));'))
       .toEqual({ players: 1, uncached: 1 });
+    // An attempt's source names the cached one it starts from; a cache switched
+    // by hand does not say who turns it off, or on which phone.
+    expect(countVideoPlayers('const player = createVideoPlayer(videoAttemptSource({ ...source, useCaching: true }, uncached), OPTIONS);'))
+      .toEqual({ players: 1, uncached: 0 });
+    expect(countVideoPlayers('const player = createVideoPlayer({ ...source, useCaching: !uncached }, OPTIONS);'))
+      .toEqual({ players: 1, uncached: 1 });
+  });
+
+  // The reel, the result previews and the feed tiles try a failed load again
+  // (lib/video-load-recovery.ts, 2026-12-04), and an iPhone's next attempts go
+  // around the cache, whose loader failed the clip at one answer over 5 s. That
+  // is the one way a player here reads its clip uncached, so it is held to
+  // what keeps the rule above whole: Android, where a loop is a new download of
+  // an uncached clip, never takes it.
+  it('takes an attempt around the cache on an iPhone after a failed load, and never on Android', () => {
+    let android = INITIAL_VIDEO_LOAD_RECOVERY;
+    for (const cause of VIDEO_LOAD_FAILURE_CAUSES) {
+      android = recoverFromVideoLoadFailure(android, { cause, platform: 'android' }).recovery;
+      expect(android.uncached).toBe(false);
+      android = recoverOnManualVideoRetry(android);
+      expect(android.uncached).toBe(false);
+    }
+    expect(INITIAL_VIDEO_LOAD_RECOVERY.uncached).toBe(false);
+    expect(recoverFromVideoLoadFailure(INITIAL_VIDEO_LOAD_RECOVERY, { cause: 'timeout', platform: 'ios' }).recovery.uncached)
+      .toBe(true);
+
+    const cached = { uri: 'https://example.com/clip.mp4', useCaching: true };
+    expect(videoAttemptSource(cached, false)).toBe(cached);
+    expect(videoAttemptSource(cached, true)).toEqual({ uri: 'https://example.com/clip.mp4', useCaching: false });
   });
 
   it('sees the players the app makes', () => {
