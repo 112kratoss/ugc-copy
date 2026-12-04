@@ -190,8 +190,13 @@ describe('the screen under an open reel', () => {
     expect(underlay.zoomUnderlayHidden.get()).toBe(0);
     // Uncovered and settled (`media-zoom.tsx`): the tab screen beneath is hidden.
     underlay.setZoomUnderlayHidden(true);
-    // Its creator's page pushed over it, then one of their posts: reel B.
+    // Its creator's page pushed over it, then one of their posts: reel B. The
+    // route goes by what was last written, never a JS read of the mutable: that
+    // syncs with the UI thread and can miss a write posted in the same moment.
+    const uiRead = vi.spyOn(underlay.zoomUnderlayHidden, 'get').mockReturnValue(0);
     reelA.emit('blur');
+    expect(uiRead).not.toHaveBeenCalled();
+    uiRead.mockRestore();
     renderer.act(() => underlay.setZoomReelClosing(false));
     const stageB = mount(React.createElement(Stage, { route: reelB }));
     reelB.emit('focus');

@@ -303,7 +303,9 @@ describe('the reader’s post through a change of width and back', () => {
    * where it was put, so a change of the feed's data in between lets it go and
    * the next change picks the post at the top of the screen afresh, never a
    * post the change moved off it (#1019's review, note 2, W6; the review's
-   * probe, P6). `changeWidth` checks that each post kept started on the screen.
+   * probe, P6). `freshPick` holds each pick to the highest tile that starts on
+   * the screen; the post kept after Undo is held to have started on it and to
+   * land at its top.
    */
   it('lets the post go when the feed changes between two changes of width, and picks one on the screen', () => {
     const tiles = shapedDeviceTiles(240);
@@ -319,8 +321,11 @@ describe('the reader’s post through a change of width and back', () => {
     hidden.setData(tiles.filter((tile) => tile.id !== kept.id));
     freshPick(hidden, DEVICE_WINDOW, 2, 'hidden');
     hidden.setData(tiles);
+    const undoLayouts = hidden.layouts(), undoOffset = hidden.offset();
     const afterUndo = changeWidth(hidden, UNFOLDED, 3)!;
     expect(onScreen(hidden, afterUndo.id)).toBeCloseTo(afterUndo.top, 3);
+    const undoWas = undoLayouts.get(afterUndo.id)!.y - undoOffset;
+    expect([undoWas >= 0, undoWas < DEVICE_WINDOW.height], 'after Undo: started on the screen').toEqual([true, true]);
 
     // A refresh puts thirty new posts in front: the post kept is now far below.
     const refreshed = createMasonryListDevice(tiles, asFeed('explore'));

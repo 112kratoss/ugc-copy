@@ -137,9 +137,9 @@ describe('what a tab screen draws beside the navigation', () => {
   /**
    * Profile's tiles keep 110 to 160 in every frame beside the navigation, not
    * only the frames sampled above (#1022's review, note 2, W6): rounding the
-   * fitted count to the nearer whole number left frames of 706 to 710 (windows
+   * fitted count to the nearer whole number left frames of 704 to 710 (windows
    * 784 to 790 beside the folded sidebar) with four tiles of 161 and 162.
-   * Past eight columns, the most it draws (frames over 1372), tiles grow.
+   * Past eight columns, the most it draws (frames over 1379), tiles grow.
    */
   it("keeps Profile's tiles within 110 to 160 in every frame beside the navigation", () => {
     for (let width = 600; width <= 1440; width += 1) {

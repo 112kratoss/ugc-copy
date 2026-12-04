@@ -46,8 +46,16 @@ export const zoomUnderlayHidden = makeMutable(0);
 
 export const ZOOM_UNDERLAY_HIDES = Platform.OS === 'android';
 
+/**
+ * What `setZoomUnderlayHidden`, the mutable's one writer, last wrote, for JS to
+ * read: a JS read of the mutable syncs with the UI thread on every call and can
+ * miss a write posted in the same moment (review of #1037).
+ */
+let underlayHidden = false;
+
 export function setZoomUnderlayHidden(hidden: boolean) {
   if (!ZOOM_UNDERLAY_HIDES) return;
+  underlayHidden = hidden;
   zoomUnderlayHidden.set(hidden ? 1 : 0);
 }
 
@@ -115,7 +123,7 @@ export function useZoomReelRoute(navigation: ZoomReelRoute) {
       setZoomReelClosing(true);
     });
     const offBlur = navigation.addListener('blur', () => {
-      hiddenWhenCovered = zoomUnderlayHidden.get() === 1;
+      hiddenWhenCovered = underlayHidden;
     });
     const offFocus = navigation.addListener('focus', () => {
       setZoomReelClosing(false);

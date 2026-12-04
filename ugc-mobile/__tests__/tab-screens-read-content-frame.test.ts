@@ -213,7 +213,7 @@ const FRAME_RULES: Record<string, number> = {
   homeFeedColumn: 2,
   feedMediaMaxHeight: 3,
   profileGridLayout: 2,
-  getShowcaseGridLayout: 2,
+  getShowcaseGridLayout: 3,
 };
 
 /** How many arguments each call of `name` in `source` is given (its own definition left out). */
@@ -439,6 +439,13 @@ describe('tab screens read the content frame', () => {
     expect(offenders).toEqual([]);
     // Home, Explore, Profile, the readable column and the rules' own calls of each other.
     expect(calls).toBeGreaterThanOrEqual(10);
+  });
+
+  it('has Explore count its columns from the frame the open sidebar leaves (W6)', () => {
+    const code = withoutComments(read('app/(tabs)/showcase.tsx'));
+    expect(code).toContain('const countWidth = showcaseColumnCountWidth(shell);');
+    expect(callArgumentCounts(code, 'getShowcaseGridLayout')).toEqual([3]);
+    expect(code).toContain('getShowcaseGridLayout(width, windowClass, countWidth)');
   });
 
   it('keeps no stale exemption: each is read exactly as often as it allows', () => {
