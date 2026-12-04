@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ImmersiveSourceData } from '../lib/immersive-preview-source-data';
 import { profileArchivedGenerationsQueryKey, profileFailedGenerationsQueryKey, selectFailedCreations } from '../lib/profile-media-query';
-import type { GenerationListItem, GenerationListResponse } from '../lib/types';
+import type { GenerationListItem, GenerationListResponse, OwnerPostsResponse } from '../lib/types';
 import {
   applyGenerationArchiveToCaches,
   applyPostVisibilityToCaches,
@@ -329,5 +329,54 @@ describe("the Archived scope's pages", () => {
     await applyPostVisibilityToCaches(queryClient, USER, 'post-1', 'private');
 
     expect(archivedData()?.pages[0].generations[0].linked_post_visibility).toBe('private');
+  });
+});
+
+describe("a post's new visibility in the loaded Posts pages", () => {
+  const POSTS = ['profile-owner-posts', USER];
+  const ownerPost = (id: string, visibility: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    title: id,
+    visibility,
+    mediaUrl: null,
+    mediaKind: null,
+    bundle: null,
+    publicPath: visibility === 'private' ? null : `/showcase/${id}`,
+    ...extra,
+  });
+  const seedPosts = (posts: ReturnType<typeof ownerPost>[]) => queryClient.setQueryData(
+    POSTS,
+    { pages: [{ posts }], pageParams: [null] },
+    { updatedAt: PAGE_UPDATED_AT }
+  );
+  const cachedPost = (id: string) => queryClient.getQueryData<InfiniteData<OwnerPostsResponse>>(POSTS)?.pages
+    .flatMap((page) => page.posts)
+    .find((post) => post.id === id);
+
+  // Found on the iPhone, 2026-12-04: a private post made link-only kept no link in the cache, so
+  // its Share opened the editor on Public (the make-public path) until the library was read again.
+  it.each(['unlisted', 'public'])('gives a private post made %s its link at once, as the server would', async (visibility) => {
+    seedPosts([ownerPost('post-1', 'private'), ownerPost('post-2', 'private')]);
+
+    await applyPostVisibilityToCaches(queryClient, USER, 'post-1', visibility);
+
+    expect(cachedPost('post-1')).toMatchObject({ visibility, publicPath: '/showcase/post-1' });
+    expect(cachedPost('post-2')).toMatchObject({ visibility: 'private', publicPath: null });
+  });
+
+  it('takes the link from a post made private, so Share sends no link that opens nothing', async () => {
+    seedPosts([ownerPost('post-1', 'unlisted')]);
+
+    await applyPostVisibilityToCaches(queryClient, USER, 'post-1', 'private');
+
+    expect(cachedPost('post-1')).toMatchObject({ visibility: 'private', publicPath: null });
+  });
+
+  it('gives an archived post no link whatever it is set to', async () => {
+    seedPosts([ownerPost('post-1', 'private', { archivedAt: '2026-12-01T00:00:00.000Z' })]);
+
+    await applyPostVisibilityToCaches(queryClient, USER, 'post-1', 'unlisted');
+
+    expect(cachedPost('post-1')).toMatchObject({ visibility: 'unlisted', publicPath: null });
   });
 });

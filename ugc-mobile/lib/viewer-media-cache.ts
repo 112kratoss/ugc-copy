@@ -46,9 +46,15 @@ export async function applyPostVisibilityToCaches(
     );
   };
 
+  // The link moves with the visibility, by the server's own rule (`isShareablePost` in
+  // `src/lib/owner-posts.ts`): Share reads `publicPath`, and a post made link-only that kept none
+  // opened the editor on Public (Share's make-public path) until the library was read again.
+  const shareable = visibility === 'public' || visibility === 'unlisted';
   patchPages<OwnerPostsResponse>(['profile-owner-posts', userId], (page) => ({
     ...page,
-    posts: page.posts.map((post) => (post.id === postId ? { ...post, visibility } as typeof post : post)),
+    posts: page.posts.map((post) => (post.id === postId
+      ? { ...post, visibility, publicPath: shareable && !post.archivedAt ? `/showcase/${postId}` : null } as typeof post
+      : post)),
   }));
   for (const key of [['profile-generations', userId], profileArchivedGenerationsQueryKey(userId)]) {
     patchPages<GenerationListResponse>(key, (page) => ({
