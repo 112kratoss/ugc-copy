@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page, type Route } from '@playwright/test';
 
 import linkOnlyPost from './fixtures/link-only-post.json';
 
@@ -127,7 +127,26 @@ test.describe('Studio and the Post Library', () => {
     const copied = new URL(await page.evaluate(() => navigator.clipboard.readText()));
     expect(copied.pathname).toBe('/showcase/post-e2e-share-link');
     // The card is a posted creation's now, and says which kind.
-    await expect(card.getByText('Link only', { exact: true })).toBeVisible();
+    // Its badge and its visibility control both say so.
+    await expect(card.getByText('Link only', { exact: true })).toHaveCount(2);
+    // Its visibility control fits the card's linked-post box (owner, 2026-12-03): spelled out,
+    // "Anyone with the link" was wider than the box and lay over the box's label and title.
+    const trigger = card.getByRole('button', { name: 'Visibility of Lantern at dusk: Link only (Anyone with the link)' });
+    // Measured on the narrowest card the grid makes (its tracks are 16rem at least), where the box is tightest.
+    await card.evaluate((element) => { (element as HTMLElement).style.width = '16rem'; });
+    const triggerBox = (await trigger.boundingBox())!;
+    const textBox = (locator: Locator) => locator.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const { left, right, top, bottom } = range.getBoundingClientRect();
+      return { left, right, top, bottom };
+    });
+    const linkedPostLabel = await textBox(card.getByText('Linked post', { exact: true }));
+    expect(linkedPostLabel.right, 'the label ends before the control begins').toBeLessThanOrEqual(triggerBox.x);
+    const linkedPostTitle = (await card.getByRole('link', { name: 'Open post' }).getByText('Lantern at dusk').boundingBox())!;
+    expect(linkedPostTitle.width, 'the post title has room to be read').toBeGreaterThan(40);
+    // Under its short name; its accessible name, above, adds the whole one, which the menu keeps.
+    await expect(trigger).toHaveText('Link only');
     await page.screenshot({ path: testInfo.outputPath('studio-shared-by-link.png') });
   });
 
