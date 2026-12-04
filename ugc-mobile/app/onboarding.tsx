@@ -53,6 +53,7 @@ import {
 } from '@/lib/handle-suggestion';
 import { markSetupShownThisRun } from '@/lib/setup-reopen';
 import { useHardwareBack } from '@/lib/use-hardware-back';
+import { useContentFrame } from '@/lib/use-content-frame';
 import { primeWelcomeCredits } from '@/lib/use-onboarding-destination';
 import { markWelcomeReturn } from '@/lib/welcome-popup';
 import { AppText, AppTextInput, Card, Kicker, PrimaryButton, SecondaryButton } from '@/components/ui';
@@ -63,6 +64,7 @@ import {
 } from '@/components/onboarding-booklet';
 import { OnboardingHeader } from '@/components/onboarding-header';
 import { OnboardingWelcome } from '@/components/onboarding-welcome';
+import { SideInsetArea } from '@/components/side-inset-area';
 
 import imagePreview from '../assets/images/onboarding-pages/image.jpg';
 import videoPreview from '../assets/images/onboarding-pages/video.jpg';
@@ -192,7 +194,9 @@ function OnboardingFlow() {
   const identityDeferredAt = state.identityDeferredAt;
   const identityDeferredFor = state.identityDeferredFor;
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
+  const { height } = useWindowDimensions();
+  // The room between the window's side insets, where the card is centred.
+  const { width } = useContentFrame();
   const [step, setStep] = useState(state.introStep);
   // The answers the sign-in page read on its way here (`lib/creator-setup-answers.ts`), and the
   // name step they open: the setup then starts on that step, never on "Preparing your creator
@@ -515,7 +519,9 @@ function OnboardingFlow() {
   const statusNotice = welcomeStatusNotice(welcome?.status);
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    // The cards stand between the window's side insets (W8); the ground and
+    // its gradient run under them.
+    <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <Stack.Screen options={{ headerShown: false, gestureEnabled: false }} />
       <LinearGradient
         colors={isWelcome
@@ -706,6 +712,6 @@ function OnboardingFlow() {
         </View>
       </ScrollView>
       </KeyboardAvoidingArea>
-    </View>
+    </SideInsetArea>
   );
 }

@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { leaveForHome } from '@/components/app-error-boundary';
 import { AppText, PrimaryButton } from '@/components/ui';
 import { appTheme } from '@/lib/theme';
+import { useScreenSidePadding } from '@/lib/use-content-frame';
 import { useAppTheme } from '@/lib/theme-context';
 
 /**
@@ -16,6 +17,8 @@ import { useAppTheme } from '@/lib/theme-context';
  */
 export default function NotFoundScreen() {
   const theme = useAppTheme();
+  // Its words and button keep clear of the window's side insets (W8).
+  const sidePadding = useScreenSidePadding(appTheme.spacing.screen);
   return (
     <>
       <Stack.Screen options={{ title: '' }} />
@@ -25,6 +28,7 @@ export default function NotFoundScreen() {
           justifyContent: 'center',
           gap: appTheme.spacing.gap,
           padding: appTheme.spacing.screen,
+          ...sidePadding,
           backgroundColor: theme.colors.background,
         }}
       >

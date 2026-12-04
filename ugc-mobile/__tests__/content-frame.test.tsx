@@ -5,7 +5,7 @@ import React from 'react';
 import renderer from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
-import { dockShellFor, type AppShellLayout, type ContentFrame } from '../lib/app-shell-layout';
+import { dockShellFor, NO_SIDE_INSETS, type AppShellLayout, type ContentFrame } from '../lib/app-shell-layout';
 import { getMagicTabBarMetrics } from '../lib/tab-bar-layout';
 import { appTheme } from '../lib/theme';
 
@@ -61,6 +61,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
   default: { getItem: async () => null, setItem: async () => undefined },
 }));
 
+import { SideInsetArea } from '../components/side-inset-area';
 import { Screen } from '../components/ui';
 import { AppShellProvider } from '../lib/app-shell-provider';
 import {
@@ -68,6 +69,8 @@ import {
   CoversNavigation,
   useAppShell,
   useContentFrame,
+  useScreenSideInsets,
+  useScreenSidePadding,
 } from '../lib/use-content-frame';
 import { useReadableColumn } from '../lib/use-readable-column';
 import { resetSidebarPreferenceForTests, setSidebarFolded } from '../lib/sidebar-preference';
@@ -420,5 +423,83 @@ describe("the window's side insets", () => {
     windowState.size = { width: 411, height: 923, scale: 2.625, fontScale: 1 };
     expect(probeIn(windowSides({ left: 0, right: 0 }))).toEqual(probeIn(alone));
     expect(screenPadding(windowSides({ left: 0, right: 0 }), false)).toEqual(screenPadding(alone, false));
+  });
+
+  // A pushed screen of bars and panes stands inside the insets at its root
+  // (`SideInsetArea`, the review of #1032, finding 1): its ground runs under
+  // them, its rows are laid out in the room, and a `Screen` inside it does not
+  // keep clear of them a second time.
+  const ROOT_STYLE = { flex: 1, backgroundColor: '#101010' };
+  const inArea = (sides: { left: number; right: number }) => {
+    let tree!: renderer.ReactTestRenderer;
+    let read: { left: number; right: number } | null = null;
+    function Reader() {
+      read = useScreenSideInsets();
+      return null;
+    }
+    renderer.act(() => {
+      tree = renderer.create(windowSides(sides)(
+        <SideInsetArea style={ROOT_STYLE}>
+          <Reader />
+          <Screen><React.Fragment /></Screen>
+        </SideInsetArea>,
+      ));
+    });
+    const root = tree.root.find((node) => String(node.type) === 'view');
+    const content = tree.root.find((node) => String(node.type) === 'scroll-view').props.contentContainerStyle as {
+      paddingHorizontal?: number;
+      paddingLeft?: number;
+      paddingRight?: number;
+    };
+    const result = { rootStyle: root.props.style as unknown, read, content };
+    renderer.act(() => tree.unmount());
+    return result;
+  };
+
+  it('pads a pushed root once, at the root, where a screen spans the window', () => {
+    windowState.size = DUO_CLOSED;
+    const area = inArea({ left: 0, right: 84 });
+    expect(area.rootStyle).toEqual([ROOT_STYLE, { paddingLeft: 0, paddingRight: 84 }]);
+    expect(area.read).toEqual(NO_SIDE_INSETS);
+    expect(area.content).toEqual(expect.objectContaining({ paddingHorizontal: appTheme.spacing.screen }));
+  });
+
+  it("is the root's own view on a phone held upright", () => {
+    windowState.size = { width: 411, height: 923, scale: 2.625, fontScale: 1 };
+    const area = inArea({ left: 0, right: 0 });
+    expect(area.rootStyle).toBe(ROOT_STYLE);
+    expect(area.read).toEqual(NO_SIDE_INSETS);
+  });
+
+  it('takes nothing inside the tabs, whose scene stands inside the insets already', () => {
+    windowState.size = DUO_CLOSED;
+    insetsState.insets = { top: 24, bottom: 34, left: 0, right: 84 };
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(windowSides({ left: 0, right: 84 })(inTabs(
+        <SideInsetArea style={ROOT_STYLE}><React.Fragment /></SideInsetArea>,
+      )));
+    });
+    expect(tree.root.find((node) => String(node.type) === 'view').props.style).toBe(ROOT_STYLE);
+    renderer.act(() => tree.unmount());
+  });
+
+  it("adds a screen's own side padding to the insets, as one style key on a phone", () => {
+    windowState.size = DUO_CLOSED;
+    let padding: unknown = null;
+    function Reader() {
+      padding = useScreenSidePadding(16);
+      return null;
+    }
+    const read = (wrap: (children: React.ReactNode) => React.ReactElement) => {
+      let tree!: renderer.ReactTestRenderer;
+      renderer.act(() => {
+        tree = renderer.create(wrap(<Reader />));
+      });
+      renderer.act(() => tree.unmount());
+      return padding;
+    };
+    expect(read(windowSides({ left: 0, right: 84 }))).toEqual({ paddingLeft: 16, paddingRight: 100 });
+    expect(read(windowSides({ left: 0, right: 0 }))).toEqual({ paddingHorizontal: 16 });
   });
 });

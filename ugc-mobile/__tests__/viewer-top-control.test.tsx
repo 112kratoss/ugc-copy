@@ -70,6 +70,9 @@ vi.mock('react-native', () => ({
 vi.mock('@/lib/theme-context', () => ({ useAppTheme: () => ({ scheme: 'dark' }) }));
 
 import { ViewerTopControl } from '../components/viewer-top-control';
+import { NO_SIDE_INSETS, type SideInsets } from '../lib/app-shell-layout';
+import { ReelStageSidesContext } from '../lib/reel-stage-sides';
+import { SideInsetsContext } from '../lib/side-insets-context';
 import { appTheme } from '../lib/theme';
 import { createViewerTopControls, ViewerTopControlsContext, type ViewerTopControls } from '../lib/viewer-top-controls';
 
@@ -213,5 +216,50 @@ describe('coming in and going', () => {
     expect(animated.timing).not.toHaveBeenCalled();
     expect(iconOpacity(tree)).toBe(1);
     expect(host(tree, 'glass-view').props.glassEffectStyle).toMatchObject({ style: 'regular', animate: false });
+  });
+});
+
+/** The control's frame as one style, whether it is drawn as one or as a list. */
+const flatFrame = (tree: renderer.ReactTestRenderer) => {
+  const style = frameOf(tree).props.style as Record<string, unknown> | Record<string, unknown>[];
+  return Array.isArray(style) ? Object.assign({}, ...style) : style;
+};
+
+function mountAt(side: 'left' | 'right', sides: SideInsets, stage: SideInsets | null = null) {
+  const control = (
+    <ViewerTopControl label="Go back" onPress={() => {}} topInset={59} side={side}>
+      {React.createElement('back-glyph')}
+    </ViewerTopControl>
+  );
+  let tree!: renderer.ReactTestRenderer;
+  renderer.act(() => {
+    tree = renderer.create(
+      <SideInsetsContext.Provider value={sides}>
+        {stage ? <ReelStageSidesContext.Provider value={stage}>{control}</ReelStageSidesContext.Provider> : control}
+      </SideInsetsContext.Provider>,
+    );
+  });
+  mounted.push(tree);
+  return tree;
+}
+
+// W8, and the review of #1032 (finding 3): the frame was held by nothing.
+describe("the window's side insets", () => {
+  it.each([
+    ['glass', true],
+    ['a plain backing', false],
+  ])('on %s keeps 16pt from the edge it stands at, and the inset at that side as well', (_surface, available) => {
+    glass.available = available;
+    // A phone held upright: 16pt from each edge.
+    expect(flatFrame(mountAt('right', NO_SIDE_INSETS))).toMatchObject({ right: 16 });
+    expect(flatFrame(mountAt('left', NO_SIDE_INSETS))).toMatchObject({ left: 16 });
+    // An inset on the right moves the right control in, and not the left.
+    expect(flatFrame(mountAt('right', { left: 0, right: 54 }))).toMatchObject({ right: 70 });
+    expect(flatFrame(mountAt('left', { left: 0, right: 54 }))).toMatchObject({ left: 16 });
+    expect(flatFrame(mountAt('left', { left: 48, right: 0 }))).toMatchObject({ left: 64 });
+  });
+
+  it("follows the reel's pane where the details panel beside it takes the right inset", () => {
+    expect(flatFrame(mountAt('right', { left: 0, right: 54 }, { left: 0, right: 0 }))).toMatchObject({ right: 16 });
   });
 });

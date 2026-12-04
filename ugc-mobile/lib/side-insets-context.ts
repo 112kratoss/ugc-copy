@@ -20,3 +20,12 @@ export const SideInsetsContext = createContext<SideInsets>(NO_SIDE_INSETS);
 export function useSideInsets(): SideInsets {
   return useContext(SideInsetsContext);
 }
+
+/**
+ * True under a screen's root that already stands inside the window's side
+ * insets (`SideInsetArea`, `components/side-inset-area.tsx`): what is laid out
+ * in it is clear of them, so `useScreenSideInsets()` answers none there and a
+ * `Screen` inside does not keep clear of them a second time. The window's own
+ * insets (`useSideInsets`), which sheets read, are not changed by it.
+ */
+export const SideInsetsTakenContext = createContext(false);

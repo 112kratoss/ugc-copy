@@ -130,8 +130,8 @@ describe('every bottom sheet takes the cap', () => {
   const OWN_PANELS: Record<string, { sheets: number; why: string; holds?: string }> = {
     'components/magic-create-menu.tsx': {
       sheets: 1,
-      why: 'the Create menu: a panel of its own, held to 520 by its own rule',
-      holds: 'Math.min(520',
+      why: 'the Create menu: a panel of its own, held to 520 and to the room between the side insets by its own rule',
+      holds: 'createMenuSheetFrame(width, sides, horizontalInset)',
     },
   };
 

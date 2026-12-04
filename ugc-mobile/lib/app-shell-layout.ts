@@ -87,6 +87,20 @@ export function sideInsetsFor(insets: { left?: number; right?: number } | null |
   return left === 0 && right === 0 ? NO_SIDE_INSETS : { left, right };
 }
 
+/** A page's padding at its two sides, as style (`screenSidePadding`). */
+export type ScreenSidePadding = { paddingHorizontal: number } | { paddingLeft: number; paddingRight: number };
+
+/**
+ * A page's padding at its sides: `base` on each, and at a side with a safe-area
+ * inset the inset as well. Without one, the one padding key every page has
+ * always had, so a phone held upright draws as it did.
+ */
+export function screenSidePadding(base: number, sides: SideInsets): ScreenSidePadding {
+  return sides.left === 0 && sides.right === 0
+    ? { paddingHorizontal: base }
+    : { paddingLeft: base + sides.left, paddingRight: base + sides.right };
+}
+
 /** The room a tab screen is laid out in: the window less what the navigation takes at its side. */
 export interface ContentFrame {
   width: number;
