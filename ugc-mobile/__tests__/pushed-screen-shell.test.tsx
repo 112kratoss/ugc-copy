@@ -6,9 +6,12 @@ type Props = { children?: React.ReactNode } & Record<string, unknown>;
 
 const mocks = vi.hoisted(() => ({
   stack: null as null | Record<string, unknown>,
-  reelClosing: { value: 0 },
+  platform: { OS: 'android' as 'android' | 'ios' },
+  tabBarRenders: 0,
+  // The reel's close flag, a store its readers subscribe to, as `lib/zoom-underlay.ts`'s is.
+  reelClosing: { value: 0, listeners: new Set<() => void>() },
   window: { width: 923, height: 411, scale: 1, fontScale: 1 },
-  router: { canDismiss: vi.fn(() => true), dismissTo: vi.fn(), navigate: vi.fn() },
+  router: { canDismiss: vi.fn(() => true), dismissTo: vi.fn(), navigate: vi.fn(), replace: vi.fn() },
   state: undefined as unknown,
   listeners: new Set<() => void>(),
   container: {
@@ -24,7 +27,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('react-native', () => ({
   View: ({ children, ...props }: Props) => React.createElement('view', props, children),
   StyleSheet: { create: <T,>(styles: T) => styles, absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } },
-  Platform: { OS: 'android' },
+  Platform: mocks.platform,
   useWindowDimensions: () => mocks.window,
 }));
 vi.mock('react-native-reanimated', () => ({
@@ -50,9 +53,28 @@ vi.mock('expo-router', () => ({
   useNavigationContainerRef: () => mocks.container,
 }));
 vi.mock('@/components/magic-tab-bar', () => ({
-  MagicTabBar: (props: Props) => React.createElement('magic-tab-bar', props),
+  MagicTabBar: (props: Props) => {
+    mocks.tabBarRenders += 1;
+    return React.createElement('magic-tab-bar', props);
+  },
 }));
-vi.mock('@/lib/zoom-underlay', () => ({ useZoomReelClosing: () => mocks.reelClosing.value === 1, ZOOM_UNDERLAY_HIDES: true }));
+vi.mock('@/lib/zoom-underlay', () => ({
+  useZoomReelClosing: () => React.useSyncExternalStore(
+    (listener: () => void) => {
+      mocks.reelClosing.listeners.add(listener);
+      return () => mocks.reelClosing.listeners.delete(listener);
+    },
+    () => mocks.reelClosing.value === 1,
+  ),
+  ZOOM_UNDERLAY_HIDES: true,
+}));
+
+function setReelClosing(closing: boolean) {
+  renderer.act(() => {
+    mocks.reelClosing.value = closing ? 1 : 0;
+    mocks.reelClosing.listeners.forEach((listener) => listener());
+  });
+}
 vi.mock('@/lib/app-shell-provider', () => ({ WindowShellContext: React.createContext(null) }));
 
 import {
@@ -78,6 +100,8 @@ const mounted: renderer.ReactTestRenderer[] = [];
 afterEach(() => {
   mounted.splice(0).forEach((tree) => renderer.act(() => tree.unmount()));
   mocks.stack = null;
+  mocks.platform.OS = 'android';
+  mocks.tabBarRenders = 0;
   mocks.reelClosing.value = 0;
   mocks.window = { width: 923, height: 411, scale: 1, fontScale: 1 };
   mocks.listeners.clear();
@@ -113,8 +137,8 @@ function container(routes: string[], tabIndex = 2) {
   };
 }
 
-function navigateTo(routes: string[]) {
-  mocks.state = container(routes);
+function navigateTo(routes: string[], tabIndex = 2) {
+  mocks.state = container(routes, tabIndex);
   renderer.act(() => mocks.listeners.forEach((listener) => listener()));
 }
 
@@ -254,8 +278,23 @@ describe('the rail over the root navigator', () => {
     expect(bar(tree).hidden).toBe(false);
     expect((bar(tree).state as { routes: { name: string }[]; index: number }).routes[2].name).toBe('studio');
     (bar(tree).navigation as { navigate: (name: string) => void }).navigate('profile');
+    // One action, so a leave guard stops the press whole (review of #1035, finding
+    // 1): what that pop does to the root stack is `pushed-screen-rail-tab-press.test.ts`.
+    expect(mocks.router.dismissTo).toHaveBeenCalledTimes(1);
     expect(mocks.router.dismissTo).toHaveBeenCalledWith('/(tabs)/profile');
-    expect(mocks.router.navigate).toHaveBeenCalledWith('/(tabs)/profile');
+    expect(mocks.router.navigate).not.toHaveBeenCalled();
+    expect(mocks.router.replace).not.toHaveBeenCalled();
+  });
+
+  it('presses a tab beside a link opened with no tabs under it by taking its place', () => {
+    mocks.state = container(['settings']);
+    mocks.router.canDismiss.mockReturnValueOnce(false);
+    const tree = mount(SIDEBAR, <PushedScreenRail />);
+    (bar(tree).navigation as { jumpTo: (name: string) => void }).jumpTo('showcase');
+    expect(mocks.router.replace).toHaveBeenCalledTimes(1);
+    expect(mocks.router.replace).toHaveBeenCalledWith('/(tabs)/showcase');
+    expect(mocks.router.dismissTo).not.toHaveBeenCalled();
+    expect(mocks.router.navigate).not.toHaveBeenCalled();
   });
 
   it('is hidden over the tabs, which draw their own, and draws nothing on a phone', () => {
@@ -278,6 +317,46 @@ describe('the rail over the root navigator', () => {
     expect(bar(tree).hidden).toBe(true);
   });
 
+  // Review of #1035, finding 5: Create covers the navigation, so the tabs draw no rail there to cover,
+  // and a held rail would stand over Create's left edge, taking its touches.
+  it('holds nothing over a pop back to a tab that covers the navigation: Create, Templates, Back', () => {
+    mocks.state = container(['(tabs)', 'templates/index'], 1);
+    const tree = mount(SIDEBAR, <PushedScreenRail />);
+    expect(bar(tree).hidden).toBe(false);
+    navigateTo(['(tabs)'], 1);
+    expect(bar(tree).hidden).toBe(true);
+    expect(wrapper(tree).pointerEvents).toBe('none');
+  });
+
+  // Review of #1035, finding 6 (iOS, where edit profile is a sheet).
+  it('stays drawn under a sheet presented over a pushed screen, taking no touches', () => {
+    mocks.platform.OS = 'ios';
+    mocks.state = container(['(tabs)', 'creators/[username]', 'edit-profile']);
+    const tree = mount(SIDEBAR, <PushedScreenRail />);
+    expect(bar(tree).hidden).toBe(false);
+    expect(wrapper(tree)).toMatchObject({ pointerEvents: 'none', accessibilityElementsHidden: true });
+    expect(wrapper(tree).style).not.toContainEqual({ opacity: 0 });
+    // Android lays edit profile out beside the rail.
+    mocks.platform.OS = 'android';
+    navigateTo(['(tabs)', 'creators/[username]', 'edit-profile']);
+    expect(wrapper(tree).pointerEvents).toBe('box-none');
+  });
+
+  // Review of #1035, finding 8: a second tab bar, with its own menu, badge and generation hooks.
+  it("draws the tab bar again only when the root navigator's routes, focus or tabs change", () => {
+    mocks.state = container(['(tabs)', 'settings']);
+    mount(SIDEBAR, <PushedScreenRail />);
+    const drawn = mocks.tabBarRenders;
+    // The same routes, read again from a new state object.
+    navigateTo(['(tabs)', 'settings']);
+    expect(mocks.tabBarRenders).toBe(drawn);
+    // Another tab under the pushed screen.
+    navigateTo(['(tabs)', 'settings'], 3);
+    expect(mocks.tabBarRenders).toBe(drawn + 1);
+    navigateTo(['(tabs)', 'settings', 'search'], 3);
+    expect(mocks.tabBarRenders).toBe(drawn + 2);
+  });
+
   it('takes no touches under a reel opened from a pushed screen, and is hidden from its push until its close begins', () => {
     mocks.state = container(['(tabs)', 'creators/[username]', 'viewer']);
     const tree = mount(SIDEBAR, <PushedScreenRail />);
@@ -285,17 +364,17 @@ describe('the rail over the root navigator', () => {
     expect(wrapper(tree).pointerEvents).toBe('none');
     // Drawn over the navigator, it would stand over the reel as it opens and rests.
     expect(wrapper(tree).style).toContainEqual({ opacity: 0 });
-    // The close has begun: the screen the reel closes into comes back, the rail beside it.
-    mocks.reelClosing.value = 1;
-    navigateTo(['(tabs)', 'creators/[username]', 'viewer']);
+    // The close has begun: the screen the reel closes into comes back, the rail beside it,
+    // drawn again by the flag alone, the navigator's state not yet changed.
+    setReelClosing(true);
     expect(wrapper(tree).style).not.toContainEqual({ opacity: 0 });
     expect(wrapper(tree).pointerEvents).toBe('none');
     // Popped, the pushed screen stands beside it, the flag still set until the next reel opens.
     navigateTo(['(tabs)', 'creators/[username]']);
     expect(wrapper(tree).style).not.toContainEqual({ opacity: 0 });
     expect(wrapper(tree).pointerEvents).toBe('box-none');
-    // The next reel, before its open clears the flag: under it, hidden all the same once cleared.
-    mocks.reelClosing.value = 0;
+    // The next reel's open clears the flag before its push: hidden under it.
+    setReelClosing(false);
     navigateTo(['(tabs)', 'creators/[username]', 'viewer']);
     expect(wrapper(tree).style).toContainEqual({ opacity: 0 });
   });

@@ -1,9 +1,14 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import {
   RAIL_WIDTH,
   SIDEBAR_WIDTH,
   NO_SIDE_INSETS,
+  ROOT_ROUTES_KEEPING_THE_WINDOW,
+  ROOT_ROUTES_PRESENTED_AS_SHEETS,
   appShellFor,
   dockShellFor,
   rootRailState,
@@ -387,6 +392,36 @@ describe('pushed screens beside the rail or the sidebar', () => {
       expect(rootRailState(shell, ['(tabs)', 'creators/[username]', 'post/new'], 2)).toBe('hidden');
       expect(rootRailState(shell, ['post/new'], 0)).toBe('hidden');
       expect(rootRailState(shell, ['(tabs)', 'post/new', 'viewer'], 2)).toBe('hidden');
+    }
+  });
+
+  // Review of #1035, finding 6: iOS presents edit profile as a sheet over the page it was opened
+  // from, and that page stays in view beneath it, dimmed; so does the rail beside it, taking no
+  // touches, rather than leaving an empty strip.
+  it('keeps the rail of the screen beneath a sheet, under the sheet and taking no touches', () => {
+    for (const shell of [sidebar, rail]) {
+      expect(rootRailState(shell, ['(tabs)', 'creators/[username]', 'edit-profile'], 2, true)).toBe('under-sheet');
+      expect(rootRailState(shell, ['(tabs)', 'settings', 'edit-profile'], 2, true)).toBe('under-sheet');
+      // Over the tabs, which draw their own beneath it, and with nothing beneath it.
+      expect(rootRailState(shell, ['(tabs)', 'edit-profile'], 1, true)).toBe('hidden');
+      expect(rootRailState(shell, ['edit-profile'], 0, true)).toBe('hidden');
+      // Over a reel, as the reel has it.
+      expect(rootRailState(shell, ['(tabs)', 'creators/[username]', 'viewer', 'edit-profile'], 3, true)).toBe('under-reel');
+      // Android lays it out as a pushed screen, beside the rail.
+      expect(rootRailState(shell, ['(tabs)', 'creators/[username]', 'edit-profile'], 2)).toBe('beside');
+    }
+    expect(rootRailState(phone, ['(tabs)', 'creators/[username]', 'edit-profile'], 2, true)).toBe('hidden');
+  });
+
+  // Review of #1035, finding 7: a route renamed in the root navigator and not here would stand
+  // beside the rail, or leave it, silently.
+  it('names only routes of the root navigator', () => {
+    const layout = readFileSync(join(__dirname, '..', 'app', '_layout.tsx'), 'utf8');
+    const navigator = layout.slice(layout.indexOf('<ShellStack'), layout.indexOf('</ShellStack>'));
+    const screens = [...navigator.matchAll(/<Stack\.Screen\s+name="([^"]+)"/g)].map((match) => match[1]);
+    expect(screens.length).toBeGreaterThan(30);
+    for (const route of [...ROOT_ROUTES_KEEPING_THE_WINDOW, ...ROOT_ROUTES_PRESENTED_AS_SHEETS]) {
+      expect(screens, route).toContain(route);
     }
   });
 

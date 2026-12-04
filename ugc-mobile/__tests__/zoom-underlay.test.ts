@@ -57,6 +57,7 @@ describe('the screen under an open reel', () => {
         'setZoomReelClosing',
         'setZoomUnderlayHidden',
         'useZoomReelClosing',
+        'useZoomReelRoute',
         'zoomUnderlayHidden',
       ]);
     } finally {
@@ -80,9 +81,11 @@ describe('the screen under an open reel', () => {
     const leave = zoom.slice(zoom.indexOf('const leave = useCallback'), zoom.indexOf('const returnableVideo = useCallback'));
     expect(leave).toContain('setZoomUnderlayHidden(false)');
     expect(leave).toContain('useEffect(() => () => setZoomUnderlayHidden(false), [])');
-    // A reel replaced or popped by any other navigation brings the screen back before it goes.
-    expect(leave.replace(/\s+/g, ' ')).toContain(
-      "navigation.addListener('beforeRemove', () => { setZoomUnderlayHidden(false); setZoomReelClosing(true); })",
+    // A reel replaced or popped by any other navigation brings the screen back
+    // before it goes, through its route's events (rendered below).
+    expect(leave).toContain('useZoomReelRoute(navigation);');
+    expect(source('lib/zoom-underlay.ts').replace(/\s+/g, ' ')).toContain(
+      "navigation.addListener('beforeRemove', () => { setZoomUnderlayHidden(false); setZoomReelClosing(true); });",
     );
     // With the flight's own values, so the screen beneath is drawn in the close's first moving frame.
     const flight = zoom.slice(zoom.indexOf('function startZoomFlight('), zoom.indexOf('function takeOffZoomFlight('));
@@ -130,6 +133,81 @@ describe('the screen under an open reel', () => {
     renderer.act(() => underlay.setZoomReelClosing(false));
     expect(seen).toEqual([false, true, false]);
     renderer.act(() => tree.unmount());
+  });
+
+  // Review of #1035, finding 2: the flag was cleared only by an open, so a reel
+  // back in front after a later reel's close read as closing, and the rail
+  // beside its creator's page (`seen = state !== 'under-reel' || closing`)
+  // stood over it.
+  it('is not left closing for a reel back in front after a later reel closed: reel A, its creator, reel B, close B, Back', async () => {
+    const underlay = await import('@/lib/zoom-underlay');
+    const React = await import('react');
+    const renderer = (await import('react-test-renderer')).default;
+    /** A reel route's events, as React Navigation sends them to its screen. */
+    function reelRoute() {
+      const listeners = new Map<string, Set<() => void>>();
+      return {
+        addListener(event: string, listener: () => void) {
+          if (!listeners.has(event)) listeners.set(event, new Set());
+          listeners.get(event)!.add(listener);
+          return () => {
+            listeners.get(event)!.delete(listener);
+          };
+        },
+        emit(event: 'focus' | 'blur' | 'beforeRemove') {
+          renderer.act(() => listeners.get(event)?.forEach((listener) => listener()));
+        },
+      };
+    }
+    /** The reel's stage as far as the flag goes: `useMediaZoomStage` follows its route. */
+    function Stage({ route }: { route: ReturnType<typeof reelRoute> }) {
+      underlay.useZoomReelRoute(route);
+      return null;
+    }
+    let closing = false;
+    function Rail() {
+      closing = underlay.useZoomReelClosing();
+      return null;
+    }
+    const mount = (node: React.ReactElement) => {
+      let tree!: ReturnType<typeof renderer.create>;
+      renderer.act(() => {
+        tree = renderer.create(node);
+      });
+      return tree;
+    };
+    const rail = mount(React.createElement(Rail));
+    const reelA = reelRoute();
+    const reelB = reelRoute();
+
+    // A creator's page → a post: reel A's flight clears the flag before the push.
+    renderer.act(() => underlay.setZoomReelClosing(false));
+    const stageA = mount(React.createElement(Stage, { route: reelA }));
+    reelA.emit('focus');
+    // Its creator's page pushed over it, then one of their posts: reel B.
+    reelA.emit('blur');
+    renderer.act(() => underlay.setZoomReelClosing(false));
+    const stageB = mount(React.createElement(Stage, { route: reelB }));
+    reelB.emit('focus');
+    expect(closing).toBe(false);
+    // Close B: from the close's first frame (`dismiss`), and as its route goes.
+    renderer.act(() => underlay.setZoomReelClosing(true));
+    reelB.emit('beforeRemove');
+    renderer.act(() => stageB.unmount());
+    // The creator's page is back beside the rail, the flag still set for the pop.
+    expect(closing).toBe(true);
+    // Back: reel A in front again, its rail hidden under it.
+    reelA.emit('focus');
+    expect(closing).toBe(false);
+    // Reel A closes as any reel does.
+    reelA.emit('beforeRemove');
+    expect(closing).toBe(true);
+    renderer.act(() => stageA.unmount());
+    // Unmounted, a stage hears nothing more.
+    renderer.act(() => underlay.setZoomReelClosing(false));
+    reelA.emit('beforeRemove');
+    expect(closing).toBe(false);
+    renderer.act(() => rail.unmount());
   });
 
   it('is the tab screens, wrapped as one animated view', () => {

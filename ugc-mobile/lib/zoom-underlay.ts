@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import { makeMutable } from 'react-native-reanimated';
 
@@ -64,7 +64,8 @@ export function setZoomUnderlayHidden(hidden: boolean) {
  * stand over the opening reel until the hand-off, and was put back by a commit
  * elsewhere in the tree as the reel's details panel loaded, two seconds in.
  * Left set after the close, so the rail stays while the pop is still to reach
- * the navigator's state; the next reel's open clears it.
+ * the navigator's state; the next reel's open clears it, and so does a reel
+ * that comes back into view (`useZoomReelRoute`).
  */
 let reelClosing = false;
 const reelClosingListeners = new Set<() => void>();
@@ -84,4 +85,34 @@ function subscribeReelClosing(listener: () => void) {
 
 export function useZoomReelClosing(): boolean {
   return useSyncExternalStore(subscribeReelClosing, () => reelClosing);
+}
+
+/** The events of a reel's own route that its stage follows (`useMediaZoomStage`). */
+export interface ZoomReelRoute {
+  addListener(event: 'beforeRemove' | 'focus', listener: () => void): () => void;
+}
+
+/**
+ * The reel's route, for the screen beneath it and the rail beside it:
+ * - A reel that goes without closing (replaced after its post is deleted, a
+ *   deep link, a reset of the stack) must not leave the screen beneath it
+ *   hidden: that screen is drawn again before the reel starts to come off it,
+ *   and the reel's close has begun.
+ * - A reel that comes back into view, the creator's page pushed over it popped,
+ *   is not closing, whatever a later reel's close left set: reel A, its
+ *   creator, reel B, close B, Back drew the rail over reel A (review of #1035,
+ *   finding 2).
+ */
+export function useZoomReelRoute(navigation: ZoomReelRoute) {
+  useEffect(() => {
+    const offRemove = navigation.addListener('beforeRemove', () => {
+      setZoomUnderlayHidden(false);
+      setZoomReelClosing(true);
+    });
+    const offFocus = navigation.addListener('focus', () => setZoomReelClosing(false));
+    return () => {
+      offRemove();
+      offFocus();
+    };
+  }, [navigation]);
 }

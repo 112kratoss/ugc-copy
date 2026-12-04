@@ -312,12 +312,14 @@ export function rootRouteStandsBeside(shell: AppShellLayout, route: string | und
 }
 
 /** What the rail drawn over the root navigator does (`rootRailState`). */
-export type RootRailState = 'beside' | 'under-reel' | 'hidden';
+export type RootRailState = 'beside' | 'under-sheet' | 'under-reel' | 'hidden';
 
 /**
  * What the rail or the sidebar drawn over the root navigator does, from the
  * navigator's routes (bottom to top) and the focused one: 'beside' a pushed
- * screen that stands beside it; 'under-reel' while a reel opened from such a
+ * screen that stands beside it; 'under-sheet' while a sheet iOS presents over
+ * such a screen is in front, where it stays in view with the screen, beneath
+ * the sheet, and takes no touches; 'under-reel' while a reel opened from such a
  * screen is in front, where it takes no touches and is hidden with the screen
  * under the reel, as the tabs' own rail is under a reel opened from a tab;
  * otherwise 'hidden', over the tabs (which draw their own) and under every
@@ -330,6 +332,12 @@ export function rootRailState(
   presentsSheets = false,
 ): RootRailState {
   const focused = routes[index];
+  // A sheet leaves the screen it was opened from in view beneath it: the rail
+  // stays as that screen has it, with no touches (review of #1035, finding 6).
+  if (presentsSheets && index > 0 && focused !== undefined && ROOT_ROUTES_PRESENTED_AS_SHEETS.includes(focused)) {
+    const beneath = rootRailState(shell, routes, index - 1, presentsSheets);
+    return beneath === 'beside' ? 'under-sheet' : beneath;
+  }
   if (rootRouteStandsBeside(shell, focused, presentsSheets)) return 'beside';
   if (focused === 'viewer' && index > 0 && rootRouteStandsBeside(shell, routes[index - 1], presentsSheets)) {
     return 'under-reel';

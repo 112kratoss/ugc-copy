@@ -8,7 +8,13 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area
 
 import { MagicTabBar } from '@/components/magic-tab-bar';
 import { AppShellContext } from '@/lib/app-shell-context';
-import { rootRailState, rootRouteStandsBeside, tabRouteHref, type RootRailState } from '@/lib/app-shell-layout';
+import {
+  rootRailState,
+  rootRouteStandsBeside,
+  tabRouteCoversNavigation,
+  tabRouteHref,
+  type RootRailState,
+} from '@/lib/app-shell-layout';
 import { WindowShellContext } from '@/lib/app-shell-provider';
 import { useZoomReelClosing, ZOOM_UNDERLAY_HIDES } from '@/lib/zoom-underlay';
 
@@ -29,7 +35,9 @@ import { useZoomReelClosing, ZOOM_UNDERLAY_HIDES } from '@/lib/zoom-underlay';
  */
 
 /** iOS presents a modal route as a sheet of its own, which no rail stands beside. */
-const PRESENTS_SHEETS = Platform.OS === 'ios';
+function presentsSheets() {
+  return Platform.OS === 'ios';
+}
 
 /**
  * The longest the rail over the navigator waits, after a pop back to the tabs
@@ -56,7 +64,7 @@ export function ShellStack({ screenOptions, screenLayout, ...props }: StackProps
     // The native header spans the window, under the rail: beside it the
     // screen gets a header drawn in the room. A screen without a header keeps
     // none (`headerShown: false` outranks `header`).
-    return shell && rootRouteStandsBeside(shell, args.route.name, PRESENTS_SHEETS)
+    return shell && rootRouteStandsBeside(shell, args.route.name, presentsSheets())
       ? { ...base, header: renderBesideHeader }
       : base;
   };
@@ -74,7 +82,7 @@ export function ShellStack({ screenOptions, screenLayout, ...props }: StackProps
  */
 export function BesideScreenFrame({ route, children }: { route: string; children: ReactNode }) {
   const shell = useContext(WindowShellContext);
-  const beside = shell !== null && rootRouteStandsBeside(shell, route, PRESENTS_SHEETS) ? shell : null;
+  const beside = shell !== null && rootRouteStandsBeside(shell, route, presentsSheets()) ? shell : null;
   return (
     <AppShellContext.Provider value={beside}>
       <View style={beside ? { flex: 1, marginLeft: beside.frameLeft, marginRight: beside.frameRight } : styles.fill}>
@@ -94,6 +102,11 @@ function renderBesideHeader(props: NativeStackHeaderProps) {
  * web), with the screen's title, tint, title style and buttons, laid out in
  * the room. Its back button goes back as the native one does, through the
  * screen's leave guards.
+ *
+ * Only those options are forwarded: `headerBackground`, `headerTransparent`,
+ * `headerLargeTitle`, `headerSearchBarOptions` and `headerBackVisible` are
+ * dropped (no screen beside the rail sets them, 2026-12-04; review of #1035,
+ * finding 9). A screen that comes to need one forwards it here.
  */
 function BesideHeader({ navigation, route, options, back }: NativeStackHeaderProps) {
   const shell = useContext(WindowShellContext);
@@ -175,13 +188,34 @@ export function rootStackSnapshot(container: RouteState | undefined): RootStackS
   };
 }
 
+/** Whether two readings of the root navigator have the same routes, focus and tabs. */
+function sameRootStack(a: RootStackSnapshot, b: RootStackSnapshot): boolean {
+  if (a.index !== b.index || a.routes.length !== b.routes.length) return false;
+  if (a.routes.some((name, at) => name !== b.routes[at])) return false;
+  if (a.tabs === null || b.tabs === null) return a.tabs === b.tabs;
+  const bTabs = b.tabs.routes;
+  return a.tabs.index === b.tabs.index
+    && a.tabs.routes.length === bTabs.length
+    && a.tabs.routes.every((route, at) => route.key === bTabs[at].key && route.name === bTabs[at].name);
+}
+
+/**
+ * The root navigator, read at each of the container's state events. A reading
+ * the same as the last keeps the last, so the rail, a second tab bar with its
+ * own menu, badge and generation hooks, is drawn again only when its routes,
+ * focus or tabs change, not at every navigation in a screen below (review of
+ * #1035, finding 8).
+ */
 function useRootStack(): RootStackSnapshot {
   const container = useNavigationContainerRef();
   const [snapshot, setSnapshot] = useState(NO_ROOT_STACK);
   useEffect(() => {
-    const read = () => setSnapshot(
-      container.isReady() ? rootStackSnapshot(container.getRootState() as unknown as RouteState) : NO_ROOT_STACK,
-    );
+    const read = () => {
+      const next = container.isReady()
+        ? rootStackSnapshot(container.getRootState() as unknown as RouteState)
+        : NO_ROOT_STACK;
+      setSnapshot((previous) => (sameRootStack(previous, next) ? previous : next));
+    };
     read();
     return container.addListener('state', read);
   }, [container]);
@@ -200,11 +234,20 @@ export function noteRootScreenSettled(event: { data?: { closing?: boolean } }, r
   for (const listener of settledListeners) listener(route);
 }
 
-/** Leaves the pushed screens for the tabs, at this tab. */
+/**
+ * Leaves the pushed screens for the tabs, at this tab, in one action, so a
+ * screen's leave guard (edit profile's unsaved changes, a payout request being
+ * sent) stops the press whole and asks; its Discard sends the same action
+ * again. The pop to the tabs names the tab as their nested screen, which the
+ * tabs then select. A `navigate` after a pop the guard stopped pushed a second
+ * tabs navigator over the guarded screen (review of #1035, finding 1;
+ * `pushed-screen-rail-tab-press.test.ts`). A link opened with no tabs under it
+ * has nothing to pop to, and the tab takes its place.
+ */
 function goToTab(name: string) {
   const href = tabRouteHref(name);
   if (router.canDismiss()) router.dismissTo(href as never);
-  router.navigate(href as never);
+  else router.replace(href as never);
 }
 
 /**
@@ -225,23 +268,30 @@ const pushedScreenTabs = {
  * place: the tab the pushed screen came from, the Alerts badge, Create and its
  * menu. A press on a tab leaves the pushed screens for it. Over the tabs it is
  * hidden and the tabs' own rail is seen, except while a pop back to them plays,
- * which it covers until they are in view. Under a reel opened from a pushed
- * screen it takes no touches and, on Android, where it would be drawn over the
- * reel, is hidden from the push until the reel's close begins
- * (`useZoomReelClosing`).
+ * which it covers until they are in view. Under a sheet iOS presents over a
+ * pushed screen it stays in view, beneath the sheet, and takes no touches.
+ * Under a reel opened from a pushed screen it takes no touches and, on
+ * Android, where it would be drawn over the reel, is hidden from the push
+ * until the reel's close begins (`useZoomReelClosing`).
  */
 export function PushedScreenRail() {
   const shell = useContext(WindowShellContext);
   const insets = useSafeAreaInsets();
   const stack = useRootStack();
-  const computed: RootRailState = shell ? rootRailState(shell, stack.routes, stack.index, PRESENTS_SHEETS) : 'hidden';
+  const computed: RootRailState = shell ? rootRailState(shell, stack.routes, stack.index, presentsSheets()) : 'hidden';
   const focused = stack.routes[stack.index];
-  // A pop from a pushed screen back to the tabs: kept until the tabs are in view.
+  const focusedTab = stack.tabs?.routes[stack.tabs.index]?.name;
+  // A pop from a pushed screen back to the tabs: kept until the tabs are in
+  // view. Not onto a tab that covers the navigation (Create): the tabs draw no
+  // rail there for it to cover, and it would stand over the tab's left edge,
+  // taking its touches (review of #1035, finding 5).
   const [last, setLast] = useState(computed);
   const [holding, setHolding] = useState(false);
   if (last !== computed) {
     setLast(computed);
-    setHolding(last === 'beside' && computed === 'hidden' && focused === '(tabs)');
+    setHolding(
+      last === 'beside' && computed === 'hidden' && focused === '(tabs)' && !tabRouteCoversNavigation(focusedTab),
+    );
   }
   useEffect(() => {
     if (!holding) return;

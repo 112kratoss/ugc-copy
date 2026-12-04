@@ -100,7 +100,7 @@ import {
 } from '@/lib/video-player-loans';
 import { FEED_VIDEO_VIEW_PROPS } from '@/lib/feed-video-view-props';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
-import { setZoomReelClosing, setZoomUnderlayHidden } from '@/lib/zoom-underlay';
+import { setZoomReelClosing, setZoomUnderlayHidden, useZoomReelRoute } from '@/lib/zoom-underlay';
 import { listenToHardwareBack } from '@/lib/use-hardware-back';
 import { listenToTransition } from '@/lib/use-screen-leaving';
 import { signedMediaIdentity } from '@/lib/use-stable-signed-url';
@@ -1844,14 +1844,9 @@ export function useMediaZoomStage({
     if (closeBackstopRef.current) clearTimeout(closeBackstopRef.current);
   }, []);
 
-  // A reel that goes without closing — replaced after its post is deleted, a
-  // deep link, a reset of the stack — must not leave the screen beneath it
-  // hidden: that screen is drawn again before the reel starts to come off it,
-  // and in any case once the reel has gone.
-  useEffect(() => navigation.addListener('beforeRemove', () => {
-    setZoomUnderlayHidden(false);
-    setZoomReelClosing(true);
-  }), [navigation]);
+  // A reel that goes without closing brings the screen beneath it back, and one
+  // that comes back into view is not closing (`useZoomReelRoute`).
+  useZoomReelRoute(navigation);
   useEffect(() => () => setZoomUnderlayHidden(false), []);
   // The rail beside a pushed screen, drawn over this reel, stays hidden until
   // the reel's close begins (`useZoomReelClosing`). A reel opened without a
