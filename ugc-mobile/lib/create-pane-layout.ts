@@ -1,5 +1,6 @@
+import { NO_SIDE_INSETS, sideInsetsFor, type SideInsets } from './app-shell-layout';
 import { readableColumnInset } from './readable-column';
-import { windowHoldsTwoPanes } from './window-class';
+import { windowClassFor, windowHoldsTwoPanes } from './window-class';
 
 /**
  * Create beside its result on an expanded window (foldables and tablets plan,
@@ -17,6 +18,13 @@ import { windowHoldsTwoPanes } from './window-class';
  * Nothing here changes a one-pane window: `createLayout` answers it with the
  * window's own width and the readable column's margin, the numbers the page
  * was laid out with before there were panes.
+ *
+ * The window's side insets (W8, `SideInsets` in `lib/app-shell-layout.ts`: a
+ * camera cutout turned to one side, the iPhone Duo's 84pt column at the right)
+ * take room as they do on every screen: the page is laid out in the window less
+ * both, the result pane's ground runs under the right one and its content keeps
+ * clear of it. The window alone still decides one pane or two. With both 0
+ * every answer is the one given without them.
  */
 
 /** The inputs' share of the window beside the result, between their narrowest and widest. */
@@ -27,20 +35,28 @@ export const CREATE_INPUTS_MIN_WIDTH = 400;
 export const CREATE_INPUTS_MAX_WIDTH = 520;
 
 export interface CreatePanes {
-  /** The inputs' pane, on the left: the page and its Generate bar. */
+  /** The inputs' pane, on the left: the page and its Generate bar, the left inset not counted. */
   inputsWidth: number;
-  /** The result's pane, on the right: what is left of the window. */
+  /**
+   * The result's pane, on the right: what is left of the window, its ground under the right
+   * inset included. Its content keeps clear of that inset.
+   */
   resultWidth: number;
 }
 
-/** The two panes, or null where the window keeps one (every phone, every medium window, a short wide one). */
-export function createPanes(window: { width: number; height: number }): CreatePanes | null {
+/**
+ * The two panes, or null where the window keeps one (every phone, every medium window, a short
+ * wide one). The inputs' share is of the room the side insets leave.
+ */
+export function createPanes(window: { width: number; height: number }, sides: SideInsets = NO_SIDE_INSETS): CreatePanes | null {
   if (!windowHoldsTwoPanes(window)) return null;
+  const { left, right } = sideInsetsFor(sides);
+  const room = window.width - left - right;
   const inputsWidth = Math.round(Math.min(
     CREATE_INPUTS_MAX_WIDTH,
-    Math.max(CREATE_INPUTS_MIN_WIDTH, window.width * CREATE_INPUTS_WIDTH_FRACTION),
+    Math.max(CREATE_INPUTS_MIN_WIDTH, room * CREATE_INPUTS_WIDTH_FRACTION),
   ));
-  return { inputsWidth, resultWidth: window.width - inputsWidth };
+  return { inputsWidth, resultWidth: window.width - left - inputsWidth };
 }
 
 export interface CreateLayout {
@@ -49,17 +65,26 @@ export interface CreateLayout {
   /** How wide the inputs are laid out: the window's width on one pane, the inputs' pane beside the result. */
   inputsWidth: number;
   /**
-   * What the page and its Generate bar add to their own side padding, each side: the readable
-   * column's margin on one pane (0 on a phone), and none beside the result, whose pane is
-   * narrower than the column.
+   * The readable column's margin, each side: on one pane, of the room the side insets leave (0 on
+   * a phone); none beside the result, whose pane is narrower than the column.
    */
   inputsInset: number;
+  /**
+   * What the page and its Generate bar add to their own side padding at each side of the inputs'
+   * pane: the column's margin and the window's inset at that side. Beside the result, the left
+   * inset only: the result pane takes the right one.
+   */
+  inputsSides: SideInsets;
 }
 
-export function createLayout(window: { width: number; height: number }): CreateLayout {
-  const panes = createPanes(window);
-  if (panes) return { panes, inputsWidth: panes.inputsWidth, inputsInset: 0 };
-  return { panes: null, inputsWidth: window.width, inputsInset: readableColumnInset(window.width) };
+export function createLayout(window: { width: number; height: number }, sides: SideInsets = NO_SIDE_INSETS): CreateLayout {
+  const { left, right } = sideInsetsFor(sides);
+  const panes = createPanes(window, sides);
+  if (panes) return { panes, inputsWidth: panes.inputsWidth, inputsInset: 0, inputsSides: { left, right: 0 } };
+  const room = window.width - left - right;
+  // The window decides the class (#1018's review, finding 4); the room the column's width.
+  const inputsInset = readableColumnInset(room, windowClassFor(window.width));
+  return { panes: null, inputsWidth: room, inputsInset, inputsSides: { left: left + inputsInset, right: right + inputsInset } };
 }
 
 /**
@@ -123,14 +148,16 @@ export const CREATE_PUBLISH_WIDE_RESULT = 1.05;
 /**
  * Where a finished run offers its post. `resultAspect` is the result's width over its height, or
  * null while it is not known, which is laid out as a wide one: the larger picture, the card below.
+ * `sides` as `createLayout` takes them: the pane holds what it holds clear of the right inset.
  */
 export function createPublishPlacement(
   window: { width: number; height: number },
   resultAspect: number | null,
+  sides: SideInsets = NO_SIDE_INSETS,
 ): CreatePublishPlacement {
-  const panes = createPanes(window);
+  const panes = createPanes(window, sides);
   if (!panes) return 'composer';
-  if (panes.resultWidth < CREATE_PUBLISH_BESIDE_MIN_PANE) return 'under';
+  if (panes.resultWidth - sideInsetsFor(sides).right < CREATE_PUBLISH_BESIDE_MIN_PANE) return 'under';
   const known = typeof resultAspect === 'number' && Number.isFinite(resultAspect) && resultAspect > 0;
   return known && resultAspect <= CREATE_PUBLISH_WIDE_RESULT ? 'beside' : 'under';
 }

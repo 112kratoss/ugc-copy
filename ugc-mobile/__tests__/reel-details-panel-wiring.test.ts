@@ -21,7 +21,7 @@ const comments = read('components/comments-sheet.tsx');
 
 describe('the reel beside its details panel', () => {
   it('lays the reel out in what the panel leaves, and builds its slides without a details page', () => {
-    expect(viewer).toContain('const detailsPanel = reelPanelLayout({ width, height });');
+    expect(viewer).toContain('const detailsPanel = reelPanelLayout({ width, height }, windowSides.right);');
     expect(viewer).toContain('const reelWidth = detailsPanel?.reelWidth ?? width;');
     expect(viewer).toContain('const detailsPage = !detailsPanel;');
     expect(viewer).toContain('            width={reelWidth}\n            detailsPage={detailsPage}\n');
@@ -35,7 +35,7 @@ describe('the reel beside its details panel', () => {
   it('flies the zoom to and from the reel\'s pane, and closes a picture into a tile anywhere on the window', () => {
     expect(viewer).toContain('  const zoom = useMediaZoomStage({\n    screen: reelScreen,\n');
     expect(viewer).toContain('<MediaZoomStage stage={zoom} screen={reelScreen} groundClear={groundClear}>');
-    expect(zoom.match(/reelScreenFor\(layerScreen\)/g)).toHaveLength(2);
+    expect(zoom.match(/reelScreenFor\(layerScreen, layerRightInset\)/g)).toHaveLength(2);
     // The viewer says whether a panel stands; with none, every close is judged
     // on the reel's screen as before (the layer's size takes in Android's
     // navigation bar on 14 and older). Beside it, a picture the flight layer
@@ -47,8 +47,8 @@ describe('the reel beside its details panel', () => {
     expect(zoom).toContain('const intoPanel = panelBeside && live && rect !== null && crossesIntoPanel(rect, screenRef.current);');
     expect(zoom).toContain('if (!isReturnableRect(rect, reach) || intoPanel) {');
     expect(zoom).toContain('        if (intoPanel) {\n          clearHiddenZoomSources();\n          hiddenItemRef.current = null;\n        }\n        cannotFly();');
-    expect(zoomChrome).toContain('const { width, height } = reelScreenFor(window);');
-    expect(zoomChrome).toContain('const detailsPage = !reelPanelLayout(window);');
+    expect(zoomChrome).toContain('const { width, height } = reelScreenFor(window, windowSides.right);');
+    expect(zoomChrome).toContain('const detailsPage = !reelPanelLayout(window, windowSides.right);');
   });
 
   it('opens the thread in the panel, not a sheet over the media, and lets the video play beside it', () => {
@@ -98,13 +98,13 @@ describe('the reel beside its details panel', () => {
 
 describe('a written post\'s page beside its details panel', () => {
   it('stands the details beside the post and its thread, with no page to swipe to', () => {
-    expect(postPage).toContain('const detailsPanel = reelPanelLayout({ width: windowWidth, height });');
+    expect(postPage).toContain('const detailsPanel = reelPanelLayout({ width: windowWidth, height }, sides.right);');
     expect(postPage).toContain("() => (hasDetails && !detailsBeside ? ['post', 'details'] : ['post']),");
-    expect(postPage).toContain('{renderDetails({ active: true, width: detailsPanel.panelWidth })}');
+    expect(postPage).toContain('{renderDetails({ active: true, width: detailsPanel.panelWidth - detailsPanel.panelInset })}');
   });
 
   it('gives a post with no details the whole window, and pages its details a window wide', () => {
-    expect(postPage).toContain('const width = detailsBeside && detailsPanel ? detailsPanel.reelWidth : windowWidth;');
-    expect(postPage).toContain('inputRange: [0, windowWidth],\n    outputRange: [0, -windowWidth],');
+    expect(postPage).toContain('const width = detailsBeside && detailsPanel ? detailsPanel.reelWidth - sides.left : pageWidth;');
+    expect(postPage).toContain('inputRange: [0, pageWidth],\n    outputRange: [0, -pageWidth],');
   });
 });

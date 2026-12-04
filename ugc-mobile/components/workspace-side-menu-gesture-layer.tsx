@@ -5,7 +5,7 @@ import { type GestureResponderEvent, useWindowDimensions, View } from 'react-nat
 import { WorkspaceSideMenu } from '@/components/workspace-side-menu';
 import { EDGE_SWIPE_START_WIDTH } from '@/lib/edge-swipe-menu';
 import { useWorkspaceSideMenuState } from '@/lib/side-menu-host';
-import { useAppShell } from '@/lib/use-content-frame';
+import { useAppShell, useScreenSideInsets } from '@/lib/use-content-frame';
 import {
   shouldOpenWorkspaceSideMenu,
   shouldTrackWorkspaceSideMenuTouchStart,
@@ -43,10 +43,14 @@ export function WorkspaceSideMenuGestureLayer({
 }: WorkspaceSideMenuGestureLayerProps) {
   const { height } = useWindowDimensions();
   // A touch's page coordinates are the window's. The edge the drag starts from
-  // is the screen's own, which beside the rail or the sidebar is the
-  // navigation's right side: Explore starts there, and a drag from the window's
-  // edge starts on the rail, never here. Outside the tabs it is the window's.
-  const frameLeft = useAppShell().navigationWidth;
+  // is the screen's own, where the tabs layout starts its scene: beside the
+  // rail or the sidebar the navigation's right side (Explore starts there, and
+  // a drag from the window's edge starts on the rail, never here), beside the
+  // dock the window's left inset. Outside the tabs, and under
+  // `CoversNavigation`, the screen spans the window and it is the window's.
+  const shell = useAppShell();
+  const ownInsets = useScreenSideInsets();
+  const frameLeft = shell.frameLeft - ownInsets.left;
   // Drawn by the root layout, beside the navigator (lib/side-menu-host.ts);
   // drawn here only without its host (a screen rendered alone, in tests).
   const sideMenu = useWorkspaceSideMenuState();

@@ -26,6 +26,7 @@ vi.mock('react-native', () => ({
 }));
 
 import { SheetPanel, useSheetPanelFrame } from '../components/sheet-chrome';
+import { SideInsetsContext } from '../lib/side-insets-context';
 import { MEDIUM_WINDOW_MIN_WIDTH, SHEET_MAX_WIDTH, sheetMaxWidth } from '../lib/window-class';
 
 function panelStyle(width: number, style: unknown) {
@@ -73,7 +74,7 @@ describe('SheetPanel', () => {
 });
 
 describe('useSheetPanelFrame', () => {
-  function frameAt(width: number) {
+  function frameAt(width: number, sides?: { left: number; right: number }) {
     windowState.width = width;
     let frame: unknown;
     const Probe = () => {
@@ -81,7 +82,7 @@ describe('useSheetPanelFrame', () => {
       return null;
     };
     renderer.act(() => {
-      renderer.create(<Probe />);
+      renderer.create(sides ? <SideInsetsContext.Provider value={sides}><Probe /></SideInsetsContext.Provider> : <Probe />);
     });
     return frame;
   }
@@ -89,6 +90,12 @@ describe('useSheetPanelFrame', () => {
   it('is nothing on a phone and the centred cap in a wider window', () => {
     expect(frameAt(411)).toBeNull();
     expect(frameAt(701)).toEqual({ width: '100%', maxWidth: 560, alignSelf: 'center' });
+  });
+
+  it("keeps the panel clear of the window's side insets (W8), and a phone's as it was", () => {
+    expect(frameAt(466, { left: 0, right: 84 })).toEqual({ marginLeft: 0, marginRight: 84 });
+    expect(frameAt(951, { left: 0, right: 84 })).toEqual({ width: 560, alignSelf: 'center', marginLeft: 0, marginRight: 84 });
+    expect(frameAt(411, { left: 0, right: 0 })).toBeNull();
   });
 });
 

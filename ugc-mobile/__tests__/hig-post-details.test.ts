@@ -44,7 +44,7 @@ describe('the post that cannot load', () => {
    */
   it('keeps the way off the screen in the states that show no post', () => {
     const emptyBranch = postRoute.slice(postRoute.indexOf('if (!item) {'), postRoute.indexOf('// This route is the canonical post resolver'));
-    expect(emptyBranch).toContain('<BackControl topInset={topInset} />');
+    expect(emptyBranch).toContain('<BackControl topInset={topInset} left={sides.left} />');
     expect(emptyBranch).toContain('<ActivityIndicator');
   });
 

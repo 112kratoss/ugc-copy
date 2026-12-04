@@ -54,6 +54,39 @@ export interface WindowSize {
   height: number;
 }
 
+/**
+ * The safe-area insets at a window's two sides (W8 of the foldables and
+ * tablets plan): a camera cutout held to one side, Android's navigation bar at
+ * the side, the iPhone Duo's status column (84pt on the right of both of its
+ * screens). Each a size above 0, or 0 (`sideInsetsFor`).
+ *
+ * One rule for both sides, on every screen that can be wide or turned: the room
+ * a screen lays out in is the window less both insets. Whatever a person
+ * presses or reads stands inside them, at the gap it keeps from the edge where
+ * there is none; a picture, a backdrop or a panel's ground may run under them.
+ * Where both are 0, every phone held upright, nothing changes. The tab screens
+ * get it from the shell (`frameLeft`, `frameRight`); a screen drawn over the
+ * tabs (the reel, a post, a sheet) keeps it itself, reading the insets from
+ * `useSideInsets()` (`lib/side-insets-context.ts`).
+ */
+export interface SideInsets {
+  left: number;
+  right: number;
+}
+
+export const NO_SIDE_INSETS: SideInsets = Object.freeze({ left: 0, right: 0 });
+
+function insetSize(value: number | undefined) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** The side insets as the rule reads them: a size above 0, or none. */
+export function sideInsetsFor(insets: { left?: number; right?: number } | null | undefined): SideInsets {
+  const left = insetSize(insets?.left);
+  const right = insetSize(insets?.right);
+  return left === 0 && right === 0 ? NO_SIDE_INSETS : { left, right };
+}
+
 /** The room a tab screen is laid out in: the window less what the navigation takes at its side. */
 export interface ContentFrame {
   width: number;
@@ -84,6 +117,18 @@ export interface AppShellLayout {
    * navigation's surface runs under it, and its controls stand right of it.
    */
   navigationInset: number;
+  /**
+   * Where the frame starts, from the window's left: where the rail or the
+   * sidebar ends, the left inset under it included; beside the dock, the left
+   * inset itself.
+   */
+  frameLeft: number;
+  /**
+   * What the frame leaves at the window's right: the right inset. What stands
+   * at the right edge of a tab screen (Home's context rail, its comments
+   * panel, a column's trailing controls) starts inside it.
+   */
+  frameRight: number;
   /** Whether the window holds the sidebar, open or folded to the rail: where the fold button is drawn. */
   holdsSidebar: boolean;
   /** What the tab screens are laid out in. */
@@ -93,24 +138,30 @@ export interface AppShellLayout {
 export interface AppShellOptions {
   /** The window's left safe-area inset, from the safe-area provider at the root. */
   leftInset?: number;
+  /** The window's right safe-area inset, from the same provider. */
+  rightInset?: number;
   /** Whether the person folded the sidebar to the rail (`lib/sidebar-preference.ts`). */
   sidebarFolded?: boolean;
 }
 
 /**
  * The dock's shell: the navigation floats over the bottom of the content, so
- * the frame is the whole window. A phone's at every height, and what a screen
- * outside the tabs, or under `CoversNavigation`, is given (`useAppShell`),
- * where nothing is at its side.
+ * the frame is the whole window less its side insets (`SideInsets`): all of it
+ * on a phone held upright. A phone's at every height, and what a screen outside
+ * the tabs, or under `CoversNavigation`, is given (`useAppShell`), where
+ * nothing is at its side and the screen keeps clear of the insets itself.
  */
-export function dockShellFor(window: WindowSize): AppShellLayout {
+export function dockShellFor(window: WindowSize, sides: SideInsets = NO_SIDE_INSETS): AppShellLayout {
+  const { left, right } = sideInsetsFor(sides);
   return {
     window: { width: window.width, height: window.height },
     navigation: 'dock',
     navigationWidth: 0,
     navigationInset: 0,
+    frameLeft: left,
+    frameRight: right,
     holdsSidebar: false,
-    frame: { width: window.width, height: window.height, windowClass: windowClassFor(window.width) },
+    frame: { width: window.width - left - right, height: window.height, windowClass: windowClassFor(window.width) },
   };
 }
 
@@ -121,20 +172,24 @@ export function dockShellFor(window: WindowSize): AppShellLayout {
  * decides, so half of a tablet in split screen gets the dock as a phone does.
  */
 export function appShellFor(window: WindowSize, options: AppShellOptions = {}): AppShellLayout {
-  if (window.width < RAIL_MIN_WINDOW_WIDTH) return dockShellFor(window);
+  const sides = sideInsetsFor({ left: options.leftInset, right: options.rightInset });
+  // The window decides the navigation and the class of layout, as on the web;
+  // the insets only take room from the frame.
+  if (window.width < RAIL_MIN_WINDOW_WIDTH) return dockShellFor(window, sides);
   const holdsSidebar = window.width >= SIDEBAR_MIN_WINDOW_WIDTH && window.height >= SIDEBAR_MIN_WINDOW_HEIGHT;
   const navigation: TabNavigation = holdsSidebar && !options.sidebarFolded ? 'sidebar' : 'rail';
-  const leftInset = options.leftInset ?? 0;
-  const navigationInset = Number.isFinite(leftInset) && leftInset > 0 ? leftInset : 0;
+  const navigationInset = sides.left;
   const navigationWidth = (navigation === 'sidebar' ? SIDEBAR_WIDTH : RAIL_WIDTH) + navigationInset;
   return {
     window: { width: window.width, height: window.height },
     navigation,
     navigationWidth,
     navigationInset,
+    frameLeft: navigationWidth,
+    frameRight: sides.right,
     holdsSidebar,
     frame: {
-      width: window.width - navigationWidth,
+      width: window.width - navigationWidth - sides.right,
       height: window.height,
       windowClass: windowClassFor(window.width),
     },
@@ -159,11 +214,17 @@ export function tabRouteCoversNavigation(route: string | undefined): boolean {
 
 /**
  * Where a tab route's scene starts from the window's left: where the rail or
- * the sidebar ends, the inset it runs under included. A covering route keeps
- * the window, and the dock takes nothing from the side.
+ * the sidebar ends, the inset it runs under included, or beside the dock the
+ * left inset. A covering route keeps the window, and keeps clear of the
+ * insets itself.
  */
 export function tabSceneMarginLeft(shell: AppShellLayout, route: string | undefined): number {
-  return tabRouteCoversNavigation(route) ? 0 : shell.navigationWidth;
+  return tabRouteCoversNavigation(route) ? 0 : shell.frameLeft;
+}
+
+/** What a tab route's scene leaves at the window's right: the right inset (`frameRight`). */
+export function tabSceneMarginRight(shell: AppShellLayout, route: string | undefined): number {
+  return tabRouteCoversNavigation(route) ? 0 : shell.frameRight;
 }
 
 /** The room kept free under a tab screen's content for what the navigation draws over it. */

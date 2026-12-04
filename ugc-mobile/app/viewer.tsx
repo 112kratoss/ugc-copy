@@ -19,6 +19,7 @@ import { DoubleTapPressable } from '@/components/double-tap-pressable';
 import { AppleZoomReturnLandingCue, AppleZoomTopControlsCue } from '@/components/apple-zoom-progress';
 import { AppleZoomTarget, useAppleZoomRetarget, useAppleZoomSourceId } from '@/components/apple-zoom';
 import { parseAppleZoomSourceId } from '@/lib/apple-zoom';
+import type { SideInsets } from '@/lib/app-shell-layout';
 import { createReelTouches } from '@/lib/reel-touches';
 import { popToRemixCreator, remixCreatorBelowReel, removeRemixCreator, type RemixStackState } from '@/lib/remix-creator-under-reel';
 import { MediaZoomCarriedPicture, MediaZoomChrome, MediaZoomStage, peekOpeningPost, peekOpeningPreview, useMediaZoomLanded, useMediaZoomLentVideo, useMediaZoomOpened, useMediaZoomPaintReport, useMediaZoomReclaims, useMediaZoomStage, useMediaZoomUncovering, type MediaZoomLentVideo } from '@/components/media-zoom';
@@ -85,7 +86,8 @@ import { itemsWithoutBlockedRemixCredits } from '@/lib/remix-credit/remix-credit
 import { createLeavesMediaReport, leavesMediaPage, viewerNativeBackOptions, viewerNativeBarSoundOptions } from '@/lib/viewer-native-back';
 import { createReelHandoffPage, useReelChromePage, type ReelHandoffPage } from '@/lib/reel-chrome-page';
 import { compactReelChromeLayout, reelChromeLayoutFor, type ReelChromeLayout } from '@/lib/reel-chrome-layout';
-import { reelPanelLayout } from '@/lib/reel-panel-layout';
+import { reelPanelLayout, reelStageSides } from '@/lib/reel-panel-layout';
+import { ReelStageSidesContext, useReelStageSides } from '@/lib/reel-stage-sides';
 import { createReelClosing, useReelClosing, type ReelClosing } from '@/lib/reel-closing';
 import { reelLeaveFor } from '@/lib/reel-leave';
 import {
@@ -120,6 +122,7 @@ import { getReelFollowAttribution, getReelFollowTarget, reelCaptionLastRow } fro
 import { announceRecipeUnlocked } from '@/lib/recipe-unlocked-notice';
 import { launchShowcaseRemix, showcaseRemixCreateHref, startShowcaseRemix } from '@/lib/remix-start';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
+import { useSideInsets } from '@/lib/side-insets-context';
 import { prefetchCreatorFollowState, useCreatorFollow } from '@/lib/use-creator-follow';
 import { useHardwareBack } from '@/lib/use-hardware-back';
 import { isAppForeground } from '@/lib/app-foreground';
@@ -443,10 +446,15 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // On an expanded window a post's details stand in a panel beside the reel
   // (lib/reel-panel-layout.ts): the reel, and the zoom into and out of it, take
   // the rest, and its slides have no details page to swipe to.
-  const detailsPanel = reelPanelLayout({ width, height });
+  // The panel takes the window's right inset, where it stands (W8: the iPhone
+  // Duo's 84pt column); the reel's pane keeps its chrome clear of the rest
+  // (`useReelStageSides`).
+  const windowSides = useSideInsets();
+  const detailsPanel = reelPanelLayout({ width, height }, windowSides.right);
   const reelWidth = detailsPanel?.reelWidth ?? width;
   const reelScreen = useMemo(() => ({ width: reelWidth, height }), [height, reelWidth]);
   const detailsPage = !detailsPanel;
+  const stageSides = useMemo(() => reelStageSides(windowSides, !detailsPage), [detailsPage, windowSides]);
   const insets = useSafeAreaInsets();
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
@@ -1849,7 +1857,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
 
   if (selectionMissing && !savedPosition) {
     return (
-      <ViewerShell topInset={topInset} bottomInset={bottomInset} panelWidth={detailsPanel?.panelWidth}>
+      <ViewerShell topInset={topInset} bottomInset={bottomInset} panelWidth={detailsPanel?.panelWidth} sides={stageSides}>
         {shellHidesBar}
         <View style={{ width: '100%', maxWidth: 420, gap: 12 }}>
           <StatusBlock
@@ -1864,7 +1872,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
 
   if (!items.length && sourceQuery.isLoading) {
     return (
-      <ViewerShell topInset={topInset} bottomInset={bottomInset} preview={openingPreview} video={zoom.lentVideo} post={openingPost} panelWidth={detailsPanel?.panelWidth}>
+      <ViewerShell topInset={topInset} bottomInset={bottomInset} preview={openingPreview} video={zoom.lentVideo} post={openingPost} panelWidth={detailsPanel?.panelWidth} sides={stageSides}>
         {shellHidesBar}
         {/* The logo's three sparkles on the black screen while the post is on its way (owner, 2026-11-23). */}
         <MediaLoadingSparkle state="loading" label="Loading preview" handoff={VIEWER_SPARKLE_HANDOFF} />
@@ -1874,7 +1882,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
 
   if (!items.length && sourceQuery.isError) {
     return (
-      <ViewerShell topInset={topInset} bottomInset={bottomInset} panelWidth={detailsPanel?.panelWidth}>
+      <ViewerShell topInset={topInset} bottomInset={bottomInset} panelWidth={detailsPanel?.panelWidth} sides={stageSides}>
         {shellHidesBar}
         <View style={{ width: '100%', maxWidth: 420, gap: 12 }}>
           <StatusBlock
@@ -1895,7 +1903,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     // Loaded, and nothing left to show: the posts here were removed, or none
     // of them can be drawn in this reel. A final state, so it offers a way on.
     return (
-      <ViewerShell topInset={topInset} bottomInset={bottomInset} panelWidth={detailsPanel?.panelWidth}>
+      <ViewerShell topInset={topInset} bottomInset={bottomInset} panelWidth={detailsPanel?.panelWidth} sides={stageSides}>
         {shellHidesBar}
         <View style={{ width: '100%', maxWidth: 420, gap: 12 }}>
           <StatusBlock
@@ -1985,6 +1993,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   });
 
   return (
+    <ReelStageSidesContext.Provider value={stageSides}>
     <ViewerPlaybackContext.Provider value={playbackHandoff}>
     <ViewerLeavingContext.Provider value={leaving}>
     <ViewerGroundContext.Provider value={ground}>
@@ -2328,7 +2337,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           other — the spinner from `topInset + 24`, the counter from a flat 68. */}
       {sourceQuery.isFetching && activeItem && refreshSpinnerDue ? (
         <MediaZoomChrome pointerEvents="none">
-          <View style={{ position: 'absolute', top: viewerTopBadgeTop(topInset), left: 30 }}>
+          <View style={{ position: 'absolute', top: viewerTopBadgeTop(topInset), left: 30 + stageSides.left }}>
             <ActivityIndicator color="rgba(255,255,255,0.72)" />
           </View>
         </MediaZoomChrome>
@@ -2341,6 +2350,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         <ReelDetailsPanel
           item={activeItem}
           width={detailsPanel.panelWidth}
+          inset={detailsPanel.panelInset}
           height={height}
           topInset={topInset}
           bottomInset={bottomInset}
@@ -2379,6 +2389,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     </ViewerGroundContext.Provider>
     </ViewerLeavingContext.Provider>
     </ViewerPlaybackContext.Provider>
+    </ReelStageSidesContext.Provider>
   );
 }
 
@@ -2392,9 +2403,11 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
  * lands a second view lies under the first, as on the slide, so the frame the
  * first misses does not show the tile's picture (`MediaZoomLentVideo.landing`).
  */
-function ViewerShell({ topInset, bottomInset, preview = null, video = null, post = null, panelWidth = 0, children }: {
+function ViewerShell({ topInset, bottomInset, preview = null, video = null, post = null, panelWidth = 0, sides, children }: {
   topInset: number;
   bottomInset: number;
+  /** The reel's pane's side insets (`reelStageSides`), which what the shell draws keeps clear of. */
+  sides: SideInsets;
   preview?: ZoomPreview | null;
   video?: MediaZoomLentVideo | null;
   post?: ImmersivePreviewItem | null;
@@ -2411,13 +2424,14 @@ function ViewerShell({ topInset, bottomInset, preview = null, video = null, post
   if (panelWidth > 0) {
     return (
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: '#000' }}>
-        <ViewerShell topInset={topInset} bottomInset={bottomInset} preview={preview} video={video} post={post}>{children}</ViewerShell>
+        <ViewerShell topInset={topInset} bottomInset={bottomInset} preview={preview} video={video} post={post} sides={sides}>{children}</ViewerShell>
         <ReelDetailsPanelGround width={panelWidth} />
       </View>
     );
   }
   return (
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000', paddingTop: topInset, paddingBottom: bottomInset, paddingHorizontal: 24 }}>
+    <ReelStageSidesContext.Provider value={sides}>
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000', paddingTop: topInset, paddingBottom: bottomInset, paddingLeft: 24 + sides.left, paddingRight: 24 + sides.right }}>
       {preview ? <Image
         pointerEvents="none"
         source={{ uri: preview.url, cacheKey: preview.cacheKey ?? undefined }}
@@ -2465,6 +2479,7 @@ function ViewerShell({ topInset, bottomInset, preview = null, video = null, post
       {chromePost && hasImmersiveAudibleMedia(chromePost) ? <SoundTopControl topInset={topInset} /> : null}
       {children}
     </View>
+    </ReelStageSidesContext.Provider>
   );
 }
 
@@ -2600,8 +2615,9 @@ function ReelEndSlide({
   onBack: () => void;
 }) {
   const theme = useAppTheme();
+  const sides = useReelStageSides();
   return (
-    <View style={{ width, height, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, backgroundColor: '#000' }}>
+    <View style={{ width, height, alignItems: 'center', justifyContent: 'center', paddingLeft: 24 + sides.left, paddingRight: 24 + sides.right, backgroundColor: '#000' }}>
       {state === 'loading' ? (
         <ActivityIndicator accessibilityLabel="Loading more posts" color={theme.colors.primary} />
       ) : (
@@ -2732,12 +2748,14 @@ const ImmersiveSlide = memo(function ImmersiveSlide({
   const ground = useContext(ViewerGroundContext);
   // The system text size, which the rail's fit in a short window counts with.
   const { fontScale } = useWindowDimensions();
+  const sides = useReelStageSides();
   // Where the chrome follows the media: the whole slide on a phone, the
-  // picture's frame on a wider window (lib/reel-chrome-layout.ts). The
-  // progress bar keeps to it with the caption, as `ReelSlideChrome` lays it out.
+  // picture's frame on a wider window (lib/reel-chrome-layout.ts), inside the
+  // window's side insets. The progress bar keeps to it with the caption, as
+  // `ReelSlideChrome` lays it out.
   const chromeProgress = useMemo(
-    () => reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }, { detailsPage }).progress,
-    [bottomInset, detailsPage, fontScale, height, item, topInset, width],
+    () => reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale, sides }, { detailsPage }).progress,
+    [bottomInset, detailsPage, fontScale, height, item, sides, topInset, width],
   );
   // Joins the progress bar in this slide's chrome to the video playing on one
   // of its media pages (components/reel-progress-bar.tsx).
@@ -3341,11 +3359,14 @@ function MediaSlidePage({
 }) {
   const ground = useContext(ViewerGroundContext);
   const { fontScale } = useWindowDimensions();
+  // Inside the window's side insets: the plate and the details page's text
+  // keep clear of them, the picture runs under them (W8).
+  const sides = useReelStageSides();
   // A written, audio or status page draws its plate in the frame the chrome
   // follows: the phone's 22pt and 90pt, or a phone's width beside the rail on
   // a wider window (lib/reel-chrome-layout.ts). Worked out for those pages only.
   const plate = page.type === 'text' || page.type === 'audio' || page.type === 'status'
-    ? reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }, { detailsPage }).plate
+    ? reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale, sides }, { detailsPage }).plate
     : PHONE_PLATE;
   return (
     <View style={{ width, height, backgroundColor: ground }}>
@@ -3367,6 +3388,7 @@ function MediaSlidePage({
           onShare={onShare}
           remixLoading={remixLoading}
           saveLoading={saveLoading}
+          sideInsets={sides}
           topInset={topInset}
           width={width}
         />

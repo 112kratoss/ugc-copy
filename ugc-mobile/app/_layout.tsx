@@ -32,6 +32,7 @@ import { SaverNoticeBar, SaverNoticeSync } from '@/components/saver-notice-bar';
 import { RecipeUnlockedNotice } from '@/components/recipe-unlocked-notice';
 import { menuArrivalAnimation, noteRootScreenShown } from '@/lib/menu-screen-arrival';
 import { nativeMenuTouchGuardProps } from '@/lib/native-menu-shield';
+import { SideInsetsProvider } from '@/lib/side-insets-provider';
 import { createSideMenuStore, SideMenuHostContext } from '@/lib/side-menu-host';
 import { SignOutOverlay } from '@/components/sign-out-overlay';
 import { RootSideMenu } from '@/components/workspace-side-menu';
@@ -347,6 +348,9 @@ function RootLayoutNav() {
           <MediaDiagnosticsCoordinator />
           <SaverNoticeSync />
           <SafeAreaProvider>
+            {/* The window's side insets for every screen, sheet and overlay
+                below (W8, lib/side-insets-context.ts). */}
+            <SideInsetsProvider>
             <ThemeProvider value={navigationThemeFor(theme)}>
               <GestureHandlerRootView
                 style={{ flex: 1 }}
@@ -583,6 +587,7 @@ function RootLayoutNav() {
               </View>
               </GestureHandlerRootView>
             </ThemeProvider>
+            </SideInsetsProvider>
           </SafeAreaProvider>
           {/* Last, and a sibling of the app rather than inside it, so it is
               drawn above everything, StartupCoordinator's cover included: the

@@ -22,8 +22,9 @@ import {
   createResultMediaHeightOverCard,
   resultAspectFromSettingsLine,
 } from '../lib/create-pane-layout';
+import { NO_SIDE_INSETS } from '../lib/app-shell-layout';
 import { readableColumnInset } from '../lib/readable-column';
-import { EXPANDED_WINDOW_MIN_WIDTH, TWO_PANE_MIN_HEIGHT } from '../lib/window-class';
+import { EXPANDED_WINDOW_MIN_WIDTH, TWO_PANE_MIN_HEIGHT, windowClassFor } from '../lib/window-class';
 
 // Create beside its result on an expanded window (foldables and tablets plan, Phase 3).
 
@@ -31,10 +32,12 @@ describe("Create's layout on one pane: phones and medium windows exactly as befo
   it('answers every compact and medium window with the window and the readable column, as the page was laid out', () => {
     for (let width = 1; width < EXPANDED_WINDOW_MIN_WIDTH; width += 1) {
       for (const height of [411, 640, 844, 932, 1280, 2560]) {
+        const inset = readableColumnInset(width);
         expect(createLayout({ width, height })).toEqual({
           panes: null,
           inputsWidth: width,
-          inputsInset: readableColumnInset(width),
+          inputsInset: inset,
+          inputsSides: { left: inset, right: inset },
         });
       }
     }
@@ -44,12 +47,13 @@ describe("Create's layout on one pane: phones and medium windows exactly as befo
     // A phone: no margin, as ever.
     for (const width of [360, 390, 411, 440]) expect(createLayout({ width, height: 844 }).inputsInset).toBe(0);
     // 701 (an unfolded foldable) and 800 (a tablet upright) hold a 640 column, centred.
-    expect(createLayout({ width: 701, height: 841 })).toEqual({ panes: null, inputsWidth: 701, inputsInset: 30.5 });
-    expect(createLayout({ width: 800, height: 1280 })).toEqual({ panes: null, inputsWidth: 800, inputsInset: 80 });
+    expect(createLayout({ width: 701, height: 841 })).toEqual({ panes: null, inputsWidth: 701, inputsInset: 30.5, inputsSides: { left: 30.5, right: 30.5 } });
+    expect(createLayout({ width: 800, height: 1280 })).toEqual({ panes: null, inputsWidth: 800, inputsInset: 80, inputsSides: { left: 80, right: 80 } });
   });
 
   it('keeps one pane on a phone turned sideways: expanded by its width, too short for two', () => {
-    expect(createLayout({ width: 923, height: 411 })).toEqual({ panes: null, inputsWidth: 923, inputsInset: readableColumnInset(923) });
+    const inset = readableColumnInset(923);
+    expect(createLayout({ width: 923, height: 411 })).toEqual({ panes: null, inputsWidth: 923, inputsInset: inset, inputsSides: { left: inset, right: inset } });
     expect(createLayout({ width: 1280, height: TWO_PANE_MIN_HEIGHT - 1 }).panes).toBeNull();
   });
 
@@ -65,6 +69,7 @@ describe('Create beside its result on an expanded window', () => {
       panes: { inputsWidth: 520, resultWidth: 760 },
       inputsWidth: 520,
       inputsInset: 0,
+      inputsSides: { left: 0, right: 0 },
     });
     expect(createPanes({ width: 841, height: 701 })).toEqual({ inputsWidth: 400, resultWidth: 441 });
   });
@@ -203,5 +208,59 @@ describe('where a finished run offers its post', () => {
     // Never under the least a result is drawn at.
     expect(createResultMediaHeightBesideCard(200, 342, 9 / 16)).toBe(CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT);
     expect(createResultMediaHeightBesideCard(800, 220, 4)).toBe(CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT);
+  });
+});
+
+describe("Create keeps clear of the window's side insets (W8)", () => {
+  const TALL = 9 / 16;
+  const DUO = { left: 0, right: 84 };
+
+  it('changes nothing where both insets are 0', () => {
+    for (const window of [{ width: 411, height: 923 }, { width: 923, height: 411 }, { width: 701, height: 841 }, { width: 841, height: 701 }, { width: 1280, height: 800 }]) {
+      expect(createLayout(window, NO_SIDE_INSETS)).toEqual(createLayout(window));
+      expect(createLayout(window, { left: 0, right: 0 })).toEqual(createLayout(window));
+      expect(createPanes(window, NO_SIDE_INSETS)).toEqual(createPanes(window));
+      for (const shape of [TALL, 1, 1.78]) expect(createPublishPlacement(window, shape, NO_SIDE_INSETS)).toBe(createPublishPlacement(window, shape));
+    }
+  });
+
+  it('lays a phone turned sideways out in the window less its cutout, at either side, still one pane', () => {
+    const inset = readableColumnInset(875, windowClassFor(923));
+    // Turned with its top to the right (rotation 3): the cutout at the right.
+    expect(createLayout({ width: 923, height: 411 }, { left: 0, right: 48 })).toEqual({
+      panes: null,
+      inputsWidth: 875,
+      inputsInset: inset,
+      inputsSides: { left: inset, right: 48 + inset },
+    });
+    // Turned the other way (rotation 1): at the left.
+    expect(createLayout({ width: 923, height: 411 }, { left: 48, right: 0 }).inputsSides).toEqual({ left: 48 + inset, right: inset });
+    // A phone's own column has no margin: the page's padding starts at the inset.
+    expect(createLayout({ width: 411, height: 923 }, { left: 0, right: 24 }).inputsSides).toEqual({ left: 0, right: 24 });
+  });
+
+  it("splits the room, not the window: the result pane's ground runs under the right inset and its content keeps clear", () => {
+    // 1280 less 84 is 1196: the inputs take 42% of it (502), the result pane the rest of the window (778, 694 clear of the inset).
+    const layout = createLayout({ width: 1280, height: 800 }, DUO);
+    expect(layout.panes).toEqual({ inputsWidth: 502, resultWidth: 778 });
+    expect(layout.inputsWidth).toBe(502);
+    // The result pane takes the right inset, so the inputs keep none at that side.
+    expect(layout.inputsSides).toEqual({ left: 0, right: 0 });
+  });
+
+  it('keeps the inputs clear of a left inset beside the result', () => {
+    // 1280 less 48 is 1232: inputs 517 after the inset, result 715.
+    const layout = createLayout({ width: 1280, height: 800 }, { left: 48, right: 0 });
+    expect(layout.panes).toEqual({ inputsWidth: 517, resultWidth: 715 });
+    expect(layout.inputsSides).toEqual({ left: 48, right: 0 });
+  });
+
+  it('decides the card beside the result from what the pane holds clear of its inset', () => {
+    // 1062 holds a picture and the card side by side with no inset; 84 of it under the Duo's column leaves 567.
+    expect(createPublishPlacement({ width: 1062, height: 800 }, TALL)).toBe('beside');
+    expect(createPublishPlacement({ width: 1062, height: 800 }, TALL, DUO)).toBe('under');
+    expect(createPublishPlacement({ width: 1280, height: 800 }, TALL, DUO)).toBe('beside');
+    // The windows decide the panes, as everywhere: a short wide window keeps the composer.
+    expect(createPublishPlacement({ width: 923, height: 411 }, TALL, DUO)).toBe('composer');
   });
 });

@@ -7,7 +7,9 @@ import {
   crossesIntoPanel,
   reelPanelLayout,
   reelScreenFor,
+  reelStageSides,
 } from '../lib/reel-panel-layout';
+import { NO_SIDE_INSETS } from '../lib/app-shell-layout';
 import { EXPANDED_WINDOW_MIN_WIDTH } from '../lib/window-class';
 
 describe('the details panel beside the reel', () => {
@@ -30,7 +32,7 @@ describe('the details panel beside the reel', () => {
   });
 
   it('stands beside the media on a tablet held sideways', () => {
-    expect(reelPanelLayout({ width: 1280, height: 800 })).toEqual({ panelWidth: 410, reelWidth: 870 });
+    expect(reelPanelLayout({ width: 1280, height: 800 })).toEqual({ panelWidth: 410, reelWidth: 870, panelInset: 0 });
     expect(reelScreenFor({ width: 1280, height: 800 })).toEqual({ width: 870, height: 800 });
   });
 
@@ -68,5 +70,41 @@ describe('a close the reel shrinks itself, beside the panel', () => {
   it('does not follow one that reaches into the panel, or lies in it', () => {
     expect(crossesIntoPanel({ x: 800, width: 200 }, pane)).toBe(true);
     expect(crossesIntoPanel({ x: 900, width: 120 }, pane)).toBe(true);
+  });
+});
+
+// W8: a right inset (the iPhone Duo's 84pt, a camera cutout turned to the
+// right). The panel stands at the right edge: its ground runs under the inset
+// and its content starts inside it, the panel as wide as the room left would
+// make it.
+describe('the details panel beside a right inset', () => {
+  it('widens its ground over the inset and keeps its content clear of it', () => {
+    const plain = reelPanelLayout({ width: 1280, height: 800 })!;
+    const inset = reelPanelLayout({ width: 1280, height: 800 }, 48)!;
+    expect(inset.panelInset).toBe(48);
+    expect(inset.panelWidth - inset.panelInset).toBe(Math.round(Math.min(REEL_PANEL_MAX_WIDTH, Math.max(REEL_PANEL_MIN_WIDTH, 1232 * 0.32))));
+    expect(inset.reelWidth + inset.panelWidth).toBe(1280);
+    expect(plain.panelInset).toBe(0);
+    // The Duo opened: 951 x 669, 84 on the right.
+    expect(reelPanelLayout({ width: 951, height: 669 }, 84)).toEqual({ panelWidth: 444, reelWidth: 507, panelInset: 84 });
+    expect(reelScreenFor({ width: 951, height: 669 }, 84)).toEqual({ width: 507, height: 669 });
+  });
+
+  it('reads an inset that is not a size as none, and keeps a phone\'s swipe whatever the inset', () => {
+    for (const bad of [0, -12, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(reelPanelLayout({ width: 1280, height: 800 }, bad)).toEqual(reelPanelLayout({ width: 1280, height: 800 }));
+    }
+    expect(reelPanelLayout({ width: 923, height: 411 }, 48)).toBeNull();
+    expect(reelScreenFor({ width: 923, height: 411 }, 48)).toEqual({ width: 923, height: 411 });
+  });
+});
+
+describe("the reel's pane beside the panel", () => {
+  it('keeps the window\'s insets in one pane, and leaves the right one to the panel beside it', () => {
+    const duo = { left: 0, right: 84 };
+    expect(reelStageSides(duo, false)).toBe(duo);
+    expect(reelStageSides(duo, true)).toBe(NO_SIDE_INSETS);
+    expect(reelStageSides({ left: 32, right: 48 }, true)).toEqual({ left: 32, right: 0 });
+    expect(reelStageSides(NO_SIDE_INSETS, true)).toBe(NO_SIDE_INSETS);
   });
 });

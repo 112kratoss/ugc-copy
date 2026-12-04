@@ -12,6 +12,7 @@ import { useReducedMotion } from '@/lib/motion';
 import { ShareGlyph } from '@/lib/platform-glyphs';
 import { REEL_RAIL_COLUMN_GAP, reelChromeLayoutFor, splitReelRail } from '@/lib/reel-chrome-layout';
 import { buildReelCaption, getRailCountLabel } from '@/lib/reel-overlay-view-model';
+import { useReelStageSides } from '@/lib/reel-stage-sides';
 import { REEL_CREATOR_ROW_HEIGHT, REEL_FOLLOW_PILL_HIT_SLOP, reelCaptionBottom } from '@/lib/reel-progress-view-model';
 import { appTheme, mediaColors, type AppTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
@@ -152,9 +153,11 @@ export function ReelSlideChrome({
   const canOpenCreator = Boolean(item.creatorUsername);
   // Where the rail, caption and counter go: a phone's places, or the media's
   // frame on a wider window, with the rail in columns in a short one.
+  // Kept clear of the window's side insets the pane has (W8).
+  const sides = useReelStageSides();
   const layout = useMemo(
-    () => reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale }, { detailsPage }),
-    [bottomInset, detailsPage, fontScale, height, item, topInset, width],
+    () => reelChromeLayoutFor(item, { width, height, topInset, bottomInset, fontScale, sides }, { detailsPage }),
+    [bottomInset, detailsPage, fontScale, height, item, sides, topInset, width],
   );
 
   // Just above the inset; lifted on a phone with none, so the reel's progress

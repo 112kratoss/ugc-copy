@@ -119,6 +119,7 @@ import {
 import { forgetAppleZoomSurface, noteAppleZoomPopBegan, noteAppleZoomPopEnded, registerAppleZoomSurface } from '@/lib/apple-zoom-surface';
 import { LetterboxBands } from '@/components/letterbox-bands';
 import { crossesIntoPanel, reelScreenFor } from '@/lib/reel-panel-layout';
+import { useSideInsets } from '@/lib/side-insets-context';
 import { TopScrim } from '@/components/top-scrim';
 import { resolvedTopInset } from '@/lib/safe-area';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -462,6 +463,11 @@ export function setZoomPostPreparer(preparer: (post: ImmersivePreviewItem) => vo
 
 /** The layer's size and page position — the space every tile is measured in. */
 let layerScreen: ZoomSize = { width: 0, height: 0 };
+/**
+ * The window's right inset as the layer last read it (W8): the details panel
+ * takes it, so the reel's pane is asked for with it (`reelScreenFor`).
+ */
+let layerRightInset = 0;
 let layerOrigin = { x: 0, y: 0 };
 /** Re-reads both from the mounted layer; a tile asks when it finds them unset. */
 let measureLayerNow: (() => void) | null = null;
@@ -589,7 +595,7 @@ function prepareZoomPicture(
   stillCarriesVideo.set(Boolean(video));
   // On the reel's pane: the window, or the window less the details panel
   // beside it on an expanded window (lib/reel-panel-layout.ts).
-  holdStill({ preview, geometry: { screen: reelScreenFor(layerScreen), tile: null, tileRadius: 0, aspectRatio }, standing, post, video });
+  holdStill({ preview, geometry: { screen: reelScreenFor(layerScreen, layerRightInset), tile: null, tileRadius: 0, aspectRatio }, standing, post, video });
 }
 
 /**
@@ -1263,7 +1269,7 @@ export function useMediaZoomSource({
       // (development) has forgotten, and asks again.
       if (layerScreen.width <= 0) measureLayerNow?.();
       // The reel's pane: the window, or the window less the details panel.
-      const screen = reelScreenFor(layerScreen);
+      const screen = reelScreenFor(layerScreen, layerRightInset);
       if (!rect || screen.width <= 0 || screen.height <= 0) {
         openPlainly();
         return;
@@ -1350,9 +1356,10 @@ export function MediaZoomSourceView({
   // its first frame has nothing to move. Until the tile has a size, the tile's
   // own rectangle.
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const { right: rightInset } = useSideInsets();
   const pageFrame = useMemo(
-    () => (zoomed && appleZoomTile ? appleZoomPageFrame(reelScreenFor({ width: screenWidth, height: screenHeight }), source.aspectRatio, appleZoomTile) : null),
-    [appleZoomTile, screenHeight, screenWidth, source.aspectRatio, zoomed]
+    () => (zoomed && appleZoomTile ? appleZoomPageFrame(reelScreenFor({ width: screenWidth, height: screenHeight }, rightInset), source.aspectRatio, appleZoomTile) : null),
+    [appleZoomTile, rightInset, screenHeight, screenWidth, source.aspectRatio, zoomed]
   );
   return (
     // Both wrappers stay out of the layout's way: `flexBasis: 'auto'` keeps a
@@ -2686,6 +2693,10 @@ export function MediaZoomFlightLayer({
 } = {}) {
   const still = useSyncExternalStore(subscribeToHeldZoomPicture, getHeldZoomPicture, getHeldZoomPicture);
   const layerRef = useRef<View | null>(null);
+  const { right: rightInset } = useSideInsets();
+  useLayoutEffect(() => {
+    layerRightInset = rightInset;
+  }, [rightInset]);
 
   // Where the layer is on the page, and how big: the space tiles are measured
   // in. Re-read whenever the layer is laid out again (a rotation, a fold).

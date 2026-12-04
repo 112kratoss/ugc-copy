@@ -2,7 +2,8 @@ import { useContext, useMemo } from 'react';
 import { useWindowDimensions } from 'react-native';
 
 import { AppShellContext } from './app-shell-context';
-import { dockShellFor, type AppShellLayout, type ContentFrame } from './app-shell-layout';
+import { dockShellFor, NO_SIDE_INSETS, type AppShellLayout, type ContentFrame, type SideInsets } from './app-shell-layout';
+import { useSideInsets } from './side-insets-context';
 
 export { AppShellContext, CoversNavigation } from './app-shell-context';
 
@@ -11,14 +12,29 @@ export { AppShellContext, CoversNavigation } from './app-shell-context';
  * `AppShellProvider`, `lib/app-shell-provider.tsx`). Outside them (a pushed
  * screen, the reel, a sheet, or a tab screen drawn alone in a test), and under
  * `CoversNavigation`, nothing is at the screen's side, and the answer is the
- * dock's: the whole window. A component drawn both inside and outside the tabs
- * gets the right answer from this alone.
+ * dock's: the whole window less its side insets (`SideInsets`), all of it on a
+ * phone held upright. A component drawn both inside and outside the tabs gets
+ * the right answer from this alone.
  */
 export function useAppShell(): AppShellLayout {
   const shell = useContext(AppShellContext);
   const { width, height } = useWindowDimensions();
-  const outside = useMemo(() => dockShellFor({ width, height }), [width, height]);
+  const sides = useSideInsets();
+  const outside = useMemo(() => dockShellFor({ width, height }, sides), [width, height, sides]);
   return shell ?? outside;
+}
+
+/**
+ * The side insets this screen keeps its controls and text clear of itself
+ * (W8): none inside the tabs, whose scene the tabs layout already stands
+ * inside them (`tabSceneMarginLeft`, `tabSceneMarginRight`), and the window's
+ * outside them and under `CoversNavigation`, where the screen spans the
+ * window. A picture may run under them.
+ */
+export function useScreenSideInsets(): SideInsets {
+  const shell = useContext(AppShellContext);
+  const sides = useSideInsets();
+  return shell ? NO_SIDE_INSETS : sides;
 }
 
 /**

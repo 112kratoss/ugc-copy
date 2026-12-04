@@ -342,9 +342,11 @@ export function MagicTabBar({
       accessibilityElementsHidden={hidden}
       importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
       style={{
+        // Inside the window's side insets (W8), where the tab screen beside
+        // it stops: the iPhone Duo's 84pt column on the right. 0 on a phone.
         position: 'absolute',
-        left: 0,
-        right: 0,
+        left: shell.frameLeft,
+        right: shell.frameRight,
         bottom: 0,
         paddingHorizontal: metrics.horizontalPadding,
         paddingBottom: metrics.bottomPadding,
