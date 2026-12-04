@@ -12,7 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // told while the screen is up. The search body is
 // ExploreSearchOverlay's suite.
 const mocks = vi.hoisted(() => {
-  const listeners: Array<(event: { data?: { closing?: boolean } }) => void> = [];
+  // Kept by event name: a screen that listened for another event than `removed` (`beforeRemove`,
+  // which Expo Router 58 never sends) hears nothing here (REVIEW-1039, finding 9).
+  const listeners = new Map<string, Array<(event: { data?: { closing?: boolean } }) => void>>();
   return {
     listeners,
     params: { value: {} as Record<string, string | string[]> },
@@ -33,11 +35,10 @@ vi.mock('expo-router', () => ({
   useLocalSearchParams: () => mocks.params.value,
   useNavigation: () => ({
     isFocused: () => mocks.focused.value,
-    addListener: (_name: string, listener: (event: { data?: { closing?: boolean } }) => void) => {
-      mocks.listeners.push(listener);
+    addListener: (name: string, listener: (event: { data?: { closing?: boolean } }) => void) => {
+      mocks.listeners.set(name, [...(mocks.listeners.get(name) ?? []), listener]);
       return () => {
-        const at = mocks.listeners.indexOf(listener);
-        if (at >= 0) mocks.listeners.splice(at, 1);
+        mocks.listeners.set(name, (mocks.listeners.get(name) ?? []).filter((entry) => entry !== listener));
       };
     },
   }),
@@ -64,7 +65,7 @@ const props = () => mocks.overlayProps.value!;
 describe('the search route', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    mocks.listeners.length = 0;
+    mocks.listeners.clear();
     mocks.params.value = {};
     mocks.canGoBack.value = true;
     mocks.router.back.mockClear();
@@ -136,7 +137,7 @@ describe('the search route', () => {
   it('never pops once the screen is leaving another way, nor when it is not in front (review of #812, 1)', async () => {
     // Android's back key or the back swipe during Close's short wait before its pop.
     const tree = await render();
-    await act(async () => { mocks.listeners.forEach((listener) => listener({})); });
+    await act(async () => { (mocks.listeners.get('removed') ?? []).forEach((listener) => listener({})); });
     await act(async () => { (props().onClose as () => void)(); });
     expect(mocks.router.back).not.toHaveBeenCalled();
     await act(async () => tree.unmount());

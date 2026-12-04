@@ -53,6 +53,15 @@ function loadRootStackRouter() {
 
 const { router, isActionHandled } = loadRootStackRouter();
 
+/**
+ * The router's own answer to `action`, `{ state, affectedRouteKey }` or its
+ * unhandled mark: what a navigator registers with Expo Router's registry as
+ * `reduce` (`useNavigationBuilder`), and what its destination resolver reads.
+ */
+export function rootStackResult(state: RootStackState, action: unknown): unknown {
+  return router.getStateForAction(state, action as RootStackAction, { routeNames: state.routeNames, routeGetIdList: {} });
+}
+
 /** The root stack after `action`, or null where the router leaves it unhandled. */
 export function rootStackAfter(state: RootStackState, action: unknown): RootStackState | null {
   const result = router.getStateForAction(state, action as RootStackAction, {
