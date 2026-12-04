@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -63,6 +64,26 @@ describe('mobile production release contracts', () => {
     const run = spawnSync(process.execPath, ['ugc-mobile/scripts/verify-store-version.mjs'], { cwd: repoRoot, encoding: 'utf8' });
     expect(run.status).toBe(1);
     expect(run.stderr).toMatch(/^ios: .*\nandroid: .*\n$/);
+  });
+
+  // REVIEW-1039-DELTA, note 5: the script checks only when it is the program Node runs, which it
+  // told by comparing the path it was started by with its own URL. Node gives a module its real
+  // path, so started through a link (a checkout under a linked folder, as macOS's /tmp is) the two
+  // differed, nothing was checked, and it ended 0: a pass.
+  it('checks the tree when it is started through a link', () => {
+    const script = path.join(mobileRoot, 'scripts', 'verify-store-version.mjs');
+    const links = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'store-version-'));
+    try {
+      fs.symlinkSync(script, path.join(links, 'verify-store-version.mjs'));
+      fs.symlinkSync(path.dirname(script), path.join(links, 'scripts'), 'dir');
+      for (const started of [path.join(links, 'verify-store-version.mjs'), path.join(links, 'scripts', 'verify-store-version.mjs')]) {
+        const run = spawnSync(process.execPath, [started], { cwd: links, encoding: 'utf8' });
+        expect(run.status, started).toBe(1);
+        expect(run.stderr, started).toMatch(/^ios: .*\nandroid: .*\n$/);
+      }
+    } finally {
+      fs.rmSync(links, { recursive: true, force: true });
+    }
   });
 
   it('uses store-native crash reporting without requiring Sentry configuration', () => {

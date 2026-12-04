@@ -2,7 +2,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Native changes a store binary carries from a version on, and how app.json shows each. A tree
@@ -59,7 +59,21 @@ function runCli() {
   if (problems.length > 0) process.exit(1);
 }
 
-const invokedPath = process.argv[1] ? pathToFileURL(process.argv[1]).href : null;
-if (invokedPath === import.meta.url) {
+/**
+ * Whether Node runs this file as its program. Node gives a module its real path, and the path it
+ * was started by can pass through a link (a checkout under a linked folder, as macOS's /tmp is), so
+ * the two are compared as real paths. Compared as given, a start through a link checked nothing
+ * and ended 0 (REVIEW-1039-DELTA, note 5).
+ */
+function startedAsProgram() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (startedAsProgram()) {
   runCli();
 }
