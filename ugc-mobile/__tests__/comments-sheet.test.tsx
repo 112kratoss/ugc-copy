@@ -51,6 +51,8 @@ const mocks = vi.hoisted(() => ({
   announce: vi.fn(),
   /** True while a test keeps the sheet's slides running, as they are mid-exit. */
   animationsHold: false,
+  /** The window's width: a phone's unless a test unfolds it. */
+  windowWidth: 390,
 }));
 const {
   listPostComments,
@@ -146,7 +148,7 @@ vi.mock('react-native', () => ({
     return React.createElement('textinput', props);
   }),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
-  useWindowDimensions: () => ({ width: 390, height: 844 }),
+  useWindowDimensions: () => ({ width: mocks.windowWidth, height: 844 }),
 }));
 
 vi.mock('@/lib/motion', async (importOriginal) => ({
@@ -412,6 +414,7 @@ beforeEach(() => {
   container.routeKey = 'viewer-key';
   container.listeners.clear();
   mocks.animationsHold = false;
+  mocks.windowWidth = 390;
   for (const mock of [
     listPostComments,
     createPostComment,
@@ -536,6 +539,197 @@ describe('post comments in the details panel', () => {
     expect(texts(list)).not.toContain('Comments · 1');
     expect(list.props.keyboardShouldPersistTaps).toBe('handled');
     expect(tree.root.findAll((node) => String(node.type) === 'modal')).toHaveLength(0);
+  });
+});
+
+/** The view that draws a presentation's thread: the sheet's sliding panel, or the panel's own view. */
+function threadSurface(root: renderer.ReactTestInstance) {
+  return root.find((node) => {
+    if (String(node.type) !== 'view') return false;
+    const style = node.props.style as Array<Record<string, unknown>> | Record<string, unknown> | undefined;
+    const first = Array.isArray(style) ? style[0] : style;
+    return first?.height === '78%' || (first?.flex === 1 && 'backgroundColor' in first);
+  });
+}
+
+function surfaceColor(root: renderer.ReactTestInstance) {
+  const style = threadSurface(root).props.style as Array<Record<string, unknown>> | Record<string, unknown>;
+  return (Array.isArray(style) ? style[0] : style).backgroundColor;
+}
+
+describe("post comments beside Home's feed", () => {
+  // Foldables and tablets plan, W4: where Home holds two panes the thread stands
+  // in the context rail's place (`components/home-comments-pane.tsx`), the same
+  // thread in its panel presentation, drawn on the sheet's surface so a fold to
+  // one pane continues it as the sheet it already looks like.
+  const besideProps = {
+    authReturnTo: '/(tabs)/index',
+    postId: 'post-1',
+    postCreatorId: 'owner-1',
+    postTitle: 'Neon koi',
+    commentCount: 1,
+    enabled: true,
+    visible: true,
+    onClose: vi.fn(),
+  } as const;
+  const besideElement = (presentation: 'panel' | 'sheet') => (
+    <PostComments {...besideProps} presentation={presentation} surface="sheet" />
+  );
+
+  it("draws the thread on the sheet's surface, in place, its header over the list and no grabber or scrim", () => {
+    pages = [page([comment()])];
+    let sheet!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      sheet = renderer.create(besideElement('sheet'));
+    });
+    const sheetColor = surfaceColor(sheet.root);
+    renderer.act(() => sheet.unmount());
+
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(besideElement('panel'));
+    });
+    expect(surfaceColor(tree.root)).toBe(sheetColor);
+    const list = tree.root.findByType('list' as never);
+    expect(texts(tree.root)).toEqual(expect.arrayContaining(['Comments · 1', 'This prompt is unreal.']));
+    expect(texts(list)).not.toContain('Comments · 1');
+    // The host names the post over the thread; the sheet's caption is the sheet's.
+    expect(texts(tree.root)).not.toContain('Neon koi');
+    expect(pressables(tree.root, 'Close comments')).toHaveLength(0);
+    expect(tree.root.findAll((node) => (node.props.style as { inset?: unknown } | undefined)?.inset === 0)).toHaveLength(0);
+  });
+
+  it('in the panel, puts the order control under the heading when the two do not fit, never breaking the heading', () => {
+    // At font scale 1.3 in the 336pt panel the heading broke as "Comments ·"
+    // over "2" beside Top and Newest (Pixel 9a emulator, 1280 × 800, W4). The
+    // row wraps there instead, the heading at its own width; the sheet's row is
+    // as it always was. The heading grows but never shrinks: Yoga gives the
+    // one child of a row that does both a zero basis, which always fits, and
+    // the row then never wrapped (seen on the emulator with grow and shrink).
+    pages = [page([comment()])];
+    const headingAndRow = (root: renderer.ReactTestInstance) => {
+      const isHeading = (node: renderer.ReactTestInstance) =>
+        String(node.type) === 'text' && node.props.accessibilityRole === 'header';
+      const heading = root.find(isHeading);
+      const rows = root.findAll((node) => String(node.type) === 'view' && node.findAll(isHeading).length > 0);
+      return { heading: heading.props.style as Record<string, unknown>, row: rows[rows.length - 1].props.style as Record<string, unknown> };
+    };
+
+    let panel!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      panel = renderer.create(besideElement('panel'));
+    });
+    const inPanel = headingAndRow(panel.root);
+    expect(inPanel.row).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+    expect(inPanel.heading).toMatchObject({ flexGrow: 1, flexShrink: 0 });
+    expect(inPanel.heading).not.toHaveProperty('flex');
+    expect(inPanel.heading).not.toHaveProperty('flexBasis');
+    renderer.act(() => panel.unmount());
+
+    let sheet!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      sheet = renderer.create(besideElement('sheet'));
+    });
+    const inSheet = headingAndRow(sheet.root);
+    expect(inSheet.row).not.toHaveProperty('flexWrap');
+    expect(inSheet.heading).toMatchObject({ flex: 1, minWidth: 0 });
+  });
+
+  it("keeps the reel's panel on the page's ground", () => {
+    pages = [page([comment()])];
+    let reel!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      reel = renderer.create(<PostComments {...besideProps} presentation="panel" />);
+    });
+    let home!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      home = renderer.create(besideElement('panel'));
+    });
+    expect(surfaceColor(reel.root)).not.toBe(surfaceColor(home.root));
+  });
+
+  it('keeps a comment on its way, the draft and the reply it answers through a fold to the sheet and back, one thread throughout', async () => {
+    pages = [page([comment()])];
+    let answer!: (response: unknown) => void;
+    createPostComment.mockReturnValue(new Promise((resolve) => {
+      answer = resolve;
+    }));
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(besideElement('panel'));
+    });
+    await postFromComposer(tree.root, 'First thought');
+
+    // Two panes to one while it is on its way: the same element, now the sheet,
+    // where its answer lands.
+    renderer.act(() => tree.update(besideElement('sheet')));
+    expect(sheetPanel(tree.root)).toBeTruthy();
+    await renderer.act(async () => {
+      answer({
+        comment: comment({
+          id: 'comment-2',
+          body: 'First thought',
+          author: { id: 'viewer-1', username: 'viewer', displayName: 'Viewer', avatarUrl: null },
+        }),
+        commentCount: 2,
+      });
+      await flushPromises();
+    });
+    expect(texts(tree.root)).toContain('First thought');
+    renderer.act(() => {
+      pressable(tree.root, 'Reply to @batman').props.onPress();
+    });
+    renderer.act(() => {
+      composerInput(tree.root).props.onChangeText('@batman the colours!');
+    });
+
+    // And back to two panes, and to one again: nothing lost, nothing doubled.
+    for (const presentation of ['panel', 'sheet', 'panel'] as const) {
+      renderer.act(() => tree.update(besideElement(presentation)));
+      expect(tree.root.findAll((node) => String(node.type) === 'textinput')).toHaveLength(1);
+      expect(composerInput(tree.root).props.value).toBe('@batman the colours!');
+      expect(texts(tree.root)).toEqual(expect.arrayContaining(['Replying to @batman', 'First thought']));
+      expect(texts(tree.root).filter((text) => text === 'First thought')).toHaveLength(1);
+    }
+    expect(createPostComment).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the sheet on a wider window', () => {
+  // Foldables and tablets plan, W4: the comments sheet takes the frame every
+  // other sheet takes (`useSheetPanelFrame`): 560pt and centred on a medium or
+  // expanded window, its scrim still across the whole window. Phase 0 saw it
+  // 1280pt wide.
+  it.each([701, 800, 1280])('holds the sheet to 560 and centres it at %ipt, the scrim across the window', (width) => {
+    mocks.windowWidth = width;
+    pages = [page([comment()])];
+    const tree = renderSheet();
+    const style = threadSurface(tree.root).props.style as Array<Record<string, unknown>>;
+    expect(Array.isArray(style)).toBe(true);
+    expect(style[0]).toMatchObject({ height: '78%', borderTopLeftRadius: expect.any(Number) });
+    expect(style[1]).toEqual({ width: '100%', maxWidth: 560, alignSelf: 'center' });
+    expect(sheetScrim(tree.root).props.style).toMatchObject({ position: 'absolute', inset: 0 });
+  });
+
+  it("hands a phone's sheet the style it always had, spanning the window", () => {
+    for (const width of [360, 390, 411, 599]) {
+      mocks.windowWidth = width;
+      const tree = renderSheet();
+      const style = sheetPanel(tree.root).props.style as Record<string, unknown>;
+      expect(Array.isArray(style)).toBe(false);
+      expect(style).not.toHaveProperty('maxWidth');
+      renderer.act(() => tree.unmount());
+    }
+  });
+
+  it("keeps the post page's inline thread and the panels at their own width", () => {
+    mocks.windowWidth = 1280;
+    pages = [page([comment()])];
+    const { tree } = renderInline();
+    expect(JSON.stringify(tree.toJSON())).not.toContain('"maxWidth":560');
+    renderer.act(() => tree.unmount());
+    const { tree: panel } = renderInline({ presentation: 'panel', contentHeader: undefined });
+    expect(JSON.stringify(panel.toJSON())).not.toContain('"maxWidth":560');
   });
 });
 

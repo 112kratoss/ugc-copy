@@ -189,7 +189,11 @@ describe('the feed picture cap', () => {
   it("stands Home's column beside the context rail by the place, and mounts the rail only in two panes", () => {
     const dashboard = source('components/home-dashboard.tsx');
     expect(dashboard).toContain('const panes = homePanes(width, frameHeight);');
-    expect(dashboard).toContain('const place = homeColumnPlace(column, width, panes, railDrawn);');
+    // The pair's place holds while the thread stands in the rail's place, its
+    // exit included, drawn rail or not: the column never moves as the thread
+    // opens, nor back across it as it leaves (W4, and its review's finding 5).
+    expect(dashboard).toContain('const threadHoldsPlace = commentsBeside || (commentsPanel && commentsPanelShowing);');
+    expect(dashboard).toContain('const place = homeColumnPlace(column, width, panes, railDrawn || threadHoldsPlace);');
     // Every part of the column is padded by the place, left and right: a
     // symmetric margin would centre a part in the frame, under the rail.
     expect(dashboard).not.toMatch(/paddingHorizontal: columnPadding\b/);
@@ -205,11 +209,12 @@ describe('the feed picture cap', () => {
     expect(dashboard.match(/<FeedLoadMoreErrorFooter\b|<FeedEndFooter\b|<ActivityIndicator\b/g)).toHaveLength(3);
     expect(dashboard).toMatch(/const feedFooter = feedQuery\.isFetchingNextPage \? \(/);
     // A phone never runs the rail's readers: it is mounted in two panes alone.
-    expect(dashboard).toMatch(/\{panes\.panes === 2 \? \(\s*<View[^>]*>\s*<HomeContextRail/);
+    expect(dashboard).toMatch(/\{panes\.panes === 2 \? \(\s*<HomeRailSlot[^>]*>\s*<HomeContextRail/);
     expect(dashboard.match(/<HomeContextRail\b/g)).toHaveLength(1);
-    // What floats over the feed floats over its column beside a drawn rail.
-    expect(dashboard).toContain('left: railShown ? place.left : 0,');
-    expect(dashboard).toContain('right: railShown ? place.right : 0,');
+    // What floats over the feed floats over its column beside a drawn rail or the thread.
+    expect(dashboard).toContain('const columnBeside = railShown || threadHoldsPlace;');
+    expect(dashboard).toContain('left: columnBeside ? place.left : 0,');
+    expect(dashboard).toContain('right: columnBeside ? place.right : 0,');
     const rail = source('components/home-context-rail.tsx');
     // A pane of its own, which leaves the status bar's tap to the feed.
     expect(rail).toContain('scrollsToTop={false}');
@@ -218,6 +223,26 @@ describe('the feed picture cap', () => {
     // (#1025's review, finding 7; `home-context-rail.test.tsx` hears it).
     expect(rail).not.toContain('role="region"');
     expect(rail).toContain('accessibilityLabel={spokenTitle(title, first)}');
+  });
+
+  it("opens Home's comments in the rail's place in two panes, one thread in either presentation (W4)", () => {
+    const dashboard = source('components/home-dashboard.tsx');
+    // One host for the thread, the panel's and the sheet's, so a fold keeps it.
+    expect(dashboard.match(/<HomeCommentsPane\b/g)).toHaveLength(1);
+    expect(dashboard).not.toContain('<CommentsSheet');
+    expect(dashboard).toContain('place={homeCommentsPlace(panes, topInset)}');
+    const pane = source('components/home-comments-pane.tsx');
+    // The thread is the comments sheet's own component, never a second one.
+    expect(pane.match(/<PostComments\b/g)).toHaveLength(1);
+    expect(pane).toContain("presentation={panel ? 'panel' : 'sheet'}");
+    // Named by its first heading, as the rail is; `region` has no trait on iOS.
+    expect(pane).not.toContain('role="region"');
+    expect(pane).toContain('accessibilityRole="header"');
+    expect(pane).toContain('accessibilityLabel={`Comments on ${title}`}');
+    // Never a Modal: the panel is a view in Home's window, the sheet is hosted at the root.
+    expect(pane).not.toMatch(/\bModal\b/);
+    // Profile's media feed keeps the sheet (a two-pane panel there is W7's or W6's).
+    expect(source('components/profile-media-feed.tsx')).toContain('<CommentsSheet');
   });
 });
 
