@@ -7,6 +7,7 @@ import type { GenerationListItem, GenerationListResponse, OwnerPostsResponse } f
 import {
   applyGenerationArchiveToCaches,
   applyPostVisibilityToCaches,
+  patchPostVisibilityInCaches,
   refreshViewerMediaCaches,
   removeGenerationFromCaches,
 } from '../lib/viewer-media-cache';
@@ -378,5 +379,54 @@ describe("a post's new visibility in the loaded Posts pages", () => {
     await applyPostVisibilityToCaches(queryClient, USER, 'post-1', 'unlisted');
 
     expect(cachedPost('post-1')).toMatchObject({ visibility: 'unlisted', publicPath: null });
+  });
+
+  // The review of the first fix (2026-12-04): three more caches draw the post, and none was written.
+  it('reaches a post a screen looked up on its own, which is drawn from that lookup for the visit', () => {
+    const LOOKUP = ['profile-library-selection', 'profile-posts', USER, 'post-1'];
+    const OTHER = ['profile-library-selection', 'profile-posts', USER, 'post-2'];
+    queryClient.setQueryData(LOOKUP, ownerPost('post-1', 'private'), { updatedAt: PAGE_UPDATED_AT });
+    queryClient.setQueryData(OTHER, ownerPost('post-2', 'private'), { updatedAt: PAGE_UPDATED_AT });
+
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'unlisted');
+
+    expect(queryClient.getQueryData(LOOKUP)).toMatchObject({ visibility: 'unlisted', publicPath: '/showcase/post-1' });
+    expect(queryClient.getQueryData(OTHER)).toMatchObject({ visibility: 'private', publicPath: null });
+    expect(queryClient.getQueryState(LOOKUP)?.dataUpdatedAt).toBe(PAGE_UPDATED_AT);
+  });
+
+  it("reaches a looked-up creation's linked post, and leaves a lookup that found nothing alone", () => {
+    const LOOKUP = ['profile-library-selection', 'profile-creations', USER, 'card-40'];
+    const GONE = ['profile-library-selection', 'profile-creations', USER, 'gone-1'];
+    queryClient.setQueryData(
+      LOOKUP,
+      creation('card-40', '2026-10-01T06:00:00.000Z', { linked_post_id: 'post-1', linked_post_visibility: 'private' }),
+      { updatedAt: PAGE_UPDATED_AT }
+    );
+    queryClient.setQueryData(GONE, null);
+
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'unlisted');
+
+    expect(queryClient.getQueryData(LOOKUP)).toMatchObject({ id: 'card-40', linked_post_visibility: 'unlisted' });
+    expect(queryClient.getQueryData(GONE)).toBeNull();
+  });
+
+  it("reaches the post page's own read of the post, in both directions", () => {
+    const PAGE = ['owner-text-post', 'post-1', USER];
+    queryClient.setQueryData(PAGE, { success: true, post: ownerPost('post-1', 'unlisted') }, { updatedAt: PAGE_UPDATED_AT });
+
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'private');
+    expect(queryClient.getQueryData(PAGE)).toMatchObject({ success: true, post: { visibility: 'private', publicPath: null } });
+
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'public');
+    expect(queryClient.getQueryData(PAGE)).toMatchObject({ post: { visibility: 'public', publicPath: '/showcase/post-1' } });
+  });
+
+  it('writes nothing into a cache that was never read', () => {
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'unlisted');
+
+    expect(queryClient.getQueryData(POSTS)).toBeUndefined();
+    expect(queryClient.getQueryData(['owner-text-post', 'post-1', USER])).toBeUndefined();
+    expect(queryClient.getQueryData(['profile-library-selection', 'profile-posts', USER, 'post-1'])).toBeUndefined();
   });
 });

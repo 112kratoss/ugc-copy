@@ -21,10 +21,66 @@ import {
 } from '@/lib/showcase-feed-lane-refresh';
 import type { GenerationListItem, GenerationListResponse, OwnerPostsResponse } from '@/lib/types';
 
+type OwnerPost = OwnerPostsResponse['posts'][number];
+
 /**
- * A post's new visibility, written into every loaded profile page that holds it
- * — the post itself, and each creation linked to it — without collapsing the
- * libraries to their first page.
+ * A post's new visibility, written into every cache that holds the post or a creation linked to
+ * it: the loaded pages, a post or creation a screen looked up on its own, and the post page's read.
+ * Nothing is read again and no page is dropped.
+ *
+ * The link moves with the visibility, by the server's own rule (`isShareablePost` in
+ * `src/lib/owner-posts.ts`): Share reads `publicPath`, and a private post made link-only that kept
+ * none opened the editor on Public (Share's make-public path) until the library was read again.
+ */
+export function patchPostVisibilityInCaches(
+  queryClient: QueryClient,
+  userId: string | undefined,
+  postId: string,
+  visibility: string
+) {
+  const keepingAge = <T>(key: QueryKey, update: (data: T) => T) => {
+    const updatedAt = queryClient.getQueryState(key)?.dataUpdatedAt;
+    queryClient.setQueryData<T>(key, (data) => (data === undefined ? data : update(data)), updatedAt ? { updatedAt } : undefined);
+  };
+  const shareable = visibility === 'public' || visibility === 'unlisted';
+  const patchPost = <TPost extends OwnerPost>(post: TPost): TPost => (post.id === postId
+    ? { ...post, visibility, publicPath: shareable && !post.archivedAt ? `/showcase/${postId}` : null }
+    : post);
+  const patchCreation = (item: GenerationListItem): GenerationListItem => (
+    item.linked_post_id === postId ? { ...item, linked_post_visibility: visibility } : item
+  );
+
+  keepingAge<InfiniteData<OwnerPostsResponse>>(['profile-owner-posts', userId], (data) => ({
+    ...data,
+    pages: data.pages.map((page) => ({ ...page, posts: page.posts.map(patchPost) })),
+  }));
+  for (const key of [['profile-generations', userId], profileArchivedGenerationsQueryKey(userId)]) {
+    keepingAge<InfiniteData<GenerationListResponse>>(key, (data) => ({
+      ...data,
+      pages: data.pages.map((page) => ({ ...page, generations: page.generations.map(patchCreation) })),
+    }));
+  }
+  // A post or creation outside the loaded pages (opened from an alert, a link, View post) is drawn
+  // from its own lookup for the whole visit.
+  keepingAge<OwnerPost | null>(
+    ['profile-library-selection', 'profile-posts', userId, postId],
+    (post) => (post ? patchPost(post) : post)
+  );
+  for (const [key, data] of queryClient.getQueriesData<GenerationListItem | null>({
+    queryKey: ['profile-library-selection', 'profile-creations', userId],
+  })) {
+    if (data?.linked_post_id === postId) keepingAge<GenerationListItem | null>(key, (item) => (item ? patchCreation(item) : item));
+  }
+  // The post page's own read of the post (`app/post/[id].tsx`).
+  keepingAge<{ success: boolean; post: OwnerPost }>(
+    ['owner-text-post', postId, userId],
+    (data) => (data?.post ? { ...data, post: patchPost(data.post) } : data)
+  );
+}
+
+/**
+ * A post's new visibility, written into the caches (`patchPostVisibilityInCaches`) without
+ * collapsing the libraries to their first page.
  *
  * Collapsing is how `refreshViewerMediaCaches` keeps an invalidation to one
  * request, but on the card feed it threw away every page the reader had scrolled
@@ -37,33 +93,7 @@ export async function applyPostVisibilityToCaches(
   postId: string,
   visibility: string
 ) {
-  const patchPages = <TPage>(key: QueryKey, patch: (page: TPage) => TPage) => {
-    const updatedAt = queryClient.getQueryState(key)?.dataUpdatedAt;
-    queryClient.setQueryData<InfiniteData<TPage>>(
-      key,
-      (data) => (data ? { ...data, pages: data.pages.map(patch) } : data),
-      updatedAt ? { updatedAt } : undefined
-    );
-  };
-
-  // The link moves with the visibility, by the server's own rule (`isShareablePost` in
-  // `src/lib/owner-posts.ts`): Share reads `publicPath`, and a post made link-only that kept none
-  // opened the editor on Public (Share's make-public path) until the library was read again.
-  const shareable = visibility === 'public' || visibility === 'unlisted';
-  patchPages<OwnerPostsResponse>(['profile-owner-posts', userId], (page) => ({
-    ...page,
-    posts: page.posts.map((post) => (post.id === postId
-      ? { ...post, visibility, publicPath: shareable && !post.archivedAt ? `/showcase/${postId}` : null } as typeof post
-      : post)),
-  }));
-  for (const key of [['profile-generations', userId], profileArchivedGenerationsQueryKey(userId)]) {
-    patchPages<GenerationListResponse>(key, (page) => ({
-      ...page,
-      generations: page.generations.map((item) => (
-        item.linked_post_id === postId ? { ...item, linked_post_visibility: visibility } : item
-      )),
-    }));
-  }
+  patchPostVisibilityInCaches(queryClient, userId, postId, visibility);
 
   // A post that is no longer public leaves the feed lanes where it stands. One
   // made public is found by the next read the reader asks for: reading the

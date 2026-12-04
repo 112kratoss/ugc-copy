@@ -172,9 +172,9 @@ export function getViewerShareIntent(
     };
   }
 
-  // No public URL yet. A creation has never been posted; an owned post exists
-  // but is private or unlisted. Either way the honest next step is to make it
-  // public, not to send a link that does not exist.
+  // No link yet. A creation has never been posted; an owned post exists but is
+  // private (a public or link-only one has its link). Either way the honest next
+  // step is the composer, not sending a link that does not exist.
   if (item.sourceType === 'generation' && item.generationId) {
     return { kind: 'publish', generationId: item.generationId };
   }

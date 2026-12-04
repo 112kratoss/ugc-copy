@@ -39,6 +39,7 @@ import {
 } from '@/lib/viewer-actions';
 import {
   applyGenerationArchiveToCaches,
+  patchPostVisibilityInCaches,
   refreshViewerMediaCaches,
   removeGenerationFromCaches,
 } from '@/lib/viewer-media-cache';
@@ -341,6 +342,9 @@ export function useViewerActionHandlers({
   const updateVisibility = async (post: PostLifecyclePost, visibility: 'public' | 'unlisted' | 'private') => {
     const outcome = await changePostVisibility({ api, post, visibility });
     if (outcome === 'done') {
+      // Written into the caches first: until the reads below land, the card and the post page
+      // would say the old visibility and hold the old link, and Share goes by the link.
+      patchPostVisibilityInCaches(queryClient, viewerId, post.id, visibility);
       // Public again, it is found by the next read the reader asks for.
       await refreshMedia(visibility === 'public' ? undefined : { removedPostId: post.id });
     }

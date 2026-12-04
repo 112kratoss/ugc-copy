@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
       restoreGeneration: vi.fn(),
       deleteGeneration: vi.fn(),
       publishGeneration: vi.fn(),
+      updatePost: vi.fn(),
     },
   },
   queryClient: { setQueryData: vi.fn(), setQueriesData: vi.fn(), invalidateQueries: vi.fn() },
@@ -55,13 +56,19 @@ vi.mock('@/lib/saver-notice', () => ({ creatorSeesSaverFields: mocks.creatorSees
 vi.mock('@/lib/haptics', () => ({ haptic: { error: vi.fn(), light: vi.fn(), select: vi.fn(), success: vi.fn() } }));
 vi.mock('@/lib/viewer-media-cache', () => ({
   applyGenerationArchiveToCaches: vi.fn(async () => undefined),
+  patchPostVisibilityInCaches: vi.fn(),
   refreshViewerMediaCaches: vi.fn(async () => undefined),
   removeGenerationFromCaches: vi.fn(),
 }));
 
 import { haptic } from '@/lib/haptics';
 import type { CreatorProfileResponse } from '@/lib/types';
-import { applyGenerationArchiveToCaches, refreshViewerMediaCaches, removeGenerationFromCaches } from '@/lib/viewer-media-cache';
+import {
+  applyGenerationArchiveToCaches,
+  patchPostVisibilityInCaches,
+  refreshViewerMediaCaches,
+  removeGenerationFromCaches,
+} from '@/lib/viewer-media-cache';
 import { useViewerActionHandlers, type ViewerActionCallbacks } from '@/lib/use-viewer-action-handlers';
 
 function postItem(overrides: Partial<ImmersivePreviewItem> = {}): ImmersivePreviewItem {
@@ -307,6 +314,33 @@ describe('Save from the menu', () => {
 
     // Asked in the same turn as the tap, not after anything the request waits on.
     expect(mocks.creatorSeesSaverFields).toHaveBeenCalledWith('viewer-1', true);
+  });
+});
+
+describe('Change visibility from the menu', () => {
+  const ownPost = () => postItem({ source: 'profile-posts', sourceType: 'owner-post', ownerPostId: 'post-1', visibility: 'private' });
+
+  it("writes the new visibility into the caches before the reads, so Share has the post's link at once", async () => {
+    mocks.auth.api.updatePost.mockResolvedValueOnce({ success: true });
+    mountHandlers(ownPost()).handleAction('change-visibility');
+    pickReason('Anyone with the link');
+
+    await vi.waitFor(() => expect(refreshViewerMediaCaches).toHaveBeenCalledTimes(1));
+    expect(mocks.auth.api.updatePost).toHaveBeenCalledWith('post-1', { visibility: 'unlisted' });
+    expect(patchPostVisibilityInCaches).toHaveBeenCalledTimes(1);
+    expect(patchPostVisibilityInCaches).toHaveBeenCalledWith(mocks.queryClient, 'viewer-1', 'post-1', 'unlisted');
+    expect(vi.mocked(patchPostVisibilityInCaches).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(refreshViewerMediaCaches).mock.invocationCallOrder[0]);
+  });
+
+  it('writes nothing when the change is refused', async () => {
+    mocks.auth.api.updatePost.mockRejectedValueOnce(new Error('Could not save.'));
+    mountHandlers(ownPost()).handleAction('change-visibility');
+    pickReason('Anyone with the link');
+
+    await vi.waitFor(() => expect(mocks.showMessageDialog).toHaveBeenCalledTimes(1));
+    expect(patchPostVisibilityInCaches).not.toHaveBeenCalled();
+    expect(refreshViewerMediaCaches).not.toHaveBeenCalled();
   });
 });
 
