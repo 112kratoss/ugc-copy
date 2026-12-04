@@ -161,8 +161,14 @@ export function HomeCommentsPane({
       // never reached a panel just mounted (a sheet opened upright and turned
       // into two panes stood there drawn at nothing on the emulator). React
       // Native runs a zero-length timing on the native driver too, so as not
-      // to mix JS and native animations (`TimingAnimation`).
-      const rest = Animated.timing(crossing, { toValue: open ? 1 : 0, duration: 0, useNativeDriver: true });
+      // to mix JS and native animations (`TimingAnimation`). The curve does
+      // nothing at no length; it is named as every timing's is.
+      const rest = Animated.timing(crossing, {
+        toValue: open ? 1 : 0,
+        duration: 0,
+        easing: CROSSING_EASING,
+        useNativeDriver: true,
+      });
       rest.start();
       if (!open) setHeld(null);
       return () => rest.stop();

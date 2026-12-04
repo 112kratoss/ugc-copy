@@ -414,7 +414,7 @@ describe("Home's thread beside the feed", () => {
     // A change of posture is no entrance: the panel is put at rest where it
     // stands, at once, by the native driver.
     expect(mocks.timings).toHaveLength(2);
-    expect(mocks.timings[1].config).toEqual({ toValue: 1, duration: 0, useNativeDriver: true });
+    expect(mocks.timings[1].config).toEqual({ toValue: 1, duration: 0, useNativeDriver: true, easing: { bezier: [0.23, 1, 0.32, 1] } });
     finishTimings();
     expect((crossing as unknown as { value: number }).value).toBe(1);
     expect(mocks.jsWrites).toEqual([]);
@@ -435,7 +435,7 @@ describe("Home's thread beside the feed", () => {
     expect(thread(tree).props.presentation).toBe('panel');
     expect(mocks.timings).toHaveLength(1);
     expect(mocks.timings[0].value).toBe(crossing);
-    expect(mocks.timings[0].config).toEqual({ toValue: 1, duration: 0, useNativeDriver: true });
+    expect(mocks.timings[0].config).toEqual({ toValue: 1, duration: 0, useNativeDriver: true, easing: { bezier: [0.23, 1, 0.32, 1] } });
     finishTimings();
     expect((crossing as unknown as { value: number }).value).toBe(1);
 
@@ -464,7 +464,7 @@ describe("Home's thread beside the feed", () => {
     // Back to two panes: the rail's value put at rest, with no thread.
     update({ place: BESIDE });
     expect(tree.toJSON()).toBeNull();
-    expect(running().map((entry) => entry.config)).toEqual([{ toValue: 0, duration: 0, useNativeDriver: true }]);
+    expect(running().map((entry) => entry.config)).toEqual([{ toValue: 0, duration: 0, useNativeDriver: true, easing: { bezier: [0.23, 1, 0.32, 1] } }]);
     finishTimings();
     expect((crossing as unknown as { value: number }).value).toBe(0);
     expect(mocks.jsWrites).toEqual([]);
