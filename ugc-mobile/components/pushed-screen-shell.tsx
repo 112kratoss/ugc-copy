@@ -16,10 +16,10 @@ import { useZoomReelClosing, ZOOM_UNDERLAY_HIDES } from '@/lib/zoom-underlay';
  * The rail or the sidebar beside pushed screens (W7 of the foldables and
  * tablets plan; the owner's W1b decision, 2026-12-03). Where the tabs have the
  * rail or the sidebar, a screen pushed over them (a creator's page, a post's
- * page, Settings, search, the composer) opens beside it, in the room the tab
- * screens have, and the full-screen surfaces cover it as they cover the dock
- * (`rootRouteStandsBeside`, `lib/app-shell-layout.ts`). A phone keeps every
- * screen as it always has.
+ * page, Settings, search) opens beside it, in the room the tab screens have,
+ * and the full-screen surfaces, the composer among them, cover it as they
+ * cover the dock (`rootRouteStandsBeside`, `lib/app-shell-layout.ts`). A phone
+ * keeps every screen as it always has.
  *
  * Three parts, each at the root: the navigator (`ShellStack`), which lays each
  * such screen out in the room (`BesideScreenFrame`) and gives it a header

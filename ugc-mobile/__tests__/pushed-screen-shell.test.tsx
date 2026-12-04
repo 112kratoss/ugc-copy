@@ -7,6 +7,7 @@ type Props = { children?: React.ReactNode } & Record<string, unknown>;
 const mocks = vi.hoisted(() => ({
   stack: null as null | Record<string, unknown>,
   reelClosing: { value: 0 },
+  window: { width: 923, height: 411, scale: 1, fontScale: 1 },
   router: { canDismiss: vi.fn(() => true), dismissTo: vi.fn(), navigate: vi.fn() },
   state: undefined as unknown,
   listeners: new Set<() => void>(),
@@ -24,6 +25,7 @@ vi.mock('react-native', () => ({
   View: ({ children, ...props }: Props) => React.createElement('view', props, children),
   StyleSheet: { create: <T,>(styles: T) => styles, absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } },
   Platform: { OS: 'android' },
+  useWindowDimensions: () => mocks.window,
 }));
 vi.mock('react-native-reanimated', () => ({
   default: { View: ({ children, ...props }: Props) => React.createElement('animated-view', props, children) },
@@ -60,8 +62,12 @@ import {
   rootStackSnapshot,
   ShellStack,
 } from '../components/pushed-screen-shell';
+import { SideInsetArea } from '../components/side-inset-area';
 import { AppShellContext } from '../lib/app-shell-context';
 import { appShellFor, type AppShellLayout } from '../lib/app-shell-layout';
+import { SideInsetsContext } from '../lib/side-insets-context';
+import { useScreenSideInsets } from '../lib/use-content-frame';
+import { useReadableColumn } from '../lib/use-readable-column';
 import { WindowShellContext } from '@/lib/app-shell-provider';
 
 const SIDEBAR = appShellFor({ width: 1280, height: 800 });
@@ -73,6 +79,7 @@ afterEach(() => {
   mounted.splice(0).forEach((tree) => renderer.act(() => tree.unmount()));
   mocks.stack = null;
   mocks.reelClosing.value = 0;
+  mocks.window = { width: 923, height: 411, scale: 1, fontScale: 1 };
   mocks.listeners.clear();
   vi.clearAllMocks();
 });
@@ -146,11 +153,51 @@ describe('a pushed screen beside the rail or the sidebar', () => {
   });
 
   it('keeps the window on a phone and on the full-screen surfaces, in the same view', () => {
-    for (const [shell, route] of [[PHONE, 'settings'], [SIDEBAR, 'viewer'], [SIDEBAR, 'onboarding'], [null, 'settings']] as const) {
+    for (const [shell, route] of [[PHONE, 'settings'], [SIDEBAR, 'viewer'], [SIDEBAR, 'onboarding'], [SIDEBAR, 'post/new'], [RAIL_TURNED, 'post/new'], [null, 'settings']] as const) {
       const tree = mount(shell, <BesideScreenFrame route={route}><Frame /></BesideScreenFrame>);
       expect(frameOf(tree), route).toEqual({ flex: 1 });
       expect(readerOf(tree), route).toBeNull();
     }
+  });
+
+  // The W1b decision (plan, Progress log, 2026-12-03): "Covering stays for the reel, Create, the
+  // composer, onboarding and sign-in." Under its root (`SideInsetArea`, as `app/post/new.tsx` has it)
+  // the composer's readable column is centred in the window less its side insets, and the root keeps
+  // clear of the window's insets itself; beside the rail a screen gets the room and no insets.
+  it("gives the composer the window's readable column and side insets, not the room's", () => {
+    function Column() {
+      return React.createElement('column-reader', { column: useReadableColumn(), sides: useScreenSideInsets() });
+    }
+    const screen = (shell: AppShellLayout, route: string, left: number) => mount(
+      shell,
+      <SideInsetsContext.Provider value={{ left, right: 0 }}>
+        <BesideScreenFrame route={route}>
+          <SideInsetArea style={{ flex: 1 }}><Column /></SideInsetArea>
+        </BesideScreenFrame>
+      </SideInsetsContext.Provider>,
+    );
+    const views = (tree: renderer.ReactTestRenderer) => tree.root.findAll((node) => (node.type as unknown) === 'view');
+    const reader = (tree: renderer.ReactTestRenderer) => tree.root.find((node) => (node.type as unknown) === 'column-reader').props;
+
+    // A phone turned with its cutout at the left (923 x 411, 54 at the left).
+    mocks.window = { width: 923, height: 411, scale: 1, fontScale: 1 };
+    const composer = screen(RAIL_TURNED, 'post/new', 54);
+    const [composerFrame, composerRoot] = views(composer);
+    expect(composerFrame.props.style).toEqual({ flex: 1 });
+    expect(composerRoot.props.style).toEqual([{ flex: 1 }, { paddingLeft: 54, paddingRight: 0 }]);
+    // The window less its inset, 869: a 640 column 114.5 in from each side of it.
+    expect(reader(composer)).toEqual({ column: { width: 640, inset: 114.5 }, sides: { left: 0, right: 0 } });
+    // Beside the rail, Settings gets the room (789) and keeps clear of nothing itself.
+    const settings = screen(RAIL_TURNED, 'settings', 54);
+    const [settingsFrame, settingsRoot] = views(settings);
+    expect(settingsFrame.props.style).toEqual({ flex: 1, marginLeft: 134, marginRight: 0 });
+    expect(settingsRoot.props.style).toEqual({ flex: 1 });
+    expect(reader(settings)).toEqual({ column: { width: 640, inset: 74.5 }, sides: { left: 0, right: 0 } });
+
+    // A tablet held sideways beside its open sidebar (1280 x 800, no side insets).
+    mocks.window = { width: 1280, height: 800, scale: 1, fontScale: 1 };
+    expect(reader(screen(SIDEBAR, 'post/new', 0)).column).toEqual({ width: 640, inset: 320 });
+    expect(reader(screen(SIDEBAR, 'settings', 0)).column).toEqual({ width: 640, inset: 212 });
   });
 
   it('gets a header in the room where its native one would span the window, and keeps the native one on a phone', () => {

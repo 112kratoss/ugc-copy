@@ -26,9 +26,10 @@ import {
  * over the bottom of the content and takes nothing from its side, so the frame
  * is the whole window.
  *
- * The navigation surrounds the tab screens only (the plan's decision D3): the
- * reel, Create, the composer and the other pushed screens cover it as they
- * cover the dock, and keep the window (`CoversNavigation`).
+ * The navigation surrounds the tab screens and, since W1b, the screens pushed
+ * over them, which stand beside it (`rootRouteStandsBeside`). The reel, Create,
+ * the composer, onboarding and sign-in cover it as they cover the dock, and
+ * keep the window (`ROOT_ROUTES_KEEPING_THE_WINDOW`, `CoversNavigation`).
  */
 
 /** How the tabs' navigation is drawn: the floating dock, the icon rail, or the labelled sidebar. */
@@ -275,16 +276,20 @@ export function tabContentBottomRoom(shell: AppShellLayout, bottomInset: number)
 /**
  * The routes of the root navigator that keep the whole window where the tabs
  * have the rail or the sidebar (W7; the owner's W1b decision, 2026-12-03: the
- * sidebar stays beside pushed screens). The tabs draw their own shell, and the
- * full-screen surfaces cover the navigation as they cover the dock: the reel,
- * Create's creator screens, onboarding, the sign-in wall and update-required.
- * Every other screen pushed over the tabs opens beside the navigation, in the
- * room the tab screens have (`rootRouteStandsBeside`).
+ * sidebar stays beside pushed screens; "Covering stays for the reel, Create,
+ * the composer, onboarding and sign-in"). The tabs draw their own shell, and
+ * the full-screen surfaces cover the navigation as they cover the dock: the
+ * reel, Create's creator screens, the post composer, onboarding, the sign-in
+ * wall and update-required. The composer holds a draft behind a leave guard,
+ * so no rail of tab presses stands beside it. Every other screen pushed over
+ * the tabs opens beside the navigation, in the room the tab screens have
+ * (`rootRouteStandsBeside`).
  */
 export const ROOT_ROUTES_KEEPING_THE_WINDOW: readonly string[] = [
   '(tabs)',
   'viewer',
   'create/[tool]',
+  'post/new',
   'onboarding',
   'auth',
   'join',

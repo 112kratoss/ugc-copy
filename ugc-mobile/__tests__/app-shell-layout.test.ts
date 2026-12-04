@@ -333,8 +333,8 @@ describe('pushed screens beside the rail or the sidebar', () => {
   const sidebar = appShellFor({ width: 1280, height: 800 });
   const rail = appShellFor({ width: 701, height: 841 });
   const phone = appShellFor({ width: 411, height: 914 });
-  const PUSHED = ['creators/[username]', 'post/[id]', 'settings', 'search', 'credit-history', 'support', 'edit-profile', 'post/new', 'templates/[slug]'];
-  const KEEP_THE_WINDOW = ['(tabs)', 'viewer', 'create/[tool]', 'onboarding', 'auth', 'join', 'update-required'];
+  const PUSHED = ['creators/[username]', 'post/[id]', 'settings', 'search', 'credit-history', 'support', 'edit-profile', 'templates/[slug]'];
+  const KEEP_THE_WINDOW = ['(tabs)', 'viewer', 'create/[tool]', 'post/new', 'onboarding', 'auth', 'join', 'update-required'];
 
   it('stands every pushed screen beside the navigation, and keeps the window for the tabs and the full-screen surfaces', () => {
     for (const route of PUSHED) {
@@ -375,6 +375,19 @@ describe('pushed screens beside the rail or the sidebar', () => {
     expect(rootRailState(phone, ['(tabs)', 'settings'], 1)).toBe('hidden');
     expect(rootRailState(sidebar, [], 0)).toBe('hidden');
     expect(rootRailState(sidebar, ['(tabs)', 'edit-profile'], 1, true)).toBe('hidden');
+  });
+
+  // The W1b decision (plan, Progress log, 2026-12-03): "Covering stays for the reel, Create, the
+  // composer, onboarding and sign-in." The composer holds a draft behind a leave guard, and a rail of
+  // tab presses beside it would be a way out of it.
+  it('keeps the window for the composer, with no rail beside it, wherever it is opened from', () => {
+    for (const shell of [sidebar, rail]) {
+      expect(rootRouteStandsBeside(shell, 'post/new')).toBe(false);
+      expect(rootRailState(shell, ['(tabs)', 'post/new'], 1)).toBe('hidden');
+      expect(rootRailState(shell, ['(tabs)', 'creators/[username]', 'post/new'], 2)).toBe('hidden');
+      expect(rootRailState(shell, ['post/new'], 0)).toBe('hidden');
+      expect(rootRailState(shell, ['(tabs)', 'post/new', 'viewer'], 2)).toBe('hidden');
+    }
   });
 
   it('leads a press on a tab of that rail back to the tabs, at that tab', () => {
