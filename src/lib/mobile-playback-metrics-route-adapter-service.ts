@@ -28,6 +28,22 @@ const PLATFORMS = new Set(['ios', 'android']);
 const NETWORKS = new Set(['wifi', 'cellular', 'none', 'other', 'unknown']);
 /** `lib/window-class.ts` in the app; `windowClasses` in the operations contract. */
 const WINDOW_CLASSES = new Set(['compact', 'medium', 'expanded']);
+/**
+ * A bucket's failure counts (`PlaybackFailures` in the app's
+ * `lib/playback-metrics.ts`): failed loads by cause, as `failureCauses` in the
+ * operations contract lists them, then what came of them. The column each is
+ * stored in.
+ */
+const FAILURE_COLUMNS = {
+  timeout: 'failed_timeout',
+  network: 'failed_network',
+  response: 'failed_response',
+  deadline: 'failed_deadline',
+  other: 'failed_other',
+  recovered: 'failures_recovered',
+  shown: 'failures_shown',
+} as const;
+type FailureColumn = (typeof FAILURE_COLUMNS)[keyof typeof FAILURE_COLUMNS];
 const SESSION_PATTERN = /^[A-Za-z0-9-]{8,40}$/;
 const APP_FIELD_PATTERN = /^[A-Za-z0-9._-]{1,32}$/;
 const OS_PATTERN = /^[A-Za-z0-9._ -]{1,16}$/;
@@ -80,7 +96,36 @@ function parseSessionWindow(windowClass: unknown, windowChanged: unknown): Sessi
   return { window_class: windowClass, window_changed: windowChanged };
 }
 
-export type PlaybackMetricsRow = {
+type BucketFailures = Record<FailureColumn, number | null>;
+
+const NO_FAILURE_COUNTS: BucketFailures = {
+  failed_timeout: null,
+  failed_network: null,
+  failed_response: null,
+  failed_deadline: null,
+  failed_other: null,
+  failures_recovered: null,
+  failures_shown: null,
+};
+
+/**
+ * A bucket's failure counts. A build from before them sends none, stored as
+ * nulls; one that sends them sends all seven, zeros included, and a missing or
+ * malformed count refuses the report, as the table's checks would.
+ */
+function parseBucketFailures(value: unknown): BucketFailures | undefined {
+  if (value === undefined || value === null) return NO_FAILURE_COUNTS;
+  if (!isRecord(value)) return undefined;
+  const parsed = { ...NO_FAILURE_COUNTS };
+  for (const [key, column] of Object.entries(FAILURE_COLUMNS)) {
+    const count = boundedInteger(value[key], MAX_COUNT);
+    if (count === undefined) return undefined;
+    parsed[column] = count;
+  }
+  return parsed;
+}
+
+export type PlaybackMetricsRow = BucketFailures & {
   session_id: string;
   platform: string;
   os_version: string;
@@ -105,10 +150,11 @@ export type PlaybackMetricsRow = {
 
 /**
  * Accepts only the shape `lib/playback-metrics` produces: enumerated surfaces,
- * kinds, platforms, networks and window classes, bounded integers, at most four
- * buckets of at most 32 samples. There is nowhere in it for an address, a
- * token, a user or a medium to ride along, so a report cannot carry one even
- * from a modified client. Returns the rows to store, or null for anything else.
+ * kinds, platforms, networks and window classes, bounded integers (a bucket's
+ * failure counts among them), at most four buckets of at most 32 samples.
+ * There is nowhere in it for an address, a token, a user or a medium to ride
+ * along, so a report cannot carry one even from a modified client. Returns the
+ * rows to store, or null for anything else.
  */
 export function parsePlaybackMetricsReport(value: unknown): PlaybackMetricsRow[] | null {
   if (!isRecord(value)) return null;
@@ -136,7 +182,7 @@ export function parsePlaybackMetricsReport(value: unknown): PlaybackMetricsRow[]
   const rows: PlaybackMetricsRow[] = [];
   for (const bucket of buckets) {
     if (!isRecord(bucket)) return null;
-    const { surface, kind, starts, startTotalMs, startMaxMs, samples, stalls, stallTotalMs, stallMaxMs } = bucket;
+    const { surface, kind, starts, startTotalMs, startMaxMs, samples, stalls, stallTotalMs, stallMaxMs, failures } = bucket;
     if (typeof surface !== 'string' || !SURFACES.has(surface)) return null;
     if (typeof kind !== 'string' || !START_KINDS.has(kind)) return null;
     const id = `${surface}:${kind}`;
@@ -156,8 +202,13 @@ export function parsePlaybackMetricsReport(value: unknown): PlaybackMetricsRow[]
       if (parsed === undefined) return null;
       parsedSamples.push(parsed);
     }
-    if ((startCount as number) === 0 && (stallCount as number) === 0) return null;
+    const failureCounts = parseBucketFailures(failures);
+    if (failureCounts === undefined) return null;
+    // A session whose only clip failed has a bucket of failures alone.
+    const failed = Object.values(failureCounts).some((count) => (count ?? 0) > 0);
+    if ((startCount as number) === 0 && (stallCount as number) === 0 && !failed) return null;
     rows.push({
+      ...failureCounts,
       session_id: sessionId,
       platform: device.platform,
       os_version: device.os,

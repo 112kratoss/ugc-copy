@@ -9,12 +9,16 @@ import {
   PLAYBACK_START_LIMIT_MS,
   beginPlaybackStall,
   beginPlaybackStart,
+  cancelPlaybackStall,
   cancelPlaybackStart,
   clearPlaybackMetricsForTests,
   completePlaybackStart,
   endPlaybackStall,
   flushPlaybackMetrics,
   forgetPlayback,
+  notePlaybackFailure,
+  notePlaybackFailureShown,
+  notePlaybackRecovery,
   readPlaybackMetrics,
   setPlaybackMetricsReporter,
   type PlaybackMetricsReport,
@@ -196,7 +200,10 @@ describe('playback metrics', () => {
       windowChanged: false,
       spanMs: 5_300,
       buckets: [
-        { surface: 'feed', kind: 'cold', starts: 1, startTotalMs: 300, startMaxMs: 300, samples: [300], stalls: 0, stallTotalMs: 0, stallMaxMs: 0 },
+        {
+          surface: 'feed', kind: 'cold', starts: 1, startTotalMs: 300, startMaxMs: 300, samples: [300], stalls: 0, stallTotalMs: 0, stallMaxMs: 0,
+          failures: { timeout: 0, network: 0, response: 0, deadline: 0, other: 0, recovered: 0, shown: 0 },
+        },
       ],
     });
     expect(readPlaybackMetrics().buckets).toEqual([]);
@@ -246,6 +253,108 @@ describe('playback metrics', () => {
 
     clearPlaybackMetricsForTests();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('playback metrics failures', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-04T10:00:00.000Z'));
+    clearPlaybackMetricsForTests();
+  });
+
+  afterEach(() => {
+    clearPlaybackMetricsForTests();
+    vi.useRealTimers();
+  });
+
+  it('counts each failed load by its cause, and a give-up only where the reader saw it', () => {
+    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'timeout' });
+    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'timeout' });
+    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'network' });
+    notePlaybackFailureShown({ surface: 'viewer', kind: 'cold' });
+    notePlaybackFailure({ surface: 'viewer', kind: 'warm', cause: 'deadline' });
+    notePlaybackFailureShown({ surface: 'viewer', kind: 'warm' });
+
+    expect(readPlaybackMetrics().buckets).toEqual([
+      expect.objectContaining({
+        surface: 'viewer', kind: 'cold', starts: 0,
+        failures: { timeout: 2, network: 1, response: 0, deadline: 0, other: 0, recovered: 0, shown: 1 },
+      }),
+      expect.objectContaining({
+        surface: 'viewer', kind: 'warm', starts: 0,
+        failures: { timeout: 0, network: 0, response: 0, deadline: 1, other: 0, recovered: 0, shown: 1 },
+      }),
+    ]);
+  });
+
+  it('counts a recovery in the bucket of the load that failed', () => {
+    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'timeout' });
+    notePlaybackRecovery({ surface: 'viewer', kind: 'cold' });
+
+    expect(readPlaybackMetrics().buckets[0].failures).toEqual(
+      { timeout: 1, network: 0, response: 0, deadline: 0, other: 0, recovered: 1, shown: 0 },
+    );
+  });
+
+  // A failed player's emptied buffer began a stall that the next attempt's
+  // first frame then ended, across the retry's wait (review, 2026-12-04).
+  it('records no stall that ends in a failure, and lets the next attempt end none', () => {
+    playOnce('feed:a');
+    beginPlaybackStall('feed:a');
+    vi.advanceTimersByTime(1_500);
+    cancelPlaybackStall('feed:a');
+    vi.advanceTimersByTime(2_000);
+    endPlaybackStall('feed:a');
+
+    expect(readPlaybackMetrics().buckets[0]).toEqual(expect.objectContaining({ stalls: 0, stallTotalMs: 0 }));
+
+    beginPlaybackStall('feed:a');
+    vi.advanceTimersByTime(300);
+    endPlaybackStall('feed:a');
+    expect(readPlaybackMetrics().buckets[0]).toEqual(expect.objectContaining({ stalls: 1, stallTotalMs: 300 }));
+  });
+
+  it('sends a session whose only clip failed, as a bucket of failures alone', async () => {
+    const { send, background } = reporter();
+    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'response' });
+    notePlaybackFailureShown({ surface: 'viewer', kind: 'cold' });
+
+    background.fire();
+    await settle();
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(sentReport(send, 0).buckets).toEqual([{
+      surface: 'viewer', kind: 'cold', starts: 0, startTotalMs: 0, startMaxMs: 0, samples: [], stalls: 0, stallTotalMs: 0, stallMaxMs: 0,
+      failures: { timeout: 0, network: 0, response: 1, deadline: 0, other: 0, recovered: 0, shown: 1 },
+    }]);
+  });
+
+  it('sends nothing for buckets whose counts are all zero', async () => {
+    const { send } = reporter();
+    playOnce('feed:a');
+    flushPlaybackMetrics();
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    flushPlaybackMetrics();
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the failure counts under the keys and causes the operations contract carries', async () => {
+    const contract = mobileApiOperationsV1.operations.reportPlaybackMetrics;
+    const { send } = reporter();
+    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'timeout' });
+    notePlaybackRecovery({ surface: 'viewer', kind: 'cold' });
+    flushPlaybackMetrics();
+    await settle();
+
+    const [bucket] = sentReport(send, 0).buckets;
+    const pinned = contract.failureReport.request.buckets[0];
+    expect(Object.keys(bucket).sort()).toEqual(Object.keys(pinned).sort());
+    expect(Object.keys(bucket.failures)).toEqual(Object.keys(pinned.failures));
+    expect(Object.keys(bucket.failures).slice(0, contract.failureCauses.length)).toEqual(contract.failureCauses);
   });
 });
 

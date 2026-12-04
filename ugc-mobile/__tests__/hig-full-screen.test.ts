@@ -152,7 +152,10 @@ describe('S6 — the failed-video card sits on the centre line', () => {
   // them when a video cannot load belongs on the same line. With insets of 32
   // and 80 it sat 24pt to the left of it.
   it('insets the card equally from both edges', () => {
-    const card = viewer.slice(viewer.indexOf('{playbackFailed ? ('), viewer.indexOf('Video couldn’t load'));
+    const start = viewer.indexOf('{failureShown ? (');
+    expect(start).toBeGreaterThan(-1);
+    // The card's own words after it, not a comment's mention of them above.
+    const card = viewer.slice(start, viewer.indexOf('Video couldn’t load', start));
     const inset = (side: 'left' | 'right') => card.match(new RegExp(`\\b${side}: (\\d+)`))?.[1];
     expect(inset('right')).toBeDefined();
     expect(inset('left')).toBe(inset('right'));

@@ -38,3 +38,17 @@ export function restoreVideoPlayback(
 function wantsPlayback(previous: VideoPlayer): boolean {
   return previous.playing || previous.status !== 'readyToPlay';
 }
+
+/**
+ * Where a player had got to, for the attempt that takes over from it when it
+ * fails (lib/use-video-load-recovery.ts); 0 when it cannot say: released, or
+ * no clock yet.
+ */
+export function playbackPositionOf(player: Pick<VideoPlayer, 'currentTime'>): number {
+  try {
+    const seconds = player.currentTime;
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+  } catch {
+    return 0;
+  }
+}
