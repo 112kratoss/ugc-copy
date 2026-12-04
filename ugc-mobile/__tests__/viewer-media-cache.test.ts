@@ -422,6 +422,43 @@ describe("a post's new visibility in the loaded Posts pages", () => {
     expect(queryClient.getQueryData(PAGE)).toMatchObject({ post: { visibility: 'public', publicPath: '/showcase/post-1' } });
   });
 
+  // The second review (2026-12-04): a write by hand clears a stale mark, and with it the read the
+  // post page owed an edit saved while the page was off screen.
+  it('keeps a cache marked stale marked stale', async () => {
+    const PAGE = ['owner-text-post', 'post-1', USER];
+    queryClient.setQueryData(PAGE, { success: true, post: ownerPost('post-1', 'private') }, { updatedAt: PAGE_UPDATED_AT });
+    await queryClient.invalidateQueries({ queryKey: PAGE, refetchType: 'none' });
+    seedPosts([ownerPost('post-1', 'private')]);
+
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'unlisted');
+
+    expect(queryClient.getQueryData(PAGE)).toMatchObject({ post: { visibility: 'unlisted' } });
+    expect(queryClient.getQueryState(PAGE)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(PAGE)?.dataUpdatedAt).toBe(PAGE_UPDATED_AT);
+    // One that was not marked stays unmarked.
+    expect(queryClient.getQueryState(POSTS)?.isInvalidated).toBe(false);
+  });
+
+  it("reaches a creation in a reel's own window, whose post may be on no loaded page", () => {
+    const WINDOW = ['immersive-preview-source', 'studio-creations', USER, 'card-40', '', '', false, ''];
+    queryClient.setQueryData<ImmersiveSourceData>(
+      WINDOW,
+      {
+        generations: [
+          creation('card-40', '2026-10-01T06:00:00.000Z', { linked_post_id: 'post-1', linked_post_visibility: 'private' }),
+          creation('card-41', '2026-10-01T05:00:00.000Z', { linked_post_id: 'post-2', linked_post_visibility: 'private' }),
+        ],
+      } as ImmersiveSourceData,
+      { updatedAt: PAGE_UPDATED_AT }
+    );
+
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'unlisted');
+
+    const source = queryClient.getQueryData<ImmersiveSourceData>(WINDOW);
+    expect(source?.generations?.map((item) => item.linked_post_visibility)).toEqual(['unlisted', 'private']);
+    expect(queryClient.getQueryState(WINDOW)?.dataUpdatedAt).toBe(PAGE_UPDATED_AT);
+  });
+
   it('writes nothing into a cache that was never read', () => {
     patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'unlisted');
 

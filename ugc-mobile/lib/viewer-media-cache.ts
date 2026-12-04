@@ -38,9 +38,18 @@ export function patchPostVisibilityInCaches(
   postId: string,
   visibility: string
 ) {
+  // A write by hand makes an entry read as fetched now and clears a stale mark put on it while no
+  // screen was showing it. Neither is true of a patch to one field, so both are put back: an edit
+  // saved before the change would otherwise never be read by the post page it was marked for.
   const keepingAge = <T>(key: QueryKey, update: (data: T) => T) => {
-    const updatedAt = queryClient.getQueryState(key)?.dataUpdatedAt;
-    queryClient.setQueryData<T>(key, (data) => (data === undefined ? data : update(data)), updatedAt ? { updatedAt } : undefined);
+    const state = queryClient.getQueryState(key);
+    if (state?.data === undefined) return;
+    queryClient.setQueryData<T>(
+      key,
+      (data) => (data === undefined ? data : update(data)),
+      state.dataUpdatedAt ? { updatedAt: state.dataUpdatedAt } : undefined
+    );
+    if (state.isInvalidated) void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: 'none' });
   };
   const shareable = visibility === 'public' || visibility === 'unlisted';
   const patchPost = <TPost extends OwnerPost>(post: TPost): TPost => (post.id === postId
@@ -70,6 +79,12 @@ export function patchPostVisibilityInCaches(
     queryKey: ['profile-library-selection', 'profile-creations', userId],
   })) {
     if (data?.linked_post_id === postId) keepingAge<GenerationListItem | null>(key, (item) => (item ? patchCreation(item) : item));
+  }
+  // The window a reel opened from Home or an alert loaded for itself.
+  for (const [key, data] of queryClient.getQueriesData<ImmersiveSourceData>({ queryKey: ['immersive-preview-source'] })) {
+    if (data?.generations?.some((item) => item.linked_post_id === postId)) {
+      keepingAge<ImmersiveSourceData>(key, (source) => ({ ...source, generations: (source.generations ?? []).map(patchCreation) }));
+    }
   }
   // The post page's own read of the post (`app/post/[id].tsx`).
   keepingAge<{ success: boolean; post: OwnerPost }>(
