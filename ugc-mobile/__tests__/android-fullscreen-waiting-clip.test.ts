@@ -16,6 +16,8 @@ const previewHook = 'lib/use-native-preview-playback.ts';
 const androidBuildsWithThePatch: string[] = [
   // 0.1.9 (79, 80, 81): graduated 2026-11-11, production 2026-11-14.
   '121d69804e38a236cf745a008ed5af7a0143947b',
+  // 0.1.10 (82): cut from 57940bd33 with the patch in patches/, production 2026-12-02.
+  'bc8a8f2ad5963709ab0bd288d5d623ab7598fdc2',
 ];
 
 /**

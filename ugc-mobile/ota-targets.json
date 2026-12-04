@@ -18,15 +18,15 @@
   ],
   "targets": {
     "android": {
-      "fingerprint": "121d69804e38a236cf745a008ed5af7a0143947b",
-      "appVersion": "0.1.9",
-      "buildNumber": 81,
-      "shipped": "2026-11-14",
+      "fingerprint": "bc8a8f2ad5963709ab0bd288d5d623ab7598fdc2",
+      "appVersion": "0.1.10",
+      "buildNumber": 82,
+      "shipped": "2026-12-02",
       "tracks": [
         "production",
         "alpha"
       ],
-      "$note": "Built from main d1c02ad68 (EAS build 8ec419e1, store run 43088144204; its alpha submit was run locally after the run's artifact step failed on GitHub 502s). Alpha 81 was approved on 2026-11-13, promoted to production with full rollout, and production was approved by Google on 2026-11-14 (managed publishing is off); the public Play listing serves 0.1.9. Builds 79 and 80 (2e3dec080, 18dd86e36) went to testers only and carry the same runtime 121d6980, so every update published at this fingerprint reaches them too. Phones still on 0.1.8 (76/77, 02b8fe85) are reached by no update from main; they move by the store update."
+      "$note": "Build 82 (EAS build 4579748a from main 57940bd33, store run 46832466383) went to the alpha track on 2026-12-02 and was approved for testers the same day, then was promoted to production with full rollout (managed publishing is off, so Google's approval published it); the public Play listing served 0.1.10, updated on 2 Dec 2026, when read on 2026-12-04. Its runtime bc8a8f2a is the one EAS recorded for the build, so every update published at this fingerprint reaches production and alpha alike. Phones still on 0.1.9 (79-81, 121d6980) are reached by no update from main; they move by the store update."
     },
     "ios": {
       "fingerprint": "b15a04bb89b605fb7c0d6ee486913e1ecc88dd19",
