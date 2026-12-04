@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as ReactNative from 'react-native';
 
 import { touchBelongsToNativeView } from '@/lib/native-touch-owner';
+import { useSideInsets } from '@/lib/side-insets-context';
 import { appTheme, type ThemeColors } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
-import { sheetMaxWidth } from '@/lib/window-class';
+import { sheetPanelFrame } from '@/lib/window-class';
 
 /**
  * The one dismissal contract every bottom sheet in this app shares.
@@ -665,13 +666,15 @@ const useWindowDimensionsOrNone: () => { width: number } = (
 /**
  * The width a sheet panel is held to in this window, centred: none on a phone,
  * whose sheets span the window, and `SHEET_MAX_WIDTH` in a medium or expanded
- * one (`lib/window-class.ts`). For a sheet that draws its own panel rather
- * than a `SheetPanel`, as a style to append to it.
+ * one (`lib/window-class.ts`), in both kept clear of the window's side insets
+ * (`sheetPanelFrame`; W8: the iPhone Duo's 84pt on the right). For a sheet
+ * that draws its own panel rather than a `SheetPanel`, as a style to append to
+ * it.
  */
 export function useSheetPanelFrame(): ReactNative.ViewStyle | null {
   const { width } = useWindowDimensionsOrNone();
-  const maxWidth = sheetMaxWidth(width);
-  return maxWidth === null ? null : { width: '100%', maxWidth, alignSelf: 'center' };
+  const sides = useSideInsets();
+  return sheetPanelFrame(width, sides);
 }
 
 type SheetPanelProps = React.ComponentProps<typeof ReactNative.Animated.View>;

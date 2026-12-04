@@ -226,9 +226,12 @@ export function paidTermsCloseRemix(
 /**
  * The gate's question for a page that shows a post shared by link: would it refuse everyone but the
  * creator a remix of this post? It would for a mature post (the page asks the reveal, the recipe
- * would hand the result over without it), for a creation archived or removed, and on paid terms,
- * which there are the standing state (a recipe is published only on a public post). The page asks
- * so it offers no Remix that would answer "not found". A read that fails reads as closed.
+ * would hand the result over without it), for a creation archived or removed, and on paid terms
+ * where they close a public post's too: a paid recipe that is not on offer, or a version of
+ * someone's paid recipe with no paid recipe live on its own post. A recipe is on offer from a
+ * link-only post as from a public one (decision D5, 2026-12-04), so a paid recipe there asks for
+ * its unlock and closes nothing. The page asks so it offers no Remix that would answer "not found".
+ * A read that fails reads as closed.
  */
 export async function isLinkOnlyPostRemixClosed(
   adminSupabase: SupabaseClient,
@@ -245,6 +248,31 @@ export async function isLinkOnlyPostRemixClosed(
   } catch (error) {
     logBackendError('failed_to_read_link_only_post_remix_closure', { error });
     return true;
+  }
+}
+
+/**
+ * Whether a link-only post's creation still lends its saved inputs to someone who holds the post's
+ * recipe. For a public post the creation's `is_public` answers that (`canViewGenerationRecipeInputs`
+ * in `post-resource-bundles-server.ts`); a link-only post's creation is never public, so it is asked
+ * directly, as the gate above asks it: not a mature post, not a creation archived or removed. Who
+ * holds the recipe is the caller's question. A read that fails reads as no.
+ */
+export async function linkOnlyCreationLendsInputs(
+  adminSupabase: SupabaseClient,
+  input: { postId: string; generationId: string },
+): Promise<boolean> {
+  try {
+    const [post, creation] = await Promise.all([
+      adminSupabase.from('posts').select('is_nsfw').eq('id', input.postId).maybeSingle(),
+      loadLinkOnlyCreation(adminSupabase, input.generationId),
+    ]);
+    if (post.error) throw post.error;
+    const row = post.data as { is_nsfw: boolean | null } | null;
+    return row !== null && row.is_nsfw !== true && !linkOnlyCreationWithdrawn(creation);
+  } catch (error) {
+    logBackendError('failed_to_read_link_only_creation_inputs_state', { error });
+    return false;
   }
 }
 

@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { AccessibilityInfo, Linking, Platform, View } from 'react-native';
 import { RefreshCw, Sparkles } from 'lucide-react-native';
 
+import { SideInsetArea } from '@/components/side-inset-area';
 import { AppText, Card, Kicker, PrimaryButton, SecondaryButton } from '@/components/ui';
 import { checkAppVersionFloor, type AppVersionFloorCheck } from '@/lib/app-compatibility';
 import { useAuth } from '@/lib/auth';
@@ -48,7 +49,9 @@ export default function UpdateRequiredScreen() {
   };
 
   return (
-    <View style={{ flex: 1, justifyContent: 'center', backgroundColor: theme.colors.background, padding: 20 }}>
+    // The card stands between the window's side insets (W8).
+    <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    <View style={{ flex: 1, justifyContent: 'center', padding: 20 }}>
       <Stack.Screen options={{ headerShown: false, gestureEnabled: false }} />
       <Card accent="primary" padding="lg" style={{ alignItems: 'center', gap: 18, paddingVertical: 34 }}>
         <View style={{ width: 72, height: 72, borderRadius: appTheme.radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.selectedStrong }}>
@@ -76,5 +79,6 @@ export default function UpdateRequiredScreen() {
         <RefreshCw size={18} color={theme.colors.faint} accessibilityElementsHidden />
       </Card>
     </View>
+    </SideInsetArea>
   );
 }

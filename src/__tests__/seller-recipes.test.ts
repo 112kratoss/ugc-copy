@@ -62,6 +62,12 @@ describe('a recipe on the seller page', () => {
     // Review 5: checkout asks only for a published recipe on a public, visible
     // post, so one the listing check turns down still sells from its post.
     ['a recipe the listing check keeps out of the marketplace', recipe({ quality: turnedDown }), 'unlisted', 'Not in the marketplace', 'Add a preview.'],
+    // Decision D5 (2026-12-04): a post shared by link sells its recipe from the
+    // link. The listing check waits until the post is public, so it names no issue.
+    ['a recipe on a post shared by link', recipe({}, { visibility: 'unlisted' }), 'link-only', 'Link only · not in the marketplace', undefined],
+    ['a recipe on a link-only post the listing check would turn down', recipe({ quality: turnedDown }, { visibility: 'unlisted' }), 'link-only', 'Link only · not in the marketplace', undefined],
+    ['a recipe on a link-only post that is archived', recipe({ status: 'draft' }, { visibility: 'unlisted', archivedAt: '2026-10-02T00:00:00.000Z' }), 'not-live', 'Draft · Archived post', undefined],
+    ['a recipe on a link-only post flagged for review', recipe({}, { visibility: 'unlisted', reviewStatus: 'flagged' }), 'not-live', 'Flagged for review', undefined],
   ] as const)('names %s', (_name, value, kind, label, issue) => {
     const state = getSellerRecipeState(value);
     expect(state.kind).toBe(kind);
@@ -91,9 +97,12 @@ describe('a recipe on the seller page', () => {
     const draft = recipe({ id: 'draft', status: 'draft' });
     const removed = recipe({ id: 'removed', status: 'draft', retiredAt: '2026-10-03T00:00:00.000Z' });
 
-    expect([live, unlisted, draft, removed].map((item) => isSellerRecipeOnSale(getSellerRecipeState(item)))).toEqual([true, true, false, false]);
-    expect(filterSellerRecipes([live, unlisted, draft, removed], 'live').map((item) => item.id)).toEqual(['live', 'unlisted']);
-    expect(filterSellerRecipes([live, unlisted, draft, removed], 'not-live').map((item) => item.id)).toEqual(['draft', 'removed']);
+    const byLink = recipe({ id: 'by-link' }, { visibility: 'unlisted' });
+    const all = [live, unlisted, byLink, draft, removed];
+
+    expect(all.map((item) => isSellerRecipeOnSale(getSellerRecipeState(item)))).toEqual([true, true, true, false, false]);
+    expect(filterSellerRecipes(all, 'live').map((item) => item.id)).toEqual(['live', 'unlisted', 'by-link']);
+    expect(filterSellerRecipes(all, 'not-live').map((item) => item.id)).toEqual(['draft', 'removed']);
   });
 
   // Review 5 and 6: one that still sells, and one removed or deleted on

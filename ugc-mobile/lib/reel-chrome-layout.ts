@@ -1,3 +1,4 @@
+import { NO_SIDE_INSETS, sideInsetsFor, type SideInsets } from './app-shell-layout';
 import type { ImmersivePreviewItem } from './immersive-preview-view-model';
 import { mediaItemAspectRatio, mediaRectInScreen } from './media-zoom-transition';
 import { reelCaptionBottom } from './reel-progress-view-model';
@@ -48,6 +49,14 @@ import { windowClassFor } from './window-class';
  * (`reel-chrome-layout.test.ts`); at larger text the shortest windows (640 ×
  * 360) can lift a rail a few points past its limit. Phones are to be held to
  * portrait (Phase 2).
+ *
+ * A window with a side inset (W8: the iPhone Duo's 84pt on the right, a
+ * camera cutout of a phone turned to either side) keeps the chrome clear of it
+ * by the shell's rule (`SideInsets` in `lib/app-shell-layout.ts`): the picture
+ * may run under an inset, and the frame the chrome follows stands inside both.
+ * On a compact slide everything moves in by its side's inset; on a wide one
+ * the frame is kept inside them and a rail outside it inside the right one.
+ * Without an inset every number is the one above.
  *
  * Everything here is arithmetic on the slide's size, so it is the same in the
  * reel, in the window a post grows in out of its tile, and in the reel's
@@ -172,21 +181,25 @@ export interface ReelChromeFrame {
 }
 
 /**
- * The frame the chrome follows in a slide of this size: the whole slide when it
- * is compact, otherwise the media's rectangle widened to at least `minWidth`
- * (`REEL_CHROME_MIN_FRAME_WIDTH` unless the rail needs more beside the
- * caption) about its centre and kept inside the slide.
+ * The frame the chrome follows in a slide of this size: the whole slide less
+ * its side insets when it is compact, otherwise the media's rectangle widened
+ * to at least `minWidth` (`REEL_CHROME_MIN_FRAME_WIDTH` unless the rail needs
+ * more beside the caption) about its centre and kept inside the slide's
+ * insets. A picture wider than the room between them runs under them; its
+ * frame stops at them.
  */
-export function reelChromeFrame({ width, height, aspectRatio, minWidth = REEL_CHROME_MIN_FRAME_WIDTH }: {
+export function reelChromeFrame({ width, height, aspectRatio, minWidth = REEL_CHROME_MIN_FRAME_WIDTH, sides = NO_SIDE_INSETS }: {
   width: number;
   height: number;
   aspectRatio: number | null | undefined;
   minWidth?: number;
+  sides?: SideInsets;
 }): ReelChromeFrame {
-  if (windowClassFor(width) === 'compact') return { left: 0, right: 0 };
+  const inset = sideInsetsFor(sides);
+  if (windowClassFor(width) === 'compact') return { left: inset.left, right: inset.right };
   const media = mediaRectInScreen({ width, height }, aspectRatio ?? REEL_NOMINAL_ASPECT_RATIO);
-  const frameWidth = Math.min(width, Math.max(media.width, minWidth));
-  const left = Math.min(width - frameWidth, Math.max(0, media.x + media.width / 2 - frameWidth / 2));
+  const frameWidth = Math.min(width - inset.left - inset.right, Math.max(media.width, minWidth));
+  const left = Math.min(width - inset.right - frameWidth, Math.max(inset.left, media.x + media.width / 2 - frameWidth / 2));
   return { left, right: width - left - frameWidth };
 }
 
@@ -229,24 +242,30 @@ export interface ReelChromeLayoutInput {
   rail: readonly ReelRailSlotShape[];
   /** The system text size (`useWindowDimensions().fontScale`). */
   fontScale?: number;
+  /** The window's side insets (`useSideInsets()`): none unless given. */
+  sides?: SideInsets;
 }
 
-/** The phone's chrome, for a compact slide: the numbers the reel has always drawn. */
-export function compactReelChromeLayout(bottomInset: number): ReelChromeLayout {
+/**
+ * The phone's chrome, for a compact slide: the numbers the reel has always
+ * drawn, each moved in by its side's inset (none on a phone held upright).
+ */
+export function compactReelChromeLayout(bottomInset: number, sides: SideInsets = NO_SIDE_INSETS): ReelChromeLayout {
+  const { left, right } = sideInsetsFor(sides);
   return {
-    frame: { left: 0, right: 0 },
+    frame: { left, right },
     rail: {
       placement: 'inside',
       left: null,
-      right: REEL_RAIL_EDGE_INSET,
+      right: right + REEL_RAIL_EDGE_INSET,
       bottom: bottomInset + REEL_RAIL_BOTTOM_LIFT,
       gap: REEL_RAIL_GAP,
       columns: 1,
     },
-    caption: { left: REEL_CAPTION_SIDE_INSET, right: REEL_CAPTION_RAIL_INSET },
-    counterRight: REEL_COUNTER_SIDE_INSET,
-    progress: { left: 0, right: 0 },
-    plate: { left: REEL_PLATE_SIDE_INSET, right: REEL_PLATE_RAIL_INSET },
+    caption: { left: left + REEL_CAPTION_SIDE_INSET, right: right + REEL_CAPTION_RAIL_INSET },
+    counterRight: right + REEL_COUNTER_SIDE_INSET,
+    progress: { left, right },
+    plate: { left: left + REEL_PLATE_SIDE_INSET, right: right + REEL_PLATE_RAIL_INSET },
   };
 }
 
@@ -288,9 +307,13 @@ function railSpan(columns: number, buttonWidth: number) {
 
 export function reelChromeLayout(input: ReelChromeLayoutInput): ReelChromeLayout {
   const { width, height, topInset, bottomInset } = input;
-  if (windowClassFor(width) === 'compact') return compactReelChromeLayout(bottomInset);
+  const sides = sideInsetsFor(input.sides);
+  if (windowClassFor(width) === 'compact') return compactReelChromeLayout(bottomInset, sides);
+  // The rail outside the frame keeps clear of the right inset as it keeps
+  // clear of the slide's edge where there is none.
+  const outerRight = width - sides.right;
 
-  let frame = reelChromeFrame(input);
+  let frame = reelChromeFrame({ ...input, sides });
   let frameRightEdge = width - frame.right;
   const heights = input.rail.map((shape) => reelRailSlotHeight(shape, input.fontScale));
   // On a wide window the rail stands on the caption's own bottom line, beside
@@ -303,7 +326,7 @@ export function reelChromeLayout(input: ReelChromeLayoutInput): ReelChromeLayout
   // row. It goes there when the band beside the frame holds it at its buttons'
   // usual width.
   const outsideFit = fitReelRail(heights, height - railBottom - viewerTopBadgeTop(topInset));
-  const outsideRoom = width - frameRightEdge;
+  const outsideRoom = outerRight - frameRightEdge;
   const outsideNeeds = REEL_RAIL_OUTSIDE_GAP + railSpan(outsideFit.columns, REEL_RAIL_BUTTON_MIN_WIDTH) + REEL_RAIL_EDGE_INSET;
 
   let rail: ReelRailLayout;
@@ -314,7 +337,7 @@ export function reelChromeLayout(input: ReelChromeLayoutInput): ReelChromeLayout
     const widest = railSpan(outsideFit.columns, REEL_RAIL_BUTTON_MAX_WIDTH);
     const left = Math.max(
       frameRightEdge - REEL_COUNTER_SIDE_INSET,
-      Math.min(frameRightEdge + REEL_RAIL_OUTSIDE_GAP, width - REEL_RAIL_EDGE_INSET - widest),
+      Math.min(frameRightEdge + REEL_RAIL_OUTSIDE_GAP, outerRight - REEL_RAIL_EDGE_INSET - widest),
     );
     rail = { placement: 'outside', left, right: null, bottom: railBottom, ...outsideFit };
   } else {
@@ -327,7 +350,7 @@ export function reelChromeLayout(input: ReelChromeLayoutInput): ReelChromeLayout
     const needs = REEL_CAPTION_SIDE_INSET + REEL_CAPTION_MIN_WIDTH + REEL_CAPTION_RAIL_GAP
       + railSpan(fit.columns, REEL_RAIL_BUTTON_MAX_WIDTH) + REEL_RAIL_EDGE_INSET;
     if (width - frame.left - frame.right < needs) {
-      frame = reelChromeFrame({ ...input, minWidth: Math.max(REEL_CHROME_MIN_FRAME_WIDTH, needs) });
+      frame = reelChromeFrame({ ...input, sides, minWidth: Math.max(REEL_CHROME_MIN_FRAME_WIDTH, needs) });
       frameRightEdge = width - frame.right;
     }
     rail = { placement: 'inside', left: null, right: frame.right + REEL_RAIL_EDGE_INSET, bottom: railBottom, ...fit };
@@ -375,6 +398,6 @@ export function reelChromeLayoutFor(
   /** `detailsPage: false` beside the details panel, where the rail draws no Details. */
   options: { detailsPage?: boolean } = {},
 ): ReelChromeLayout {
-  if (windowClassFor(size.width) === 'compact') return compactReelChromeLayout(size.bottomInset);
+  if (windowClassFor(size.width) === 'compact') return compactReelChromeLayout(size.bottomInset, size.sides);
   return reelChromeLayout({ ...size, aspectRatio: reelChromeAspectRatio(item), rail: reelRailShapes(item, options) });
 }

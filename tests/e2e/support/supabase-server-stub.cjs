@@ -48,6 +48,8 @@
 // four pictures made elsewhere by a creator of their own, three with a recipe, two free and one paid
 // (fixtures/creator-page-recipes.json), which creator-page-own-recipe-chips.spec.ts draws for that
 // creator, another reader and a visitor.
+// And a post shared by link with a paid recipe, by a creator of its own
+// (fixtures/link-only-post-paid-recipe.json), whose page offers the unlock.
 // A page added here brings each of its reads, matched by method, path and the filters that name
 // its own rows: a whole table answered with no rows would change what every other page draws.
 //
@@ -80,6 +82,12 @@ const creationPost = require('../fixtures/creation-post.json');
 // gate's paid-terms rule (isPostRemixClosedByPaidTerms: its recipe, none, and its creation's terms).
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const linkOnlyPost = require('../fixtures/link-only-post.json');
+// Another post shared by link, by a creator of its own, with a paid recipe (decision D5, 2026-12-04):
+// its recipe is on offer from the link, so its page reads the recipe as a public post's does, its
+// post through the one read that takes a post shared by link (readPostOnShowByLink), and its Remix
+// is locked at the recipe's price.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const linkOnlyRecipePost = require('../fixtures/link-only-post-paid-recipe.json');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const oneTapTemplate = require('../fixtures/one-tap-template.json');
 // An image post made from a creation, with a published free recipe that comes with its Remix, by a
@@ -465,6 +473,94 @@ const READS = [
     path: '/rest/v1/generations',
     filters: { id: `eq.${linkOnlyPost.post.generation_id}` },
     answer: ({ wantsObject }) => json(wantsObject ? linkOnlyPost.generation : [linkOnlyPost.generation], { 'content-range': '0-0/1' }),
+  },
+  {
+    // fetchPublicPostRow: the post shared by link that has a paid recipe, by its own id. The
+    // recipe's read of its post (readPostOnShowByLink) names it the same way, and is answered here.
+    methods: ['GET'],
+    path: '/rest/v1/posts',
+    filters: { id: `eq.${linkOnlyRecipePost.post.id}` },
+    answer: ({ wantsObject }) => json(wantsObject ? linkOnlyRecipePost.post : [linkOnlyRecipePost.post], { 'content-range': '0-0/1' }),
+  },
+  {
+    // loadPostMediaItemsMap: its one picture.
+    methods: ['GET'],
+    path: '/rest/v1/post_media',
+    filters: { post_id: `in.(${linkOnlyRecipePost.post.id})` },
+    answer: () => json(linkOnlyRecipePost.media, { 'content-range': `0-${linkOnlyRecipePost.media.length - 1}/${linkOnlyRecipePost.media.length}` }),
+  },
+  {
+    // loadPublicPostCreator.
+    methods: ['GET'],
+    path: '/rest/v1/profiles',
+    filters: { id: `eq.${linkOnlyRecipePost.creator.id}` },
+    answer: ({ wantsObject }) => json(wantsObject ? linkOnlyRecipePost.creator : [linkOnlyRecipePost.creator], { 'content-range': '0-0/1' }),
+  },
+  {
+    // getPostResourceBundleDetailByPostId, and the remix gate's rule: its paid recipe, published.
+    methods: ['GET'],
+    path: '/rest/v1/post_resource_bundles',
+    filters: { post_id: `eq.${linkOnlyRecipePost.post.id}` },
+    answer: ({ wantsObject }) => json(wantsObject ? linkOnlyRecipePost.bundle : [linkOnlyRecipePost.bundle], { 'content-range': '0-0/1' }),
+  },
+  {
+    // hydrateBundleRows: the recipe's seller (loadProfileMap).
+    methods: ['GET'],
+    path: '/rest/v1/profiles',
+    filters: { id: `in.(${linkOnlyRecipePost.creator.id})` },
+    answer: () => json([linkOnlyRecipePost.creator], { 'content-range': '0-0/1' }),
+  },
+  {
+    // ...with no revision since it went up (loadLatestContentRevisionTimes).
+    methods: ['GET'],
+    path: '/rest/v1/post_resource_bundle_revisions',
+    filters: { bundle_id: `in.(${linkOnlyRecipePost.bundle.id})` },
+    answer: () => json([], { 'content-range': '*/0' }),
+  },
+  {
+    // loadNsfwPostIds, when the recipe is read through its route: not mature. Named by its
+    // select, so that no read of the post by a list of ids is answered a post shared by link.
+    methods: ['GET'],
+    path: '/rest/v1/posts',
+    filters: { select: 'id,is_nsfw', id: `in.(${linkOnlyRecipePost.post.id})` },
+    answer: () => json([{ id: linkOnlyRecipePost.post.id, is_nsfw: false }], { 'content-range': '0-0/1' }),
+  },
+  {
+    // countGenerationRecipeReferenceItemsByPostId: the saved inputs its unlock would hand over.
+    // The creation was made from a prompt alone, so there are none to count.
+    methods: ['GET'],
+    path: '/rest/v1/post_resource_bundles',
+    filters: { post_id: `in.(${linkOnlyRecipePost.post.id})`, allow_remix: 'eq.true' },
+    answer: () => json([{
+      post_id: linkOnlyRecipePost.post.id,
+      owner_user_id: linkOnlyRecipePost.bundle.owner_user_id,
+      post: {
+        id: linkOnlyRecipePost.post.id,
+        user_id: linkOnlyRecipePost.post.user_id,
+        generation_id: linkOnlyRecipePost.post.generation_id,
+        category: linkOnlyRecipePost.post.category,
+        visibility: linkOnlyRecipePost.post.visibility,
+        archived_at: linkOnlyRecipePost.post.archived_at,
+        review_status: linkOnlyRecipePost.post.review_status,
+        source_kind: linkOnlyRecipePost.post.source_kind,
+        generation: {
+          id: linkOnlyRecipePost.post.generation_id,
+          user_id: linkOnlyRecipePost.post.user_id,
+          // A creation shared by link is not public: its post is what is on show.
+          is_public: false,
+          category: linkOnlyRecipePost.post.category,
+          workflow_settings: null,
+          inputs: [],
+        },
+      },
+    }], { 'content-range': '0-0/1' }),
+  },
+  {
+    // loadPublicPostGeneration, and the remix gate's rule (its remix terms: none).
+    methods: ['GET'],
+    path: '/rest/v1/generations',
+    filters: { id: `eq.${linkOnlyRecipePost.post.generation_id}` },
+    answer: ({ wantsObject }) => json(wantsObject ? linkOnlyRecipePost.generation : [linkOnlyRecipePost.generation], { 'content-range': '0-0/1' }),
   },
   {
     // fetchPublicPostRow: the creation post with a free recipe, by id.

@@ -102,8 +102,9 @@ async function handleResourceBundleGET(
  * as it does the marketplace listing's: the post page asks it for every
  * visitor who opens a cash-priced recipe, to price it in their currency. Every
  * answer read with a bearer is that viewer's (bought, owned, across a block),
- * and is never stored anywhere; nor is a refusal, an error or a recipe answered
- * as none (`absent=none`), which may be listed in a minute.
+ * and is never stored anywhere; nor is a refusal, an error, a recipe answered
+ * as none (`absent=none`), which may be listed in a minute, or the recipe of a
+ * post shared by link (D5).
  */
 export async function getPostResourceBundleRouteResponse({
   context,
@@ -124,7 +125,11 @@ export async function getPostResourceBundleRouteResponse({
   return applyApiResponseHeaders(
     toJsonResponse(result, request),
     request,
-    result.ok ? getViewerAwareApiCacheControl(hasAuthorizationHeader) : API_CACHE_CONTROL.privateNoStore,
+    // A recipe on a post shared by link is stored nowhere either, as the post's own
+    // answer is not: its creator ends the link by making the post private.
+    result.ok
+      ? getViewerAwareApiCacheControl(hasAuthorizationHeader || result.sharedByLink === true)
+      : API_CACHE_CONTROL.privateNoStore,
     { vary: ['Authorization', 'x-vercel-ip-country'] },
   );
 }

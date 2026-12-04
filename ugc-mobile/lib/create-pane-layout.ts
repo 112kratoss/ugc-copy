@@ -1,5 +1,6 @@
+import { NO_SIDE_INSETS, sideInsetsFor, type SideInsets } from './app-shell-layout';
 import { readableColumnInset } from './readable-column';
-import { windowHoldsTwoPanes } from './window-class';
+import { windowClassFor, windowHoldsTwoPanes } from './window-class';
 
 /**
  * Create beside its result on an expanded window (foldables and tablets plan,
@@ -17,6 +18,13 @@ import { windowHoldsTwoPanes } from './window-class';
  * Nothing here changes a one-pane window: `createLayout` answers it with the
  * window's own width and the readable column's margin, the numbers the page
  * was laid out with before there were panes.
+ *
+ * The window's side insets (W8, `SideInsets` in `lib/app-shell-layout.ts`: a
+ * camera cutout turned to one side, the iPhone Duo's 84pt column at the right)
+ * take room as they do on every screen: the page is laid out in the window less
+ * both, the result pane's ground runs under the right one and its content keeps
+ * clear of it. The window alone still decides one pane or two. With both 0
+ * every answer is the one given without them.
  */
 
 /** The inputs' share of the window beside the result, between their narrowest and widest. */
@@ -27,20 +35,28 @@ export const CREATE_INPUTS_MIN_WIDTH = 400;
 export const CREATE_INPUTS_MAX_WIDTH = 520;
 
 export interface CreatePanes {
-  /** The inputs' pane, on the left: the page and its Generate bar. */
+  /** The inputs' pane, on the left: the page and its Generate bar, the left inset not counted. */
   inputsWidth: number;
-  /** The result's pane, on the right: what is left of the window. */
+  /**
+   * The result's pane, on the right: what is left of the window, its ground under the right
+   * inset included. Its content keeps clear of that inset.
+   */
   resultWidth: number;
 }
 
-/** The two panes, or null where the window keeps one (every phone, every medium window, a short wide one). */
-export function createPanes(window: { width: number; height: number }): CreatePanes | null {
+/**
+ * The two panes, or null where the window keeps one (every phone, every medium window, a short
+ * wide one). The inputs' share is of the room the side insets leave.
+ */
+export function createPanes(window: { width: number; height: number }, sides: SideInsets = NO_SIDE_INSETS): CreatePanes | null {
   if (!windowHoldsTwoPanes(window)) return null;
+  const { left, right } = sideInsetsFor(sides);
+  const room = window.width - left - right;
   const inputsWidth = Math.round(Math.min(
     CREATE_INPUTS_MAX_WIDTH,
-    Math.max(CREATE_INPUTS_MIN_WIDTH, window.width * CREATE_INPUTS_WIDTH_FRACTION),
+    Math.max(CREATE_INPUTS_MIN_WIDTH, room * CREATE_INPUTS_WIDTH_FRACTION),
   ));
-  return { inputsWidth, resultWidth: window.width - inputsWidth };
+  return { inputsWidth, resultWidth: window.width - left - inputsWidth };
 }
 
 export interface CreateLayout {
@@ -49,17 +65,26 @@ export interface CreateLayout {
   /** How wide the inputs are laid out: the window's width on one pane, the inputs' pane beside the result. */
   inputsWidth: number;
   /**
-   * What the page and its Generate bar add to their own side padding, each side: the readable
-   * column's margin on one pane (0 on a phone), and none beside the result, whose pane is
-   * narrower than the column.
+   * The readable column's margin, each side: on one pane, of the room the side insets leave (0 on
+   * a phone); none beside the result, whose pane is narrower than the column.
    */
   inputsInset: number;
+  /**
+   * What the page and its Generate bar add to their own side padding at each side of the inputs'
+   * pane: the column's margin and the window's inset at that side. Beside the result, the left
+   * inset only: the result pane takes the right one.
+   */
+  inputsSides: SideInsets;
 }
 
-export function createLayout(window: { width: number; height: number }): CreateLayout {
-  const panes = createPanes(window);
-  if (panes) return { panes, inputsWidth: panes.inputsWidth, inputsInset: 0 };
-  return { panes: null, inputsWidth: window.width, inputsInset: readableColumnInset(window.width) };
+export function createLayout(window: { width: number; height: number }, sides: SideInsets = NO_SIDE_INSETS): CreateLayout {
+  const { left, right } = sideInsetsFor(sides);
+  const panes = createPanes(window, sides);
+  if (panes) return { panes, inputsWidth: panes.inputsWidth, inputsInset: 0, inputsSides: { left, right: 0 } };
+  const room = window.width - left - right;
+  // The window decides the class (#1018's review, finding 4); the room the column's width.
+  const inputsInset = readableColumnInset(room, windowClassFor(window.width));
+  return { panes: null, inputsWidth: room, inputsInset, inputsSides: { left: left + inputsInset, right: right + inputsInset } };
 }
 
 /**
@@ -85,4 +110,118 @@ export const CREATE_RESULT_PAGER_ROOM = 66;
 export function createResultMediaHeight(paneHeight: number, withPager = false): number {
   const chrome = CREATE_RESULT_PANE_CHROME + (withPager ? CREATE_RESULT_PAGER_ROOM : 0);
   return Math.round(Math.max(CREATE_RESULT_MIN_MEDIA_HEIGHT, paneHeight - chrome));
+}
+
+/**
+ * The publish card beside a finished result (W5 of the large-screen plan; owner, 2026-12-03:
+ * "Yes, option (b)"). On a two-pane window a finished run offers its post in the result's pane, as
+ * the web's creators do, instead of sending the person to the composer; every one-pane window
+ * keeps Post to feed and the composer, because its run is drawn in a system `Modal`, where
+ * Android's keyboard cannot be followed under a text field (`.claude/rules/mobile-runtime.md`).
+ */
+export type CreatePublishPlacement =
+  /** One pane: Post to feed opens the composer, as on a phone. */
+  | 'composer'
+  /** Two panes: the card under the result. */
+  | 'under'
+  /** Two panes: the card beside the result. */
+  | 'beside';
+
+/** The pane's side padding, both sides (18 each). */
+const CREATE_RESULT_PANE_PADDING = 36;
+/** The gap between the picture and the card side by side. */
+const CREATE_PUBLISH_COLUMN_GAP = 18;
+/** The narrowest picture drawn beside the card: the web's 192px, rounded up for touch. */
+export const CREATE_PUBLISH_MEDIA_MIN_WIDTH = 220;
+/** The narrowest card: the web's 336px form, rounded up for touch. */
+export const CREATE_PUBLISH_CARD_MIN_WIDTH = 342;
+/** Past this a title field and its switches stretch further than they read well. */
+export const CREATE_PUBLISH_CARD_MAX_WIDTH = 400;
+/** The narrowest result pane that holds a picture and the card side by side (616). */
+export const CREATE_PUBLISH_BESIDE_MIN_PANE = CREATE_PUBLISH_MEDIA_MIN_WIDTH
+  + CREATE_PUBLISH_COLUMN_GAP
+  + CREATE_PUBLISH_CARD_MIN_WIDTH
+  + CREATE_RESULT_PANE_PADDING;
+/** A result wider than this, width over height, is "wide": the web's line. */
+export const CREATE_PUBLISH_WIDE_RESULT = 1.05;
+
+/**
+ * Where a finished run offers its post. `resultAspect` is the result's width over its height, or
+ * null while it is not known, which is laid out as a wide one: the larger picture, the card below.
+ * `sides` as `createLayout` takes them: the pane holds what it holds clear of the right inset.
+ */
+export function createPublishPlacement(
+  window: { width: number; height: number },
+  resultAspect: number | null,
+  sides: SideInsets = NO_SIDE_INSETS,
+): CreatePublishPlacement {
+  const panes = createPanes(window, sides);
+  if (!panes) return 'composer';
+  if (panes.resultWidth - sideInsetsFor(sides).right < CREATE_PUBLISH_BESIDE_MIN_PANE) return 'under';
+  const known = typeof resultAspect === 'number' && Number.isFinite(resultAspect) && resultAspect > 0;
+  return known && resultAspect <= CREATE_PUBLISH_WIDE_RESULT ? 'beside' : 'under';
+}
+
+/** The picture's and the card's widths side by side in a pane this wide: halves, the card kept between its least and most. */
+export function createPublishColumns(paneWidth: number): { mediaWidth: number; cardWidth: number } {
+  const room = paneWidth - CREATE_RESULT_PANE_PADDING - CREATE_PUBLISH_COLUMN_GAP;
+  const cardWidth = Math.round(Math.min(CREATE_PUBLISH_CARD_MAX_WIDTH, Math.max(CREATE_PUBLISH_CARD_MIN_WIDTH, room / 2)));
+  return { mediaWidth: Math.max(CREATE_PUBLISH_MEDIA_MIN_WIDTH, room - cardWidth), cardWidth };
+}
+
+/**
+ * What the pane keeps besides a result with the card under it: its heading's row (48), its padding
+ * above (18), the gap under the result (18), and the card's heading, title field and its hint
+ * (150), with Publish pinned at the pane's foot (86), so the result, the title and Publish are
+ * seen together without scrolling.
+ */
+export const CREATE_RESULT_OVER_CARD_CHROME = 320;
+/** The shortest a result is drawn over the card; the pane scrolls on a window too short for both. */
+export const CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT = 200;
+
+/** How tall the result is drawn with the card under it. */
+export function createResultMediaHeightOverCard(paneHeight: number, withPager = false): number {
+  const chrome = CREATE_RESULT_OVER_CARD_CHROME + (withPager ? CREATE_RESULT_PAGER_ROOM : 0);
+  return Math.round(Math.max(CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT, paneHeight - chrome));
+}
+
+/** What the pane keeps around a result with the card beside it: its heading's row (48) and its padding above and below (36). */
+export const CREATE_RESULT_BESIDE_CARD_CHROME = 84;
+
+/**
+ * How tall the result is drawn with the card beside it: its own height at the column's width, so
+ * no band is left above or below it, and no taller than the pane shows whole.
+ */
+export function createResultMediaHeightBesideCard(
+  paneHeight: number,
+  mediaWidth: number,
+  resultAspect: number,
+  withPager = false,
+): number {
+  const most = paneHeight - CREATE_RESULT_BESIDE_CARD_CHROME - (withPager ? CREATE_RESULT_PAGER_ROOM : 0);
+  const own = resultAspect > 0 ? mediaWidth / resultAspect : most;
+  return Math.round(Math.max(CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT, Math.min(most, own)));
+}
+
+/** The shape a run's settings line names ("Nano Banana · 9:16 · 2K"), width over height, or null where it names none. */
+export function resultAspectFromSettingsLine(line: string): number | null {
+  for (const part of line.split('·')) {
+    const match = /^\s*(\d{1,2}):(\d{1,2})\s*$/.exec(part);
+    if (!match) continue;
+    const width = Number(match[1]);
+    const height = Number(match[2]);
+    if (width > 0 && height > 0) return width / height;
+  }
+  return null;
+}
+
+/** A finished result's shape: its own size where the creation says it, else the shape its run asked for. */
+export function createResultAspect(
+  size: { width: number | null; height: number | null } | null | undefined,
+  settingsLine: string,
+): number | null {
+  if (size && typeof size.width === 'number' && typeof size.height === 'number' && size.width > 0 && size.height > 0) {
+    return size.width / size.height;
+  }
+  return resultAspectFromSettingsLine(settingsLine);
 }

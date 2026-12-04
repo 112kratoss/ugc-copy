@@ -6,11 +6,13 @@ import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { Image } from 'expo-image';
 
 import { MediaPreview } from '@/components/media-preview';
+import { SideInsetArea } from '@/components/side-inset-area';
 import { AppText, Card, Kicker, Pill, PrimaryButton, SecondaryButton, StatusBlock } from '@/components/ui';
 import { invalidateActiveGenerations } from '@/lib/active-generations';
 import { withAiDataConsent } from '@/lib/ai-data-consent';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
+import { useScreenSidePadding } from '@/lib/use-content-frame';
 import { haptic } from '@/lib/haptics';
 import { assetDurationSeconds, pickMedia, uploadPickedMedia } from '@/lib/media';
 import { formatCreditAmount } from '@/lib/pricing';
@@ -481,6 +483,8 @@ export function PresetScreen({
   }, [pending]);
 
   const signedIn = Boolean(user);
+  // Its rows keep clear of the window's side insets (W8).
+  const sidePadding = useScreenSidePadding(appTheme.spacing.screen);
   const aspect = preset.aspectRatio?.split(':').map(Number);
   const demoHeight = aspect && aspect.length === 2 && aspect[0] > 0 ? Math.min(420, Math.round(260 * (aspect[1] / aspect[0]))) : 320;
   // The version the address asked for: a signed-out tester is drawn the live one until signed in.
@@ -492,7 +496,7 @@ export function PresetScreen({
       keyboardShouldPersistTaps="never"
       style={{ flex: 1, backgroundColor: theme.colors.background }}
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ padding: appTheme.spacing.screen, gap: appTheme.spacing.section, paddingBottom: 48 }}
+      contentContainerStyle={{ padding: appTheme.spacing.screen, ...sidePadding, gap: appTheme.spacing.section, paddingBottom: 48 }}
     >
       {notice ? <StatusBlock tone="info" title="The template was updated" body={notice} /> : null}
       <View style={{ gap: 8 }}>
@@ -671,9 +675,9 @@ export function PresetOrTemplateScreen({
   if (!candidate) return renderTemplate();
   if (presetQuery.isLoading) {
     return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.background }}>
+      <SideInsetArea style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.background }}>
         <ActivityIndicator accessibilityLabel="Loading template" color={theme.colors.primary} />
-      </View>
+      </SideInsetArea>
     );
   }
   // A new version (after PRESET_CHANGED) mounts a screen of its own: its boxes, rules and price.

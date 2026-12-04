@@ -582,8 +582,9 @@ describe('moderation take-down hold', () => {
     expect(fixture.objects.size).toBe(0);
   });
 
-  // Owner, 2026-11-30 (`post-content-moderation`): a template's example shows to everyone.
-  it('refuses a template whose example OpenAI rates sexual, or could not check, before anything is copied', async () => {
+  // Owner, 2026-11-30 (`post-content-moderation`): a template shows to everyone. Its words are
+  // what is read; its example is not screened (owner, 2026-12-04).
+  it('refuses a template whose name or description OpenAI rates sexual, or could not check, before anything is copied', async () => {
     for (const [verdict, status] of [
       [{ sexual: true, minors: false, checked: true, configured: true }, 400],
       [{ sexual: false, minors: false, checked: false, configured: true }, 503],
@@ -592,7 +593,8 @@ describe('moderation take-down hold', () => {
       const checkContent = vi.fn(async () => verdict);
       await expect(publishMediaTemplate(fixture.client, fixture.userId, fixture.templateId, fixture.publishBody, { checkContent }))
         .rejects.toMatchObject({ status });
-      expect(checkContent).toHaveBeenCalledWith(expect.objectContaining({ media: [expect.objectContaining({ kind: expect.any(String) })] }));
+      expect(checkContent).toHaveBeenCalledWith(expect.objectContaining({ texts: expect.any(Array) }));
+      expect(checkContent).not.toHaveBeenCalledWith(expect.objectContaining({ media: expect.anything() }));
       expect(fixture.rpc).not.toHaveBeenCalled();
       expect(fixture.objects.size).toBe(0);
     }

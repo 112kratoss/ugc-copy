@@ -1,4 +1,4 @@
-import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE, type PostModerationMedia } from '@/lib/post-content-moderation';
+import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import 'server-only';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 
@@ -586,17 +586,6 @@ export async function publishPreparedPost({
       minorsOnly: isNsfw,
       texts: [submission.title, submission.description, submission.body],
       context: { postId, userId: ownerUserId },
-      media: persistedMediaItems.flatMap((item): PostModerationMedia[] => {
-        if (item.mediaKind === 'image') {
-          const storagePath = item.displayStoragePath ?? item.previewStoragePath ?? item.storagePath;
-          return storagePath ? [{ storagePath, kind: 'image' }] : [];
-        }
-        if (item.mediaKind === 'video') {
-          const storagePath = item.renditionStoragePath ?? item.storagePath;
-          return storagePath ? [{ storagePath, kind: 'video' }] : [];
-        }
-        return [];
-      }),
     });
     if (contentCheck.minors) {
       // Never live, mature or not: the moderators read the log.

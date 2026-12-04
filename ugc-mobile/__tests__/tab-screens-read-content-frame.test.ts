@@ -213,7 +213,7 @@ const FRAME_RULES: Record<string, number> = {
   homeFeedColumn: 2,
   feedMediaMaxHeight: 3,
   profileGridLayout: 2,
-  getShowcaseGridLayout: 2,
+  getShowcaseGridLayout: 3,
 };
 
 /** How many arguments each call of `name` in `source` is given (its own definition left out). */
@@ -441,6 +441,13 @@ describe('tab screens read the content frame', () => {
     expect(calls).toBeGreaterThanOrEqual(10);
   });
 
+  it('has Explore count its columns from the frame the open sidebar leaves (W6)', () => {
+    const code = withoutComments(read('app/(tabs)/showcase.tsx'));
+    expect(code).toContain('const countWidth = showcaseColumnCountWidth(shell);');
+    expect(callArgumentCounts(code, 'getShowcaseGridLayout')).toEqual([3]);
+    expect(code).toContain('getShowcaseGridLayout(width, windowClass, countWidth)');
+  });
+
   it('keeps no stale exemption: each is read exactly as often as it allows', () => {
     for (const entry of EXEMPT) {
       expect(entry.why.length).toBeGreaterThan(40);
@@ -508,6 +515,9 @@ describe('tab screens read the content frame', () => {
     // a suite that draws one) loads no more than it did before the rail.
     const hook = withoutComments(read('lib/use-content-frame.tsx'));
     const imported = [...hook.matchAll(/from '([^']+)'/g)].map((match) => match[1]).sort();
-    expect(imported).toEqual(['./app-shell-context', './app-shell-context', './app-shell-layout', 'react', 'react-native']);
+    expect(imported).toEqual(['./app-shell-context', './app-shell-context', './app-shell-layout', './side-insets-context', 'react', 'react-native']);
+    // The side insets (W8) arrive through a context of their own, which needs no safe-area module either.
+    const sides = withoutComments(read('lib/side-insets-context.ts'));
+    expect([...sides.matchAll(/from '([^']+)'/g)].map((match) => match[1]).sort()).toEqual(['./app-shell-layout', 'react']);
   });
 });

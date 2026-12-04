@@ -183,14 +183,16 @@ select is(
   'the post itself still changes visibility'
 );
 
--- 4. Unlisted is not exposed: the recipe stays a draft.
+-- 4. Unlisted ("Anyone with the link") is on show: since 20261203195625 the
+--    recipe stays on offer from the link, and is in no list
+--    (link_only_recipes.test.sql covers both). It was a draft there before.
 update public.posts set visibility = 'unlisted'
 where id = 'b0000000-0000-4000-8000-00000000e001'::uuid;
 
 select is(
   (select status from public.post_resource_bundles where id = 'c0000000-0000-4000-8000-00000000e001'::uuid),
-  'draft',
-  'an unlisted post keeps its recipe a draft'
+  'published',
+  'a link-only post keeps its recipe on offer'
 );
 
 update public.posts set visibility = 'public'

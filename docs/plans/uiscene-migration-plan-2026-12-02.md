@@ -160,7 +160,7 @@ The jump is three SDKs (55 to 58) and five React Native minors (0.83 to 0.88) in
   - SDK 58 also makes `balanced` the default preset of `@expo/fingerprint`.
   - The upgrade cannot be made iOS-only.
 - **From the commit that merges it, no update published from main reaches the old binaries.**
-  - That means iOS 0.1.10 (`b15a04bb`), Android 0.1.9 (`121d6980`) and Android 0.1.10 once it ships.
+  - That means iOS 0.1.10 (`b15a04bb`) and Android 0.1.10 (`bc8a8f2a`, on Play production since 2026-12-02). Android 0.1.9 (`121d6980`) is already reached by none.
   - Until the new binaries are live, updates from main reach nobody.
 - **So the upgrade merges to main only at the release cut**, in the commit the store builds are made from.
   - `ota-targets.json` gets both new entries in the commit that ships them, as `.claude/rules/mobile-release.md` says.

@@ -10,7 +10,7 @@ import {
   readableColumnInset,
   readableColumnWidth,
 } from '../lib/readable-column';
-import { SHOWCASE_GRID_PADDING, getShowcaseGridLayout, showcaseCardWidth } from '../lib/showcase-feed-view-model';
+import { SHOWCASE_GRID_PADDING, getShowcaseGridLayout, showcaseCardWidth, showcaseColumnCountWidth } from '../lib/showcase-feed-view-model';
 import { readableColumnMaxWidth, windowClassFor } from '../lib/window-class';
 
 /**
@@ -133,6 +133,56 @@ describe('what a tab screen draws beside the navigation', () => {
       });
     },
   );
+
+  /**
+   * Profile's tiles keep 110 to 160 in every frame beside the navigation, not
+   * only the frames sampled above (#1022's review, note 2, W6): rounding the
+   * fitted count to the nearer whole number left frames of 704 to 710 (windows
+   * 784 to 790 beside the folded sidebar) with four tiles of 161 and 162.
+   * Past eight columns, the most it draws (frames over 1379), tiles grow.
+   */
+  it("keeps Profile's tiles within 110 to 160 in every frame beside the navigation", () => {
+    for (let width = 600; width <= 1440; width += 1) {
+      for (const sidebarFolded of [false, true]) {
+        const { frame } = appShellFor({ width, height: 800 }, { sidebarFolded });
+        const { tileWidth } = profileGridLayout(frame.width, frame.windowClass);
+        expect(tileWidth, `frame ${frame.width} (${width}pt window)`).toBeGreaterThanOrEqual(110);
+        expect(tileWidth, `frame ${frame.width} (${width}pt window)`).toBeLessThanOrEqual(160);
+      }
+    }
+  });
+
+  /**
+   * The count holds through the sidebar's fold in every window that holds the
+   * sidebar, not only at the two tablets above (#1022's review, note 1, W6).
+   * Counted from each frame, windows 852 to 987, 1068 to 1203 and 1284 to 1419
+   * wide dealt the posts into a column more as the sidebar folded: on the
+   * emulator at 1180×800, four columns open and five folded. The count is taken
+   * from the frame the open sidebar leaves, so folding it only widens the pins.
+   */
+  it("keeps Explore's count as the sidebar folds in every window that holds it", () => {
+    for (let width = 768; width <= 1440; width += 1) {
+      for (const leftInset of [0, 66, 75]) {
+        const [open, folded] = [false, true].map((sidebarFolded) => {
+          const shell = appShellFor({ width, height: 800 }, { leftInset, sidebarFolded });
+          const grid = getShowcaseGridLayout(shell.frame.width, shell.frame.windowClass, showcaseColumnCountWidth(shell));
+          return { columns: grid.columns, pin: showcaseCardWidth(shell.frame.width, SHOWCASE_GRID_PADDING, grid.columnGap, grid.columns) };
+        });
+        expect(folded.columns, `${width}pt, left inset ${leftInset}`).toBe(open.columns);
+        // Folding the sidebar only widens the pins.
+        expect(folded.pin).toBeGreaterThan(open.pin);
+      }
+    }
+    // A window without the sidebar counts from its own frame, as before.
+    const rail = appShellFor({ width: 841, height: 701 });
+    expect(rail.holdsSidebar).toBe(true);
+    const narrow = appShellFor({ width: 760, height: 900 });
+    expect(narrow.holdsSidebar).toBe(false);
+    expect(showcaseColumnCountWidth(narrow)).toBe(narrow.frame.width);
+    const turnedPhone = appShellFor({ width: 923, height: 411 });
+    expect(turnedPhone.holdsSidebar).toBe(false);
+    expect(showcaseColumnCountWidth(turnedPhone)).toBe(turnedPhone.frame.width);
+  });
 
   /**
    * Where a camera cutout insets the navigation, sideways (W3): the Pixel 9a

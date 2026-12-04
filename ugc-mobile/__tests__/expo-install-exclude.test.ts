@@ -50,12 +50,13 @@ const read = (relativePath: string) => readFileSync(join(projectRoot, relativePa
  * expo-auth-session 55.0.18, expo-dev-client 55.0.40, from #180) was taken by
  * the 0.1.9 release bump (#763: expo 55.0.32, expo-updates 55.0.33,
  * expo-auth-session 55.0.19, expo-dev-client 55.0.41), and ota-targets.json
- * records those 0.1.9 builds. Fill it again, with HELD_FOR set to the version
- * in users' hands, when Expo next ships a patch release main should not take
- * until a store build.
+ * recorded those 0.1.9 builds. The 0.1.10 builds (iOS 63, Android 82) held
+ * nothing, and ota-targets.json records them now. Fill it again, with
+ * HELD_FOR set to the version in users' hands, when Expo next ships a patch
+ * release main should not take until a store build.
  */
 const DURABLE = ['react-native'];
-const HELD_FOR = '0.1.9';
+const HELD_FOR = '0.1.10';
 const HELD: Record<string, string> = {};
 
 /** Whether `version` (x.y.z, any pre-release ignored) comes after `than`. */

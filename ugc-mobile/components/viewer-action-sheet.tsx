@@ -54,6 +54,7 @@ export function ViewerActionSheet({
   onReported,
   onUnlockRemix,
   onSourceRefresh,
+  onPending,
   authReturnTo,
   visible,
 }: {
@@ -71,6 +72,8 @@ export function ViewerActionSheet({
   onReported?: (item: ImmersivePreviewItem) => void;
   onUnlockRemix?: () => void;
   onSourceRefresh: () => void;
+  /** The wait of an action the server answers later (`ViewerActionCallbacks.onPending`). */
+  onPending?: (action: string | null) => void;
   /** Where sign-in comes back to from Report and Block: the screen showing this item. */
   authReturnTo?: string;
   visible: boolean;
@@ -95,6 +98,7 @@ export function ViewerActionSheet({
     onReported,
     onUnlockRemix,
     onSourceRefresh,
+    onPending,
     authReturnTo,
   });
 

@@ -118,6 +118,30 @@ describe('post lifecycle', () => {
       }));
     });
 
+    // Decision D5 (2026-12-04), as the web's policy reads: a recipe stays on offer from a post
+    // shared by link, so leaving public says so, and leaving the link says new unlocks stop.
+    it('says the recipe stays on offer by link, and stops when a link-only post goes private', async () => {
+      const confirm = vi.fn(async () => false);
+
+      await changePostVisibility({ api: { updatePost: vi.fn() }, post: openedRecipe, visibility: 'unlisted', confirm });
+      expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({
+        title: 'Share this post by link only?',
+        message: 'Its recipe comes off the marketplace until the post is public again; buyers keep their unlock. People with the link can still unlock it.',
+      }));
+
+      await changePostVisibility({
+        api: { updatePost: vi.fn() },
+        post: { ...openedRecipe, visibility: 'unlisted' },
+        visibility: 'private',
+        confirm,
+      });
+      expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({
+        title: 'Make this post private?',
+        message: 'Its link stops working, and its recipe cannot be unlocked until you share the post again; buyers keep their unlock.',
+      }));
+      expect(confirm).toHaveBeenCalledTimes(2);
+    });
+
     it('still warns before a delete that the server will ask again', async () => {
       const confirm = vi.fn(async () => false);
 

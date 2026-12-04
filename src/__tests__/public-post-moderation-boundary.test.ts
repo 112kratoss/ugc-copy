@@ -313,6 +313,7 @@ describe('public post detail read', () => {
       viewerUserId: 'viewer-1',
       countryCode: 'IN',
       isNsfw: false,
+      reachedByPostId: true,
     });
 
     useClientFor(postRow({ is_nsfw: true }));

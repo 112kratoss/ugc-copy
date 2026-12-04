@@ -15,6 +15,7 @@ import { ResourceKindRow } from '@/components/resource-kind-row';
 import { CreatorAvatar, IconButton, iconButtonMenuTrigger, Pill, PrimaryButton, SecondaryButton } from '@/components/ui';
 import { SaveHeart } from '@/components/save-heart';
 import { ViewerActionsMenu } from '@/components/viewer-actions-menu';
+import { NO_SIDE_INSETS, type SideInsets } from '@/lib/app-shell-layout';
 import { useAuth } from '@/lib/auth';
 import { copyToClipboard } from '@/lib/copy-to-clipboard';
 import { creatorProfilePress } from '@/lib/creator-profile-opening';
@@ -87,6 +88,7 @@ export function PostDetailsPage({
   parts = Number.POSITIVE_INFINITY,
   remixLoading,
   saveLoading,
+  sideInsets = NO_SIDE_INSETS,
   topInset,
   width,
 }: {
@@ -128,6 +130,12 @@ export function PostDetailsPage({
   parts?: number;
   remixLoading?: boolean;
   saveLoading: boolean;
+  /**
+   * The window's side insets the page spans (W8): its header and text keep
+   * clear of them. None where the page stands inside them already (the reel's
+   * details panel, which takes the right inset itself).
+   */
+  sideInsets?: SideInsets;
   topInset: number;
   width: number;
 }) {
@@ -391,6 +399,7 @@ export function PostDetailsPage({
         item={item}
         onActionsOpen={onActionsOpen}
         onBack={onBack}
+        sideInsets={sideInsets}
         title={getDetailsTitle(item)}
         topInset={topInset}
       />
@@ -399,7 +408,8 @@ export function PostDetailsPage({
         contentContainerStyle={{
           paddingTop: 8,
           paddingBottom: bottomInset + 36,
-          paddingHorizontal: 22,
+          paddingLeft: 22 + sideInsets.left,
+          paddingRight: 22 + sideInsets.right,
           gap: appTheme.spacing.panel,
         }}
         showsVerticalScrollIndicator={false}
@@ -547,14 +557,18 @@ export function PostDetailsPage({
             />
           ) : null}
           <View style={{ flexDirection: 'row', gap: 10 }}>
-            <SecondaryButton
-              disabled={!item.canSave}
-              label={item.isSaved ? 'Saved' : 'Save'}
-              icon={<SaveHeart saved={item.isSaved} size={appTheme.icon.sm} enabled={item.canSave} />}
-              loading={saveLoading}
-              onPress={() => onSave(item)}
-              style={{ flex: 1 }}
-            />
+            {/* A post shared by link takes no saves, so Save is left out as on every other surface
+                (an old save keeps `canSave`, so Saved still takes it back); the buttons left share
+                the row evenly, as they do without Comments. */}
+            {item.canSave ? (
+              <SecondaryButton
+                label={item.isSaved ? 'Saved' : 'Save'}
+                icon={<SaveHeart saved={item.isSaved} size={appTheme.icon.sm} />}
+                loading={saveLoading}
+                onPress={() => onSave(item)}
+                style={{ flex: 1 }}
+              />
+            ) : null}
             <SecondaryButton
               disabled={!item.canShare}
               label="Share"
@@ -622,6 +636,7 @@ function DetailsHeader({
   item,
   onActionsOpen,
   onBack,
+  sideInsets,
   title,
   topInset,
 }: {
@@ -633,6 +648,7 @@ function DetailsHeader({
    */
   onActionsOpen?: () => void;
   onBack?: () => void;
+  sideInsets: SideInsets;
   title: string;
   topInset: number;
 }) {
@@ -642,7 +658,8 @@ function DetailsHeader({
       style={{
         paddingTop: topInset + 4,
         paddingBottom: 6,
-        paddingHorizontal: 12,
+        paddingLeft: 12 + sideInsets.left,
+        paddingRight: 12 + sideInsets.right,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,

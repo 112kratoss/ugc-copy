@@ -524,7 +524,7 @@ describe('route identity policy', () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({ success: true, bundle: { id: 'bundle-1', resources: null } });
-    expect(getPostResourceBundleDetailByPostId).toHaveBeenCalledWith('post-1', { viewerUserId: null, countryCode: null });
+    expect(getPostResourceBundleDetailByPostId).toHaveBeenCalledWith('post-1', { viewerUserId: null, countryCode: null, reachedByPostId: true });
   });
 
   // The proxy admits that read on the route's word that it asks for no one.

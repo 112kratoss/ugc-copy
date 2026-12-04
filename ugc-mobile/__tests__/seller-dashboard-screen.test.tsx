@@ -284,6 +284,11 @@ describe('Your Sales listings', () => {
         visibility: 'private',
         bundle: { status: 'draft', quality: { eligible: false, message: 'Publish a visible public post before listing this recipe in the marketplace.' } },
       }),
+      listing('by-link', {
+        title: 'Link recipe',
+        visibility: 'unlisted',
+        bundle: { quality: { eligible: false, message: 'Publish a visible public post before listing this recipe in the marketplace.' } },
+      }),
     ]);
     const tree = renderScreen();
 
@@ -302,6 +307,13 @@ describe('Your Sales listings', () => {
     expect(chips(row(tree, 'Archived recipe'))).toEqual(['Needs work', 'Archived post']);
     expect(texts(row(tree, 'Archived recipe'))).not.toContain('Published · Public');
     expect(texts(row(tree, 'Archived recipe'))).toContain('Publish a visible public post before listing this recipe in the marketplace.');
+
+    // Decision D5: a recipe on a post shared by link sells from the link. The
+    // listing check is the marketplace's, so the row says where it sells and
+    // holds nothing against it.
+    expect(chips(row(tree, 'Link recipe'))).toEqual([]);
+    expect(texts(row(tree, 'Link recipe'))).toContain('Published · Link only');
+    expect(texts(row(tree, 'Link recipe'))).not.toContain('Publish a visible public post before listing this recipe in the marketplace.');
 
     // A draft is a draft, not "Needs work", but still hears what to fix, as on the web.
     expect(chips(row(tree, 'Draft recipe'))).toEqual([]);

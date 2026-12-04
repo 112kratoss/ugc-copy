@@ -470,9 +470,11 @@ vi.mock('@/lib/server-helpers', () => ({
 
         // The service narrows post visibility per viewer scope; the mock has to
         // honour those filters or an entitlement test proves nothing.
+        const inclusionFilters: Record<string, unknown[]> = {};
         const matchesFilters = () => {
           if (!postRow) return false;
           if (nullFilters.some((column) => postRow?.[column] != null)) return false;
+          if (Object.entries(inclusionFilters).some(([column, values]) => !values.includes(postRow?.[column]))) return false;
           return Object.entries(equalityFilters).every(([column, value]) => postRow?.[column] === value);
         };
 
@@ -480,8 +482,11 @@ vi.mock('@/lib/server-helpers', () => ({
           select() {
             return query;
           },
-          in(column?: string) {
+          in(column?: string, values?: unknown[]) {
             if (column === 'id') readsById = true;
+            // The one read that takes a post shared by link names the
+            // visibilities it accepts; honoured like the equality filters.
+            else if (column && Array.isArray(values)) inclusionFilters[column] = values;
             return query;
           },
           eq(column?: string, value?: unknown) {
@@ -929,6 +934,292 @@ describe('post resource bundle server access', () => {
     expect(detail?.lockedPreview.itemCounts).toMatchObject({
       prompt: 1,
       reference_image: 1,
+    });
+  });
+
+  // Decision D5 (owner, 2026-12-02 and 2026-12-04): a paid recipe on a post
+  // shared by link is unlockable from the link and listed nowhere. The detail
+  // read answers it only to a caller whose request named the post
+  // (`reachedByPostId`), and what an unpurchased link holder gets is what an
+  // unpurchased visitor of a public post gets: the allowlisted fields, never
+  // what the recipe sells.
+  describe('a recipe on a post shared by link', () => {
+    const SOLD = ['Public prompt text', 'Public notes', 'owner-1/generation-references/gen-1/input.png'];
+    const sharedByLink = (overrides: Record<string, unknown> = {}) => {
+      postRow = { ...(postRow as Record<string, unknown>), visibility: 'unlisted', ...overrides };
+      bundleRow = { ...(bundleRow as BundleRow), access_mode: 'paid', price_usd_cents: 900 };
+      // A link-only post's creation is never public.
+      generationRow = { ...generationRow!, is_public: false };
+    };
+
+    it('answers a link holder the locked recipe: the allowlisted fields and nothing it sells', async () => {
+      sharedByLink();
+      const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
+
+      const detail = await getPostResourceBundleDetailByPostId('post-1', { viewerUserId: null, reachedByPostId: true });
+
+      expect(detail).toMatchObject({
+        id: 'bundle-1',
+        accessMode: 'paid',
+        priceUsdCents: 900,
+        viewerCanAccess: false,
+        viewerHasPurchased: false,
+        resources: null,
+        purchasedRevision: null,
+      });
+      expect(detail?.post?.visibility).toBe('unlisted');
+      // The same shape a visitor of a public post is answered, key for key.
+      postRow = { ...(postRow as Record<string, unknown>), visibility: 'public' };
+      const publicDetail = await getPostResourceBundleDetailByPostId('post-1', { viewerUserId: null });
+      expect(Object.keys(detail ?? {}).sort()).toEqual(Object.keys(publicDetail ?? {}).sort());
+      const sent = JSON.stringify(detail);
+      for (const secret of SOLD) expect(sent, secret).not.toContain(secret);
+    });
+
+    it('answers a signed-in link holder who has not bought it the same', async () => {
+      sharedByLink();
+      const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
+
+      const detail = await getPostResourceBundleDetailByPostId('post-1', { viewerUserId: 'viewer-1', reachedByPostId: true });
+
+      expect(detail).toMatchObject({ viewerCanAccess: false, resources: null });
+      const sent = JSON.stringify(detail);
+      for (const secret of SOLD) expect(sent, secret).not.toContain(secret);
+    });
+
+    // Every caller that did not name the post: the marketplace's detail by a
+    // recipe or asset id, a list, a creation id. As before D5.
+    it('answers no recipe to a read that did not name the post', async () => {
+      sharedByLink();
+      const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
+
+      await expect(getPostResourceBundleDetailByPostId('post-1', { viewerUserId: null })).resolves.toBeNull();
+      await expect(getPostResourceBundleDetailByPostId('post-1', { viewerUserId: 'viewer-1' })).resolves.toBeNull();
+      await expect(getPostResourceBundleDetailByPostId('post-1', { viewerUserId: null, reachedByPostId: false })).resolves.toBeNull();
+    });
+
+    it.each([
+      ['a private post', { visibility: 'private' }],
+      ['an archived post', { archived_at: '2026-12-01T00:00:00.000Z' }],
+      ['a post hidden in review', { review_status: 'hidden' }],
+      ['a post flagged for review', { review_status: 'flagged' }],
+    ])('answers no recipe on %s, even by its post id', async (_name, overrides) => {
+      sharedByLink(overrides);
+      const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
+
+      await expect(getPostResourceBundleDetailByPostId('post-1', { viewerUserId: 'viewer-1', reachedByPostId: true }))
+        .resolves.toBeNull();
+    });
+
+    it('answers no recipe that is still a draft', async () => {
+      sharedByLink();
+      bundleRow = { ...(bundleRow as BundleRow), status: 'draft' };
+      const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
+
+      await expect(getPostResourceBundleDetailByPostId('post-1', { viewerUserId: 'viewer-1', reachedByPostId: true }))
+        .resolves.toBeNull();
+    });
+
+    // The post page reads "no recipe" from a null and then shows the post's
+    // stored prompt, so a failed read of the post must not read as none.
+    it('fails rather than answer no recipe when its post cannot be read', async () => {
+      sharedByLink();
+      postListReadError = { code: 'XX000', message: 'temporary database failure' };
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
+
+        await expect(getPostResourceBundleDetailByPostId('post-1', { viewerUserId: null, isNsfw: false, reachedByPostId: true }))
+          .rejects.toMatchObject({ message: 'temporary database failure' });
+      } finally {
+        consoleError.mockRestore();
+      }
+    });
+
+    it('opens for its buyer, and keeps opening after the post goes private', async () => {
+      sharedByLink();
+      viewerHasPurchased = true;
+      const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
+
+      const bought = await getPostResourceBundleDetailByPostId('post-1', { viewerUserId: 'viewer-1', reachedByPostId: true });
+      expect(bought).toMatchObject({ viewerCanAccess: true, viewerHasPurchased: true });
+      expect(JSON.stringify(bought?.resources)).toContain('Public prompt text');
+
+      // Private again, its recipe a draft: no new sale, and the buyer keeps it,
+      // from their library (which names no post) as from the post.
+      postRow = { ...(postRow as Record<string, unknown>), visibility: 'private' };
+      bundleRow = { ...(bundleRow as BundleRow), status: 'draft' };
+      const kept = await getPostResourceBundleDetailByPostId('post-1', { viewerUserId: 'viewer-1' });
+      expect(kept).toMatchObject({ viewerCanAccess: true, viewerHasPurchased: true });
+      viewerHasPurchased = false;
+      await expect(getPostResourceBundleDetailByPostId('post-1', { viewerUserId: 'viewer-2', reachedByPostId: true }))
+        .resolves.toBeNull();
+    });
+
+    // Review of PR 1031, finding 4: the three buy services were tested with the
+    // withheld check mocked, so nothing ran a buy through the read that decides
+    // it. Here each route runs its own `isPostResourceBundleBuyWithheld` and
+    // that runs this file's detail read; only the steps that move money or
+    // record a sale are stood in for, and counted.
+    describe('bought from the link, through the check each buy route runs', () => {
+      const WITHHELD: Array<[string, Record<string, unknown>]> = [
+        ['private', { visibility: 'private' }],
+        ['archived', { archived_at: '2026-12-01T00:00:00.000Z' }],
+        ['hidden in review', { review_status: 'hidden' }],
+        ['mature, and the buyer has not revealed it', { is_nsfw: true }],
+      ];
+
+      // The fixture's service client, with the rate limit answered and the
+      // RPCs that would sell the recipe answered and counted.
+      const buyClient = async (answers: Record<string, unknown> = {}) => {
+        const { createServiceClient } = await import('@/lib/server-helpers');
+        const base = createServiceClient() as unknown as {
+          rpc: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+        };
+        const sold: string[] = [];
+        const client = {
+          ...base,
+          async rpc(name: string, args: Record<string, unknown>) {
+            if (name === 'check_backend_rate_limit') {
+              return { data: { allowed: true, limit: 20, remaining: 19, retryAfterSeconds: 0 }, error: null };
+            }
+            if (name in answers) {
+              sold.push(name);
+              return { data: answers[name], error: null };
+            }
+            return base.rpc(name, args);
+          },
+        };
+        return { client: client as never, sold };
+      };
+
+      const claimFree = async () => {
+        bundleRow = { ...(bundleRow as BundleRow), access_mode: 'free', price_usd_cents: 0 };
+        const { client, sold } = await buyClient({
+          unlock_free_post_resource_bundle: { status: 'completed', bundle_id: 'bundle-1', owner_user_id: 'owner-1' },
+        });
+        const { unlockFreePostResourceBundleForRoute } = await import('@/lib/post-resource-bundle-free-unlock-service');
+        const result = await unlockFreePostResourceBundleForRoute({
+          adminSupabase: client,
+          postId: 'post-1',
+          buyerUserId: 'viewer-1',
+          notifyPostResourceUnlockCompleted: vi.fn(async () => undefined) as never,
+          invalidateMarketplaceResourceListCache: vi.fn(),
+        });
+        return { result, sold };
+      };
+
+      const orderByCard = async () => {
+        // The quote is the first step past the check; answered as already
+        // owned, the route ends there with no provider order.
+        const { client, sold } = await buyClient({ get_post_resource_bundle_cash_quote: { status: 'already_owned' } });
+        const createRazorpayOrder = vi.fn();
+        const { createPostResourceBundleOrderForRoute } = await import('@/lib/post-resource-bundle-order-service');
+        const result = await createPostResourceBundleOrderForRoute({
+          adminSupabase: client,
+          postId: 'post-1',
+          buyerUserId: 'viewer-1',
+          countryHeader: null,
+          readBody: async () => ({ clientIntentKey: 'intent-1' }),
+          createRazorpayOrder: createRazorpayOrder as never,
+        });
+        return { result, sold, createRazorpayOrder };
+      };
+
+      const unlockWithCredits = async () => {
+        const { client } = await buyClient();
+        const spend = vi.fn(async () => ({ success: true }));
+        const { postResourceBundleCreditUnlockRouteResponse } = await import('@/lib/credit-unlock-route-adapter-service');
+        const response = await postResourceBundleCreditUnlockRouteResponse({
+          context: { params: Promise.resolve({ postId: 'post-1' }) },
+          request: new Request('http://localhost/api/posts/post-1/resource-bundle/unlock-with-credits', {
+            method: 'POST',
+            headers: { authorization: 'Bearer private-token' },
+          }),
+          dependencies: {
+            createServiceClient: () => client,
+            createUserClient: () => ({
+              auth: { getUser: async () => ({ data: { user: { id: 'viewer-1' } }, error: null }) },
+            }) as never,
+            enforceBackendRateLimit: vi.fn(async () => ({
+              allowed: true, limit: 20, remaining: 19, retryAfterSeconds: 0, resetAt: '2026-12-04T00:00:00.000Z',
+            })),
+            unlockPostResourceBundleWithCredits: spend as never,
+            runAfterResponse: () => undefined,
+          },
+        });
+        return { response, spend };
+      };
+
+      it('gives a free recipe to a link holder who claims it', async () => {
+        sharedByLink();
+        const { result, sold } = await claimFree();
+
+        expect(result).toMatchObject({ ok: true, body: { success: true, free: true } });
+        expect(sold).toEqual(['unlock_free_post_resource_bundle']);
+      });
+
+      it.each(WITHHELD)('gives no free recipe from a link-only post that is %s', async (_state, overrides) => {
+        sharedByLink(overrides);
+        const { result, sold } = await claimFree();
+
+        expect(result).toEqual({ ok: false, status: 404, body: { error: 'Unlock not found.' } });
+        expect(sold).toEqual([]);
+      });
+
+      it('takes a link holder’s card order as far as its quote', async () => {
+        sharedByLink();
+        const { result, sold } = await orderByCard();
+
+        expect(sold).toEqual(['get_post_resource_bundle_cash_quote']);
+        expect(result).toMatchObject({ ok: true });
+      });
+
+      it.each(WITHHELD)('quotes no card order on a link-only post that is %s', async (_state, overrides) => {
+        sharedByLink(overrides);
+        const { result, sold, createRazorpayOrder } = await orderByCard();
+
+        expect(result).toEqual({ ok: false, status: 404, body: { error: 'Unlock not found.' } });
+        expect(sold).toEqual([]);
+        expect(createRazorpayOrder).not.toHaveBeenCalled();
+      });
+
+      it('spends a link holder’s credits on the recipe', async () => {
+        sharedByLink();
+        const { response, spend } = await unlockWithCredits();
+
+        expect(response.status).toBe(200);
+        expect(spend).toHaveBeenCalledWith(expect.objectContaining({ postId: 'post-1', userId: 'viewer-1' }));
+      });
+
+      it.each(WITHHELD)('spends no credits on a link-only post that is %s', async (_state, overrides) => {
+        sharedByLink(overrides);
+        const { response, spend } = await unlockWithCredits();
+
+        expect(response.status).toBe(404);
+        await expect(response.json()).resolves.toEqual({ error: 'Post unlock not found.' });
+        expect(spend).not.toHaveBeenCalled();
+      });
+
+      // A buy names its post, and that alone is what reaches a link-only
+      // recipe: the same check asked without it finds no recipe to sell.
+      it('is what the check’s own read of the post id opens, and nothing else', async () => {
+        sharedByLink();
+        const { client } = await buyClient();
+        const { isPostResourceBundleBuyWithheld } = await import('@/lib/marketplace-viewer-filter');
+        const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
+
+        await expect(isPostResourceBundleBuyWithheld({ adminSupabase: client, buyerUserId: 'viewer-1', postId: 'post-1' }))
+          .resolves.toBe(false);
+        await expect(isPostResourceBundleBuyWithheld(
+          { adminSupabase: client, buyerUserId: 'viewer-1', postId: 'post-1' },
+          {
+            getPostResourceBundleDetailByPostId: (postId, options) => (
+              getPostResourceBundleDetailByPostId(postId, { ...options, reachedByPostId: false })
+            ),
+          },
+        )).resolves.toBe(true);
+      });
     });
   });
 

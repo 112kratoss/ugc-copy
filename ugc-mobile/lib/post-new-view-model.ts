@@ -36,7 +36,7 @@ import {
   recipeKeepsPromptPrivate,
   suggestCreationPostTitle,
 } from '@/lib/post-publish-policy/post-publish-policy';
-import type { PostVisibilityChoice } from '@/lib/post-publish-policy/post-visibility';
+import { LINK_ONLY_RECIPE_NOTICE, type PostVisibilityChoice } from '@/lib/post-publish-policy/post-visibility';
 // One rule with the server and the web composer: the exact prompt's item, the
 // lock, and which saved inputs a creation's recipe is offered (#677's review).
 import {
@@ -685,7 +685,7 @@ export function buildSuggestedRecipePreview(
   return `Includes ${listed}.`;
 }
 
-function getSuggestedRecipePreview(draft: PostComposerDraft, generation: GenerationListItem | null | undefined) {
+export function getSuggestedRecipePreview(draft: PostComposerDraft, generation: GenerationListItem | null | undefined) {
   return buildSuggestedRecipePreview(draft.resource.cards ?? [], {
     creationReferences: willAttachGenerationReferences(generation, draft),
   });
@@ -2164,9 +2164,14 @@ export function getPostComposerPreviewStatusLabel(
   draft: PostComposerDraft,
   selectedGeneration?: GenerationListItem | null
 ) {
+  if (draft.resource.accessMode !== 'none' && draft.visibility === 'unlisted') {
+    // On offer from the link, in no list (decision D5).
+    return LINK_ONLY_RECIPE_NOTICE;
+  }
+
   if (draft.resource.accessMode !== 'none' && draft.visibility !== 'public') {
-    // The server keeps a recipe on an unlisted or private post as a draft.
-    return 'This recipe saves as a draft until the post is public.';
+    // The server keeps a recipe on a private post as a draft.
+    return 'This recipe saves as a draft until the post is public or shared by link.';
   }
 
   if (draft.resource.accessMode === 'paid') {

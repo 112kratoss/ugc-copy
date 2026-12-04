@@ -14,7 +14,6 @@ import {
   Pressable,
   Share,
   Text,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,6 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CommentsSheet } from '@/components/comments-sheet';
 import { FeedLoadMoreErrorFooter } from '@/components/feed-pagination-footer';
 import { MediaZoomSurface } from '@/components/media-zoom';
+import { SideInsetArea } from '@/components/side-inset-area';
 import { ProfileFeedCardView } from '@/components/profile-feed-card';
 import { IconButton, SecondaryButton, StatusBlock } from '@/components/ui';
 import { ViewerActionSheet } from '@/components/viewer-action-sheet';
@@ -78,6 +78,7 @@ import { useNextFeedPageRequest } from '@/lib/use-next-feed-page-request';
 import { useProfileLibrarySource } from '@/lib/use-profile-library-source';
 import { useProfileMediaRevalidation } from '@/lib/use-profile-media-revalidation';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
+import { useContentFrame } from '@/lib/use-content-frame';
 import { applyPostVisibilityToCaches } from '@/lib/viewer-media-cache';
 import type { AppleZoomOpen } from '@/lib/apple-zoom';
 
@@ -149,7 +150,8 @@ export function ProfileMediaFeedScreen() {
   const libraryOwnerId = user?.id ?? (isGuest && libraryName === 'Creations' ? identityUserId ?? undefined : undefined);
   const queryClient = useQueryClient();
   const isFocused = useIsFocused();
-  const { width } = useWindowDimensions();
+  // The room between the window's side insets, where the column is centred.
+  const { width } = useContentFrame();
   const insets = useSafeAreaInsets();
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
@@ -161,6 +163,11 @@ export function ProfileMediaFeedScreen() {
   const [commentsOpenItemId, setCommentsOpenItemId] = useState<string | null>(null);
   const [commentsReplyToId, setCommentsReplyToId] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  // The creations whose link is being made (`onPending`), apart from `pendingAction`, which a
+  // visibility change owns: each one's Publish spins, and every card's buttons grey until the
+  // last of them is answered. A second Share link, or a visibility change, ends neither wait.
+  const [linkPendingIds, setLinkPendingIds] = useState<readonly string[]>([]);
+  const feedPendingAction = pendingAction ?? (linkPendingIds.length ? 'share-link' : null);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   // An audio creation scrolled right off the screen has no control left to stop
   // it with. Left alone it played on until the list reused its row, at no point
@@ -643,12 +650,19 @@ export function ProfileMediaFeedScreen() {
       if (cards.every((card) => card.id === item.id)) leaveFeed();
     },
     onSourceRefresh: () => void library.refetch(),
+    onPending: (action) => {
+      setLinkPendingIds((ids) => {
+        const others = ids.filter((id) => id !== item.id);
+        return action ? [...others, item.id] : others;
+      });
+    },
     authReturnTo,
   });
 
   return (
     <ViewerActionsMenuProvider callbacksFor={actionCallbacksFor}>
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    {/* The bar and the column stand between the window's side insets (W8). */}
+    <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <FeedTopBar title={libraryName} topInset={topInset} />
       {landing.phase === 'failed' ? (
         <FeedNotice
@@ -683,7 +697,7 @@ export function ProfileMediaFeedScreen() {
             : card.sourceUnavailable
               ? 'unavailable'
               : card.item.mediaKind ?? 'image'}
-        extraData={{ activeVideoId, isFocused, pendingAction }}
+        extraData={{ activeVideoId, isFocused, feedPendingAction, linkPendingIds }}
         maintainVisibleContentPosition={{ disabled: true }}
         onLoad={() => {
           setListReady(true);
@@ -731,7 +745,8 @@ export function ProfileMediaFeedScreen() {
             showActiveVideo={isFocused && activeVideoId === card.id}
             screenFocused={isFocused}
             mediaWatchdog={isFocused}
-            pendingAction={pendingAction}
+            pendingAction={feedPendingAction}
+            pendingItemAction={linkPendingIds.includes(card.id) ? 'share-link' : null}
             onOpen={(zoom) => openItem(card.item, { zoom })}
             onReadMore={() => openItem(card.item, {
               initialPage: 'details',
@@ -748,7 +763,7 @@ export function ProfileMediaFeedScreen() {
           place={openingCardStand.place}
           cardWidth={cardWidth}
           horizontalPadding={horizontalPadding}
-          pendingAction={pendingAction}
+          pendingAction={feedPendingAction}
           leaving={landing.phase === 'landed'}
           landedTop={openedCardLandedTop}
           onLeft={handOverOpeningCard}
@@ -793,7 +808,7 @@ export function ProfileMediaFeedScreen() {
           visible={commentsOpenItemId === commentsItem.id}
         />
       ) : null}
-    </View>
+    </SideInsetArea>
     </ViewerActionsMenuProvider>
   );
 }
@@ -1029,12 +1044,14 @@ function FeedShell({
   children: React.ReactNode;
 }) {
   const theme = useAppTheme();
+  // The loading, error, missing and empty states' root: inside the side insets,
+  // as the feed's own root is (review of #1034, finding 1).
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <FeedTopBar title={title} topInset={topInset} />
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: bottomInset, paddingHorizontal: 24 }}>
         {children}
       </View>
-    </View>
+    </SideInsetArea>
   );
 }

@@ -22,9 +22,13 @@ function resolvePressableStyle(style: unknown) {
 
 const routerState = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), canGoBack: vi.fn(() => false) }));
 const navigationState = vi.hoisted(() => ({ dispatch: vi.fn(), setOptions: vi.fn() }));
+// What the screen last told the navigator about leaving: whether Back is stopped, and its question.
+const preventRemoveState = vi.hoisted(() => ({
+  calls: [] as Array<{ prevent: boolean; ask: (event: { data: { action: unknown } }) => void }>,
+}));
 const alertState = vi.hoisted(() => ({ alert: vi.fn() }));
 const storageState = vi.hoisted(() => ({ values: new Map<string, string>() }));
-const paramsState = vi.hoisted(() => ({ params: {} as { generationId?: string; postId?: string; focus?: string; shareAfterPublish?: string } }));
+const paramsState = vi.hoisted(() => ({ params: {} as { generationId?: string; postId?: string; focus?: string; shareAfterPublish?: string; from?: string } }));
 const shareState = vi.hoisted(() => ({
   share: vi.fn(async () => ({ action: 'sharedAction' })),
   sharedAction: 'sharedAction',
@@ -137,7 +141,9 @@ vi.mock('@/lib/navigation-hooks', async () => {
   const { createContext } = await import('react');
   return {
     useNavigation: () => navigationState,
-    usePreventRemove: vi.fn(),
+    usePreventRemove: (prevent: boolean, ask: (event: { data: { action: unknown } }) => void) => {
+      preventRemoveState.calls.push({ prevent, ask });
+    },
     // The media row locks the navigator's swipe-back while a card is held, and
     // reads the navigator off this context so a card rendered outside one is
     // inert rather than throwing.
@@ -341,6 +347,8 @@ import NewPostScreen from '../app/post/new';
 import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import { postCreateKeyAfterFailure } from '@/lib/post-create-key';
 import { saveMayHaveConsumedUploads } from '@/lib/post-composer-media-recovery';
+import { startCreationCardDraft } from '@/lib/creation-publish-card';
+import type { GenerationListItem } from '../lib/types';
 import { ApiError } from '../lib/api-client';
 import { pickMediaList, pickResourceDocument, pickResourcePhotos, uploadPickedMedia, uploadResourceDocument } from '@/lib/media';
 import {
@@ -461,6 +469,7 @@ describe('mobile external post composer', () => {
 
   beforeEach(() => {
     paramsState.params = { generationId: 'gen-1' };
+    preventRemoveState.calls.length = 0;
     routerState.push.mockClear();
     routerState.replace.mockClear();
     routerState.back.mockClear();
@@ -1618,6 +1627,80 @@ describe('mobile external post composer', () => {
       generationState.item = { ...generationItem, model: 'pixverse-v6' };
       const tree = await renderScreen();
       expect(madeWithSummary(tree)).toBe('Magic Booklet · PixVerse V6');
+    });
+
+    // The creator's publish card (two-pane windows) hands its draft to the composer through
+    // "More options": the composer opens on it, and it is the card's typing either way out.
+    describe('a draft handed over from the creator’s publish card', () => {
+      const DRAFTS_KEY = 'magicbooklet.post.drafts.v1';
+      const kept = () => JSON.parse(storageState.values.get(DRAFTS_KEY) ?? '{}')['user-123:generation:gen-1'] as
+        { draft: { title: string }; step: string } | undefined;
+      const stopsBack = () => preventRemoveState.calls.at(-1)?.prevent;
+      const pause = (ms: number) => renderer.act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+      const openHandedOver = async () => {
+        paramsState.params = { generationId: 'gen-1', from: 'creator-card' };
+        storageState.values.set(DRAFTS_KEY, JSON.stringify({
+          'user-123:generation:gen-1': {
+            draft: { ...startCreationCardDraft(generationItem as unknown as GenerationListItem), title: 'Typed on the card' },
+            step: 'details',
+            updatedAt: new Date().toISOString(),
+          },
+        }));
+        const tree = await renderScreen();
+        await pause(0);
+        return tree;
+      };
+      const title = (tree: renderer.ReactTestRenderer) => findTextInputByPlaceholder(tree.root, 'What is this creation about?');
+
+      it('opens on it with nothing to leave behind: Back asks no question and the draft stays kept', async () => {
+        const tree = await openHandedOver();
+
+        expect(title(tree).props.value).toBe('Typed on the card');
+        expect(collectText(tree.root)).not.toContain('Draft restored');
+        expect(stopsBack()).toBe(false);
+        // Past the composer's own save, a moment after it opened.
+        await pause(700);
+        expect(stopsBack()).toBe(false);
+        expect(kept()?.draft.title).toBe('Typed on the card');
+      });
+
+      it('asks before leaving a change made here, and Discard keeps what was typed on the card', async () => {
+        const tree = await openHandedOver();
+        renderer.act(() => title(tree).props.onChangeText('Changed in the composer'));
+        expect(stopsBack()).toBe(true);
+        await pause(700);
+        expect(kept()?.draft.title).toBe('Changed in the composer');
+
+        alertState.alert.mockClear();
+        navigationState.dispatch.mockClear();
+        renderer.act(() => preventRemoveState.calls.at(-1)!.ask({ data: { action: { type: 'GO_BACK' } } }));
+        expect(alertState.alert).toHaveBeenLastCalledWith('Leave this post?', undefined, expect.any(Array));
+        const buttons = alertState.alert.mock.calls.at(-1)?.[2] as Array<{ text: string; onPress?: () => void }>;
+        await renderer.act(async () => {
+          buttons.find((button) => button.text === 'Discard changes')?.onPress?.();
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+
+        expect(navigationState.dispatch).toHaveBeenCalledWith({ type: 'GO_BACK' });
+        expect(kept()?.draft.title).toBe('Typed on the card');
+        // Nothing the composer still had waiting writes its change back.
+        await pause(700);
+        expect(kept()?.draft.title).toBe('Typed on the card');
+      });
+
+      it('keeps a change made here when the leave sheet is answered Save draft', async () => {
+        const tree = await openHandedOver();
+        renderer.act(() => title(tree).props.onChangeText('Changed in the composer'));
+
+        alertState.alert.mockClear();
+        renderer.act(() => preventRemoveState.calls.at(-1)!.ask({ data: { action: { type: 'GO_BACK' } } }));
+        const buttons = alertState.alert.mock.calls.at(-1)?.[2] as Array<{ text: string; onPress?: () => void }>;
+        await renderer.act(async () => {
+          buttons.find((button) => button.text === 'Save draft')?.onPress?.();
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        expect(kept()?.draft.title).toBe('Changed in the composer');
+      });
     });
 
     it('takes the creation’s row over the one a draft kept by an older build holds', async () => {

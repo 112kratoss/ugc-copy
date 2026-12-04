@@ -219,6 +219,10 @@ vi.mock('@/lib/viewer-actions', () => ({
 }));
 
 import { CreatorProfileScreen } from '@/components/creator-profile-screen';
+import { AppShellContext } from '@/lib/app-shell-context';
+import { appShellFor } from '@/lib/app-shell-layout';
+import { CREATOR_GRID_GAP } from '@/lib/profile-grid-layout';
+import { SideInsetsContext } from '@/lib/side-insets-context';
 
 function post(id: string, creatorId = 'creator-1'): ShowcaseFeedItem {
   return {
@@ -559,6 +563,22 @@ describe('the grid by the window', () => {
   };
   const readableColumns = (tree: renderer.ReactTestRenderer) => byType(tree, 'view')
     .filter((node) => node.props.style?.maxWidth === 640);
+  // What stands in the grid's frame: padded to the tiles' outer edges and nothing else.
+  const framedRows = (tree: renderer.ReactTestRenderer) => byType(tree, 'view').filter((node) => {
+    const style = node.props.style as Record<string, unknown> | undefined;
+    return style !== undefined && !Array.isArray(style) && Object.keys(style).length === 1 && style.paddingHorizontal === CREATOR_GRID_GAP / 2;
+  });
+  async function renderBeside(queryClient: QueryClient, window: { width: number; height: number }) {
+    mocks.width = window.width;
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(screen(queryClient, (node) => (
+        <AppShellContext.Provider value={appShellFor(window)}>{node}</AppShellContext.Provider>
+      )));
+    });
+    await settle();
+    return tree;
+  }
 
   it('draws a phone two columns on a page of 430 at most, the header across it', async () => {
     mocks.api.getCreatorProfile.mockResolvedValue(creatorPage());
@@ -570,9 +590,10 @@ describe('the grid by the window', () => {
     expect(span('tabs')).toBe(2);
     expect(span('post')).toBeUndefined();
     expect(readableColumns(tree)).toHaveLength(0);
+    expect(framedRows(tree)).toHaveLength(0);
   });
 
-  it('spans an unfolded window with three columns, the header and tabs in the readable column', async () => {
+  it('spans an unfolded window with three columns, the header and tabs in the grid\'s frame', async () => {
     mocks.width = 701;
     mocks.api.getCreatorProfile.mockResolvedValue(creatorPage());
     const tree = await renderScreen(newQueryClient());
@@ -582,9 +603,32 @@ describe('the grid by the window', () => {
     expect(span('header')).toBe(3);
     expect(span('tabs')).toBe(3);
     expect(span('post')).toBeUndefined();
-    // The header's card and the tabs, each centred in 640.
-    expect(readableColumns(tree)).toHaveLength(2);
-    expect(readableColumns(tree)[0].props.style).toMatchObject({ width: '100%', alignSelf: 'center' });
+    // The header's card and the tabs stand on the tiles' outer edges: one frame (W7).
+    expect(readableColumns(tree)).toHaveLength(0);
+    expect(framedRows(tree)).toHaveLength(2);
+  });
+
+  it('lays out the room beside the sidebar of a tablet held sideways, the card and the grid on one frame', async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue({ ...creatorPage(), profile: { ...creatorPage().profile, bio: 'Makes moody portraits.' } });
+    const tree = await renderBeside(newQueryClient(), { width: 1280, height: 800 });
+
+    // 1,280 less the sidebar's 216: five columns, where the window would hold six.
+    expect(mocks.list.numColumns).toBe(5);
+    expect(mocks.list.style?.maxWidth).toBeUndefined();
+    expect(readableColumns(tree)).toHaveLength(0);
+    expect(framedRows(tree)).toHaveLength(2);
+    // The bio keeps a readable line across the wide card.
+    expect(byType(tree, 'text').find((node) => node.props.children === 'Makes moody portraits.')?.props.style)
+      .toMatchObject({ maxWidth: 640 });
+  });
+
+  it('keeps the wider grid in a room under 600 beside the sidebar of a tablet held upright', async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage());
+    await renderBeside(newQueryClient(), { width: 800, height: 1280 });
+
+    // 800 less 216 is 584, a compact width, but the window is a tablet's: three columns, not a phone's two.
+    expect(mocks.list.numColumns).toBe(3);
+    expect(mocks.list.style?.maxWidth).toBeUndefined();
   });
 
   // C4 (2026-12-03): FlashList's own correction lost the reader's place on a
@@ -806,16 +850,16 @@ describe('a page opened from a post of theirs', () => {
     const tree = await renderScreen(newQueryClient());
 
     expect(byType(tree, 'creator-profile-skeleton')).toHaveLength(1);
-    expect(byType(tree, 'creator-profile-skeleton')[0].props).toMatchObject({ columns: 2, readableMaxWidth: null });
+    expect(byType(tree, 'creator-profile-skeleton')[0].props).toEqual({ columns: 2 });
     expect(texts(tree)).not.toContain('@luna');
   });
 
-  it("draws an unfolded window's skeleton in the page's columns, its header in the readable column", async () => {
+  it("draws an unfolded window's skeleton in the page's columns", async () => {
     mocks.width = 701;
     heldRead();
     const tree = await renderScreen(newQueryClient());
 
-    expect(byType(tree, 'creator-profile-skeleton')[0].props).toMatchObject({ columns: 3, readableMaxWidth: 640 });
+    expect(byType(tree, 'creator-profile-skeleton')[0].props).toEqual({ columns: 3 });
   });
 
   it('says what failed in place of the header it drew when the read fails', async () => {
@@ -1008,5 +1052,41 @@ describe('the tool a post was made with', () => {
       row.props.onPress();
     });
     expect(mocks.router.push).toHaveBeenCalledWith({ pathname: '/(tabs)/showcase', params: { tool: 'magicbooklet' } });
+  });
+});
+
+// W8, and the review of #1032 (finding 3): the page's paddings were held by nothing.
+describe("the creator page and the window's side insets", () => {
+  const rootStyle = (tree: renderer.ReactTestRenderer) => {
+    const roots = byType(tree, 'view').filter((node) => {
+      const style = node.props.style as Record<string, unknown> | undefined;
+      return style?.flex === 1 && style !== undefined && 'paddingRight' in style;
+    });
+    expect(roots.length).toBeGreaterThan(0);
+    return roots[0].props.style as Record<string, unknown>;
+  };
+
+  async function renderInsideInsets(queryClient: QueryClient) {
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(screen(queryClient, (node) => (
+        <SideInsetsContext.Provider value={{ left: 0, right: 84 }}>{node}</SideInsetsContext.Provider>
+      )));
+    });
+    await settle();
+    return tree;
+  }
+
+  it('stands the page inside them, and spans the window without them', async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage());
+    expect(rootStyle(await renderScreen(newQueryClient()))).toMatchObject({ paddingLeft: 0, paddingRight: 0 });
+    expect(rootStyle(await renderInsideInsets(newQueryClient()))).toMatchObject({ paddingLeft: 0, paddingRight: 84 });
+  });
+
+  it('stands a page that cannot be drawn inside them too', async () => {
+    mocks.api.getCreatorProfile.mockRejectedValue(new ApiError('Creator not found.', 404));
+    const tree = await renderInsideInsets(newQueryClient());
+    expect(byType(tree, 'status-block').map((node) => node.props.title)).toEqual(['Creator not found']);
+    expect(rootStyle(tree)).toMatchObject({ paddingLeft: 0, paddingRight: 84 });
   });
 });

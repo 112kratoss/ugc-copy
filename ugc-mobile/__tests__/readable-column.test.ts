@@ -189,7 +189,11 @@ describe('the feed picture cap', () => {
   it("stands Home's column beside the context rail by the place, and mounts the rail only in two panes", () => {
     const dashboard = source('components/home-dashboard.tsx');
     expect(dashboard).toContain('const panes = homePanes(width, frameHeight);');
-    expect(dashboard).toContain('const place = homeColumnPlace(column, width, panes, railDrawn);');
+    // The pair's place holds while the thread stands in the rail's place, its
+    // exit included, drawn rail or not: the column never moves as the thread
+    // opens, nor back across it as it leaves (W4, and its review's finding 5).
+    expect(dashboard).toContain('const threadHoldsPlace = commentsBeside || (commentsPanel && commentsPanelShowing);');
+    expect(dashboard).toContain('const place = homeColumnPlace(column, width, panes, railDrawn || threadHoldsPlace);');
     // Every part of the column is padded by the place, left and right: a
     // symmetric margin would centre a part in the frame, under the rail.
     expect(dashboard).not.toMatch(/paddingHorizontal: columnPadding\b/);
@@ -205,11 +209,12 @@ describe('the feed picture cap', () => {
     expect(dashboard.match(/<FeedLoadMoreErrorFooter\b|<FeedEndFooter\b|<ActivityIndicator\b/g)).toHaveLength(3);
     expect(dashboard).toMatch(/const feedFooter = feedQuery\.isFetchingNextPage \? \(/);
     // A phone never runs the rail's readers: it is mounted in two panes alone.
-    expect(dashboard).toMatch(/\{panes\.panes === 2 \? \(\s*<View[^>]*>\s*<HomeContextRail/);
+    expect(dashboard).toMatch(/\{panes\.panes === 2 \? \(\s*<HomeRailSlot[^>]*>\s*<HomeContextRail/);
     expect(dashboard.match(/<HomeContextRail\b/g)).toHaveLength(1);
-    // What floats over the feed floats over its column beside a drawn rail.
-    expect(dashboard).toContain('left: railShown ? place.left : 0,');
-    expect(dashboard).toContain('right: railShown ? place.right : 0,');
+    // What floats over the feed floats over its column beside a drawn rail or the thread.
+    expect(dashboard).toContain('const columnBeside = railShown || threadHoldsPlace;');
+    expect(dashboard).toContain('left: columnBeside ? place.left : 0,');
+    expect(dashboard).toContain('right: columnBeside ? place.right : 0,');
     const rail = source('components/home-context-rail.tsx');
     // A pane of its own, which leaves the status bar's tap to the feed.
     expect(rail).toContain('scrollsToTop={false}');
@@ -218,6 +223,26 @@ describe('the feed picture cap', () => {
     // (#1025's review, finding 7; `home-context-rail.test.tsx` hears it).
     expect(rail).not.toContain('role="region"');
     expect(rail).toContain('accessibilityLabel={spokenTitle(title, first)}');
+  });
+
+  it("opens Home's comments in the rail's place in two panes, one thread in either presentation (W4)", () => {
+    const dashboard = source('components/home-dashboard.tsx');
+    // One host for the thread, the panel's and the sheet's, so a fold keeps it.
+    expect(dashboard.match(/<HomeCommentsPane\b/g)).toHaveLength(1);
+    expect(dashboard).not.toContain('<CommentsSheet');
+    expect(dashboard).toContain('place={homeCommentsPlace(panes, topInset)}');
+    const pane = source('components/home-comments-pane.tsx');
+    // The thread is the comments sheet's own component, never a second one.
+    expect(pane.match(/<PostComments\b/g)).toHaveLength(1);
+    expect(pane).toContain("presentation={panel ? 'panel' : 'sheet'}");
+    // Named by its first heading, as the rail is; `region` has no trait on iOS.
+    expect(pane).not.toContain('role="region"');
+    expect(pane).toContain('accessibilityRole="header"');
+    expect(pane).toContain('accessibilityLabel={`Comments on ${title}`}');
+    // Never a Modal: the panel is a view in Home's window, the sheet is hosted at the root.
+    expect(pane).not.toMatch(/\bModal\b/);
+    // Profile's media feed keeps the sheet (a two-pane panel there is W7's or W6's).
+    expect(source('components/profile-media-feed.tsx')).toContain('<CommentsSheet');
   });
 });
 
@@ -287,7 +312,10 @@ describe('screens in the readable column', () => {
     const ui = source('components/ui.tsx');
     const screen = ui.slice(ui.indexOf('export function Screen('), ui.indexOf('/** A display role'));
     expect(screen).toContain('const sidePadding = appTheme.spacing.screen + column.inset;');
-    expect(screen.match(/paddingHorizontal: sidePadding,/g)).toHaveLength(2);
+    // At both sides, and the window's side insets with it on a screen that spans the window (W8).
+    expect(screen.match(/\.\.\.sidePaddings,/g)).toHaveLength(2);
+    expect(screen).toContain('const sidePaddings = useScreenSidePadding(sidePadding);');
+    expect(source('lib/app-shell-layout.ts')).toContain('? { paddingHorizontal: base }\n    : { paddingLeft: base + sides.left, paddingRight: base + sides.right };');
     expect(screen).not.toContain('paddingHorizontal: appTheme.spacing.screen,');
     for (const page of ['app/settings.tsx', 'app/invite.tsx']) expect(source(page), page).toContain('<Screen');
   });
@@ -301,13 +329,14 @@ describe('screens in the readable column', () => {
     const create = source('components/media-creation-screen.tsx');
     // The page's layout comes from Create's own rule, which on one pane is the readable column
     // (`createLayout`, held to it for every compact and medium window in create-pane-layout.test).
-    expect(create).toContain('const layout = createLayout({ width, height });');
+    // The window's side insets go in with it (W8), the page covering the navigation.
+    expect(create).toContain('const layout = createLayout({ width, height }, sides);');
     // Both creators' pages (video and motion, and image).
-    expect(create.match(/paddingHorizontal: \(isCompact \? 16 : 20\) \+ layout\.inputsInset,/g)).toHaveLength(2);
+    expect(create.match(/paddingLeft: \(isCompact \? 16 : 20\) \+ layout\.inputsSides\.left,\n\s+paddingRight: \(isCompact \? 16 : 20\) \+ layout\.inputsSides\.right,/g)).toHaveLength(2);
     expect(create.match(/sides=\{inputsSides\}/g)).toHaveLength(2);
-    expect(create).toContain('const inputsSides = { left: layout.inputsInset, right: layout.inputsInset + (layout.panes?.resultWidth ?? 0) };');
+    expect(create).toContain('const inputsSides = { left: layout.inputsSides.left, right: layout.inputsSides.right + (layout.panes?.resultWidth ?? 0) };');
     expect(create).toContain('left: 14 + sides.left, right: 14 + sides.right');
     // The run over the page (one pane) keeps to the column too.
-    expect(create).toContain('paddingHorizontal: 18 + column.inset, paddingBottom: safeAreaInsets.bottom + 18');
+    expect(create).toContain('paddingLeft: 18 + column.inset + sides.left, paddingRight: 18 + column.inset + sides.right, paddingBottom: safeAreaInsets.bottom + 18');
   });
 });

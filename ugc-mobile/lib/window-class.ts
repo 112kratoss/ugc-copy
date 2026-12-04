@@ -65,6 +65,33 @@ export function sheetMaxWidth(windowWidth: number): number | null {
   return windowClassFor(windowWidth) === 'compact' ? null : SHEET_MAX_WIDTH;
 }
 
+/** How a sheet's panel stands across the window (`sheetPanelFrame`), as style a panel appends. */
+export type SheetPanelFrame =
+  | { width: '100%'; maxWidth: number; alignSelf: 'center' }
+  | { width: number; alignSelf: 'center'; marginLeft: number; marginRight: number }
+  | { marginLeft: number; marginRight: number };
+
+/**
+ * Where a sheet's panel stands across the window: on a phone it spans the
+ * window (null, nothing to add), and wider it is held to `SHEET_MAX_WIDTH`,
+ * centred. With a side inset (W8: the iPhone Duo's 84pt on the right, a camera
+ * cutout turned to one side) it keeps clear of both: it spans the room between
+ * them on a compact window, and wider it is held to 560 or that room if less,
+ * centred in it. The margins centre it there: the panel and its margins are
+ * centred in the window, which puts the panel in the middle of the room.
+ * `sides` are the window's side insets as `sideInsetsFor` reads them.
+ */
+export function sheetPanelFrame(windowWidth: number, sides: { left: number; right: number }): SheetPanelFrame | null {
+  const maxWidth = sheetMaxWidth(windowWidth);
+  if (sides.left === 0 && sides.right === 0) {
+    return maxWidth === null ? null : { width: '100%', maxWidth, alignSelf: 'center' };
+  }
+  const margins = { marginLeft: sides.left, marginRight: sides.right };
+  if (maxWidth === null) return margins;
+  const room = Math.max(0, windowWidth - sides.left - sides.right);
+  return { width: Math.min(maxWidth, room), alignSelf: 'center', ...margins };
+}
+
 export interface AdaptiveGrid {
   /** The columns a phone has always had. A compact window keeps them. */
   compact: number;
@@ -105,8 +132,9 @@ export function adaptiveGridColumns(
 
 /**
  * The widest the readable column is drawn: text, cards and controls that a
- * person reads across (Profile's header, a creator page's header), centred in a
- * wider window rather than stretched across it. About a phone held sideways, so
+ * person reads across (Profile's header, a creator page's bio), centred in a
+ * wider window rather than stretched across it; a creator page's card spans its
+ * grid instead, as the web's does (W7). About a phone held sideways, so
  * a line keeps a phone's length (owner's rule for the web's Post Library,
  * 2026-11-07, carried to the app).
  */

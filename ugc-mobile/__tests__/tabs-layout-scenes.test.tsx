@@ -69,16 +69,17 @@ import { TAB_ROUTES_COVERING_NAVIGATION } from '../lib/app-shell-layout';
 import { resetSidebarPreferenceForTests } from '../lib/sidebar-preference';
 import { themes } from '../lib/theme';
 
-type SceneOptions = { sceneStyle?: { marginLeft?: number; backgroundColor?: string } };
+type SceneOptions = { sceneStyle?: { marginLeft?: number; marginRight?: number; backgroundColor?: string } };
 type ScreenOptions = (args: { route: { name: string; key: string } }) => SceneOptions;
 type TabBar = (props: { state: { index: number; routes: { name: string; key: string }[] } }) => React.ReactElement<{ hidden: boolean }>;
 
 const mounted: renderer.ReactTestRenderer[] = [];
 
-function renderTabs(window: { width: number; height: number }, { leftInset = 0, folded = false } = {}) {
+function renderTabs(window: { width: number; height: number }, { leftInset = 0, rightInset = 0, folded = false } = {}) {
   screen.width = window.width;
   screen.height = window.height;
   insets.left = leftInset;
+  insets.right = rightInset;
   resetSidebarPreferenceForTests({ folded });
   let tree!: renderer.ReactTestRenderer;
   act(() => {
@@ -113,6 +114,20 @@ describe('the tabs layout', () => {
       for (const tree of mounted.splice(0)) tree.unmount();
     });
     resetSidebarPreferenceForTests();
+  });
+
+  // W8: the iPhone Duo's 84pt on the right (C5), a phone turned with its
+  // camera cutout to the right. The scene stops at the inset; Create, which
+  // covers the navigation, keeps the window and clears it itself.
+  it("stops every tab screen but Create at the window's right inset, and draws a phone's scenes as before", () => {
+    const rights = (tabs: ReturnType<typeof renderTabs>) => Object.fromEntries(tabs.routes.map((route) => [route, tabs.sceneStyle(route).marginRight ?? 0]));
+    expect(rights(renderTabs({ width: 466, height: 920 }, { rightInset: 84 }))).toEqual({
+      index: 84, creator: 0, studio: 84, showcase: 84, pricing: 84, profile: 84,
+    });
+    const turned = renderTabs({ width: 923, height: 411 }, { rightInset: 48 });
+    expect(rights(turned)).toEqual({ index: 48, creator: 0, studio: 48, showcase: 48, pricing: 48, profile: 48 });
+    expect(turned.sceneStyle('index')).toEqual({ backgroundColor: themes.dark.colors.background, marginLeft: 80, marginRight: 48 });
+    expect(renderTabs({ width: 411, height: 923 }).sceneStyle('index')).toEqual({ backgroundColor: themes.dark.colors.background });
   });
 
   it('draws the tab routes the shell is laid out around', () => {

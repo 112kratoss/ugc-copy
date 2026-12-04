@@ -28,7 +28,7 @@ import { MIN_HIT_TARGET_PT } from '@/lib/hit-target';
 import { getAvatarInitial } from '@/lib/profile-view-model';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
 import { tabContentBottomRoom } from '@/lib/app-shell-layout';
-import { useAppShell } from '@/lib/use-content-frame';
+import { useAppShell, useScreenSidePadding } from '@/lib/use-content-frame';
 import { useReadableColumn } from '@/lib/use-readable-column';
 import { haptic } from '@/lib/haptics';
 import { useAnimatedState, usePressMotion } from '@/lib/motion';
@@ -133,6 +133,9 @@ export function Screen({
   // (`lib/use-readable-column.ts`); a phone's padding is unchanged.
   const column = useReadableColumn();
   const sidePadding = appTheme.spacing.screen + column.inset;
+  // A pushed screen spans the window and keeps its rows clear of the window's
+  // side insets itself (W8); a tab screen's scene already stands inside them.
+  const sidePaddings = useScreenSidePadding(sidePadding);
   const topPadding = appTheme.spacing.screen + (insideTab || safeTop ? resolvedTopInset(insets.top) : 0);
   // `contentBottomPadding` (`tabContentBottomRoom`, the dock's own numbers
   // beside the dock) clears the raised centre button as well as the bar;
@@ -150,7 +153,7 @@ export function Screen({
         style={{
           flex: 1,
           backgroundColor: theme.colors.background,
-          paddingHorizontal: sidePadding,
+          ...sidePaddings,
           paddingTop: topPadding,
           paddingBottom: bottomPadding,
         }}
@@ -168,7 +171,7 @@ export function Screen({
       showsVerticalScrollIndicator={false}
       style={{ flex: 1, backgroundColor: theme.colors.background }}
       contentContainerStyle={{
-        paddingHorizontal: sidePadding,
+        ...sidePaddings,
         paddingTop: topPadding,
         gap: appTheme.spacing.section,
         paddingBottom: bottomPadding,

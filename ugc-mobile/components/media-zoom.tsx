@@ -101,7 +101,7 @@ import {
 } from '@/lib/video-player-loans';
 import { FEED_VIDEO_VIEW_PROPS } from '@/lib/feed-video-view-props';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
-import { setZoomUnderlayHidden } from '@/lib/zoom-underlay';
+import { setZoomReelClosing, setZoomUnderlayHidden, useZoomReelRoute } from '@/lib/zoom-underlay';
 import { listenToHardwareBack } from '@/lib/use-hardware-back';
 import { listenToTransition } from '@/lib/use-screen-leaving';
 import { signedMediaIdentity } from '@/lib/use-stable-signed-url';
@@ -120,6 +120,7 @@ import {
 import { forgetAppleZoomSurface, noteAppleZoomPopBegan, noteAppleZoomPopEnded, registerAppleZoomSurface } from '@/lib/apple-zoom-surface';
 import { LetterboxBands } from '@/components/letterbox-bands';
 import { crossesIntoPanel, reelScreenFor } from '@/lib/reel-panel-layout';
+import { useSideInsets } from '@/lib/side-insets-context';
 import { TopScrim } from '@/components/top-scrim';
 import { resolvedTopInset } from '@/lib/safe-area';
 import { listenForRouteRemoval } from '@/lib/route-removal';
@@ -464,6 +465,11 @@ export function setZoomPostPreparer(preparer: (post: ImmersivePreviewItem) => vo
 
 /** The layer's size and page position — the space every tile is measured in. */
 let layerScreen: ZoomSize = { width: 0, height: 0 };
+/**
+ * The window's right inset as the layer last read it (W8): the details panel
+ * takes it, so the reel's pane is asked for with it (`reelScreenFor`).
+ */
+let layerRightInset = 0;
 let layerOrigin = { x: 0, y: 0 };
 /** Re-reads both from the mounted layer; a tile asks when it finds them unset. */
 let measureLayerNow: (() => void) | null = null;
@@ -591,7 +597,7 @@ function prepareZoomPicture(
   stillCarriesVideo.set(Boolean(video));
   // On the reel's pane: the window, or the window less the details panel
   // beside it on an expanded window (lib/reel-panel-layout.ts).
-  holdStill({ preview, geometry: { screen: reelScreenFor(layerScreen), tile: null, tileRadius: 0, aspectRatio }, standing, post, video });
+  holdStill({ preview, geometry: { screen: reelScreenFor(layerScreen, layerRightInset), tile: null, tileRadius: 0, aspectRatio }, standing, post, video });
 }
 
 /**
@@ -634,6 +640,9 @@ function startZoomFlight(
   // the UI thread with the commit that started the close: the same frame on
   // the S24, but only by that coincidence.)
   if (spec.direction === 'close') setZoomUnderlayHidden(false);
+  // Before the reel is pushed: the rail beside a pushed screen stays hidden
+  // under it from its first frame, and comes back as the close sets off.
+  setZoomReelClosing(spec.direction === 'close');
   const still: ZoomStill | null = spec.still && spec.preview
     ? {
       preview: spec.preview,
@@ -1270,7 +1279,7 @@ export function useMediaZoomSource({
       // (development) has forgotten, and asks again.
       if (layerScreen.width <= 0) measureLayerNow?.();
       // The reel's pane: the window, or the window less the details panel.
-      const screen = reelScreenFor(layerScreen);
+      const screen = reelScreenFor(layerScreen, layerRightInset);
       if (!rect || screen.width <= 0 || screen.height <= 0) {
         openPlainly();
         return;
@@ -1357,9 +1366,10 @@ export function MediaZoomSourceView({
   // its first frame has nothing to move. Until the tile has a size, the tile's
   // own rectangle.
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const { right: rightInset } = useSideInsets();
   const pageFrame = useMemo(
-    () => (zoomed && appleZoomTile ? appleZoomPageFrame(reelScreenFor({ width: screenWidth, height: screenHeight }), source.aspectRatio, appleZoomTile) : null),
-    [appleZoomTile, screenHeight, screenWidth, source.aspectRatio, zoomed]
+    () => (zoomed && appleZoomTile ? appleZoomPageFrame(reelScreenFor({ width: screenWidth, height: screenHeight }, rightInset), source.aspectRatio, appleZoomTile) : null),
+    [appleZoomTile, rightInset, screenHeight, screenWidth, source.aspectRatio, zoomed]
   );
   return (
     // Both wrappers stay out of the layout's way: `flexBasis: 'auto'` keeps a
@@ -1787,6 +1797,7 @@ export function useMediaZoomStage({
     clearHiddenZoomSources();
     setZoomUnderlayHidden(false);
     handBackOnLeaveRef.current?.();
+    setZoomReelClosing(true);
     onExitRef.current();
   }, [closeSetsOff]);
 
@@ -1844,12 +1855,15 @@ export function useMediaZoomStage({
     if (closeBackstopRef.current) clearTimeout(closeBackstopRef.current);
   }, []);
 
-  // A reel that goes without closing — replaced after its post is deleted, a
-  // deep link, a reset of the stack — must not leave the screen beneath it
-  // hidden: that screen is drawn again in the commit that removes the reel
-  // (`lib/route-removal.ts`), and in any case once the reel has gone.
-  useEffect(() => listenForRouteRemoval(navigation, () => setZoomUnderlayHidden(false)), [navigation]);
+  // A reel that goes without closing brings the screen beneath it back, in the
+  // commit that removes it (`lib/route-removal.ts`), and one that comes back
+  // into view is not closing (`useZoomReelRoute`).
+  useZoomReelRoute(navigation);
   useEffect(() => () => setZoomUnderlayHidden(false), []);
+  // The rail beside a pushed screen, drawn over this reel, stays hidden until
+  // the reel's close begins (`useZoomReelClosing`). A reel opened without a
+  // flight clears the last close here.
+  useEffect(() => setZoomReelClosing(false), []);
 
   /**
    * The player to hand back to the tile a close lands in. On iOS this can be a
@@ -2281,6 +2295,7 @@ export function useMediaZoomStage({
     armCloseBackstop();
     // The screen beneath is drawn again from the close's first frame.
     setZoomUnderlayHidden(false);
+    setZoomReelClosing(true);
     // Into the tile the reader tapped, whatever post they have moved to since,
     // as Instagram's close goes (`zoomCloseItemId`); into the tile of the post
     // on screen only once that one has gone.
@@ -2708,6 +2723,10 @@ export function MediaZoomFlightLayer({
 } = {}) {
   const still = useSyncExternalStore(subscribeToHeldZoomPicture, getHeldZoomPicture, getHeldZoomPicture);
   const layerRef = useRef<View | null>(null);
+  const { right: rightInset } = useSideInsets();
+  useLayoutEffect(() => {
+    layerRightInset = rightInset;
+  }, [rightInset]);
 
   // Where the layer is on the page, and how big: the space tiles are measured
   // in. Re-read whenever the layer is laid out again (a rotation, a fold).

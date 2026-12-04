@@ -155,7 +155,7 @@ import {
   type OwnSourceRecipe,
   type RemixRecipeMode,
 } from '../../../../ugc-mobile/lib/creation-recipe/creation-recipe';
-import { POST_VISIBILITY_WORDS } from '../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
+import { LINK_ONLY_RECIPE_NOTICE, POST_VISIBILITY_WORDS } from '../../../../ugc-mobile/lib/post-publish-policy/post-visibility';
 import ComposerMediaLightbox, { getComposerMediaLabel } from './ComposerMediaLightbox';
 import CreationInputStrip from './CreationInputStrip';
 import ResourceCardEditorDialog from './ResourceCardEditorDialog';
@@ -4510,7 +4510,9 @@ export default function NewPostClient({ initialPost = null, initialPublicIdentit
 
                 {resourceAccessMode !== 'none' && displayVisibility !== 'public' ? (
                   <div className="mt-4 rounded-2xl border border-white/8 bg-black/25 px-4 py-3 text-sm text-zinc-200">
-                    This recipe will save as a draft until the post is public.
+                    {displayVisibility === 'unlisted'
+                      ? LINK_ONLY_RECIPE_NOTICE
+                      : 'This recipe will save as a draft until the post is public or shared by link.'}
                   </div>
                 ) : null}
 

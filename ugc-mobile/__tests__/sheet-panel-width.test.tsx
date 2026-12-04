@@ -26,6 +26,7 @@ vi.mock('react-native', () => ({
 }));
 
 import { SheetPanel, useSheetPanelFrame } from '../components/sheet-chrome';
+import { SideInsetsContext } from '../lib/side-insets-context';
 import { MEDIUM_WINDOW_MIN_WIDTH, SHEET_MAX_WIDTH, sheetMaxWidth } from '../lib/window-class';
 
 function panelStyle(width: number, style: unknown) {
@@ -73,7 +74,7 @@ describe('SheetPanel', () => {
 });
 
 describe('useSheetPanelFrame', () => {
-  function frameAt(width: number) {
+  function frameAt(width: number, sides?: { left: number; right: number }) {
     windowState.width = width;
     let frame: unknown;
     const Probe = () => {
@@ -81,7 +82,7 @@ describe('useSheetPanelFrame', () => {
       return null;
     };
     renderer.act(() => {
-      renderer.create(<Probe />);
+      renderer.create(sides ? <SideInsetsContext.Provider value={sides}><Probe /></SideInsetsContext.Provider> : <Probe />);
     });
     return frame;
   }
@@ -89,6 +90,12 @@ describe('useSheetPanelFrame', () => {
   it('is nothing on a phone and the centred cap in a wider window', () => {
     expect(frameAt(411)).toBeNull();
     expect(frameAt(701)).toEqual({ width: '100%', maxWidth: 560, alignSelf: 'center' });
+  });
+
+  it("keeps the panel clear of the window's side insets (W8), and a phone's as it was", () => {
+    expect(frameAt(466, { left: 0, right: 84 })).toEqual({ marginLeft: 0, marginRight: 84 });
+    expect(frameAt(951, { left: 0, right: 84 })).toEqual({ width: 560, alignSelf: 'center', marginLeft: 0, marginRight: 84 });
+    expect(frameAt(411, { left: 0, right: 0 })).toBeNull();
   });
 });
 
@@ -123,12 +130,8 @@ describe('every bottom sheet takes the cap', () => {
   const OWN_PANELS: Record<string, { sheets: number; why: string; holds?: string }> = {
     'components/magic-create-menu.tsx': {
       sheets: 1,
-      why: 'the Create menu: a panel of its own, held to 520 by its own rule',
-      holds: 'Math.min(520',
-    },
-    'components/comments-sheet.tsx': {
-      sheets: 1,
-      why: "draws its own panel, which the reel's large-screen work owns (2026-12-02): it takes `useSheetPanelFrame` in its sheet presentation, or a side panel",
+      why: 'the Create menu: a panel of its own, held to 520 and to the room between the side insets by its own rule',
+      holds: 'createMenuSheetFrame(width, sides, horizontalInset)',
     },
   };
 

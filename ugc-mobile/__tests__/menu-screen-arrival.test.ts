@@ -71,8 +71,9 @@ describe('menu screens arrive in place', () => {
 
   it('is read by the root Stack\'s options and listeners, after the media zoom\'s note', () => {
     expect(rootLayout).toMatch(/screenOptions=\{\(\{ route \}\) => \(\{[\s\S]*?menuArrivalAnimation\(route\.params, 'default'\)/);
-    // The media zoom hears every transition end, closing ones included, before this one.
-    expect(rootLayout).toMatch(/transitionEnd: \(event\) => \{\s*noteRootScreenTransitionEnd\(event\);\s*noteRootScreenShown\(event, route, navigation\);\s*\}/);
+    // The media zoom hears every transition end, closing ones included, before
+    // this one; then the rail beside pushed screens, which waits for the tabs (W7).
+    expect(rootLayout).toMatch(/transitionEnd: \(event\) => \{\s*noteRootScreenTransitionEnd\(event\);\s*noteRootScreenShown\(event, route, navigation\);\s*noteRootScreenSettled\(event, route\.name\);\s*\}/);
   });
 });
 

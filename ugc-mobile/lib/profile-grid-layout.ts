@@ -5,8 +5,9 @@ import { adaptiveGridColumns, windowClassFor, type AdaptiveGrid, type WindowClas
  * and a creator's page (`components/creator-profile-screen.tsx`), by the width
  * each is laid out in (foldables and tablets plan, `archive/foldables-and-tablets-2026-12-01/`
  * in the parent folder): Profile's content frame, a tab's room beside the
- * navigation (`lib/use-content-frame.tsx`), and a creator's page's window,
- * which as a pushed screen covers the navigation.
+ * navigation (`lib/use-content-frame.tsx`), and a creator's page's room: the
+ * window on a phone, and on a wider one the room beside the rail or the
+ * sidebar, where a pushed screen stands beside them (W7).
  *
  * A compact window gets exactly the numbers each grid has always drawn on a
  * phone, quirks included; the tests hold every compact width to them. A wider
@@ -22,6 +23,8 @@ export const PROFILE_GALLERY_ASPECT_RATIO = 0.74;
 const PROFILE_PHONE_PAGE_MAX_WIDTH = 430;
 /** Profile's side padding in a medium or expanded window: most phones'. */
 const PROFILE_WIDE_PADDING = 18;
+/** The widest a Profile tile is drawn in a medium or expanded window. */
+const PROFILE_TILE_MAX_WIDTH = 160;
 
 /**
  * Profile's columns: three on a phone, as always. A wider window gets as many
@@ -86,8 +89,15 @@ export function profileGridLayout(width: number, windowClass: WindowClass = wind
       slotWidth: pageWidth / columns,
     };
   }
-  const columns = adaptiveGridColumns(width, PROFILE_GRID, windowClass);
+  const fitted = adaptiveGridColumns(width, PROFILE_GRID, windowClass);
   const listPadding = PROFILE_WIDE_PADDING - PROFILE_GALLERY_GAP / 2;
+  // Rounding the fitted count to the nearer whole number left frames of 704 to
+  // 710 with four tiles of 161 and 162 (#1022's review, note 2, W6): there a
+  // column more keeps the tiles a phone's size.
+  const columns = fitted < PROFILE_GRID.max
+    && Math.floor((width - listPadding * 2) / fitted - PROFILE_GALLERY_GAP) > PROFILE_TILE_MAX_WIDTH
+    ? fitted + 1
+    : fitted;
   // FlashList's cell: the list's width inside its padding, shared between the
   // columns. A tile fills it but for half a gap on each side.
   const slotWidth = (width - listPadding * 2) / columns;
@@ -120,9 +130,11 @@ const CREATOR_WIDE_PADDING = 16;
 
 /**
  * A creator page's columns: two on a phone, as always. A wider window gets as
- * many as keep a tile about a phone's (184 wide in a 194 slot on the Pixel 9a):
- * three unfolded (701), four on a tablet held upright (800), six held sideways
- * (1280).
+ * many as keep a tile about a phone's (184 wide in a 194 slot on the Pixel 9a)
+ * in the room beside its navigation: three unfolded (621 beside the rail),
+ * three on a tablet held upright (584 beside the sidebar, 720 beside the rail
+ * it folds to), five held sideways beside the sidebar (1064) and six beside the
+ * rail (1200).
  */
 export const CREATOR_GRID: AdaptiveGrid = {
   compact: 2,
@@ -138,28 +150,39 @@ export interface CreatorGridLayout {
   tileWidth: number;
   /** How wide the list is drawn at most, centred: a phone's page, or nothing in a wider window. */
   listMaxWidth: number | null;
+  /**
+   * What the header's card, the tabs and the rows across the page are padded by
+   * inside the list, so their edges meet the tiles' outer edges and the page is
+   * one frame (W7): half a gap in a wider window, where every cell pads half a
+   * gap; nothing on a phone, whose page has always drawn them at the list's padding.
+   */
+  frameInset: number;
 }
 
-export function creatorGridLayout(windowWidth: number): CreatorGridLayout {
-  // A creator's page is pushed over the tabs and covers the navigation: its
-  // width is the window's, and so is its class.
-  const windowClass = windowClassFor(windowWidth);
+/**
+ * A creator's page in a room this wide. `windowClass` is the window's, which a
+ * width given alone is read as: beside the sidebar of a tablet held upright the
+ * room is under 600 and still gets the wider grid, as Profile's does.
+ */
+export function creatorGridLayout(width: number, windowClass: WindowClass = windowClassFor(width)): CreatorGridLayout {
   if (windowClass === 'compact') {
-    const pageWidth = Math.min(windowWidth, CREATOR_PHONE_PAGE_MAX_WIDTH);
+    const pageWidth = Math.min(width, CREATOR_PHONE_PAGE_MAX_WIDTH);
     const padding = pageWidth < 390 ? 14 : 16;
     return {
       columns: CREATOR_GRID.compact,
       listPadding: padding,
       tileWidth: creatorTileWidthInGrid(pageWidth - padding * 2, CREATOR_GRID.compact),
       listMaxWidth: CREATOR_PHONE_PAGE_MAX_WIDTH,
+      frameInset: 0,
     };
   }
-  const columns = adaptiveGridColumns(windowWidth, CREATOR_GRID, windowClass);
+  const columns = adaptiveGridColumns(width, CREATOR_GRID, windowClass);
   return {
     columns,
     listPadding: CREATOR_WIDE_PADDING,
-    tileWidth: creatorTileWidthInGrid(windowWidth - CREATOR_WIDE_PADDING * 2, columns),
+    tileWidth: creatorTileWidthInGrid(width - CREATOR_WIDE_PADDING * 2, columns),
     listMaxWidth: null,
+    frameInset: CREATOR_GRID_GAP / 2,
   };
 }
 
@@ -174,8 +197,9 @@ export type CreatorGridShape = { width: number; columns: number };
  * columns, read from the grid alone (what FlashList knows of the page). A
  * phone's page lays its tiles and the gaps between them across the grid; a
  * wider window gives each column a tile a gap narrower than it. A phone's grid
- * is never as wide as its page (430), a wider window's at least 568 (600 less
- * its padding), so the grid's width tells the two apart.
+ * is never as wide as its page (430), a wider window's at least 488 (the room
+ * beside the rail of a 600 window, less its padding), so the grid's width tells
+ * the two apart.
  */
 export function creatorTileWidthInGrid(gridWidth: number, columns: number) {
   if (gridWidth <= CREATOR_PHONE_PAGE_MAX_WIDTH) {

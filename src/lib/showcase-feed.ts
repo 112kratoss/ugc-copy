@@ -2161,10 +2161,10 @@ export async function getShowcaseFeedItemById(options: {
   // Comments are public-only on the server; the client reads this to hide them.
   const visibility = (row as { visibility?: string | null }).visibility === 'unlisted' ? 'unlisted' : 'public';
   // A post shared by link offers no Remix the gate would refuse (the post page's rule,
-  // `getPublicPostDetail`): its paid recipe is never live, a version of a paid recipe
-  // is remixed only through one, a mature post's recipe would pass the reveal, and a
-  // creation archived or removed lends nothing. Asked on link-only reads that would
-  // offer it, for anyone but its creator.
+  // `getPublicPostDetail`): a paid recipe that is not on offer closes it, a version of
+  // a paid recipe is remixed only through a live paid one, a mature post's recipe
+  // would pass the reveal, and a creation archived or removed lends nothing. Asked on
+  // link-only reads that would offer it, for anyone but its creator.
   const closedByPaidTerms = visibility === 'unlisted'
     && sanitizedItem.remixCapability !== 'none'
     && viewerUserId !== row.user_id

@@ -48,6 +48,7 @@ import { hexWithAlpha } from '@/lib/eased-fade';
 import { appTheme, mediaColors, themes } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import { useReadableColumn } from '@/lib/use-readable-column';
+import { SideInsetArea } from '@/components/side-inset-area';
 import type { ProfileResponse } from '@/lib/types';
 import { haptic } from '@/lib/haptics';
 import { useHandleAvailability } from '@/lib/use-handle-availability';
@@ -719,10 +720,11 @@ function EditProfileShell({
 }) {
   const theme = useAppTheme();
   // The form sits in the readable column on a foldable or a tablet; the header
-  // bar keeps the window's width, as a navigation bar does.
+  // bar keeps the room's width, as a navigation bar does. Both stand between
+  // the window's side insets (W8), the page's ground running under them.
   const column = useReadableColumn();
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
       {header}
       <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
       <ScrollView
@@ -745,7 +747,7 @@ function EditProfileShell({
         {children}
       </ScrollView>
       </KeyboardAvoidingArea>
-    </View>
+    </SideInsetArea>
   );
 }
 

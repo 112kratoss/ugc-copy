@@ -32,6 +32,7 @@ export const ProfileFeedCardView = memo(function ProfileFeedCardView({
   showActiveVideo,
   screenFocused,
   pendingAction,
+  pendingItemAction = null,
   onOpen,
   onReadMore,
   onActionsOpen,
@@ -45,6 +46,12 @@ export const ProfileFeedCardView = memo(function ProfileFeedCardView({
   /** The feed is the screen in front: an audio creation may only sound while its player can be reached. */
   screenFocused: boolean;
   pendingAction: string | null;
+  /**
+   * The action in flight on this card's own item, where one is (`pendingAction` is the feed's,
+   * which greys every card). Share link, made from the ••• menu, spins Publish: the card's own
+   * way to post the creation, and the post the link is for.
+   */
+  pendingItemAction?: string | null;
   /** Opens the post, carrying the zoom the tile hands the push on iOS 18 (lib/apple-zoom.ts). */
   onOpen: (zoom: AppleZoomOpen | null) => void;
   onReadMore: () => void;
@@ -164,6 +171,7 @@ export const ProfileFeedCardView = memo(function ProfileFeedCardView({
           // Share reads from its icon alone, the same as on the Home card, which
           // keeps the ownership actions the only labelled things in the row.
           label={slot.id === 'share' ? undefined : slot.label}
+          loading={slot.id === 'publish' && pendingItemAction === 'share-link'}
           onPress={() => slot.action && onAction(slot.action)}
           tone={slot.tone}
         />

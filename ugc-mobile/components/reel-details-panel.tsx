@@ -45,6 +45,7 @@ import { useAppTheme } from '@/lib/theme-context';
 export function ReelDetailsPanel({
   item,
   width,
+  inset = 0,
   height,
   topInset,
   bottomInset,
@@ -70,7 +71,13 @@ export function ReelDetailsPanel({
   saveLoading,
 }: {
   item: ImmersivePreviewItem;
+  /** The panel's width, its ground under the window's right inset included (`ReelPanelLayout`). */
   width: number;
+  /**
+   * The window's right inset (`ReelPanelLayout.panelInset`, W8): the panel's
+   * ground runs under it, its details and thread stand clear of it.
+   */
+  inset?: number;
   height: number;
   topInset: number;
   bottomInset: number;
@@ -153,6 +160,7 @@ export function ReelDetailsPanel({
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       style={{
         flex: 1,
+        marginRight: inset,
         opacity: appearance,
         transform: [{ translateX }],
       }}
@@ -200,7 +208,7 @@ export function ReelDetailsPanel({
             remixLoading={remixLoading}
             saveLoading={saveLoading}
             topInset={topInset}
-            width={width}
+            width={width - inset}
           />
         </View>
       )}

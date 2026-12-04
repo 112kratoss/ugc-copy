@@ -346,6 +346,16 @@ function resolveHomePreviewKind(
   return 'media';
 }
 
+/**
+ * A post's name as its Home card gives it: what the comment control is named
+ * after, and what the thread beside the feed calls the post it belongs to
+ * (`HomeCommentsPane`), so the two always say the same.
+ */
+export function homeFeedPostTitle(item: ShowcaseFeedItem) {
+  const hasMedia = Boolean(item.mediaUrl);
+  return homeCardTitle(item, resolveHomePreviewKind(item, hasMedia, (item.body || '').trim()));
+}
+
 function homeCardTitle(item: ShowcaseFeedItem, previewKind: HomeFeedCard['previewKind']) {
   const fallback = previewKind === 'media' ? item.prompt : item.body || item.prompt;
   return postName(

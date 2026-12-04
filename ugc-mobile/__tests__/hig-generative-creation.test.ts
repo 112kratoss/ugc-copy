@@ -134,9 +134,15 @@ describe('S9 — the result offers the control the chapter asks for', () => {
   // results ... surfacing controls like Edit, Undo, Retry, or Adjust near
   // generated content preserves people's agency."
   it('can run the same draft again without leaving the result', () => {
-    const success = workspace.slice(workspace.indexOf("view === 'result' && outputUrl"), workspace.indexOf("view === 'interrupted' ? ("));
-    expect(success).toContain("withCreditCost('Generate again', retryCost)");
-    expect(success).toContain('onPress={onRetry}');
+    // The result's actions are one list (`resultActions`), drawn under the result over the page and
+    // in the pane, and beside the result pane's publish card on a two-pane window.
+    const actions = workspace.slice(workspace.indexOf('const resultActions = '), workspace.indexOf("const runView = view === 'result' && outputUrl"));
+    expect(actions).toContain("withCreditCost('Generate again', retryCost)");
+    expect(actions).toContain('onPress={onRetry}');
+    const success = workspace.slice(workspace.indexOf("const runView = view === 'result' && outputUrl"), workspace.indexOf("view === 'interrupted' ? ("));
+    expect(success).toContain('{resultActions({ offersPost: true, held: false })}');
+    const card = screen.slice(screen.indexOf('function ResultPaneWithPublishCard('), screen.indexOf('function ResultPaneEmpty('));
+    expect((card.match(/renderActions\(\{/g) ?? []).length).toBe(3);
   });
 
   it('names the way back to the composer the same on success and failure', () => {

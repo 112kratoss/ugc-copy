@@ -125,7 +125,13 @@ violating content stops being served to everyone, buyers included.
 ## Product rules
 
 - one post can have at most one resource bundle
-- a bundle can only be publicly published when its post is public
+- a bundle is published (on offer from its post) only while its post is public
+  or shared by link ("Anyone with the link", stored `unlisted`); on a private
+  post it waits as a draft. A link-only post's bundle is unlocked from the
+  link and is in no marketplace, search or other list (decision D5,
+  2026-12-04, migration `20261203195625`): every list asks for a public post
+  itself, and the bundle is read only by its post's id
+  (`link-only-recipe-reach-guard.test.ts`)
 - there is no separate user-facing marketplace item creation flow
 - marketplace is a secondary discovery surface for public posts with published
   bundles

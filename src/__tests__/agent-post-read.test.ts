@@ -167,20 +167,28 @@ describe('a post as an agent reads it', () => {
   });
 
   it('says three things of a post\'s resource: its access, its price in tokens and whether it is on offer', () => {
-    expect(toAgentPostResource(bundleRow(), true)).toEqual({ access: 'paid', priceTokens: 250, status: 'published' });
-    expect(toAgentPostResource(bundleRow({ access_mode: 'free', price_usd_cents: 0 }), true)).toEqual({ access: 'free', priceTokens: 0, status: 'published' });
+    expect(toAgentPostResource(bundleRow(), true, true)).toEqual({ access: 'paid', priceTokens: 250, status: 'published' });
+    expect(toAgentPostResource(bundleRow({ access_mode: 'free', price_usd_cents: 0 }), true, true)).toEqual({ access: 'free', priceTokens: 0, status: 'published' });
     // A free resource has no price, whatever the row's column holds.
-    expect(toAgentPostResource(bundleRow({ access_mode: 'free', price_usd_cents: 250 }), true)).toMatchObject({ access: 'free', priceTokens: 0 });
+    expect(toAgentPostResource(bundleRow({ access_mode: 'free', price_usd_cents: 250 }), true, true)).toMatchObject({ access: 'free', priceTokens: 0 });
     // Held as a draft while its post is not public: the owner is told, nobody else.
-    expect(toAgentPostResource(bundleRow({ status: 'draft' }), true)).toEqual({ access: 'paid', priceTokens: 250, status: 'draft' });
-    expect(toAgentPostResource(bundleRow({ status: 'draft' }), false)).toEqual(AGENT_POST_NO_RESOURCE);
-    expect(toAgentPostResource(bundleRow(), false)).toEqual({ access: 'paid', priceTokens: 250, status: 'published' });
+    expect(toAgentPostResource(bundleRow({ status: 'draft' }), true, true)).toEqual({ access: 'paid', priceTokens: 250, status: 'draft' });
+    expect(toAgentPostResource(bundleRow({ status: 'draft' }), false, true)).toEqual(AGENT_POST_NO_RESOURCE);
+    expect(toAgentPostResource(bundleRow(), false, true)).toEqual({ access: 'paid', priceTokens: 250, status: 'published' });
+    // On a post shared by link a resource is on offer to whoever holds the link (D5), and told to
+    // no agent but its owner's.
+    expect(toAgentPostResource(bundleRow(), false, false)).toEqual(AGENT_POST_NO_RESOURCE);
+    expect(toAgentPostResource(bundleRow({ access_mode: 'free', price_usd_cents: 0 }), false, false)).toEqual(AGENT_POST_NO_RESOURCE);
+    expect(toAgentPostResource(bundleRow(), true, false)).toEqual({ access: 'paid', priceTokens: 250, status: 'published' });
+    expect(toAgentPostView(row({ visibility: 'unlisted' }), OTHER, bundleRow()).resource).toEqual(AGENT_POST_NO_RESOURCE);
+    expect(toAgentPostView(row({ visibility: 'unlisted' }), OWNER, bundleRow()).resource).toEqual({ access: 'paid', priceTokens: 250, status: 'published' });
+    expect(toAgentPostView(row(), OTHER, bundleRow()).resource).toEqual({ access: 'paid', priceTokens: 250, status: 'published' });
     // No row, a resource the creator removed while people held it, and an access that is neither.
-    expect(toAgentPostResource(null, true)).toEqual(AGENT_POST_NO_RESOURCE);
-    expect(toAgentPostResource(undefined, true)).toEqual(AGENT_POST_NO_RESOURCE);
-    expect(toAgentPostResource(bundleRow({ retired_at: '2026-11-10T08:00:00Z' }), true)).toEqual(AGENT_POST_NO_RESOURCE);
-    expect(toAgentPostResource(bundleRow({ access_mode: 'none' }), true)).toEqual(AGENT_POST_NO_RESOURCE);
-    expect(toAgentPostResource(bundleRow({ price_usd_cents: null }), true)).toMatchObject({ access: 'paid', priceTokens: 0 });
+    expect(toAgentPostResource(null, true, true)).toEqual(AGENT_POST_NO_RESOURCE);
+    expect(toAgentPostResource(undefined, true, true)).toEqual(AGENT_POST_NO_RESOURCE);
+    expect(toAgentPostResource(bundleRow({ retired_at: '2026-11-10T08:00:00Z' }), true, true)).toEqual(AGENT_POST_NO_RESOURCE);
+    expect(toAgentPostResource(bundleRow({ access_mode: 'none' }), true, true)).toEqual(AGENT_POST_NO_RESOURCE);
+    expect(toAgentPostResource(bundleRow({ price_usd_cents: null }), true, true)).toMatchObject({ access: 'paid', priceTokens: 0 });
     expect(AGENT_POST_NO_RESOURCE).toEqual({ access: 'none', priceTokens: 0, status: null });
   });
 

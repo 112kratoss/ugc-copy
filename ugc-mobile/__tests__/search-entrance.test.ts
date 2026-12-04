@@ -21,6 +21,15 @@ describe('search entrance geometry', () => {
     expect(field).toEqual({ x: 70, y: 70, width: 316, height: 50 });
   });
 
+  it("keeps the field inside the window's side insets, and changes nothing without them (W8)", () => {
+    const numbers = { windowWidth: 923, topInset: 0, topGap: 8, screenPadding: 16, leadingWidth: 44, gap: 10, height: 50 };
+    expect(searchFieldRestingFrame({ ...numbers, sides: { left: 0, right: 0 } })).toEqual(searchFieldRestingFrame(numbers));
+    // A phone turned with its cutout at the right: the field ends at the margin inside it.
+    expect(searchFieldRestingFrame({ ...numbers, sides: { left: 0, right: 48 } })).toEqual({ x: 70, y: 8, width: 923 - 48 - 16 - 70, height: 50 });
+    // Turned the other way: the back button and the field start inside it.
+    expect(searchFieldRestingFrame({ ...numbers, sides: { left: 48, right: 0 } })).toEqual({ x: 118, y: 8, width: 923 - 16 - 118, height: 50 });
+  });
+
   it('starts the capsule on a round button and the magnifier at its middle', () => {
     const start = searchEntranceStart({ x: 270, y: 72, width: 48, height: 48, kind: 'button' }, field, icon);
     // Insets from the field's frame to the button's.

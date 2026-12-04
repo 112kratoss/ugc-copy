@@ -31,7 +31,7 @@ describe('post details navigation', () => {
     // iOS: the navigation bar's Back and Mute go as the swipe to Details begins.
     expect(viewer).toContain('hidden: detailsOpenForActive || (activeItem != null && leavingMediaItemId === activeItem.id)');
     // Off the screen with the post page, and out of reach, while Details is up.
-    expect(textPost).toContain('<BackControl topInset={topInset} shift={backShift} hidden={onDetailsPage} />');
+    expect(textPost).toContain('<BackControl topInset={topInset} shift={backShift} hidden={onDetailsPage} left={sides.left} />');
   });
 
   it('reserves no room for the retired swipe hint', () => {

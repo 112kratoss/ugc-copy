@@ -23,6 +23,7 @@ import { FirstOpenIntroHost } from '@/components/first-open-intro-host';
 import { LaunchSplash } from '@/components/launch-splash';
 import { OnboardingServerSync } from '@/components/onboarding-server-sync';
 import { MediaZoomFlightLayer, noteRootScreenTransitionEnd, noteRootScreenTransitionStart } from '@/components/media-zoom';
+import { noteRootScreenSettled, PushedScreenRail, ShellStack } from '@/components/pushed-screen-shell';
 import { ZoomPostChrome, ZoomPostPreparer } from '@/components/zoom-post-chrome';
 import { InviteInstallHandoff } from '@/components/invite-install-handoff';
 import { OverlayHost } from '@/components/overlay-host';
@@ -32,6 +33,7 @@ import { SaverNoticeBar, SaverNoticeSync } from '@/components/saver-notice-bar';
 import { RecipeUnlockedNotice } from '@/components/recipe-unlocked-notice';
 import { menuArrivalAnimation, noteRootScreenShown } from '@/lib/menu-screen-arrival';
 import { nativeMenuTouchGuardProps } from '@/lib/native-menu-shield';
+import { SideInsetsProvider } from '@/lib/side-insets-provider';
 import { createSideMenuStore, SideMenuHostContext } from '@/lib/side-menu-host';
 import { SignOutOverlay } from '@/components/sign-out-overlay';
 import { RootSideMenu } from '@/components/workspace-side-menu';
@@ -57,6 +59,7 @@ import { CREATOR_PAYOUTS_QUERY_KEY } from '@/lib/use-creator-payout-state';
 import { isAppVersionBelowMinimum } from '@/lib/app-compatibility';
 import { readAppVersionParts } from '@/lib/app-version-label';
 import { subscribeToAppForeground } from '@/lib/app-foreground';
+import { WindowShellProvider } from '@/lib/app-shell-provider';
 import {
   configureClientErrorStore,
   installGlobalErrorHandlers,
@@ -347,6 +350,9 @@ function RootLayoutNav() {
           <MediaDiagnosticsCoordinator />
           <SaverNoticeSync />
           <SafeAreaProvider>
+            {/* The window's side insets for every screen, sheet and overlay
+                below (W8, lib/side-insets-context.ts). */}
+            <SideInsetsProvider>
             <ThemeProvider value={navigationThemeFor(theme)}>
               <GestureHandlerRootView
                 style={{ flex: 1 }}
@@ -371,8 +377,11 @@ function RootLayoutNav() {
                 <PublicIdentitySheetHost />
                 <SignOutOverlay />
                 <SideMenuHostContext.Provider value={sideMenu}>
+                {/* The window's shell: where the tabs have the rail or the sidebar,
+                    a pushed screen opens beside it (components/pushed-screen-shell.tsx). */}
+                <WindowShellProvider>
                 <AppErrorBoundary>
-                <Stack
+                <ShellStack
                 screenLayout={screenErrorLayout}
                 // Each screen inside an error boundary of its own, so one that throws shows the
                 // error page with the navigator still up (components/app-error-boundary.tsx).
@@ -389,6 +398,7 @@ function RootLayoutNav() {
                   transitionEnd: (event) => {
                     noteRootScreenTransitionEnd(event);
                     noteRootScreenShown(event, route, navigation);
+                    noteRootScreenSettled(event, route.name);
                   },
                 })}
                 screenOptions={({ route }) => ({
@@ -547,12 +557,16 @@ function RootLayoutNav() {
                 <Stack.Screen name="support" options={{ title: 'Help & Support', fullScreenGestureEnabled: false }} />
                 <Stack.Screen name="ai-data-sharing" options={{ title: 'AI Data Sharing' }} />
                 <Stack.Screen name="blocked-users" options={{ title: 'Blocked Users' }} />
-                </Stack>
+                </ShellStack>
+                {/* The rail or the sidebar beside a pushed screen, over the navigator,
+                    whose screens span the window and take every touch below it. */}
+                <PushedScreenRail />
                 {/* The ☰ menu Home and Explore open, drawn beside the navigator
                     rather than inside any screen: no navigation can take its
                     Modal down mid-exit (lib/side-menu-host.ts). */}
                 <RootSideMenu />
                 </AppErrorBoundary>
+                </WindowShellProvider>
                 </SideMenuHostContext.Provider>
                 </OverlayHost>
                 {/* The one-line notice at an account's first save, above every
@@ -583,6 +597,7 @@ function RootLayoutNav() {
               </View>
               </GestureHandlerRootView>
             </ThemeProvider>
+            </SideInsetsProvider>
           </SafeAreaProvider>
           {/* Last, and a sibling of the app rather than inside it, so it is
               drawn above everything, StartupCoordinator's cover included: the

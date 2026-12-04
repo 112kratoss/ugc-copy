@@ -1,4 +1,4 @@
-import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE, type PostModerationMedia } from '@/lib/post-content-moderation';
+import { checkPostContent, hidePostRatedAboutMinors, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import { postMediaStorageBucket, removePostMediaObjects } from '@/lib/post-media-storage';
 import 'server-only';
 import { secureNsfwPostMedia } from '@/lib/nsfw-media-security';
@@ -733,27 +733,6 @@ function buildStoredBundleForQualityCheck(row: BundleStatusRow): PostResourceBun
       items: Array.isArray(row.resource_items) ? row.resource_items : [],
     } as NonNullable<PostResourceBundleInput['resources']>,
   };
-}
-
-/** The pictures and clips of a post, as the post content check reads them (`post-content-moderation`). */
-function postModerationMedia(items: ReadonlyArray<{
-  mediaKind: string | null | undefined;
-  storagePath: string | null | undefined;
-  displayStoragePath?: string | null;
-  previewStoragePath?: string | null;
-  renditionStoragePath?: string | null;
-}>): PostModerationMedia[] {
-  return items.flatMap((item): PostModerationMedia[] => {
-    if (item.mediaKind === 'image') {
-      const storagePath = item.displayStoragePath ?? item.previewStoragePath ?? item.storagePath;
-      return storagePath ? [{ storagePath, kind: 'image' }] : [];
-    }
-    if (item.mediaKind === 'video') {
-      const storagePath = item.renditionStoragePath ?? item.storagePath;
-      return storagePath ? [{ storagePath, kind: 'video' }] : [];
-    }
-    return [];
-  });
 }
 
 async function loadOwnedPostMedia(
@@ -1668,9 +1647,10 @@ export async function updateOwnerPostForRoute({
     //
     // A save that asks for a post shared by link ("Anyone with the link", owner
     // 2026-12-02) is on show to whoever holds the link, so it keeps the safety
-    // check; it is listed nowhere and its recipe stays a draft, so the listing
-    // rules (a remix's recipe terms, the marketplace quality gate with its
-    // claimed handle and name) wait until it goes public.
+    // check; it is listed nowhere, so the listing rules (the marketplace
+    // quality gate with its claimed handle and name) wait until it goes public.
+    // Its recipe is on offer from the link (decision D5, 2026-12-04), so a
+    // recipe it carries keeps a remix's recipe terms, below.
     const checkedAsShown = requestedVisibility !== 'private';
     const checkedAsPublic = checkedAsShown && requestedVisibility !== 'unlisted';
 
@@ -1756,10 +1736,21 @@ export async function updateOwnerPostForRoute({
       });
     }
     const titleReplacedForRecipe = nextTitle !== titleAsGiven;
+    // A stored recipe that a move to public would list, graded before the save
+    // so the save is refused where the posts trigger would otherwise take it
+    // off sale without a word: one that people hold, and one on offer from a
+    // link-only post (decision D5; PR 1031's review, 2026-12-04), which was
+    // never graded and which the trigger makes a draft if it fails the listing
+    // check. Refused, the post stays link-only and keeps its recipe on offer.
+    // A draft has nothing to lose: it stays a draft until fixed, as a private
+    // post's does.
+    const storedRecipeOnOfferByLink = post.visibility === 'unlisted'
+      && liveBundle?.status === 'published'
+      && liveBundle.access_mode !== 'none';
     const frozenSoldBundleForRepublish = checkedAsPublic
       && !hasResourceBundlePayload
       && liveBundle
-      && recipeHasHolders(liveBundle)
+      && (recipeHasHolders(liveBundle) || storedRecipeOnOfferByLink)
       ? buildStoredBundleForQualityCheck(liveBundle)
       : null;
     const bundleForPublicValidation = hasResourceBundlePayload
@@ -1785,10 +1776,22 @@ export async function updateOwnerPostForRoute({
     // breaks them (made before this rule) is not refused, and Remix and free
     // claims stay closed on such a post meanwhile (remix-access.ts and the free
     // unlock).
-    if (checkedAsPublic && (hasResourceBundlePayload || post.visibility !== 'public')) {
+    //
+    // A save that shares the post by link puts its recipe on offer too
+    // (decision D5, 2026-12-04), so a recipe it carries is held the same way:
+    // no free recipe on a version of a paid one, no paid recipe on a remix of
+    // a free one. With no recipe it is held to nothing: a version of a paid
+    // recipe may be shown by link, and has no Remix until a paid recipe is
+    // live on it (`paidTermsCloseRemix`).
+    const recipeAccessOnSave = hasResourceBundlePayload ? resourceBundle?.accessMode : liveBundle?.access_mode;
+    const termsHeldAsPublic = checkedAsPublic && (hasResourceBundlePayload || post.visibility !== 'public');
+    const termsHeldByLink = requestedVisibility === 'unlisted'
+      && (hasResourceBundlePayload || post.visibility !== 'unlisted')
+      && (recipeAccessOnSave === 'free' || recipeAccessOnSave === 'paid');
+    if (termsHeldAsPublic || termsHeldByLink) {
       const remixTermsRefusal = getRemixRecipeTermsRefusalBody(
         { mode: isRemixRecipeMode(post.remix_recipe_mode) ? post.remix_recipe_mode : null },
-        hasResourceBundlePayload ? resourceBundle?.accessMode : liveBundle?.access_mode,
+        recipeAccessOnSave,
       );
       if (remixTermsRefusal) {
         return { ok: false, status: 400, body: remixTermsRefusal };
@@ -1845,25 +1848,9 @@ export async function updateOwnerPostForRoute({
     if (nextVisibility !== 'private' && (startsShowing || uncovering || wordsChanged)) {
       // A post staying mature is read from its words, for minors alone.
       const minorsOnly = nextIsNsfw;
-      const readsMedia = !minorsOnly && (startsShowing || uncovering);
-      const storedMedia: PostModerationMedia[] = !readsMedia
-        ? []
-        : post.output_url
-          ? [{
-            storagePath: post.output_url,
-            kind: normalizeGenerationShowcaseCategory(post.category) === 'image' ? 'image' : 'video',
-          }]
-          : postModerationMedia((await loadOwnedPostMedia(adminSupabase, postId)).map((row) => ({
-            mediaKind: row.media_kind,
-            storagePath: row.storage_path,
-            displayStoragePath: row.display_storage_path,
-            previewStoragePath: row.preview_storage_path,
-            renditionStoragePath: row.rendition_storage_path,
-          })));
       const contentCheck = await resolvedDependencies.checkPostContent({
         adminSupabase,
         texts: [nextTitle, nextDescription, nextBody, post.prompt],
-        media: storedMedia,
         context: { postId, userId: ownerUserId },
         minorsOnly,
       });
@@ -2118,24 +2105,6 @@ export async function updateOwnerPostForRoute({
         return preparedResult.error;
       }
       preparedMedia = preparedResult.prepared;
-      // New pictures or clips in the save are checked too, before the write.
-      if (preparedMedia && nextVisibility !== 'private' && !nextIsNsfw) {
-        const contentCheck = await resolvedDependencies.checkPostContent({
-          adminSupabase,
-          texts: [],
-          media: postModerationMedia(preparedMedia.mediaItems),
-          context: { postId, userId: ownerUserId },
-        });
-        if (contentCheck.minors) {
-          logBackendError('post_content_moderation_minors', { postId, userId: ownerUserId });
-          await rollbackPreparedEditedPostMedia(adminSupabase, preparedMedia);
-          return { ok: false, status: 400, body: { error: POST_CONTENT_REFUSED_MESSAGE } };
-        }
-        if (postNeedsCover(contentCheck)) {
-          nextIsNsfw = true;
-          updatePayload.is_nsfw = true;
-        }
-      }
     }
 
     try {

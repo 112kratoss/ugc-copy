@@ -58,7 +58,8 @@ vi.mock('@/lib/safe-area', () => ({
 
 
 import { MagicCreateMenu, createMenuPopoverMotion } from '../components/magic-create-menu';
-import { CREATE_MENU_ACTIONS, getCreateMenuActionHref } from '../lib/create-menu-view-model';
+import { CREATE_MENU_ACTIONS, createMenuSheetFrame, getCreateMenuActionHref } from '../lib/create-menu-view-model';
+import { SideInsetsContext } from '../lib/side-insets-context';
 import { appTheme, themes } from '../lib/theme';
 
 describe('create menu view model', () => {
@@ -71,6 +72,17 @@ describe('create menu view model', () => {
   it('maps actions to their mobile routes', () => {
     expect(getCreateMenuActionHref('create')).toBe('/(tabs)/creator');
     expect(getCreateMenuActionHref('post')).toBe('/post/new');
+  });
+
+  it("holds the sheet to the room between the window's side insets, centred there", () => {
+    // A phone held upright: the width it has always had, and nothing else.
+    expect(createMenuSheetFrame(390, { left: 0, right: 0 }, 0)).toEqual({ width: 366 });
+    expect(createMenuSheetFrame(390, { left: 0, right: 0 }, 16)).toEqual({ width: 358 });
+    expect(createMenuSheetFrame(1280, { left: 0, right: 0 }, 0)).toEqual({ width: 520 });
+    // The iPhone Duo's 84pt status column on the right: 12pt clear of it, centred in what is left.
+    expect(createMenuSheetFrame(390, { left: 0, right: 84 }, 0)).toEqual({ width: 282, marginLeft: 0, marginRight: 84 });
+    // A camera cutout turned to the left, beside the dock's own padding.
+    expect(createMenuSheetFrame(400, { left: 48, right: 0 }, 12)).toEqual({ width: 328, marginLeft: 48, marginRight: 0 });
   });
 });
 
@@ -121,6 +133,26 @@ describe('MagicCreateMenu', () => {
         maxFontSizeMultiplier: appTheme.typeScale.control,
       });
     }
+  });
+
+  it("draws the sheet in the room between the window's side insets, and as before without them", () => {
+    const panelOf = (tree: ReturnType<typeof renderer.create>) =>
+      tree.root.find((node) => node.type === 'view' && node.props.accessibilityViewIsModal === true);
+    let upright: ReturnType<typeof renderer.create> | undefined;
+    let duo: ReturnType<typeof renderer.create> | undefined;
+
+    renderer.act(() => {
+      upright = renderer.create(<MagicCreateMenu visible onClose={vi.fn()} onAction={vi.fn()} />);
+      duo = renderer.create(
+        <SideInsetsContext.Provider value={{ left: 0, right: 84 }}>
+          <MagicCreateMenu visible onClose={vi.fn()} onAction={vi.fn()} />
+        </SideInsetsContext.Provider>,
+      );
+    });
+
+    expect(panelOf(upright!).props.style).toMatchObject({ width: 366, alignSelf: 'center' });
+    expect(panelOf(upright!).props.style).not.toHaveProperty('marginRight');
+    expect(panelOf(duo!).props.style).toMatchObject({ width: 282, marginLeft: 0, marginRight: 84, alignSelf: 'center' });
   });
 
   it('emits the selected action', () => {

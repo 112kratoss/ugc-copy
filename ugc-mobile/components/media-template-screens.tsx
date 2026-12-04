@@ -42,6 +42,7 @@ import { showConfirmDialog, showErrorDialog, showMessageDialog } from '@/lib/dia
 import { withAiDataConsent } from '@/lib/ai-data-consent';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
+import { useScreenSidePadding } from '@/lib/use-content-frame';
 import { creatorProfilePress } from '@/lib/creator-profile-opening';
 import { haptic } from '@/lib/haptics';
 import {
@@ -229,6 +230,8 @@ function useTemplatePosterRecovery(templates: MediaTemplateSummary[]) {
 
 export function MediaTemplateCatalogScreen() {
   const theme = useAppTheme();
+  // The cards keep clear of the window's side insets (W8).
+  const sidePadding = useScreenSidePadding(appTheme.spacing.screen);
   const { api, identityUserId } = useAuth();
   const queryClient = useQueryClient();
   // Set by a pull, so that one read of the first page goes past the API
@@ -389,7 +392,7 @@ export function MediaTemplateCatalogScreen() {
         showsVerticalScrollIndicator={false}
         style={{ flex: 1, backgroundColor: theme.colors.background }}
         contentContainerStyle={{
-          paddingHorizontal: appTheme.spacing.screen,
+          ...sidePadding,
           paddingTop: appTheme.spacing.screen,
           paddingBottom: 36,
         }}

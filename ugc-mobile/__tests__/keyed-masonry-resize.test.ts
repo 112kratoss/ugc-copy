@@ -96,6 +96,10 @@ function followPost(device: Device, id: string, top: number) {
     if (Math.abs(device.offset() - target) < 0.5) return;
     device.scrollTo(target);
   }
+  // Self-checking, so a caller that reads only the post kept still fails on a
+  // follow that never lands (#1019's review, note 3, W6).
+  const left = device.layoutOf(id).y - top - device.offset();
+  if (Math.abs(left) >= 0.5) throw new Error(`${id} still ${left.toFixed(1)} px from its place after 5 passes`);
 }
 
 /**
@@ -292,6 +296,64 @@ describe('the reader’s post through a change of width and back', () => {
     const fresh = highestStartingOnScreen(device, UNFOLDED.height);
     expect(fresh.id).not.toBe(unfolded.id);
     expect(changeWidth(device, DEVICE_WINDOW, 2)).toEqual({ id: fresh.id, top: fresh.onScreen });
+  });
+
+  /**
+   * A post held from the last change of width is held only while its tile is
+   * where it was put, so a change of the feed's data in between lets it go and
+   * the next change picks the post at the top of the screen afresh, never a
+   * post the change moved off it (#1019's review, note 2, W6; the review's
+   * probe, P6). `freshPick` holds each pick to the highest tile that starts on
+   * the screen; the post kept after Undo is held to have started on it and to
+   * land at its top.
+   */
+  it('lets the post go when the feed changes between two changes of width, and picks one on the screen', () => {
+    const tiles = shapedDeviceTiles(240);
+    const freshPick = (device: Device, window: Size, columns: number, what: string) => {
+      const reader = highestStartingOnScreen(device, window.height);
+      expect(changeWidth(device, window, columns), what).toEqual({ id: reader.id, top: reader.onScreen });
+    };
+
+    // The post kept is hidden, then brought back by Undo.
+    const hidden = createMasonryListDevice(tiles, asFeed('explore'));
+    hidden.scrollTo(3000);
+    const kept = changeWidth(hidden, UNFOLDED, 3)!;
+    hidden.setData(tiles.filter((tile) => tile.id !== kept.id));
+    freshPick(hidden, DEVICE_WINDOW, 2, 'hidden');
+    hidden.setData(tiles);
+    const undoLayouts = hidden.layouts(), undoOffset = hidden.offset();
+    const afterUndo = changeWidth(hidden, UNFOLDED, 3)!;
+    expect(onScreen(hidden, afterUndo.id)).toBeCloseTo(afterUndo.top, 3);
+    const undoWas = undoLayouts.get(afterUndo.id)!.y - undoOffset;
+    expect([undoWas >= 0, undoWas < DEVICE_WINDOW.height], 'after Undo: started on the screen').toEqual([true, true]);
+
+    // A refresh puts thirty new posts in front: the post kept is now far below.
+    const refreshed = createMasonryListDevice(tiles, asFeed('explore'));
+    refreshed.scrollTo(3000);
+    const before = changeWidth(refreshed, UNFOLDED, 3)!;
+    refreshed.setData([...shapedDeviceTiles(30, 'new'), ...tiles]);
+    expect(onScreen(refreshed, before.id)).toBeGreaterThan(UNFOLDED.height);
+    freshPick(refreshed, DEVICE_WINDOW, 2, 'refreshed');
+
+    // Another lane (Explore's filters are lanes, `laneScope`), even one that
+    // draws the same posts in the same places: nothing of the old lane is held.
+    let scope = 'explore';
+    const lane = createMasonryListDevice(tiles, (data) => keyedMasonryData(data, scope));
+    lane.scrollTo(3000);
+    changeWidth(lane, UNFOLDED, 3);
+    scope = 'explore:free';
+    lane.setData(tiles.slice());
+    freshPick(lane, DEVICE_WINDOW, 2, 'another lane');
+
+    // Emptied, then filled again: no post to keep while empty, and a fresh pick after.
+    const emptied = createMasonryListDevice(tiles, asFeed('explore'));
+    emptied.scrollTo(3000);
+    changeWidth(emptied, UNFOLDED, 3);
+    emptied.setData([]);
+    emptied.resize(DEVICE_WINDOW, 2);
+    expect(takeKeyedMasonryResize(emptied.tiles())).toBeNull();
+    emptied.setData(tiles);
+    freshPick(emptied, UNFOLDED, 3, 'refilled');
   });
 
   it('changes nothing on a phone that never changes width', () => {

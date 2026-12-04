@@ -142,12 +142,23 @@ function useTabBarSurfaceMode(): TabBarSurfaceMode {
   return available ? 'glass' : 'adaptive';
 }
 
-export function MagicTabBar({
-  state,
-  emitter,
-  navigateToTab,
-  hidden = false,
-}: Pick<BottomTabBarProps, 'state' | 'emitter' | 'navigateToTab'> & { hidden?: boolean }) {
+type MagicTabBarProps = Pick<BottomTabBarProps, 'state'> & { hidden?: boolean } & (
+  /** The tabs' own bar: a press is announced to the tabs and moves them. */
+  | Pick<BottomTabBarProps, 'emitter' | 'navigateToTab'>
+  | {
+    /**
+     * The bar beside a pushed screen (`PushedScreenRail`,
+     * `components/pushed-screen-shell.tsx`), which has no tabs of its own: no
+     * tab is in front there and nothing listens for a press, so every press
+     * leaves the pushed screens for its tab, the chosen one included, by name
+     * (a link opened with no tabs under it has no tab routes to find).
+     */
+    leaveForTab: (routeName: string) => void;
+  }
+);
+
+export function MagicTabBar(props: MagicTabBarProps) {
+  const { state, hidden = false } = props;
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -225,6 +236,11 @@ export function MagicTabBar({
   // so a focused tab's listeners (scroll to top) still hear it; moving to the tab it is already on
   // does nothing, as `navigate` to it did before.
   const pressTab = (routeName: string) => {
+    if ('leaveForTab' in props) {
+      props.leaveForTab(routeName);
+      return true;
+    }
+    const { emitter, navigateToTab } = props;
     const route = state.routes.find((candidate) => candidate.name === routeName);
     if (!route) return false;
     const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
@@ -332,9 +348,11 @@ export function MagicTabBar({
       accessibilityElementsHidden={hidden}
       importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
       style={{
+        // Inside the window's side insets (W8), where the tab screen beside
+        // it stops: the iPhone Duo's 84pt column on the right. 0 on a phone.
         position: 'absolute',
-        left: 0,
-        right: 0,
+        left: shell.frameLeft,
+        right: shell.frameRight,
         bottom: 0,
         paddingHorizontal: metrics.horizontalPadding,
         paddingBottom: metrics.bottomPadding,

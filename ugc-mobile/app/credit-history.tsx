@@ -14,6 +14,7 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, FlatList, View } from 'react-native';
 
 import { BookPullArea, RefreshBookChip, useBookPull } from '@/components/refresh-book';
+import { SideInsetArea } from '@/components/side-inset-area';
 
 import { FeedEndFooter, FeedLoadMoreErrorFooter } from '@/components/feed-pagination-footer';
 import { CardListSkeleton } from '@/components/skeleton';
@@ -209,7 +210,8 @@ export default function CreditHistoryScreen() {
   ) : null;
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    // The rows in the room between the window's side insets (W8).
+    <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <BookPullArea pull={pull}>
       <FlatList
         ref={attachList}
@@ -240,7 +242,7 @@ export default function CreditHistoryScreen() {
       />
       </BookPullArea>
       <RefreshBookChip refreshing={pullRefreshing} pull={identityUserId ? pull : undefined} />
-    </View>
+    </SideInsetArea>
   );
 }
 

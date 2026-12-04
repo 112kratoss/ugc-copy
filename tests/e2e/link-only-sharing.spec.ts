@@ -1,6 +1,7 @@
-import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page, type Route } from '@playwright/test';
 
 import linkOnlyPost from './fixtures/link-only-post.json';
+import linkOnlyRecipePost from './fixtures/link-only-post-paid-recipe.json';
 
 // "Anyone with the link" (owner, 2026-12-02; stored `unlisted`): a post in no feed, search or
 // profile, which whoever holds its link opens, and may remix while its creator allows remixes.
@@ -9,6 +10,10 @@ import linkOnlyPost from './fixtures/link-only-post.json';
 // which makes such a post and copies its link. A post's visibility menu has it as the middle of
 // three choices. And the post page opens for a visitor who was sent the link, says what it is, and
 // offers its Remix, which names the post, since the link is what lets someone in.
+//
+// A paid recipe on such a post is on offer from the link (decision D5, 2026-12-04): the page of
+// fixtures/link-only-post-paid-recipe.json offers its unlock as a public post's does, and sends
+// nobody the prompt it sells.
 //
 // Studio and the Post Library read their data from the browser, so page.route answers them. The
 // post page reads Supabase on the server: the dev server answers its reads for the post in
@@ -127,7 +132,26 @@ test.describe('Studio and the Post Library', () => {
     const copied = new URL(await page.evaluate(() => navigator.clipboard.readText()));
     expect(copied.pathname).toBe('/showcase/post-e2e-share-link');
     // The card is a posted creation's now, and says which kind.
-    await expect(card.getByText('Link only', { exact: true })).toBeVisible();
+    // Its badge and its visibility control both say so.
+    await expect(card.getByText('Link only', { exact: true })).toHaveCount(2);
+    // Its visibility control fits the card's linked-post box (owner, 2026-12-03): spelled out,
+    // "Anyone with the link" was wider than the box and lay over the box's label and title.
+    const trigger = card.getByRole('button', { name: 'Visibility of Lantern at dusk: Link only (Anyone with the link)' });
+    // Measured on the narrowest card the grid makes (its tracks are 16rem at least), where the box is tightest.
+    await card.evaluate((element) => { (element as HTMLElement).style.width = '16rem'; });
+    const triggerBox = (await trigger.boundingBox())!;
+    const textBox = (locator: Locator) => locator.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const { left, right, top, bottom } = range.getBoundingClientRect();
+      return { left, right, top, bottom };
+    });
+    const linkedPostLabel = await textBox(card.getByText('Linked post', { exact: true }));
+    expect(linkedPostLabel.right, 'the label ends before the control begins').toBeLessThanOrEqual(triggerBox.x);
+    const linkedPostTitle = (await card.getByRole('link', { name: 'Open post' }).getByText('Lantern at dusk').boundingBox())!;
+    expect(linkedPostTitle.width, 'the post title has room to be read').toBeGreaterThan(40);
+    // Under its short name; its accessible name, above, adds the whole one, which the menu keeps.
+    await expect(trigger).toHaveText('Link only');
     await page.screenshot({ path: testInfo.outputPath('studio-shared-by-link.png') });
   });
 
@@ -387,5 +411,64 @@ test.describe('the page of a post shared by link', () => {
 
     await expect.poll(() => starts.length, COLD_PAGE).toBe(1);
     expect(starts[0]).toMatchObject({ kind: 'image', sourceGenerationId: GENERATION, sourcePostId: POST });
+  });
+});
+
+// Decision D5 (owner, 2026-12-02 and 2026-12-04): a paid recipe on a post shared by link is
+// unlockable from the link, and listed nowhere. The page is the one place it is offered.
+test.describe('the page of a post shared by link that has a paid recipe', () => {
+  const POST_PAGE = `/showcase/${linkOnlyRecipePost.post.id}`;
+  const PROMPT = linkOnlyRecipePost.bundle.prompt_text;
+
+  test('offers the unlock to a visitor who holds the link, and sends the prompt to nobody', async ({ page, context }, testInfo) => {
+    await context.route('https://example.supabase.co/**', (route) => route.fulfill({ status: 401, json: {} }));
+    await answerNothingElse(page);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const response = await page.goto(POST_PAGE);
+    // What the server sent: the recipe's offer, and none of what it sells.
+    const html = await response!.text();
+    expect(html).not.toContain(PROMPT);
+    expect(html).not.toContain('E2E-LINK-ONLY-PAID-PROMPT');
+
+    const head = page.getByTestId('canonical-post-head');
+    await expect(head.getByRole('heading', { level: 1, name: linkOnlyRecipePost.post.title })).toBeVisible(COLD_PAGE);
+    await expect(head.getByText('Link only', { exact: true })).toBeVisible();
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
+
+    // The recipe's panel, at its price, as a public post's reads to a visitor.
+    const recipe = page.getByTestId('canonical-post-recipe');
+    await expect(recipe).toBeVisible();
+    await expect(recipe).toContainText('900 credits');
+    await expect(recipe).not.toContainText('E2E-LINK-ONLY-PAID-PROMPT');
+    // Its Remix is the recipe's: locked at the price, not open and not gone.
+    const lockedRemix = page.getByRole('link', {
+      name: `Unlock the recipe to remix ${linkOnlyRecipePost.post.title}, 900 credits`,
+    }).first();
+    await expect(lockedRemix).toBeVisible();
+    await expect(lockedRemix).toContainText('Remix · 900 credits');
+    await expect(lockedRemix).toHaveAttribute('href', '#recipe');
+    // And the unlock itself, in the recipe's panel: at its price, in credits.
+    await expect(recipe.getByRole('button', { name: /Use 900 credits/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remix', exact: true })).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText('E2E-LINK-ONLY-PAID-PROMPT');
+    await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
+    await page.screenshot({ path: testInfo.outputPath('link-only-post-paid-recipe.png'), fullPage: true });
+  });
+
+  // The route a reader's own recipe read and the app both ask: a link holder is answered the
+  // locked recipe, never stored by a cache, with nothing of what it sells.
+  test('its recipe route answers a link holder the locked recipe, uncached', async ({ request }) => {
+    const response = await request.get(`/api/posts/${linkOnlyRecipePost.post.id}/resource-bundle`);
+    expect(response.status()).toBe(200);
+    expect(response.headers()['cache-control']).toBe('private, no-store');
+    const body = await response.json();
+    expect(body.bundle).toMatchObject({
+      id: linkOnlyRecipePost.bundle.id,
+      accessMode: 'paid',
+      priceUsdCents: 900,
+      viewerCanAccess: false,
+      resources: null,
+    });
+    expect(JSON.stringify(body)).not.toContain('E2E-LINK-ONLY-PAID-PROMPT');
   });
 });

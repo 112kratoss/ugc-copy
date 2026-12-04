@@ -246,6 +246,8 @@ describe('isPostResourceBundleBuyWithheld', () => {
       adminSupabase,
       entitledPurchase: true,
       countLockedReferences: false,
+      // The buy routes name the post, so a recipe on a post shared by link is theirs to sell (D5).
+      reachedByPostId: true,
     });
     expect(isUserRelationshipBlocked).not.toHaveBeenCalled();
   });

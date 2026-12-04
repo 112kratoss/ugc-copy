@@ -506,9 +506,11 @@ describe('publishGenerationToShowcaseForRoute', () => {
       });
 
       expect(result).toMatchObject({ ok: true });
+      // Its words are what is read: the creation's file is not named to the check (2026-12-03).
       expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
-        media: [expect.objectContaining({ storagePath: madeAsGuest.output_url })],
+        texts: expect.arrayContaining([madeAsGuest.prompt]),
       }));
+      expect(checkPostContent).not.toHaveBeenCalledWith(expect.objectContaining({ media: expect.anything() }));
       expect(dependencies.publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
         post: expect.objectContaining({ is_nsfw: true, visibility: 'unlisted' }),
       }));
@@ -527,9 +529,11 @@ describe('publishGenerationToShowcaseForRoute', () => {
       });
 
       expect(result).toMatchObject({ ok: true });
+      // Its words are what is read: the creation's file is not named to the check (2026-12-03).
       expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
-        media: [expect.objectContaining({ storagePath: madeAsGuest.output_url })],
+        texts: expect.arrayContaining([madeAsGuest.prompt]),
       }));
+      expect(checkPostContent).not.toHaveBeenCalledWith(expect.objectContaining({ media: expect.anything() }));
       expect(dependencies.publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
         post: expect.objectContaining({ is_nsfw: true }),
       }));
@@ -1713,6 +1717,131 @@ describe('publishGenerationToShowcaseForRoute', () => {
       bundle: frozenBundle,
     }));
     expect(publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+  });
+
+  // PR 1031's review, finding 1: a recipe on offer from a creation's link-only
+  // post is listed when the post goes public only if it passes the listing
+  // check (the posts trigger makes one that fails a draft). With nobody holding
+  // it the flip used to go through and take it off sale without a word. It is
+  // refused with the listing's message: the post stays link-only, its recipe
+  // on offer, and its creator is told what to fix.
+  describe('a creation’s link-only post asked to go public', () => {
+    const LISTING_ERROR = 'Add a clearer package preview before publishing a marketplace unlock.';
+    const generation = {
+      id: 'gen-link',
+      user_id: 'user-1',
+      status: 'succeeded',
+      model: 'nano-banana-2',
+      category: 'image',
+      creation_mode: null,
+      output_url: 'generated_images/user-1/example.jpg',
+      showcase_asset_path: null,
+      title: 'Lighthouse in a storm',
+      description: null,
+      prompt: 'Original prompt',
+    };
+    const storedPost = (visibility: string) => ({
+      id: 'post-link',
+      visibility,
+      title: 'Lighthouse in a storm',
+      description: null,
+      prompt: null,
+      body: null,
+      category: 'image',
+      is_nsfw: false,
+    });
+    const storedBundle = (overrides: Record<string, unknown> = {}) => ({
+      access_mode: 'paid',
+      status: 'published',
+      sales_count: 0,
+      free_unlock_count: 0,
+      summary: 'A recipe sold by link.',
+      preview_text: 'x',
+      prompt_text: 'The prompt it sells.',
+      notes_markdown: null,
+      workflow_share_url: null,
+      workflow_snapshot: null,
+      attachments: [],
+      allow_remix: true,
+      price_usd_cents: 900,
+      resource_sections: [],
+      resource_items: [],
+      ...overrides,
+    });
+    // The listing check as it is: it fails the recipe it is handed, and has
+    // nothing to say of a post with none.
+    const failingListing = () => vi.fn(async ({ bundle }: { bundle?: { accessMode?: string } | null }) => (
+      bundle && bundle.accessMode !== 'none' ? LISTING_ERROR : null
+    ));
+    const flip = (
+      stored: { storedPost: Record<string, unknown>; storedBundle: Record<string, unknown> },
+      marketplaceQuality: ReturnType<typeof failingListing>,
+      publish = vi.fn(async () => ({
+        postId: 'post-link',
+        visibility: 'public' as const,
+        bundleId: 'bundle-1',
+        bundleStatus: 'draft' as const,
+      })),
+    ) => publishGenerationToShowcaseForRoute({
+      adminSupabase: createAdminClientMock(generation, null, stored).client,
+      body: { generationId: 'gen-link', visibility: 'public' },
+      userId: 'user-1',
+      dependencies: {
+        ensureDurableGenerationMedia: vi.fn(async ({ generation: mediaGeneration }) => ({
+          outputUrl: mediaGeneration.outputUrl,
+          createdLocation: null,
+        })),
+        listSourceToolsCatalog: vi.fn(async () => [
+          { slug: 'magicbooklet', label: 'magicbooklet', models: [], supportedMediaKinds: ['image' as const, 'video' as const] },
+        ]),
+        ensureGenerationPostCoverMedia: vi.fn(async () => ({ outcome: 'created' as const, error: null })),
+        requestPostEmbedding: vi.fn(async () => undefined),
+        checkPostContent: vi.fn(async () => ({ sexual: false, minors: false, checked: true, configured: true })),
+        getMarketplaceQualityErrorForPostBundle: marketplaceQuality,
+        publishGenerationPostWithResourceBundleAtomically: publish,
+      } as unknown as Partial<ShowcasePublishServiceDependencies>,
+    }).then((result) => ({ result, publish }));
+
+    it('is refused with the listing error when its unsold recipe would fail the listing check', async () => {
+      const marketplaceQuality = failingListing();
+
+      const { result, publish } = await flip(
+        { storedPost: storedPost('unlisted'), storedBundle: storedBundle() },
+        marketplaceQuality,
+      );
+
+      expect(result).toMatchObject({ ok: false, status: 400, body: { error: LISTING_ERROR } });
+      expect(marketplaceQuality).toHaveBeenCalledWith(expect.objectContaining({
+        bundle: expect.objectContaining({ accessMode: 'paid', priceUsdCents: 900, previewText: 'x' }),
+      }));
+      // Nothing is written: the post stays link-only and its recipe on offer.
+      expect(publish).not.toHaveBeenCalled();
+    });
+
+    it('is refused the same way for a free recipe on offer', async () => {
+      const { result, publish } = await flip(
+        { storedPost: storedPost('unlisted'), storedBundle: storedBundle({ access_mode: 'free', price_usd_cents: 0 }) },
+        failingListing(),
+      );
+
+      expect(result).toMatchObject({ ok: false, status: 400, body: { error: LISTING_ERROR } });
+      expect(publish).not.toHaveBeenCalled();
+    });
+
+    // A recipe that is not on offer has nothing to lose: it stays a draft until
+    // fixed, as a private post's does when it goes public.
+    it.each([
+      ['a link-only post whose recipe is still a draft', storedPost('unlisted'), storedBundle({ status: 'draft' })],
+      ['a private post, as before', storedPost('private'), storedBundle({ status: 'draft' })],
+    ])('is not held to the listing check for %s', async (_name, post, bundle) => {
+      const marketplaceQuality = failingListing();
+
+      const { result, publish } = await flip({ storedPost: post, storedBundle: bundle }, marketplaceQuality);
+
+      expect(result).toMatchObject({ ok: true });
+      expect(marketplaceQuality).toHaveBeenCalledWith(expect.objectContaining({ bundle: null }));
+      expect(publish).toHaveBeenCalled();
+    });
   });
 
   it('returns an actionable profile repair response for public publishing', async () => {
@@ -3296,7 +3425,7 @@ describe('a remix\'s recipe terms', () => {
   const publish = (
     accessMode: 'none' | 'free' | 'paid',
     loadRemixRecipeTerms: ShowcasePublishServiceDependencies['loadRemixRecipeTerms'],
-    visibility: 'public' | 'private' = 'public',
+    visibility: 'public' | 'unlisted' | 'private' = 'public',
   ) => {
     const publishGenerationPostWithResourceBundleAtomically = vi.fn(async () => {
       throw new Error('stopped after the checks');
@@ -3346,6 +3475,38 @@ describe('a remix\'s recipe terms', () => {
 
     expect(await run).toMatchObject({ ok: false, status: 400, body: { error: 'quality checked' } });
     expect(loadRemixRecipeTerms).toHaveBeenCalledWith(expect.anything(), 'gen-remix');
+  });
+
+  // Decision D5 (2026-12-04): a post shared by link puts its recipe on offer,
+  // so a recipe it carries keeps the terms; with none it is held to nothing
+  // (it has no Remix until a paid recipe is live on it).
+  it('refuses a remix of a paid recipe shared by link with a free recipe', async () => {
+    const { run, publishGenerationPostWithResourceBundleAtomically } = publish('free', terms('paid'), 'unlisted');
+
+    expect(await run).toMatchObject({ ok: false, status: 400, body: { code: REMIX_RECIPE_MUST_BE_PAID_CODE } });
+    expect(publishGenerationPostWithResourceBundleAtomically).not.toHaveBeenCalled();
+  });
+
+  it('refuses to sell a remix of a free recipe by link', async () => {
+    const { run } = publish('paid', terms('free'), 'unlisted');
+
+    expect(await run).toMatchObject({ ok: false, status: 400, body: { code: REMIX_RECIPE_STAYS_FREE_CODE } });
+  });
+
+  it.each([
+    ['paid', 'paid'],
+    ['paid', 'none'],
+    ['free', 'free'],
+    ['free', 'none'],
+  ] as const)('shares a %s remix by link with a %s recipe', async (mode, accessMode) => {
+    const { run } = publish(accessMode, terms(mode), 'unlisted');
+
+    // Whatever this fixture's later steps answer, the terms refused nothing.
+    const result = await run.catch(() => null);
+    const code = (result as { body?: { code?: string } } | null)?.body?.code;
+    expect([REMIX_RECIPE_MUST_BE_PAID_CODE, REMIX_RECIPE_STAYS_FREE_CODE]).not.toContain(code);
+    // And no listing rule was asked of it.
+    expect((result as { body?: { error?: string } } | null)?.body?.error).not.toBe('quality checked');
   });
 
   it('holds a private post to nothing yet: its recipe is a draft until it goes public', async () => {

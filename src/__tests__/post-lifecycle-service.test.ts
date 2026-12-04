@@ -300,9 +300,9 @@ describe('restoreOwnerPostForRoute', () => {
         const result = await restoreOwnerPostForRoute({ adminSupabase: client.client, ownerUserId: 'user-1', postId: 'post-1', checkContent });
         expect(result).toMatchObject({ ok: true, body: { restored: true, visibility: 'private' } });
         expect(client.updateCalls[0].values).toEqual({ archived_at: null, archived_by_user_id: null, visibility: 'private' });
-        expect(checkContent).toHaveBeenCalledWith(expect.objectContaining({
-          media: [{ storagePath: 'generated_images/user-1/photo.jpg', kind: 'image' }],
-        }));
+        // Its words are what is read: no picture or clip is named to the check (2026-12-03).
+        expect(checkContent).toHaveBeenCalledWith(expect.objectContaining({ texts: expect.any(Array) }));
+        expect(checkContent).not.toHaveBeenCalledWith(expect.objectContaining({ media: expect.anything() }));
       }
     });
 
@@ -329,7 +329,7 @@ describe('restoreOwnerPostForRoute', () => {
       const checkContent = vi.fn(async () => ({ sexual: false, minors: false, checked: false, configured: true }));
       await restoreOwnerPostForRoute({ adminSupabase: mature.client, ownerUserId: 'user-1', postId: 'post-1', checkContent });
       // Read for minors alone; covered already, so an unread one is not made private.
-      expect(checkContent).toHaveBeenCalledWith(expect.objectContaining({ minorsOnly: true, media: [] }));
+      expect(checkContent).toHaveBeenCalledWith(expect.objectContaining({ minorsOnly: true }));
       expect(mature.updateCalls[0].values).toEqual({ archived_at: null, archived_by_user_id: null });
     });
   });

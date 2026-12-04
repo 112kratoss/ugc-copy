@@ -64,6 +64,7 @@ describe('/api/posts/[postId]/resource-bundle route', () => {
     expect(getPostResourceBundleDetailByPostIdMock).toHaveBeenCalledWith('post-1', {
       viewerUserId: 'user-1',
       countryCode: 'IN',
+      reachedByPostId: true,
     });
   });
 
