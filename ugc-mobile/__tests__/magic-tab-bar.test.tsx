@@ -174,6 +174,7 @@ import { CREATE_MENU_ACTIONS } from '../lib/create-menu-view-model';
 import { AppShellContext } from '../lib/app-shell-context';
 import { appShellFor, RAIL_WIDTH, SIDEBAR_WIDTH, type WindowSize } from '../lib/app-shell-layout';
 import { appTheme, themes } from '../lib/theme';
+import { routerCore } from './fixtures/router-core';
 
 const routes = [
   { key: 'home-key', name: 'index' },
@@ -183,14 +184,31 @@ const routes = [
   { key: 'profile-key', name: 'profile' },
 ];
 
+/**
+ * What Expo Router 58's tabs hand the bar for each tab: its descriptor, whose navigation object the
+ * bar sends a press's navigate through. Here each one records the tab it opened, and holds the
+ * navigate to the tab's name alone, with no params (what that does on the router's own core is
+ * the last describe).
+ */
+function tabDescriptors(openTab: (key: string) => void) {
+  return Object.fromEntries(routes.map((route) => [route.key, {
+    navigation: {
+      navigate: (...args: unknown[]) => {
+        expect(args).toEqual([route.name]);
+        openTab(route.key);
+      },
+    },
+  }])) as never;
+}
+
 function renderTabBar(activeIndex = 0, { hidden = false }: { hidden?: boolean } = {}) {
   container.routeKey = routes[activeIndex].key;
-  // Expo Router 58's tabs hand the bar an emitter and `navigateToTab`, not a
-  // navigation object. The real container's store takes the move at once; its
-  // `state` event comes after the commit, which a jump's hand-off does not wait for.
+  // Expo Router 58's tabs hand the bar an emitter and their descriptors, not a
+  // navigation object (`tabDescriptors`). The real container's store takes the move at
+  // once; its `state` event comes after the commit, which a jump's hand-off does not wait for.
   const navigation = {
     emit: vi.fn(() => ({ defaultPrevented: false })),
-    navigateToTab: vi.fn((key: string) => {
+    openTab: vi.fn((key: string) => {
       container.routeKey = key;
     }),
   };
@@ -210,7 +228,7 @@ function renderTabBar(activeIndex = 0, { hidden = false }: { hidden?: boolean } 
       <MagicTabBar
         state={state as never}
         emitter={{ emit: navigation.emit } as never}
-        navigateToTab={navigation.navigateToTab}
+        descriptors={tabDescriptors(navigation.openTab)}
         hidden={hidden}
       />
     );
@@ -298,15 +316,15 @@ describe('MagicTabBar', () => {
       renderer.act(() => tab.props.onPress());
       expect(navigation.emit).toHaveBeenLastCalledWith({ type: 'tabPress', target: key, canPreventDefault: true });
       // The tab already in front only hears the press (scroll to top); the others are moved to.
-      if (route === 'showcase') expect(navigation.navigateToTab).not.toHaveBeenCalledWith(key);
-      else expect(navigation.navigateToTab).toHaveBeenLastCalledWith(key);
+      if (route === 'showcase') expect(navigation.openTab).not.toHaveBeenCalledWith(key);
+      else expect(navigation.openTab).toHaveBeenLastCalledWith(key);
     }
     renderer.act(() => tree.root.findByProps({ accessibilityLabel: 'Open create menu' }).props.onPress());
-    expect(navigation.navigateToTab).not.toHaveBeenCalledWith('creator-key');
+    expect(navigation.openTab).not.toHaveBeenCalledWith('creator-key');
     expect(tree.root.findByProps({ accessibilityLabel: 'Post' })).toBeTruthy();
     renderer.act(() => tree.root.findByProps({ accessibilityLabel: 'Generate' }).props.onPress());
     expect(navigation.emit).toHaveBeenLastCalledWith({ type: 'tabPress', target: 'creator-key', canPreventDefault: true });
-    expect(navigation.navigateToTab).toHaveBeenCalledWith('creator-key');
+    expect(navigation.openTab).toHaveBeenCalledWith('creator-key');
   });
 
   it('rings the create control only while runs are in flight, and says so', async () => {
@@ -375,10 +393,10 @@ describe('MagicTabBar', () => {
     expect(root.props.importantForAccessibility).toBe('no-hide-descendants');
     navigation.emit.mockReturnValue({ defaultPrevented: true });
     renderer.act(() => tree.root.findByProps({ accessibilityLabel: 'Profile' }).props.onPress());
-    expect(navigation.navigateToTab).not.toHaveBeenCalled();
+    expect(navigation.openTab).not.toHaveBeenCalled();
     renderer.act(() => tree.root.findByProps({ accessibilityLabel: 'Open create menu' }).props.onPress());
     renderer.act(() => tree.root.findByProps({ accessibilityLabel: 'Generate' }).props.onPress());
-    expect(navigation.navigateToTab).not.toHaveBeenCalled();
+    expect(navigation.openTab).not.toHaveBeenCalled();
   });
 
   it('hides by going invisible and inert without changing the surface tree', async () => {
@@ -461,7 +479,7 @@ describe('MagicTabBar', () => {
         <MagicTabBar
           state={{ index: 0, key: 'tabs-key', routeNames: routes.map((route) => route.name), routes, stale: false, type: 'tab', history: [] } as never}
           emitter={{ emit: navigation.emit } as never}
-          navigateToTab={navigation.navigateToTab}
+          descriptors={tabDescriptors(navigation.openTab)}
         />
       );
     });
@@ -650,7 +668,7 @@ function findBadgeOvals(tree: ReturnType<typeof renderer.create>) {
       target: 'home-key',
       canPreventDefault: true,
     });
-    expect(navigation.navigateToTab).not.toHaveBeenCalled();
+    expect(navigation.openTab).not.toHaveBeenCalled();
   });
 
   it('uses the same tabPress contract without resetting an inactive tab', () => {
@@ -665,7 +683,7 @@ function findBadgeOvals(tree: ReturnType<typeof renderer.create>) {
       target: 'showcase-key',
       canPreventDefault: true,
     });
-    expect(navigation.navigateToTab).toHaveBeenCalledWith('showcase-key');
+    expect(navigation.openTab).toHaveBeenCalledWith('showcase-key');
   });
 
   it('opens and closes the action menu from the center button', () => {
@@ -695,7 +713,7 @@ function findBadgeOvals(tree: ReturnType<typeof renderer.create>) {
       tree.root.findByProps({ accessibilityLabel: 'Generate' }).props.onPress();
     });
 
-    expect(navigation.navigateToTab).toHaveBeenCalledWith('creator-key');
+    expect(navigation.openTab).toHaveBeenCalledWith('creator-key');
     expect(routerState.push).not.toHaveBeenCalled();
   });
 
@@ -710,7 +728,7 @@ function findBadgeOvals(tree: ReturnType<typeof renderer.create>) {
     });
 
     expect(routerState.push).toHaveBeenCalledWith('/post/new');
-    expect(navigation.navigateToTab).not.toHaveBeenCalled();
+    expect(navigation.openTab).not.toHaveBeenCalled();
   });
 });
 
@@ -761,7 +779,7 @@ describe('MagicTabBar create menu hand-off', () => {
         <MagicTabBar
           state={{ index: 2, key: 'tabs-key', routeNames: routes.map((route) => route.name), routes, stale: false, type: 'tab', history: [] } as never}
           emitter={{ emit: navigation.emit } as never}
-          navigateToTab={navigation.navigateToTab}
+          descriptors={tabDescriptors(navigation.openTab)}
           hidden
         />
       );
@@ -778,7 +796,7 @@ describe('MagicTabBar create menu hand-off', () => {
     renderer.act(() => tile(tree, 'Generate').props.onPress());
 
     // Not after an exit or a timer: the jump and the menu's exit are one commit.
-    expect(navigation.navigateToTab).toHaveBeenCalledWith('creator-key');
+    expect(navigation.openTab).toHaveBeenCalledWith('creator-key');
     expect(menuOpen(tree)).toBe(false);
     expect(tree.root.findByProps({ accessibilityLabel: 'Open create menu' }).props.accessibilityState.expanded).toBe(false);
   });
@@ -812,7 +830,7 @@ describe('MagicTabBar create menu hand-off', () => {
 
     renderer.act(() => tile(tree, 'Generate').props.onPress());
 
-    expect(navigation.navigateToTab).not.toHaveBeenCalled();
+    expect(navigation.openTab).not.toHaveBeenCalled();
     // Nothing is coming to take over: no wait for the fallback.
     expect(menuOpen(tree)).toBe(false);
   });
@@ -832,7 +850,7 @@ describe('MagicTabBar create menu hand-off', () => {
     });
 
     expect(routerState.push).toHaveBeenCalledTimes(1);
-    expect(navigation.navigateToTab).not.toHaveBeenCalled();
+    expect(navigation.openTab).not.toHaveBeenCalled();
   });
 
   it('listens to the navigator only while a hand-off waits', () => {
@@ -910,10 +928,10 @@ describe('MagicTabBar beside the tab screens', () => {
 
   function renderInShell(window: WindowSize, { activeIndex = 0, hidden = false, sidebarFolded = false }: ShellOptions = {}) {
     container.routeKey = routes[activeIndex].key;
-    // Expo Router 58's tabs hand the bar an emitter and `navigateToTab`, as in `renderTabBar`.
+    // Expo Router 58's tabs hand the bar an emitter and their descriptors, as in `renderTabBar`.
     const navigation = {
       emit: vi.fn((_event: unknown) => ({ defaultPrevented: false })),
-      navigateToTab: vi.fn((key: string) => {
+      openTab: vi.fn((key: string) => {
         container.routeKey = key;
       }),
     };
@@ -933,7 +951,7 @@ describe('MagicTabBar beside the tab screens', () => {
         <MagicTabBar
           state={state as never}
           emitter={{ emit: navigation.emit } as never}
-          navigateToTab={navigation.navigateToTab}
+          descriptors={tabDescriptors(navigation.openTab)}
           hidden={options.hidden}
         />
       </AppShellContext.Provider>
@@ -1043,12 +1061,12 @@ describe('MagicTabBar beside the tab screens', () => {
     const { tree, navigation } = renderInShell({ width: 1280, height: 800 });
     press(tree, 'Explore');
     expect(navigation.emit).toHaveBeenCalledWith({ type: 'tabPress', target: 'showcase-key', canPreventDefault: true });
-    expect(navigation.navigateToTab).toHaveBeenCalledWith('showcase-key');
+    expect(navigation.openTab).toHaveBeenCalledWith('showcase-key');
 
     const prevented = renderInShell({ width: 701, height: 841 });
     prevented.navigation.emit.mockReturnValueOnce({ defaultPrevented: true });
     press(prevented.tree, 'Profile');
-    expect(prevented.navigation.navigateToTab).not.toHaveBeenCalled();
+    expect(prevented.navigation.openTab).not.toHaveBeenCalled();
   });
 
   it('opens the create menu from the rail and sends Generate to the creator', () => {
@@ -1056,7 +1074,7 @@ describe('MagicTabBar beside the tab screens', () => {
     press(tree, 'Open create menu');
     expect(tree.root.findByProps({ accessibilityLabel: 'Post' })).toBeTruthy();
     press(tree, 'Generate');
-    expect(navigation.navigateToTab).toHaveBeenCalledWith('creator-key');
+    expect(navigation.openTab).toHaveBeenCalledWith('creator-key');
     expect(routerState.push).not.toHaveBeenCalled();
   });
 
@@ -1086,7 +1104,7 @@ describe('MagicTabBar beside the tab screens', () => {
     expect(tree.root.findByProps({ accessibilityLabel: 'Open create menu' }).props.accessibilityState).toMatchObject({ expanded: true });
 
     press(tree, 'Generate');
-    expect(navigation.navigateToTab).toHaveBeenCalledWith('creator-key');
+    expect(navigation.openTab).toHaveBeenCalledWith('creator-key');
   });
 
   it("keeps the dock's sheet on a phone's window", () => {
@@ -1185,5 +1203,110 @@ describe('MagicTabBar beside the tab screens', () => {
     expect(selected('Alerts, 3 unread')).toBe(true);
     expect(selected('Home')).toBe(false);
     expect(selected('Explore')).toBe(false);
+  });
+});
+
+/**
+ * The bar on Expo Router 58's own tabs core (`fixtures/router-core.ts`): its TabRouter keeps a tab's
+ * params on a navigate that carries them, and the tabs' `navigateToTab` carries the params the tab
+ * already has (`actions.navigate(route.name, route.params)`, `createBottomTabNavigator.js`). On main a
+ * press opened a tab with none, as `navigate(name)` and `jumpTo` did: a creator opened guided by
+ * onboarding, or Profile opened on a publish, came back plain from the bar (REVIEW-1039, finding 2).
+ */
+describe("a press on Expo Router 58's tabs", () => {
+  const {
+    BaseNavigationContainer,
+    createNavigationContainerRef,
+    createNavigatorFactory,
+    RemovalPreventionProvider,
+    RoutingQueueProvider,
+    TabRouter,
+    useNavigationBuilder,
+  } = routerCore();
+
+  // The tabs, handing their bar what Expo Router 58's tabs hand it: the state, the descriptors, an
+  // emitter, and a `navigateToTab` that keeps the tab's params, as the router's own does.
+  function TabsNavigator(props: { children: React.ReactNode }) {
+    const { state, navigation, descriptors, NavigationContent } = useNavigationBuilder(TabRouter, props);
+    const navigateToTab = (routeKey: string) => {
+      const route = state.routes.find((candidate) => candidate.key === routeKey);
+      if (route) navigation.dispatch({ type: 'NAVIGATE', payload: { name: route.name, params: route.params }, target: state.key });
+    };
+    return (
+      <NavigationContent>
+        {state.routes.map((route) => <React.Fragment key={route.key}>{descriptors[route.key].render()}</React.Fragment>)}
+        {/* All four, spread as the tabs layout spreads them (`app/(tabs)/_layout.tsx`). */}
+        <MagicTabBar {...({ state, descriptors, emitter: { emit: navigation.emit }, navigateToTab } as unknown as React.ComponentProps<typeof MagicTabBar>)} />
+      </NavigationContent>
+    );
+  }
+  const Tabs = createNavigatorFactory(TabsNavigator)();
+  const Blank = () => null;
+  const tabNames = ['index', 'showcase', 'creator', 'studio', 'profile'];
+
+  /** The tabs, `focused` in front with `params`, as the link that opened it left it. */
+  function openTabs(focused: string, params: Record<string, string>) {
+    const navigation = createNavigationContainerRef<Record<string, object | undefined>>();
+    const routes = tabNames.map((name, index) => ({ key: `${name}-${index + 1}`, name, ...(name === focused ? { params } : {}) }));
+    let tree!: ReturnType<typeof renderer.create>;
+    renderer.act(() => {
+      tree = renderer.create(
+        <RoutingQueueProvider>
+          <RemovalPreventionProvider>
+            <BaseNavigationContainer
+              ref={navigation}
+              initialState={{
+                stale: false,
+                type: 'tab',
+                key: 'tabs',
+                index: tabNames.indexOf(focused),
+                routeKeySeq: tabNames.length,
+                routeNames: tabNames,
+                routes,
+                history: [{ type: 'route', key: 'index-1' }, { type: 'route', key: routes[tabNames.indexOf(focused)].key }],
+                preloadedRouteKeys: [],
+              } as never}
+            >
+              <Tabs.Navigator>
+                {tabNames.map((name) => <Tabs.Screen key={name} name={name} component={Blank} />)}
+              </Tabs.Navigator>
+            </BaseNavigationContainer>
+          </RemovalPreventionProvider>
+        </RoutingQueueProvider>,
+      );
+    });
+    const tabs = () => navigation.getRootState();
+    return {
+      tree,
+      focused: () => tabs().routes[tabs().index],
+      params: (name: string) => tabs().routes.find((route) => route.name === name)?.params,
+      press: (label: string) => renderer.act(() => tree.root.findByProps({ accessibilityLabel: label }).props.onPress()),
+    };
+  }
+
+  it("opens the creator from Generate with none of onboarding's guided params", () => {
+    // Onboarding's last step: `router.replace({ pathname: '/(tabs)/creator', params: { tool, guided: '1' } })`.
+    const app = openTabs('creator', { tool: 'video', guided: '1' });
+
+    app.press('Home');
+    expect(app.focused().name).toBe('index');
+    app.press('Open create menu');
+    app.press('Generate');
+
+    expect(app.focused().name).toBe('creator');
+    expect(app.params('creator')).toBeUndefined();
+    renderer.act(() => app.tree.unmount());
+  });
+
+  it("opens Profile from its tab with none of a publish's params", () => {
+    // The composer's publish opens Profile on the new post (`app/post/new.tsx`).
+    const app = openTabs('profile', { postId: 'post-1', published: '1' });
+
+    app.press('Home');
+    app.press('Profile');
+
+    expect(app.focused().name).toBe('profile');
+    expect(app.params('profile')).toBeUndefined();
+    renderer.act(() => app.tree.unmount());
   });
 });

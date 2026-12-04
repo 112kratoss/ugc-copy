@@ -144,7 +144,7 @@ function useTabBarSurfaceMode(): TabBarSurfaceMode {
 
 type MagicTabBarProps = Pick<BottomTabBarProps, 'state'> & { hidden?: boolean } & (
   /** The tabs' own bar: a press is announced to the tabs and moves them. */
-  | Pick<BottomTabBarProps, 'emitter' | 'navigateToTab'>
+  | Pick<BottomTabBarProps, 'emitter' | 'descriptors'>
   | {
     /**
      * The bar beside a pushed screen (`PushedScreenRail`,
@@ -231,21 +231,25 @@ export function MagicTabBar(props: MagicTabBarProps) {
       ? (theme.scheme === 'light' ? ADAPTIVE_INACTIVE_LIGHT_COLOR : ADAPTIVE_INACTIVE_COLOR)
       : theme.colors.muted;
 
-  // Since SDK 58 Expo Router's tabs hand the bar an event emitter and `navigateToTab` instead of a
-  // navigation object. A press is announced as `tabPress` first, as React Navigation's own bar does,
-  // so a focused tab's listeners (scroll to top) still hear it; moving to the tab it is already on
-  // does nothing, as `navigate` to it did before.
+  // Since SDK 58 Expo Router's tabs hand the bar an event emitter and the tabs' descriptors instead
+  // of a navigation object. A press is announced as `tabPress` first, as React Navigation's own bar
+  // does, so a focused tab's listeners (scroll to top) still hear it. A press on the tab already in
+  // front does nothing more; any other tab is opened with no params, as `navigate(name)` and
+  // `jumpTo` opened it before. The tabs' own `navigateToTab` sends the params the tab already has,
+  // which Router 58's TabRouter keeps: a creator onboarding opened guided stayed guided at every
+  // later Generate, and Profile kept a publish's `postId` (`magic-tab-bar.test.tsx`, "a press on
+  // Expo Router 58's tabs"). So the bar navigates through the tab's own descriptor, with none.
   const pressTab = (routeName: string) => {
     if ('leaveForTab' in props) {
       props.leaveForTab(routeName);
       return true;
     }
-    const { emitter, navigateToTab } = props;
+    const { emitter, descriptors } = props;
     const route = state.routes.find((candidate) => candidate.name === routeName);
     if (!route) return false;
     const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
     if (event.defaultPrevented) return false;
-    if (state.routes[state.index]?.key !== route.key) navigateToTab(route.key);
+    if (state.routes[state.index]?.key !== route.key) descriptors[route.key].navigation.navigate(route.name);
     return true;
   };
 

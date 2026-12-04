@@ -165,7 +165,7 @@ describe('the creator route leaves after one save, on Expo Router 58', () => {
   });
   afterEach(() => {
     // Router 58 warns when the guard is let go while the screen still says it is guarded.
-    expect(warn.mock.calls.filter(([message]) => String(message).includes(STALE_PREVENTION))).toEqual([]);
+    expect(warn.mock.calls.filter(([message]: unknown[]) => String(message).includes(STALE_PREVENTION))).toEqual([]);
     warn.mockRestore();
     renderer.act(() => tree?.unmount());
     tree = undefined;
