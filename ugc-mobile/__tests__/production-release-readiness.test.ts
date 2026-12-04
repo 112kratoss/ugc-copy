@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -8,6 +9,7 @@ import {
   verifyEasStoreBuild,
 } from '../scripts/verify-eas-store-build.mjs';
 import { findBundledEnvProblems } from '../scripts/verify-bundled-client-env.mjs';
+import { nativeChangesUnderShippedVersion } from '../scripts/verify-store-version.mjs';
 import { getMissingProductionClientEnv } from '../app.config';
 
 const mobileRoot = path.resolve(__dirname, '..');
@@ -27,6 +29,40 @@ describe('mobile production release contracts', () => {
     expect(packageJson.version).toBe(appJson.expo.version);
     expect(packageLock.version).toBe(appJson.expo.version);
     expect(packageLock.packages[''].version).toBe(appJson.expo.version);
+  });
+
+  // REVIEW-1039, finding 3: the workflow builds whatever version app.json names, and the pins in
+  // `ios-ipad-native.test.ts` and `android-large-screen-activity.test.ts` hold from 0.1.11 only.
+  it('refuses a store build that carries a native change under a version already in users\' hands', () => {
+    const workflow = read('.github/workflows/mobile-store-release.yml');
+    const authorize = workflow.slice(workflow.indexOf('  authorize:'), workflow.indexOf('  validate:'));
+    const versionRead = authorize.indexOf('test "$app_version" = ');
+    const check = authorize.indexOf('node ugc-mobile/scripts/verify-store-version.mjs');
+    expect(versionRead).toBeGreaterThan(-1);
+    expect(check).toBeGreaterThan(versionRead);
+    expect(check).toBeLessThan(authorize.indexOf('successful_runs='));
+
+    const shippedAt = (version: string) => ({
+      ios: { appVersion: version, buildNumber: 63 },
+      android: { appVersion: version, buildNumber: 82 },
+    });
+    const large = { ios: { supportsTablet: true }, plugins: ['./plugins/withAndroidLargeScreenActivity'] };
+    // Main's tree, the iPhone app without the activity: what 0.1.10 was built from.
+    expect(nativeChangesUnderShippedVersion({ version: '0.1.10', ios: { supportsTablet: false }, plugins: [] }, shippedAt('0.1.10'))).toEqual([]);
+    // Both changes under 0.1.10, which phones run without them.
+    expect(nativeChangesUnderShippedVersion({ version: '0.1.10', ...large }, shippedAt('0.1.10'))).toEqual([
+      expect.stringMatching(/^ios: app\.json carries the native iPad app .* at 0\.1\.10, .* build 63\b/),
+      expect.stringMatching(/^android: app\.json carries Android's large-screen activity .* at 0\.1\.10, .* build 82\b/),
+    ]);
+    // Bumped to 0.1.11, and once 0.1.11 is the version in users' hands, built with both.
+    expect(nativeChangesUnderShippedVersion({ version: '0.1.11', ...large }, shippedAt('0.1.10'))).toEqual([]);
+    expect(nativeChangesUnderShippedVersion({ version: '0.1.11', ...large }, shippedAt('0.1.11'))).toEqual([]);
+
+    // This tree: both changes, at 0.1.10 (pinned in the first case) until the bump to 0.1.11 in the
+    // commit that ships (the plan's Track D), which turns this to a pass with the other 0.1.10 pins.
+    const run = spawnSync(process.execPath, ['ugc-mobile/scripts/verify-store-version.mjs'], { cwd: repoRoot, encoding: 'utf8' });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toMatch(/^ios: .*\nandroid: .*\n$/);
   });
 
   it('uses store-native crash reporting without requiring Sentry configuration', () => {

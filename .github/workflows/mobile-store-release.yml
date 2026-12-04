@@ -51,6 +51,9 @@ jobs:
           test "$release_sha" = "$remote_sha"
           app_version="$(node -p "require('./ugc-mobile/app.json').expo.version")"
           test "$app_version" = "0.1.10"
+          # No native change under a version whose binary is in users' hands, built without it
+          # (the native iPad app, Android's large-screen activity): bump the version first.
+          node ugc-mobile/scripts/verify-store-version.mjs
           successful_runs="$(
             gh api \
               "repos/${GITHUB_REPOSITORY}/actions/workflows/quality.yml/runs?head_sha=${release_sha}&status=completed&per_page=100" \
