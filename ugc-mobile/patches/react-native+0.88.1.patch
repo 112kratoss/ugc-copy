@@ -17,9 +17,9 @@ index 8942123..cbb5ea5 100644
    // It's up to the consumer to decide if hermes or other engines should be included or not.
    // Therefore hermes-engine is a compileOnly dependencies.
 -  compileOnly(project(":packages:react-native:ReactAndroid:hermes-engine"))
-+  // Compile the patched React Android sources while consuming the matching published Hermes
-+  // artifact (sdks/hermes-engine/version.properties). Building Hermes itself from source is
-+  // unnecessary for these Java/Kotlin changes.
++  // Compile the patched React Android sources, Kotlin and C++ (the density-text patch), while
++  // consuming the matching published Hermes artifact (sdks/hermes-engine/version.properties):
++  // no patch touches Hermes, so building it from source is unnecessary.
 +  compileOnly("com.facebook.hermes:hermes-android:260318099.0.5")
  
    implementation(libs.androidx.collection)

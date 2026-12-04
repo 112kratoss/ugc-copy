@@ -4,7 +4,7 @@
  * React Native's ReactAndroid build pins.
  *
  * `withAndroidReleaseSafety` compiles React Native from source (the patched
- * StatusBarModule/WindowUtil only apply that way), and ReactAndroid's
+ * WindowUtil, scroll views and text C++ only apply that way), and ReactAndroid's
  * `build.gradle.kts` configures its native build with
  * `System.getenv("CMAKE_VERSION") ?: "3.30.5"`. The EAS image ships the NDK but
  * not that CMake, so the store build died in `configureCMakeRelWithDebInfo`

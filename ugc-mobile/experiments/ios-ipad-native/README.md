@@ -2,7 +2,7 @@
 >
 > - **Shipping still waits on the owner's condition for D5:** Track B passing on the iPad Air 11-inch (M3) and iPad Pro 13-inch simulators (C5), then the 13-inch screenshot set (Track D). From the first version on the store it cannot be undone (below).
 > - **Point 3 below is answered by SDK 58.** Its prebuild generates `SceneDelegate.swift` and a `UIApplicationSceneManifest`, with `UIApplicationSupportsMultipleScenes` false: one window, which iPadOS 26 can still resize.
-> - **Not yet built or run.** Nothing native was built for C3.
+> - **Built, and run on no iPad.** Nothing native was built for C3. C5's iOS dev client at `5c87d3c36` carries it and ran on the iPhone Duo simulator; no iPad simulator was created in C5 or C6 (the disk was under the 6 GB line), so every iPad layout is unproved (`archive/foldables-and-tablets-2026-12-01/c6-sdk58-merge/README.md`, Part 3).
 
 # iPad as a native app
 

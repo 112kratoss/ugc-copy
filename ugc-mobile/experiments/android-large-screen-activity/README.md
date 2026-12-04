@@ -2,7 +2,7 @@
 >
 > - **The patch was re-cut for React Native 0.88.1.** #57084 (both text caches keyed by density) is in React Native since 0.87, so `TextMeasureCache.h` and Android's `TextLayoutManager.cpp` are no longer patched. What remains is #59049's three source hunks (`ParagraphShadowNode.cpp`, `TextLayoutManagerExtended.h`, `FabricMountingManager.cpp`), the same as upstream's with `fixTextLayoutOnPixelDensityChange` taken as on. 0.88.1 has no such flag.
 > - **The plugin needed no change.** SDK 58's prebuilt `MainActivity.kt` is byte for byte SDK 55's; its manifest's `configChanges` gained `assetsPaths`, which the plugin keeps.
-> - **Not yet compiled or run.** Nothing was built from the re-cut (the hub's word for C3: code only). C4's dev client and release build are its first compile, for arm64 and `armeabi-v7a`. iOS still links React Native prebuilt in SDK 58 (`RCT_USE_PREBUILT_RNCORE` defaults to 1 in the generated Podfile).
+> - **Compiled and run in C4 (2026-12-03), for arm64 only.** C4's dev client at `bfcac5209` was the re-cut's first compile, and its release build at `af8aa27bf` launches clean, the lock holding folded and letting go unfolded (`archive/foldables-and-tablets-2026-12-01/c4-sdk58/` in the parent folder). `armeabi-v7a` compiles first in the store build. iOS still links React Native prebuilt in SDK 58 (`RCT_USE_PREBUILT_RNCORE` defaults to 1 in the generated Podfile).
 
 # Android large-screen activity
 
