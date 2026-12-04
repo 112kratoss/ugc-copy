@@ -307,6 +307,29 @@ describe("Home's thread beside the feed", () => {
     renderer.act(() => tree.unmount());
   });
 
+  it('says while it stands beside the feed, its exit included, and never as the sheet', () => {
+    const onPanelShowingChange = vi.fn();
+    const { tree, update } = mountPane({ onPanelShowingChange });
+    expect(onPanelShowingChange).toHaveBeenLastCalledWith(true);
+    finishTimings();
+
+    // Closed: its exit plays in the rail's place, where it still stands…
+    update({ item: null });
+    expect(onPanelShowingChange).toHaveBeenLastCalledWith(true);
+    // …until the exit ends.
+    finishTimings();
+    expect(onPanelShowingChange).toHaveBeenLastCalledWith(false);
+
+    // In one pane the thread is the sheet, over the feed: it stands in no place.
+    update({ item: post('b'), place: null });
+    expect(onPanelShowingChange).toHaveBeenLastCalledWith(false);
+    // Turned to two panes with it open: beside the feed again.
+    update({ place: BESIDE });
+    expect(onPanelShowingChange).toHaveBeenLastCalledWith(true);
+
+    renderer.act(() => tree.unmount());
+  });
+
   it('opened again during its exit, keeps the thread and the draft it held', () => {
     const item = post('a');
     const { tree, update } = mountPane({ item });

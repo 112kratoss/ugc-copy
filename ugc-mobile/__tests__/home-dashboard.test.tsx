@@ -2584,17 +2584,31 @@ describe('Home screen', () => {
       renderer.act(() => tree.unmount());
     });
 
-    it("holds the pair's place while the thread is open, with no rail to draw", () => {
+    it("holds the pair's place while the thread is open or leaving, with no rail to draw", () => {
       queryState.pages = [page([mediaItem('post-1', 'delivery-1')])];
       const { tree } = renderHomeIn(WIDE);
       renderer.act(() => hostProps(tree, 'home-context-rail').onDrawnChange(false));
       expect(shelfMargins(tree)).toEqual({ marginLeft: 317, marginRight: 317 });
+      const panelShowing = (showing: boolean) => renderer.act(() => (
+        (pane(tree).onPanelShowingChange as (showing: boolean) => void)(showing)
+      ));
 
       renderer.act(() => card(tree, 0).onComments());
+      panelShowing(true);
 
       // The thread needs the rail's place: the pair stands as it does beside the rail.
       expect(shelfMargins(tree)).toEqual({ marginLeft: 137, marginRight: 497 });
       expect(floating(tree)).toMatchObject({ left: 137, right: 497 });
+
+      // Closed, the thread plays its exit in that place: the column stays clear
+      // of it until the pane says it has gone, then goes back to the middle.
+      renderer.act(() => card(tree, 0).onComments());
+      expect(openedId(tree)).toBeNull();
+      expect(shelfMargins(tree)).toEqual({ marginLeft: 137, marginRight: 497 });
+      expect(floating(tree)).toMatchObject({ left: 137, right: 497 });
+      panelShowing(false);
+      expect(shelfMargins(tree)).toEqual({ marginLeft: 317, marginRight: 317 });
+      expect(floating(tree)).toMatchObject({ left: 0, right: 0 });
 
       renderer.act(() => tree.unmount());
     });

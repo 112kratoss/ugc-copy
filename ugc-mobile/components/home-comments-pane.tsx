@@ -107,6 +107,7 @@ export function HomeCommentsPane({
   crossing,
   inFront,
   onClose,
+  onPanelShowingChange,
 }: {
   /** The post whose thread is open, or null. */
   item: ShowcaseFeedItem | null;
@@ -118,6 +119,12 @@ export function HomeCommentsPane({
   /** Whether Home is the screen in front: the panel claims Back only then (`useHardwareBack`). */
   inFront: boolean;
   onClose: (reason: HomeCommentsCloseReason) => void;
+  /**
+   * Whether a thread stands beside the feed, its exit included: Home keeps the
+   * column clear of the rail's place until it has gone. Never true in one
+   * pane, where the thread is the sheet, over the feed.
+   */
+  onPanelShowingChange?: (showing: boolean) => void;
 }) {
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
@@ -134,6 +141,10 @@ export function HomeCommentsPane({
   const shown = item ? { item, replyToId } : held;
   const showing = shown !== null;
   const leaving = panel && !open;
+  const panelShowing = panel && showing;
+  useEffect(() => {
+    onPanelShowingChange?.(panelShowing);
+  }, [onPanelShowingChange, panelShowing]);
 
   // The crossing: an entrance when the thread opens beside the feed, an exit
   // when it closes. A change of posture (a fold, a turn) is no entrance: the

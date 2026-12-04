@@ -220,14 +220,20 @@ export function HomeDashboard() {
   // they are the comments sheet, as on a phone.
   const commentsPanel = panes.panes === 2;
   const commentsBeside = commentsPanel && commentsItem !== null;
+  // Whether the thread stands beside the feed, its exit included, as the pane
+  // last said (`onPanelShowingChange`).
+  const [commentsPanelShowing, setCommentsPanelShowing] = useState(false);
   // The thread's post as the cards read it: only beside the feed, so a phone's
   // cards are handed nothing new and never drawn again for a sheet.
   const openThreadId = commentsPanel ? commentsItem?.id ?? null : null;
   // The thread takes the rail's place, so the pair's place holds while it is
-  // open, drawn rail or not: the column never moves as it opens.
-  const place = homeColumnPlace(column, width, panes, railDrawn || commentsBeside);
+  // open or leaving, drawn rail or not: the column never moves as it opens,
+  // and with no rail to draw it goes back to the middle only once the thread's
+  // exit has ended, never across it.
+  const threadHoldsPlace = commentsBeside || (commentsPanel && commentsPanelShowing);
+  const place = homeColumnPlace(column, width, panes, railDrawn || threadHoldsPlace);
   // What floats over the feed floats over the column beside the rail or the thread.
-  const columnBeside = railShown || commentsBeside;
+  const columnBeside = railShown || threadHoldsPlace;
   // The value the rail and the thread cross on (`createHomeCommentsCrossing`).
   const [commentsCrossing] = useState(createHomeCommentsCrossing);
   const pageWidth = column.width;
@@ -1631,6 +1637,7 @@ export function HomeDashboard() {
         crossing={commentsCrossing}
         inFront={isFocused}
         onClose={closeComments}
+        onPanelShowingChange={setCommentsPanelShowing}
       />
 
       {/* What floats over the feed floats over its column: the frame in one
