@@ -6,10 +6,12 @@ import type { BaseNavigationContainer } from 'expo-router/build/react-navigation
 import type { createNavigationContainerRef } from 'expo-router/build/react-navigation/core/createNavigationContainerRef.js';
 import type { createNavigatorFactory } from 'expo-router/build/react-navigation/core/createNavigatorFactory.js';
 import type { useIsFocused } from 'expo-router/build/react-navigation/core/useIsFocused.js';
+import type { useNavigation } from 'expo-router/build/react-navigation/core/useNavigation.js';
 import type { useNavigationBuilder } from 'expo-router/build/react-navigation/core/useNavigationBuilder.js';
 import type { useNavigationState } from 'expo-router/build/react-navigation/core/useNavigationState.js';
+import type { usePreventRemove } from 'expo-router/build/react-navigation/core/usePreventRemove.js';
 import type { useRoute } from 'expo-router/build/react-navigation/core/useRoute.js';
-import type { StackRouter, TabRouter } from 'expo-router/build/react-navigation/routers/index.js';
+import type { StackActions, StackRouter, TabRouter } from 'expo-router/build/react-navigation/routers/index.js';
 import type { ComponentType, ReactNode } from 'react';
 
 /**
@@ -29,9 +31,12 @@ export interface RouterCore {
   createNavigationContainerRef: typeof createNavigationContainerRef;
   createNavigatorFactory: typeof createNavigatorFactory;
   useIsFocused: typeof useIsFocused;
+  useNavigation: typeof useNavigation;
   useNavigationBuilder: typeof useNavigationBuilder;
   useNavigationState: typeof useNavigationState;
+  usePreventRemove: typeof usePreventRemove;
   useRoute: typeof useRoute;
+  StackActions: typeof StackActions;
   StackRouter: typeof StackRouter;
   TabRouter: typeof TabRouter;
   /** Router 58's navigators read these two at the root, as the app's root layout provides them. */
@@ -91,9 +96,12 @@ export function routerCore(): RouterCore {
       createNavigationContainerRef: requireFromMobile(`${core}/createNavigationContainerRef`).createNavigationContainerRef,
       createNavigatorFactory: requireFromMobile(`${core}/createNavigatorFactory`).createNavigatorFactory,
       useIsFocused: requireFromMobile(`${core}/useIsFocused`).useIsFocused,
+      useNavigation: requireFromMobile(`${core}/useNavigation`).useNavigation,
       useNavigationBuilder: requireFromMobile(`${core}/useNavigationBuilder`).useNavigationBuilder,
       useNavigationState: requireFromMobile(`${core}/useNavigationState`).useNavigationState,
+      usePreventRemove: requireFromMobile(`${core}/usePreventRemove`).usePreventRemove,
       useRoute: requireFromMobile(`${core}/useRoute`).useRoute,
+      StackActions: routers.StackActions,
       StackRouter: routers.StackRouter,
       TabRouter: routers.TabRouter,
       RemovalPreventionProvider: requireFromMobile('expo-router/build/global-state/removalPrevention').RemovalPreventionProvider,

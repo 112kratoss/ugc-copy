@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { useNavigation, usePreventRemove, useRoute } from '@/lib/navigation-hooks';
+import { usePreventRemove, useRoute } from '@/lib/navigation-hooks';
 import { router, Stack } from 'expo-router';
 
 import { AiDataConsentOnOpen } from '@/components/ai-data-consent-on-open';
@@ -46,14 +46,21 @@ export default function CreateToolScreen() {
     model?: string | string[];
   };
   const beforeClose = useRef<(() => Promise<boolean>) | null>(null);
-  const navigation = useNavigation();
   const [dirty, setDirty] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const registerBeforeClose = useCallback((guard: (() => Promise<boolean>) | null) => { beforeClose.current = guard; }, []);
   // Only an edited session is worth stopping. Guarding a clean one would make
-  // every exit wait on a promise for nothing.
-  usePreventRemove(dirty, ({ data }) => {
+  // every exit wait on a promise for nothing. Once the save lets it go, the
+  // route leaves through `repeat()`: Expo Router 58 stops every action that
+  // would remove a guarded route, a re-dispatch of the same one included, so
+  // `navigation.dispatch(data.action)` was stopped again and saved again
+  // without end. The guard is dropped in the same handler, as the router asks
+  // (`__tests__/create-tool-leave-guard.test.tsx`).
+  usePreventRemove(dirty && !leaving, ({ repeat }) => {
     void (beforeClose.current?.() ?? Promise.resolve(true)).then((leave) => {
-      if (leave) navigation.dispatch(data.action);
+      if (!leave) return;
+      setLeaving(true);
+      repeat();
     });
   });
   // A Remix tap opens this route before its start is answered. The creator follows the

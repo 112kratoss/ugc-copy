@@ -355,20 +355,27 @@ describe('create tool route', () => {
     });
     expect(mediaCreationState.props?.remixSource).toBeUndefined();
   });
+  // The leave itself, on Expo Router 58's own core, is `create-tool-leave-guard.test.tsx`.
   it('waits for saving on native Back and does not leave after a refused exit', async () => {
     routeState.params = { tool: 'image' };
     renderer.act(() => { renderer.create(<CreateToolScreen />); });
+    renderer.act(() => { (mediaCreationState.props!.onDirtyChange as (dirty: boolean) => void)(true); });
     let finish!: (leave: boolean) => void;
     const save = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
     (mediaCreationState.props!.registerBeforeClose as (guard: typeof save) => void)(save);
+    const repeat = vi.fn();
     const action = { type: 'GO_BACK' };
-    navigationState.prevent.mock.lastCall![1]({ data: { action } });
+    navigationState.prevent.mock.lastCall![1]({ data: { action }, repeat });
+    expect(repeat).not.toHaveBeenCalled();
+    await renderer.act(async () => { finish(false); });
+    expect(repeat).not.toHaveBeenCalled();
+    expect(navigationState.prevent.mock.lastCall![0]).toBe(true);
+    navigationState.prevent.mock.lastCall![1]({ data: { action }, repeat });
+    await renderer.act(async () => { finish(true); });
+    expect(repeat).toHaveBeenCalledOnce();
+    // Let go in the same handler: Router 58 keeps a guard that still says true after `repeat()`.
+    expect(navigationState.prevent.mock.lastCall![0]).toBe(false);
     expect(navigationState.dispatch).not.toHaveBeenCalled();
-    finish(false); await Promise.resolve();
-    expect(navigationState.dispatch).not.toHaveBeenCalled();
-    navigationState.prevent.mock.lastCall![1]({ data: { action } });
-    finish(true); await Promise.resolve();
-    expect(navigationState.dispatch).toHaveBeenCalledExactlyOnceWith(action);
   });
 
   /**
