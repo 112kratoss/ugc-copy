@@ -1,6 +1,7 @@
 import type { VideoPlayer } from 'expo-video';
 
 import { classifyVideoLoadError, type VideoLoadFailureCause } from './video-load-recovery';
+import { markVideoPlayerFailed, videoPlayerFailure } from './video-player-failures';
 
 /**
  * How long a player found failed on subscribing waits for the statusChange
@@ -19,6 +20,13 @@ export const VIDEO_FAILURE_EVENT_WAIT_MS = 250;
  * `other` would hide the very network failures the fleet counts are for. So a
  * player found failed waits a moment for its event, and is `other` only if
  * none comes.
+ *
+ * The failure is marked on the player (lib/video-player-failures.ts), and a
+ * player marked failed before this subscribed is told at once, by the cause
+ * marked: a failed player's status does not stay `error` (expo-video's iOS
+ * buffer observers can set `loading` after it, and the load deadline leaves the
+ * player `idle`), so a later subscriber, such as the reel adopting a tile's
+ * player, would otherwise hear nothing, or only `other`.
  */
 export function watchVideoLoadFailure(
   player: Pick<VideoPlayer, 'status' | 'addListener'>,
@@ -30,12 +38,15 @@ export function watchVideoLoadFailure(
     if (settled) return;
     settled = true;
     if (fallback) clearTimeout(fallback);
+    markVideoPlayerFailed(player, cause);
     onFailure(cause);
   };
   const subscription = player.addListener('statusChange', (event) => {
     if (event.status === 'error') settle(classifyVideoLoadError(event.error?.message));
   });
-  if (player.status === 'error') fallback = setTimeout(() => settle('other'), VIDEO_FAILURE_EVENT_WAIT_MS);
+  const known = videoPlayerFailure(player);
+  if (known) settle(known);
+  else if (player.status === 'error') fallback = setTimeout(() => settle('other'), VIDEO_FAILURE_EVENT_WAIT_MS);
   return () => {
     settled = true;
     if (fallback) clearTimeout(fallback);

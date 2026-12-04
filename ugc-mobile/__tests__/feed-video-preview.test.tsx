@@ -28,6 +28,9 @@ vi.mock('@/lib/use-media-source', () => ({
 vi.mock('expo-video', () => ({
   createVideoPlayer: (source: unknown) => {
     videoState.createVideoPlayer(source);
+    // Each call stands for a new native player, and this one object plays them all:
+    // it forgets the failure of the attempt before, as a new player has none.
+    resetVideoPlayerFailures();
     return videoState.player;
   },
   VideoView: (props: Record<string, unknown>) => React.createElement('video-view', props),
@@ -107,6 +110,7 @@ import { MEDIA_DISPLAY_DEADLINE_MS } from '../lib/media-recovery';
 import { clearPlaybackMetricsForTests, readPlaybackMetrics } from '../lib/playback-metrics';
 import { VIDEO_FAILURE_EVENT_WAIT_MS } from '../lib/video-load-failure-watch';
 import { AUTOMATIC_VIDEO_RETRY_DELAYS_MS } from '../lib/video-load-recovery';
+import { markVideoPlayerFailed, resetVideoPlayerFailures } from '../lib/video-player-failures';
 import { MediaZoomTileKeyContext, MediaZoomVideoOfferContext, type MediaZoomVideoOffer } from '../lib/media-zoom-video-offer';
 import {
   adoptVideoPlayer,
@@ -146,6 +150,7 @@ describe('FeedVideoPreview', () => {
   // A loan left by a failed assertion would make every later unmount skip its release.
   afterEach(() => {
     resetVideoPlayerLoans();
+    resetVideoPlayerFailures();
   });
 
   function findRetry(tree: renderer.ReactTestRenderer) {
@@ -1463,6 +1468,7 @@ describe('FeedVideoPreview taking back the player of a reel closing into it', ()
 
   afterEach(() => {
     resetVideoPlayerLoans();
+    resetVideoPlayerFailures();
   });
 
   it('says it would take one back while it would hold a player of that stream', () => {
@@ -1551,6 +1557,32 @@ describe('FeedVideoPreview taking back the player of a reel closing into it', ()
     }
   });
 
+  // A failed player's status does not stay `error` on iOS: a reel's player the
+  // load deadline emptied reads `readyToPlay`, and taken back as healthy it
+  // lifted the poster off a surface that never draws (re-review of PR 1038).
+  it('keeps its poster over a handed-back player marked failed, whatever its status reads, and tries again with its own', () => {
+    vi.useFakeTimers();
+    try {
+      focusState.focused = false;
+      const tree = renderTile();
+      const { player, asPlayer } = reelPlayer();
+      markVideoPlayerFailed(asPlayer, 'timeout');
+      expect(player.status).toBe('readyToPlay');
+      renderer.act(() => {
+        handBackVideoPlayer(asPlayer, TILE, stream);
+      });
+      expect(posterOpacity(tree)).toBe(1);
+
+      renderer.act(() => {
+        vi.advanceTimersByTime(AUTOMATIC_VIDEO_RETRY_DELAYS_MS[0]);
+      });
+      expect(videoState.createVideoPlayer).toHaveBeenCalledTimes(1);
+      renderer.act(() => tree.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('pauses a handed-back player in a tile that is only preparing, once the reel has gone', () => {
     focusState.focused = false;
     const tree = renderTile({ active: false, prepared: true });
@@ -1621,6 +1653,7 @@ describe('FeedVideoPreview playback time', () => {
 
   afterEach(() => {
     resetVideoPlayerLoans();
+    resetVideoPlayerFailures();
   });
 
   it('samples its time while it plays, and stops when it no longer does', () => {

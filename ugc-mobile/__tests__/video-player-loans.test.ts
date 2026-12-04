@@ -34,6 +34,7 @@ import {
   whenReturnedVideoDrawn,
   zoomTileKey,
 } from '../lib/video-player-loans';
+import { markVideoPlayerFailed } from '../lib/video-player-failures';
 
 function fakePlayer() {
   return { pause: vi.fn(), release: vi.fn() } as unknown as VideoPlayer & {
@@ -150,6 +151,24 @@ describe('a player the reel never adopts', () => {
 
     expect(adoptVideoPlayer(player)).toBe(false);
   });
+
+  // A tile's clip that failed during the flight was adopted all the same, and
+  // the reel filed its failure as `other` (re-review of PR 1038, finding 3).
+  it('is not adopted once it has failed on its way, and goes back by itself', () => {
+    const marked = fakePlayer();
+    const giveBack = vi.fn();
+    lendVideoPlayer(marked, giveBack);
+    markVideoPlayerFailed(marked, 'network');
+    const errored = fakePlayer();
+    lendVideoPlayer(errored, vi.fn());
+    Object.assign(errored, { status: 'error' });
+
+    expect(adoptVideoPlayer(marked)).toBe(false);
+    expect(adoptVideoPlayer(errored)).toBe(false);
+    vi.advanceTimersByTime(VIDEO_LOAN_TIMEOUT_MS);
+    expect(giveBack).toHaveBeenCalledOnce();
+    expect(isVideoPlayerOnLoan(marked)).toBe(false);
+  });
 });
 
 describe('a player that is not on loan', () => {
@@ -169,6 +188,21 @@ describe('a player that is not on loan', () => {
     expect(isVideoPlayerUnusable(Object.assign(fakePlayer(), { status: 'readyToPlay' }))).toBe(false);
     expect(lendVideoPlayer(failed, vi.fn())).toBe(false);
     expect(isVideoPlayerOnLoan(failed)).toBe(false);
+  });
+
+  // A failed player's status does not stay `error`: expo-video's iOS buffer
+  // observers can set `loading` after it, and the load deadline empties it to
+  // `idle`, then `readyToPlay` (simulator, 2026-12-04). Read as healthy, it was
+  // handed back to its tile, which showed nothing (re-review of PR 1038).
+  it('is never a player marked failed, whatever its status says since', () => {
+    const player = Object.assign(fakePlayer(), { status: 'error' });
+    markVideoPlayerFailed(player, 'deadline');
+
+    for (const status of ['loading', 'idle', 'readyToPlay']) {
+      Object.assign(player, { status });
+      expect(isVideoPlayerUnusable(player)).toBe(true);
+    }
+    expect(lendVideoPlayer(player, vi.fn())).toBe(false);
   });
 
   it('cannot be lent twice or adopted twice', () => {

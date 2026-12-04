@@ -835,8 +835,8 @@ function FeedVideoPlayerLayer({
   useEffect(() => watchVideoLoadFailure(player, (cause) => {
     failedRef.current = true;
     if (isVideoPlayerOnLoan(player)) {
-      // The first cause stands: a later subscription finds the player failed
-      // and can only call it `other`.
+      // The first cause stands, as the watch's mark on the player does
+      // (lib/video-player-failures.ts): a reel that subscribes later hears it there.
       if (failedOnLoanRef.current === null) failedOnLoanRef.current = cause;
       return;
     }

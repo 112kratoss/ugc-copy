@@ -74,6 +74,16 @@ function leaveFullscreen(view: VideoView | null) {
   }
 }
 
+/**
+ * iOS: a failed attempt in fullscreen asks the fullscreen to close this often,
+ * this many times, and the next attempt then goes ahead whether it closed or
+ * not. One ask can do nothing: expo-video 55's `exitFullscreen` returns early
+ * until the enter animation has completed (OrientationAVPlayerViewController's
+ * `isFullscreen`), while the app hears of the enter as it begins.
+ */
+export const FULLSCREEN_EXIT_ASK_MS = 700;
+export const FULLSCREEN_EXIT_ASKS = 3;
+
 /** Whether a player had loaded its clip: only such a one, stopped, was paused. */
 function isReady(player: VideoPlayer) {
   try {
@@ -248,23 +258,68 @@ function VideoPreviewAttempt({
   const [status, setStatus] = useState<VideoPlayerStatus>(player.status);
   const timedOut = useVideoLoadDeadline(player, status);
   const hasBeenReady = useVideoHasBeenReady(player);
-  const failed = timedOut || status === 'error';
   // Each player's failure is told once, by its cause, whichever way it came.
   const failedPlayerRef = useRef<VideoPlayer | null>(null);
   // The player whose failure has been told. A player found failed can take a
   // moment to say why (watchVideoLoadFailure), and only the telling decides
   // whether the next attempt starts by itself, so the card waits for it.
   const [reportedPlayer, setReportedPlayer] = useState<VideoPlayer | null>(null);
+  // Failed stays failed once told: a failed player's status does not stay
+  // `error` (lib/video-player-failures.ts), and the card went back to sparkles
+  // until the load deadline brought it back, thirty seconds on.
+  const failed = timedOut || status === 'error' || reportedPlayer === player;
   const videoViewRef = useRef<VideoView>(null);
   // Whether this attempt's clip is in the platform's fullscreen player.
   const fullscreenRef = useRef(false);
+  // iOS: a failure that came while the clip was in fullscreen, told once the
+  // fullscreen has closed, and the asks to close it meanwhile.
+  const heldFailureRef = useRef<{ player: VideoPlayer; cause: VideoLoadFailureCause } | null>(null);
+  const exitAsksRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const tellFailure = useCallback((failedPlayer: VideoPlayer, cause: VideoLoadFailureCause) => {
+    setReportedPlayer(failedPlayer);
+    onFailure({ cause, attempt, carry: carryFrom(failedPlayer, requestedRef.current) });
+  }, [attempt, onFailure]);
+  const stopExitAsks = useCallback(() => {
+    if (exitAsksRef.current) clearInterval(exitAsksRef.current);
+    exitAsksRef.current = null;
+  }, []);
+  useEffect(() => stopExitAsks, [stopExitAsks]);
+  const tellHeldFailure = useCallback(() => {
+    stopExitAsks();
+    const held = heldFailureRef.current;
+    if (!held) return;
+    heldFailureRef.current = null;
+    tellFailure(held.player, held.cause);
+  }, [stopExitAsks, tellFailure]);
+  // Asks the fullscreen to close, again until it has (`FULLSCREEN_EXIT_ASKS`),
+  // and then goes on all the same.
+  const leaveFullscreenSoon = useCallback((then: () => void) => {
+    stopExitAsks();
+    leaveFullscreen(videoViewRef.current);
+    let asks = 1;
+    exitAsksRef.current = setInterval(() => {
+      if (asks < FULLSCREEN_EXIT_ASKS) {
+        asks += 1;
+        leaveFullscreen(videoViewRef.current);
+        return;
+      }
+      stopExitAsks();
+      then();
+    }, FULLSCREEN_EXIT_ASK_MS);
+  }, [stopExitAsks]);
   const reportFailure = useCallback((failedPlayer: VideoPlayer, cause: VideoLoadFailureCause) => {
     if (failedPlayerRef.current === failedPlayer) return;
     failedPlayerRef.current = failedPlayer;
-    setReportedPlayer(failedPlayer);
-    if (Platform.OS === 'ios' && fullscreenRef.current) leaveFullscreen(videoViewRef.current);
-    onFailure({ cause, attempt, carry: carryFrom(failedPlayer, requestedRef.current) });
-  }, [attempt, onFailure]);
+    // iOS: told once the fullscreen has closed, since the telling starts the
+    // next attempt, a new view, and this view torn down in fullscreen would
+    // leave it up, black, over the page (`leaveFullscreen`).
+    if (Platform.OS === 'ios' && fullscreenRef.current) {
+      heldFailureRef.current = { player: failedPlayer, cause };
+      leaveFullscreenSoon(tellHeldFailure);
+      return;
+    }
+    tellFailure(failedPlayer, cause);
+  }, [leaveFullscreenSoon, tellFailure, tellHeldFailure]);
   // The card waits while the next attempt is on its way by itself.
   const failureShown = failed && reportedPlayer === player && !retrying;
   const awaitingAttempt = retrying || (failed && reportedPlayer !== player);
@@ -329,8 +384,17 @@ function VideoPreviewAttempt({
         <VideoView
           ref={videoViewRef}
           player={player}
-          onFullscreenEnter={() => { fullscreenRef.current = true; playback.onFullscreenEnter(); }}
-          onFullscreenExit={() => { fullscreenRef.current = false; playback.onFullscreenExit(); }}
+          onFullscreenEnter={() => {
+            fullscreenRef.current = true;
+            playback.onFullscreenEnter();
+            // iOS: a failed attempt goes back to the page, where the next one, or the card, is.
+            if (Platform.OS === 'ios' && failedPlayerRef.current === player && !heldFailureRef.current) leaveFullscreenSoon(() => {});
+          }}
+          onFullscreenExit={() => {
+            fullscreenRef.current = false;
+            playback.onFullscreenExit();
+            tellHeldFailure();
+          }}
           nativeControls={nativeControls}
           buttonOptions={SINGLE_CLIP_BUTTONS}
           contentFit={contentFit}
@@ -344,10 +408,18 @@ function VideoPreviewAttempt({
         // makes it take the touches, so the controls under it cannot be pressed.
         <View style={{ position: 'absolute', inset: 0, backgroundColor: StyleSheet.flatten(style)?.backgroundColor ?? mediaColors.mediaGround }} />
       ) : null}
+      {Platform.OS === 'ios' && nativeControls && awaitingAttempt ? (
+        // iOS: the failed attempt's controls are out of reach while the next
+        // is on its way, its fullscreen button above all: the next attempt is
+        // a new view, and this one's fullscreen would stay up over it. Unpainted
+        // (the sparkles show through), and kept as a view of its own, so it
+        // takes the touches.
+        <View collapsable={false} style={{ position: 'absolute', inset: 0 }} />
+      ) : null}
       {/* The logo's three sparkles on the player's black screen until the clip can play (owner, 2026-11-23). */}
       {/* Still waiting while the failure is told, and while the next attempt is on its way by itself. */}
       <MediaLoadingSparkle
-        state={mediaSparkleStateFor(awaitingAttempt ? 'loading' : status, { shown: !timedOut })}
+        state={mediaSparkleStateFor(awaitingAttempt ? 'loading' : status, { shown: !timedOut, failed: failureShown })}
         label="Loading video"
         handoff={sparkleHandoff}
       />

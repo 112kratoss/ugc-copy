@@ -27,6 +27,8 @@
  */
 import type { VideoPlayer } from 'expo-video';
 
+import { videoPlayerFailure } from './video-player-failures';
+
 /**
  * A loan the reel never takes up ends by itself after this: long enough for a
  * slow reel to mount and land, short enough that nothing holds a decoder long.
@@ -185,10 +187,15 @@ function settle(player: VideoPlayer, loan: Loan) {
 
 /**
  * A player whose load failed, or whose native side is gone: it draws nothing
- * and plays nothing, so it is never lent or handed back. The surface that made
- * it is trying again with a player of its own (lib/use-video-load-recovery.ts).
+ * and plays nothing, so it is never lent, adopted or handed back. The surface
+ * that made it is trying again with a player of its own
+ * (lib/use-video-load-recovery.ts).
+ *
+ * Failed is what was marked (lib/video-player-failures.ts), and then the
+ * status: a failed player's status does not stay `error`.
  */
 export function isVideoPlayerUnusable(player: Pick<VideoPlayer, 'status'>): boolean {
+  if (videoPlayerFailure(player)) return true;
   try {
     return player.status === 'error';
   } catch {
@@ -229,12 +236,13 @@ export function lenderUnmounting(player: VideoPlayer): boolean {
 /**
  * The reel takes a lent player for its own. From here on the reel pauses it and
  * ends the loan with `releaseAdoptedVideoPlayer`. False when it is not on loan
- * any more — it went back, or someone adopted it first — so the reel must build
- * a player of its own.
+ * any more — it went back, or someone adopted it first — or when it failed on
+ * its way: the reel must then build a player of its own, and the loan ends by
+ * its timeout, back to a tile still mounted or released.
  */
 export function adoptVideoPlayer(player: VideoPlayer): boolean {
   const loan = loans.get(player);
-  if (!loan || loan.stage !== 'lent') return false;
+  if (!loan || loan.stage !== 'lent' || isVideoPlayerUnusable(player)) return false;
   loan.stage = 'adopted';
   if (loan.timeout) clearTimeout(loan.timeout);
   loan.timeout = null;

@@ -77,7 +77,7 @@ vi.mock('expo-video', () => ({
     return player;
   },
 }));
-import { RecoverableVideoPreview } from '../components/recoverable-video-preview';
+import { FULLSCREEN_EXIT_ASK_MS, FULLSCREEN_EXIT_ASKS, RecoverableVideoPreview } from '../components/recoverable-video-preview';
 import { touchBelongsToNativeView } from '../lib/native-touch-owner';
 import { AUTOMATIC_VIDEO_RETRY_DELAYS_MS } from '../lib/video-load-recovery';
 import { VIDEO_FAILURE_EVENT_WAIT_MS } from '../lib/video-load-failure-watch';
@@ -778,15 +778,85 @@ it('plays on Retry, whatever the attempt that failed was doing', withFakeTimers(
 // presentation up, black, over a player its release has emptied (expo-video 55's
 // VideoView.swift), and each attempt after a failure is a new player in a new
 // view (review sweep, 2026-12-04).
-it('takes an iPhone clip that fails in fullscreen back to the page before it tries again', withFakeTimers(() => {
+it('takes an iPhone clip that fails in fullscreen back to the page, and tries again only once it is there', withFakeTimers(() => {
   const view = mount(true);
   const video = view.root.findByType('video' as never);
   renderer.act(() => video.props.onFullscreenEnter());
   renderer.act(() => state.players[0].listener?.({ status: 'error' }));
   expect(state.exitFullscreen).toHaveBeenCalledOnce();
+  // Not while the fullscreen is up: the next attempt is a new view, and this
+  // one torn down mid-dismissal would leave the fullscreen up (re-review of PR 1038).
+  renderer.act(() => { vi.advanceTimersByTime(AUTOMATIC_VIDEO_RETRY_DELAYS_MS[0]); });
   expect(state.players).toHaveLength(1);
+  renderer.act(() => video.props.onFullscreenExit());
   renderer.act(() => { vi.advanceTimersByTime(AUTOMATIC_VIDEO_RETRY_DELAYS_MS[0]); });
   expect(state.players).toHaveLength(2);
+  // Closed: nothing asks again.
+  renderer.act(() => { vi.advanceTimersByTime(FULLSCREEN_EXIT_ASK_MS * FULLSCREEN_EXIT_ASKS); });
+  expect(state.exitFullscreen).toHaveBeenCalledOnce();
+}));
+
+// expo-video 55's exitFullscreen does nothing until the enter animation has
+// completed, and the app hears of the enter as it begins.
+it('asks an iPhone fullscreen to close again while its enter animation may still run, and goes on after the last ask whether it closed or not', withFakeTimers(() => {
+  const view = mount(true);
+  renderer.act(() => view.root.findByType('video' as never).props.onFullscreenEnter());
+  renderer.act(() => state.players[0].listener?.({ status: 'error' }));
+  for (let ask = 1; ask <= FULLSCREEN_EXIT_ASKS; ask += 1) {
+    expect(state.exitFullscreen).toHaveBeenCalledTimes(ask);
+    expect(state.players).toHaveLength(1);
+    renderer.act(() => { vi.advanceTimersByTime(FULLSCREEN_EXIT_ASK_MS); });
+  }
+  expect(state.exitFullscreen).toHaveBeenCalledTimes(FULLSCREEN_EXIT_ASKS);
+  renderer.act(() => { vi.advanceTimersByTime(AUTOMATIC_VIDEO_RETRY_DELAYS_MS[0]); });
+  expect(state.players).toHaveLength(2);
+}));
+
+it('takes an iPhone clip back out of a fullscreen entered once its load had failed', withFakeTimers(() => {
+  const view = mount(true);
+  failUntilTheCardShows();
+  expect(state.exitFullscreen).not.toHaveBeenCalled();
+  renderer.act(() => view.root.findByType('video' as never).props.onFullscreenEnter());
+  for (let ask = 1; ask <= FULLSCREEN_EXIT_ASKS; ask += 1) {
+    expect(state.exitFullscreen).toHaveBeenCalledTimes(ask);
+    renderer.act(() => { vi.advanceTimersByTime(FULLSCREEN_EXIT_ASK_MS); });
+  }
+  renderer.act(() => { vi.advanceTimersByTime(FULLSCREEN_EXIT_ASK_MS * FULLSCREEN_EXIT_ASKS); });
+  expect(state.exitFullscreen).toHaveBeenCalledTimes(FULLSCREEN_EXIT_ASKS);
+}));
+
+/** The unpainted view over the whole frame that takes a failed iPhone attempt's touches, if one is drawn. */
+function touchBlocker(view: renderer.ReactTestRenderer) {
+  return layers(view).find(layer => layer.type === 'view' && !layer.children && !layer.props.style?.backgroundColor
+    && layer.props.style?.position === 'absolute' && layer.props.style.inset === 0
+    && (layer.props as { collapsable?: boolean }).collapsable === false);
+}
+
+it('keeps a failed iPhone attempt’s controls out of reach while the next is on its way, and never an Android player’s', withFakeTimers(() => {
+  const view = mount(true);
+  expect(touchBlocker(view)).toBeUndefined();
+  renderer.act(() => state.players[0].listener?.({ status: 'error' }));
+  expect(touchBlocker(view)).toBeDefined();
+  renderer.act(() => { vi.advanceTimersByTime(AUTOMATIC_VIDEO_RETRY_DELAYS_MS[0]); });
+  expect(state.players).toHaveLength(2);
+  expect(touchBlocker(view)).toBeUndefined();
+  renderer.act(() => tree?.unmount());
+
+  state.os = 'android';
+  const android = mount(true);
+  renderer.act(() => state.players.at(-1)!.listener?.({ status: 'error' }));
+  expect(touchBlocker(android)).toBeUndefined();
+}));
+
+// On iOS a failed player's status does not stay `error`: the buffer observers
+// report `loading` after it (expo-video 55.0.21's VideoPlayerObserver.swift).
+it('keeps its card up when a failed player’s status moves on from the error', withFakeTimers(() => {
+  const view = mount();
+  failUntilTheCardShows();
+  expect(view.root.findAllByType('retry-button' as never)).toHaveLength(1);
+  renderer.act(() => state.players.at(-1)!.listener?.({ status: 'loading' }));
+  expect(view.root.findAllByType('retry-button' as never)).toHaveLength(1);
+  expect(view.root.findAllByType('loading' as never)).toHaveLength(0);
 }));
 
 it('leaves fullscreen alone for a clip that fails on the page, and on Android, whose next attempt waits for the reader to come back', withFakeTimers(() => {

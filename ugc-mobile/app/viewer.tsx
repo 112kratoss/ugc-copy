@@ -3892,10 +3892,14 @@ function ActiveVideoAttempt({
   previousPlayer.current = player;
   const [status, setStatus] = useState<VideoPlayerStatus>(player.status);
   const timedOut = useVideoLoadDeadline(player, status);
-  const playbackFailed = hasError || timedOut;
   // Each player's failure is told once, by its cause, whichever way it came.
   const failedPlayerRef = useRef<VideoPlayer | null>(null);
   const [reportedPlayer, setReportedPlayer] = useState<VideoPlayer | null>(null);
+  // Failed stays failed once told. A failed player's status does not stay
+  // `error` (lib/video-player-failures.ts), and a slide that read it as
+  // playable again put it back in the register, for a close to hand back to
+  // its tile: a surface that never draws, with no Retry.
+  const playbackFailed = hasError || timedOut || reportedPlayer === player;
   const reportFailure = useCallback((failedPlayer: VideoPlayer, cause: VideoLoadFailureCause) => {
     if (failedPlayerRef.current === failedPlayer) return;
     failedPlayerRef.current = failedPlayer;
