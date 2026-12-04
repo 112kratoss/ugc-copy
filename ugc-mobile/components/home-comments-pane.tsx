@@ -223,7 +223,8 @@ export function HomeCommentsPane({
             }}
           >
             {/* The pane is named by its first heading, where a reader enters
-                it: `region` has no trait on iOS (#1025's review, finding 7). */}
+                it: `region` names no pane on either platform, no trait on iOS
+                (#1025's review, finding 7) and a plain view on Android. */}
             <Text
               ref={headingRef}
               accessibilityRole="header"

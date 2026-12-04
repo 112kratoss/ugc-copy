@@ -283,6 +283,35 @@ describe("Home's thread beside the feed", () => {
     expect(mocks.backListeners.size).toBe(0);
   });
 
+  it('leaves Back to an overlay opened over it, through a redraw and a sidebar fold', () => {
+    const { tree, onClose, update } = mountPane();
+    finishTimings();
+    // Android asks the newest listener first and stops at the first that takes the press.
+    const pressBack = () => renderer.act(() => {
+      [...mocks.backListeners].reverse().some((listener) => listener());
+    });
+
+    // A card's feedback sheet opened over the panel claims Back after it.
+    const overlayBack = vi.fn(() => true);
+    mocks.backListeners.add(overlayBack);
+    // Home drawn again (a new close handler) and the sidebar folded: the
+    // panel's claim is the one it made when it opened, not a newer one.
+    const laterClose = vi.fn();
+    update({ onClose: laterClose, place: BESIDE_FOLDED });
+    pressBack();
+    expect(overlayBack).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(laterClose).not.toHaveBeenCalled();
+
+    // The overlay closed: Back is the panel's again, and runs the latest handler.
+    mocks.backListeners.delete(overlayBack);
+    pressBack();
+    expect(laterClose).toHaveBeenLastCalledWith('back');
+    expect(onClose).not.toHaveBeenCalled();
+
+    renderer.act(() => tree.unmount());
+  });
+
   it('leaves with a shorter exit, out of reach meanwhile, then lets the thread go', () => {
     const { tree, crossing, update } = mountPane();
     finishTimings();
