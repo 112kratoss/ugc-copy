@@ -5,9 +5,11 @@
 -- The app now counts each failed attempt by its cause (lib/video-load-recovery.ts:
 -- timeout, network, response, deadline, other) and what came of it: recovered,
 -- an automatic retry showed motion and the reader never saw the failure; shown,
--- the reader was shown the card. A report carries the seven counts in every
--- bucket, zeros included, so a build that saw no failure reads apart from one
--- that cannot say.
+-- the retries gave up while the clip was on screen (the reel's card or a feed
+-- tile's Retry). A failure given up off screen (a prepared neighbour, a tile
+-- scrolled past) or retried and then left counts under its cause and neither
+-- outcome. A report carries the seven counts in every bucket, zeros included,
+-- so a build that saw no failure reads apart from one that cannot say.
 --
 -- Rows from builds before this change carry none, and the route stores all
 -- seven or none, which the last check holds. A session whose only clip failed
@@ -16,9 +18,13 @@
 -- column has a default, so adding them rewrites no row.
 --
 -- playback_metrics_daily and playback_metrics_daily_rollup stay as they are:
--- both name their columns. The questions these answer (how often each trigger
--- fires, on which platform, network and app build, and how often the retries
--- spare the reader) read the raw rows, which are kept 90 days.
+-- both name their columns. Their sessions count (count(DISTINCT session_id))
+-- now also takes in a session whose only clips failed, which sent nothing
+-- before: read starts per session from builds on one side of this change, or
+-- from the raw rows with starts > 0 OR stalls > 0. The questions these answer
+-- (how often each trigger fires, on which platform, network and app build, and
+-- how often the retries spare the reader) read the raw rows, which are kept
+-- 90 days.
 
 BEGIN;
 
@@ -83,6 +89,6 @@ COMMENT ON COLUMN public.playback_metrics.failures_recovered IS
   'Times an automatic retry showed motion after failures the reader was never shown. Null from builds that do not count failures.';
 
 COMMENT ON COLUMN public.playback_metrics.failures_shown IS
-  'Times the reader was shown "Video couldn''t load". Null from builds that do not count failures.';
+  'Times the automatic retries gave up while the clip was on screen: the reel''s "Video couldn''t load" or a feed tile''s Retry. Null from builds that do not count failures.';
 
 COMMIT;

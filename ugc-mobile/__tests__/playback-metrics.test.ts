@@ -9,6 +9,7 @@ import {
   PLAYBACK_START_LIMIT_MS,
   beginPlaybackStall,
   beginPlaybackStart,
+  cancelPlaybackStall,
   cancelPlaybackStart,
   clearPlaybackMetricsForTests,
   completePlaybackStart,
@@ -16,6 +17,7 @@ import {
   flushPlaybackMetrics,
   forgetPlayback,
   notePlaybackFailure,
+  notePlaybackFailureShown,
   notePlaybackRecovery,
   readPlaybackMetrics,
   setPlaybackMetricsReporter,
@@ -266,11 +268,13 @@ describe('playback metrics failures', () => {
     vi.useRealTimers();
   });
 
-  it('counts each failed load by its cause, and the card only where the reader was shown it', () => {
-    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'timeout', shown: false });
-    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'timeout', shown: false });
-    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'network', shown: true });
-    notePlaybackFailure({ surface: 'viewer', kind: 'warm', cause: 'deadline', shown: true });
+  it('counts each failed load by its cause, and a give-up only where the reader saw it', () => {
+    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'timeout' });
+    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'timeout' });
+    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'network' });
+    notePlaybackFailureShown({ surface: 'viewer', kind: 'cold' });
+    notePlaybackFailure({ surface: 'viewer', kind: 'warm', cause: 'deadline' });
+    notePlaybackFailureShown({ surface: 'viewer', kind: 'warm' });
 
     expect(readPlaybackMetrics().buckets).toEqual([
       expect.objectContaining({
@@ -285,7 +289,7 @@ describe('playback metrics failures', () => {
   });
 
   it('counts a recovery in the bucket of the load that failed', () => {
-    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'timeout', shown: false });
+    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'timeout' });
     notePlaybackRecovery({ surface: 'viewer', kind: 'cold' });
 
     expect(readPlaybackMetrics().buckets[0].failures).toEqual(
@@ -293,9 +297,28 @@ describe('playback metrics failures', () => {
     );
   });
 
+  // A failed player's emptied buffer began a stall that the next attempt's
+  // first frame then ended, across the retry's wait (review, 2026-12-04).
+  it('records no stall that ends in a failure, and lets the next attempt end none', () => {
+    playOnce('feed:a');
+    beginPlaybackStall('feed:a');
+    vi.advanceTimersByTime(1_500);
+    cancelPlaybackStall('feed:a');
+    vi.advanceTimersByTime(2_000);
+    endPlaybackStall('feed:a');
+
+    expect(readPlaybackMetrics().buckets[0]).toEqual(expect.objectContaining({ stalls: 0, stallTotalMs: 0 }));
+
+    beginPlaybackStall('feed:a');
+    vi.advanceTimersByTime(300);
+    endPlaybackStall('feed:a');
+    expect(readPlaybackMetrics().buckets[0]).toEqual(expect.objectContaining({ stalls: 1, stallTotalMs: 300 }));
+  });
+
   it('sends a session whose only clip failed, as a bucket of failures alone', async () => {
     const { send, background } = reporter();
-    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'response', shown: true });
+    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'response' });
+    notePlaybackFailureShown({ surface: 'viewer', kind: 'cold' });
 
     background.fire();
     await settle();
@@ -322,7 +345,7 @@ describe('playback metrics failures', () => {
   it('sends the failure counts under the keys and causes the operations contract carries', async () => {
     const contract = mobileApiOperationsV1.operations.reportPlaybackMetrics;
     const { send } = reporter();
-    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'timeout', shown: false });
+    notePlaybackFailure({ surface: 'viewer', kind: 'cold', cause: 'timeout' });
     notePlaybackRecovery({ surface: 'viewer', kind: 'cold' });
     flushPlaybackMetrics();
     await settle();

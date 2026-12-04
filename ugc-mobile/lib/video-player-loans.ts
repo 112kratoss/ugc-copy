@@ -184,11 +184,24 @@ function settle(player: VideoPlayer, loan: Loan) {
 }
 
 /**
+ * A player whose load failed, or whose native side is gone: it draws nothing
+ * and plays nothing, so it is never lent or handed back. The surface that made
+ * it is trying again with a player of its own (lib/use-video-load-recovery.ts).
+ */
+export function isVideoPlayerUnusable(player: Pick<VideoPlayer, 'status'>): boolean {
+  try {
+    return player.status === 'error';
+  } catch {
+    return true;
+  }
+}
+
+/**
  * The tile lends its player to a flight. Returns false when it is already out
- * on loan, so the same player is never flown twice.
+ * on loan, so the same player is never flown twice, or when it has failed.
  */
 export function lendVideoPlayer(player: VideoPlayer, giveBack: () => void): boolean {
-  if (loans.has(player)) return false;
+  if (loans.has(player) || isVideoPlayerUnusable(player)) return false;
   // Lent again after coming back: the new reel owns it, as the last one did.
   handedBack.delete(player);
   const loan: Loan = { stage: 'lent', lenderMounted: true, giveBack, timeout: null };

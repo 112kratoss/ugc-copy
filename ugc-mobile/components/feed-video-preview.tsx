@@ -15,6 +15,7 @@ import {
   claimReturnedVideoPlayer,
   isVideoLoanHeld,
   isVideoPlayerOnLoan,
+  isVideoPlayerUnusable,
   isVideoReturnPending,
   lenderUnmounting,
   reportReturnedVideoDrawn,
@@ -37,11 +38,13 @@ import { useAppTheme } from '@/lib/theme-context';
 import {
   beginPlaybackStall,
   beginPlaybackStart,
+  cancelPlaybackStall,
   cancelPlaybackStart,
   completePlaybackStart,
   endPlaybackStall,
   forgetPlayback,
   notePlaybackFailure,
+  notePlaybackFailureShown,
   notePlaybackRecovery,
   type PlaybackStartKind,
   type PlaybackSurface,
@@ -258,7 +261,7 @@ export function FeedVideoPreview({
   // player go, starts a fresh round.
   const loadSubject = wantsPlayer && streamUrl ? `${streamUrl}|${requestKey}` : '';
   const loads = useVideoLoadRecovery(loadSubject);
-  const { attempt, fail, retry } = loads;
+  const { attempt, tries, fail, retry } = loads;
 
   // Every latch is keyed to one player rather than being a boolean. The key
   // carries the stream and its credentials, the generation — each player the
@@ -281,8 +284,10 @@ export function FeedVideoPreview({
   const hasPlaybackError = Boolean(streamUrl) && playbackErrorKey === playerKey;
   const stalled = Boolean(streamUrl) && stalledKey === playerKey;
   const playbackFailed = hasPlaybackError || stalled;
-  // The tile has given up: no attempt is on its way by itself.
-  const failureShown = playbackFailed && !loads.retrying;
+  // The tile has given up: no attempt is on its way by itself. Only while it
+  // wants a player: one let go of mid-retry (scrolled away, a shelf moving on)
+  // has given up on nothing, and its failure goes with the player.
+  const failureShown = playbackFailed && !loads.retrying && wantsPlayer;
   // Once the tile gives up it releases its player; the poster and Retry take
   // its place. Until then the failed player stays under the poster, so the
   // next attempt keeps this generation.
@@ -336,28 +341,51 @@ export function FeedVideoPreview({
   }, [metricsKey, playerMounted, requestKey, streamUrl]);
   // The bucket of the failure an automatic retry is making up for, until it draws.
   const recoveringKindRef = useRef<PlaybackStartKind | null>(null);
-  // Each player's failure is told once, whichever way it came.
-  const failedKeyRef = useRef<string | null>(null);
+  // The bucket of a give-up not yet filed as shown: it is, once the reader can see it.
+  const shownKindRef = useRef<PlaybackStartKind | null>(null);
+  // An attempt is on since a retry, by itself or pressed: its first frame is a recovery.
+  const retriedRef = useRef(false);
   useEffect(() => {
     recoveringKindRef.current = null;
+    shownKindRef.current = null;
+    retriedRef.current = false;
   }, [loadSubject]);
 
-  /** Tells the round and the fleet that `key`'s attempt failed; false when it was told already. */
-  const reportFailure = useCallback((key: string, { cause, kind }: FeedVideoFailure) => {
-    if (failedKeyRef.current === key) return false;
-    failedKeyRef.current = key;
-    const { shown } = fail(cause);
-    if (metricsSurface) notePlaybackFailure({ surface: metricsSurface, kind, cause, shown });
-    if (shown) {
+  /**
+   * Tells the round and the fleet that attempt `forAttempt` failed. False when
+   * there was nothing to tell: told already, or an attempt that is over.
+   */
+  const reportFailure = useCallback((forAttempt: number, { cause, kind }: FeedVideoFailure) => {
+    const told = fail(cause, forAttempt);
+    if (!told) return false;
+    // The failed player's buffering is the failure's, counted by its cause.
+    cancelPlaybackStall(metricsKey);
+    if (metricsSurface) notePlaybackFailure({ surface: metricsSurface, kind, cause });
+    if (told.shown) {
       // A load the reader is shown failing is no start: Retry asks afresh.
       cancelPlaybackStart(metricsKey);
       recoveringKindRef.current = null;
+      retriedRef.current = false;
+      shownKindRef.current = kind;
     } else {
+      retriedRef.current = true;
       // Not `??=`: React Compiler cannot lower it, and skips the whole component.
       if (recoveringKindRef.current === null) recoveringKindRef.current = kind;
     }
     return true;
   }, [fail, metricsKey, metricsSurface]);
+
+  // A give-up is shown once the reader can see it: the playing tile's Retry,
+  // or a shelf card's poster left standing. One given up while prepared, and
+  // let go of before its turn came, was never seen.
+  const failureOnScreen = canPlay && failureShown;
+  useEffect(() => {
+    if (!failureOnScreen) return;
+    const kind = shownKindRef.current;
+    if (!kind) return;
+    shownKindRef.current = null;
+    if (metricsSurface) notePlaybackFailureShown({ surface: metricsSurface, kind });
+  }, [failureOnScreen, metricsSurface]);
 
   useEffect(() => {
     setFailedPosterUrl(null);
@@ -378,19 +406,19 @@ export function FeedVideoPreview({
     if (!playerMounted || !canPlay || hasFirstFrame || playbackFailed || !foreground) return;
     const timer = setTimeout(() => {
       // Not tried again by itself: the reader has waited long enough.
-      if (!reportFailure(playerKey, { cause: 'deadline', kind: 'cold' })) return;
+      if (!reportFailure(attempt, { cause: 'deadline', kind: 'cold' })) return;
       setStalledKey(playerKey);
       recordMediaDiagnostic({
         kind: 'video',
         event: 'stall',
         surface: diagnosticsSurface,
         subject: url,
-        attempt,
+        attempt: tries,
         stage: 'no-first-frame',
       });
     }, MEDIA_DISPLAY_DEADLINE_MS);
     return () => clearTimeout(timer);
-  }, [attempt, canPlay, diagnosticsSurface, foreground, hasFirstFrame, playbackFailed, playerKey, playerMounted, reportFailure, url]);
+  }, [attempt, canPlay, diagnosticsSurface, foreground, hasFirstFrame, playbackFailed, playerKey, playerMounted, reportFailure, tries, url]);
 
   // Dimming the tile under a spinner on every activation was the blink the feed
   // showed while scrolling: each handoff flashed dark for as long as a new
@@ -404,20 +432,25 @@ export function FeedVideoPreview({
 
   const handleFirstFrame = useCallback(() => {
     setFirstFrameKey(playerKey);
-    if (attempt > 0) {
-      recordMediaDiagnostic({ kind: 'video', event: 'recovered', surface: diagnosticsSurface, subject: url, attempt });
+    // Once per retry that drew: a loop restart, or the next post in a recycled
+    // cell, is no recovery.
+    if (retriedRef.current) {
+      retriedRef.current = false;
+      recordMediaDiagnostic({ kind: 'video', event: 'recovered', surface: diagnosticsSurface, subject: url, attempt: tries });
     }
     const kind = recoveringKindRef.current;
     if (!kind) return;
     recoveringKindRef.current = null;
     if (metricsSurface) notePlaybackRecovery({ surface: metricsSurface, kind });
-  }, [attempt, diagnosticsSurface, metricsSurface, playerKey, url]);
+  }, [diagnosticsSurface, metricsSurface, playerKey, tries, url]);
 
+  // Each layer is keyed to its attempt, so the callback it holds names that
+  // attempt: a late error from a layer that has gone names one that is over.
   const handlePlaybackError = useCallback((failure: FeedVideoFailure) => {
-    if (!reportFailure(playerKey, failure)) return;
+    if (!reportFailure(attempt, failure)) return;
     setPlaybackErrorKey(playerKey);
-    recordMediaDiagnostic({ kind: 'video', event: 'error', surface: diagnosticsSurface, subject: url, attempt, stage: 'player' });
-  }, [attempt, diagnosticsSurface, playerKey, reportFailure, url]);
+    recordMediaDiagnostic({ kind: 'video', event: 'error', surface: diagnosticsSurface, subject: url, attempt: tries, stage: 'player' });
+  }, [attempt, diagnosticsSurface, playerKey, reportFailure, tries, url]);
 
   const retryPlayback = () => {
     recordMediaDiagnostic({
@@ -425,10 +458,12 @@ export function FeedVideoPreview({
       event: 'retry',
       surface: diagnosticsSurface,
       subject: url,
-      attempt: attempt + 1,
+      attempt: tries + 1,
       stage: stalled ? 'stalled' : 'error',
     });
     recoveringKindRef.current = null;
+    shownKindRef.current = null;
+    retriedRef.current = true;
     retry();
   };
 
@@ -614,6 +649,17 @@ function FeedVideoPlayerLayer({
   const offerVideo = useMediaZoomVideoOffer();
   // A player handed back has drawn this clip in this tile before.
   const hasFrameRef = useRef(returned);
+  // The player failed: it is lent to no reel, and its loading from then on is
+  // the failure's, not a stall.
+  const failedRef = useRef(false);
+  // A failure while the player is out on loan is its borrower's to tell: a reel
+  // that adopts it watches it too. One that comes back failed, from a loan the
+  // reel never took up, is told as it comes back.
+  const failedOnLoanRef = useRef<VideoLoadFailureCause | null>(null);
+  const playbackErrorRef = useRef(onPlaybackError);
+  useEffect(() => {
+    playbackErrorRef.current = onPlaybackError;
+  }, [onPlaybackError]);
   // A new native view, for taking the player back: on Android a player draws in
   // one view at a time, and a view it has left does not reclaim it on its own.
   const [surfaceGeneration, setSurfaceGeneration] = useState(0);
@@ -622,9 +668,17 @@ function FeedVideoPlayerLayer({
     return offerVideo({
       player,
       url: lendableUrl,
-      hasFrame: () => hasFrameRef.current,
+      // A failed player waiting for the next attempt under the poster stands in
+      // for nothing: the zoom flies the poster instead.
+      hasFrame: () => hasFrameRef.current && !failedRef.current,
       reattach: () => {
         setSurfaceGeneration((generation) => generation + 1);
+        const cause = failedOnLoanRef.current;
+        if (cause) {
+          failedOnLoanRef.current = null;
+          playbackErrorRef.current({ cause, kind: hasFrameRef.current ? 'warm' : 'cold' });
+          return;
+        }
         // A loan that ends with the tile still holding the slot hands back a
         // player the app may have paused meanwhile (a trip away mid-flight).
         if (playingRef.current && !returningRef.current && isAppForeground()) resumePlayer(player);
@@ -643,8 +697,10 @@ function FeedVideoPlayerLayer({
   // The clip a player handed back is showing is already under way: its poster,
   // the first frame, must not come back over it while this view takes it on.
   // The closing reel covers the tile until this view has drawn.
+  // One that failed on its way back is no picture to keep: the poster stays,
+  // and the failure is told as any other.
   useLayoutEffect(() => {
-    if (returned) onFirstFrame();
+    if (returned && !isVideoPlayerUnusable(player)) onFirstFrame();
     // Once, for the player this layer was created with: the layer is keyed to it.
   }, [returned]);
 
@@ -777,13 +833,23 @@ function FeedVideoPlayerLayer({
 
   // A failure, by its cause, including one from before this subscribed.
   useEffect(() => watchVideoLoadFailure(player, (cause) => {
+    failedRef.current = true;
+    if (isVideoPlayerOnLoan(player)) {
+      // The first cause stands: a later subscription finds the player failed
+      // and can only call it `other`.
+      if (failedOnLoanRef.current === null) failedOnLoanRef.current = cause;
+      return;
+    }
     onPlaybackError({ cause, kind: hasFrameRef.current ? 'warm' : 'cold' });
   }), [onPlaybackError, player]);
 
   useEffect(() => {
     const subscription = player.addListener('statusChange', (event) => {
-      // Loading again after motion, while asked to play, is a stall.
-      if (event.status === 'loading' && playingRef.current && hasFrameRef.current) beginPlaybackStall(metricsKey);
+      // Loading again after motion, while asked to play, is a stall; a failed
+      // player's is not (iOS reports its emptied buffer after the error), and
+      // a stall that ends in an error is the failure's, counted by its cause.
+      if (event.status === 'loading' && playingRef.current && hasFrameRef.current && !failedRef.current) beginPlaybackStall(metricsKey);
+      else if (event.status === 'error') cancelPlaybackStall(metricsKey);
       else if (event.status !== 'loading') endPlaybackStall(metricsKey);
     });
     return () => {

@@ -89,6 +89,7 @@ import {
   handBackVideoPlayer,
   holdVideoLoan,
   isVideoPlayerHandedBack,
+  isVideoPlayerUnusable,
   lendVideoPlayer,
   reclaimVideoPlayer,
   releaseAdoptedVideoPlayer,
@@ -1871,9 +1872,11 @@ export function useMediaZoomStage({
       const url = activeVideoUrlRef.current;
       const tileKey = zoomTileKey(origin.surfaceId, itemId);
       const player = playerForRef.current?.(itemId, url);
-      if (player && tileAcceptsVideoReturn(tileKey, url)) return { player, url, tileKey };
+      // A player that failed is not handed back: its tile would lift its poster
+      // off a surface that never draws (lib/use-video-load-recovery.ts).
+      if (player && !isVideoPlayerUnusable(player) && tileAcceptsVideoReturn(tileKey, url)) return { player, url, tileKey };
     }
-    if (!origin || !lentVideo || adopted !== lentVideo.player) return null;
+    if (!origin || !lentVideo || adopted !== lentVideo.player || isVideoPlayerUnusable(adopted)) return null;
     if (activeItemRef.current !== origin.itemId || activeVideoUrlRef.current !== lentVideo.url) return null;
     if (playerForRef.current?.(origin.itemId, lentVideo.url) !== adopted) return null;
     const tileKey = zoomTileKey(origin.surfaceId, origin.itemId);

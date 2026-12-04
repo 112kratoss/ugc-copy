@@ -1218,6 +1218,108 @@ describe('FeedVideoPreview', () => {
     }
   });
 
+  // Review findings, 2026-12-04: a tile waiting to try again still lent its
+  // dead player to the reel; a tile let go of mid-retry told its owner it had
+  // given up; a give-up was filed as shown though nobody could see it; and a
+  // failure while the player was on loan was told by the tile and the reel.
+  it('lends the reel no player that failed while its next attempt is on its way', () => {
+    vi.useFakeTimers();
+    try {
+      const { tree, offer } = mountLendingTile();
+      renderer.act(() => tree.root.findByType('video-view' as never).props.onFirstFrameRender());
+      expect(offer.hasFrame()).toBe(true);
+
+      emitStatus({ status: 'error', error: { message: 'Failed to load the player item: The request timed out.' } });
+      // The poster is back over it, and that is what a tap now flies.
+      expect(posterOpacity(tree)).toBe(1);
+      expect(offer.hasFrame()).toBe(false);
+      renderer.act(() => tree.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves a failure on loan to the reel, and tells one that comes back failed as it comes back', () => {
+    vi.useFakeTimers();
+    try {
+      clearPlaybackMetricsForTests();
+      const { tree, offer } = mountLendingTile();
+      renderer.act(() => tree.root.findByType('video-view' as never).props.onFirstFrameRender());
+      lendVideoPlayer(offer.player, offer.reattach);
+      const failures = () => readPlaybackMetrics().buckets
+        .reduce((sum, bucket) => sum + bucket.failures.timeout + bucket.failures.other, 0);
+
+      emitStatus({ status: 'error', error: { message: 'Failed to load the player item: The request timed out.' } });
+      expect(failures()).toBe(0);
+
+      // The flight turns round: the reel never took it, so the tile tells it, and tries again.
+      const created = videoState.createVideoPlayer.mock.calls.length;
+      renderer.act(() => returnVideoPlayer(offer.player));
+      const warm = readPlaybackMetrics().buckets.find((bucket) => bucket.kind === 'warm');
+      expect(warm?.failures).toEqual(expect.objectContaining({ timeout: 1, shown: 0 }));
+      renderer.act(() => {
+        vi.advanceTimersByTime(AUTOMATIC_VIDEO_RETRY_DELAYS_MS[0]);
+      });
+      expect(videoState.createVideoPlayer).toHaveBeenCalledTimes(created + 1);
+      renderer.act(() => tree.unmount());
+    } finally {
+      clearPlaybackMetricsForTests();
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not tell its owner of a failure it was let go of while trying again', () => {
+    vi.useFakeTimers();
+    try {
+      const onPlaybackFailed = vi.fn();
+      const shelfCard = (active: boolean) => (
+        <FeedVideoPreview {...posterProps} active={active} retryable={false} onPlaybackFailed={onPlaybackFailed} />
+      );
+      let tree!: renderer.ReactTestRenderer;
+      renderer.act(() => {
+        tree = renderer.create(shelfCard(true));
+      });
+      emitStatus({ status: 'error', error: { message: 'Failed to load the player item: The network connection was lost.' } });
+      // The shelf moves on before the next attempt starts.
+      renderer.act(() => tree.update(shelfCard(false)));
+      renderer.act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+
+      expect(onPlaybackFailed).not.toHaveBeenCalled();
+      renderer.act(() => tree.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('files a give-up as shown once its tile plays, not while it is only prepared', () => {
+    vi.useFakeTimers();
+    try {
+      clearPlaybackMetricsForTests();
+      const shown = () => readPlaybackMetrics().buckets.reduce((sum, bucket) => sum + bucket.failures.shown, 0);
+      let tree!: renderer.ReactTestRenderer;
+      renderer.act(() => {
+        tree = renderer.create(<FeedVideoPreview {...posterProps} active={false} prepared />);
+      });
+      failUntilTheTileGivesUp();
+      expect(shown()).toBe(0);
+
+      // Its turn comes: the reader sees the poster and Retry.
+      renderer.act(() => tree.update(<FeedVideoPreview {...posterProps} active prepared />));
+      expect(findRetry(tree)).toHaveLength(1);
+      expect(shown()).toBe(1);
+      // Once per give-up.
+      renderer.act(() => tree.update(<FeedVideoPreview {...posterProps} active={false} prepared />));
+      renderer.act(() => tree.update(<FeedVideoPreview {...posterProps} active prepared />));
+      expect(shown()).toBe(1);
+      renderer.act(() => tree.unmount());
+    } finally {
+      clearPlaybackMetricsForTests();
+      vi.useRealTimers();
+    }
+  });
+
   it('files nothing for a tile told to leave the metrics out, failures included', () => {
     vi.useFakeTimers();
     try {
@@ -1420,6 +1522,33 @@ describe('FeedVideoPreview taking back the player of a reel closing into it', ()
     expect(player.play).toHaveBeenCalled();
     expect(player.pause).not.toHaveBeenCalled();
     expect(player.release).not.toHaveBeenCalled();
+  });
+
+  it('keeps its poster over a handed-back player that failed on its way, and tries again with its own', () => {
+    vi.useFakeTimers();
+    try {
+      focusState.focused = false;
+      const tree = renderTile();
+      const { player, asPlayer } = reelPlayer();
+      player.status = 'error';
+      renderer.act(() => {
+        handBackVideoPlayer(asPlayer, TILE, stream);
+      });
+      const [video] = tree.root.findAll((node) => String(node.type) === 'video-view');
+      expect(video.props.player).toBe(player);
+      expect(posterOpacity(tree)).toBe(1);
+
+      renderer.act(() => {
+        vi.advanceTimersByTime(VIDEO_FAILURE_EVENT_WAIT_MS);
+      });
+      renderer.act(() => {
+        vi.advanceTimersByTime(AUTOMATIC_VIDEO_RETRY_DELAYS_MS[0]);
+      });
+      expect(videoState.createVideoPlayer).toHaveBeenCalledTimes(1);
+      renderer.act(() => tree.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('pauses a handed-back player in a tile that is only preparing, once the reel has gone', () => {

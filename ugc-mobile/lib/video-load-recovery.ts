@@ -80,7 +80,12 @@ export function recoverOnManualVideoRetry(recovery: VideoLoadRecovery): VideoLoa
   return { automaticRetries: 0, uncached: recovery.uncached };
 }
 
-const RESPONSE_PATTERN = /mime ?type|response code|status code|http status|invalidresponsecode|bad http|not correctly configured/i;
+// `unsupportedformat`: expo-video's iOS cache loader fails an answer that is not
+// video (a storage error's JSON, an error page) with
+// VideoCacheUnsupportedFormatException, which reaches JS only by its type's
+// name: "The operation couldn’t be completed.
+// (ExpoVideo.VideoCacheUnsupportedFormatException error 1.)".
+const RESPONSE_PATTERN = /mime ?type|response code|status code|http status|invalidresponsecode|bad http|not correctly configured|unsupportedformat/i;
 const TIMEOUT_PATTERN = /timed out|time out|timeout/i;
 const NETWORK_PATTERN = new RegExp([
   'offline',
@@ -90,7 +95,8 @@ const NETWORK_PATTERN = new RegExp([
   'cannot connect',
   'unable to connect',
   'failed to connect',
-  'connection (?:was )?(?:lost|reset|refused|aborted|closed)',
+  // Android: "Software caused connection abort".
+  'connection (?:was )?(?:lost|reset|refused|abort(?:ed)?|closed)',
   'hostname could not be found',
   'unable to resolve host',
   'unknownhost',

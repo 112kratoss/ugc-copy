@@ -83,8 +83,10 @@ describe('the cause of a player error', () => {
     ['Failed to load the player item: Could not connect to the server.', 'network'],
     ['Failed to load the player item: An SSL error has occurred and a secure connection to the server cannot be made.', 'network'],
     ['Failed to load the player item: The server is not correctly configured.', 'response'],
-    // iOS: what the cache loader throws for an answer that is not a video.
-    ['The server responded with a resource with mimeType: text/html which cannot be played with caching enabled', 'response'],
+    // iOS: what reaches JS when the cache loader is answered with something that
+    // is not a video (a storage error's JSON, an error page). Its exception has
+    // no description of its own, so only its type's name gets through.
+    ['Failed to load the player item: The operation couldn’t be completed. (ExpoVideo.VideoCacheUnsupportedFormatException error 1.)', 'response'],
     ['Failed to load the player item: Cannot Open', 'other'],
     // A phone set to another language describes network errors in it.
     ['Failed to load the player item: Se agotó el tiempo de espera de la solicitud.', 'other'],
@@ -96,6 +98,7 @@ describe('the cause of a player error', () => {
     ['A playback exception has occurred: Source error java.net.UnknownHostException: Unable to resolve host "magicbooklet.com": No address associated with hostname', 'network'],
     ['A playback exception has occurred: Source error java.net.ConnectException: Failed to connect to magicbooklet.com/203.0.113.10:443', 'network'],
     ['A playback exception has occurred: Source error javax.net.ssl.SSLHandshakeException: connection closed', 'network'],
+    ['A playback exception has occurred: Source error java.net.SocketException: Software caused connection abort', 'network'],
     ['A playback exception has occurred: Decoder init failed: c2.android.avc.decoder, Format(1, null, video/avc)', 'other'],
     ['A playback exception has occurred: reason unknown', 'other'],
   ] as const)('reads %j as %s', (message, cause) => {

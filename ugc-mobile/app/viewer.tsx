@@ -26,15 +26,17 @@ import { MediaZoomCarriedPicture, MediaZoomChrome, MediaZoomStage, peekOpeningPo
 import { closesPictureAlone, IOS_BACK_FLIES_PICTURE, mediaItemAspectRatio, mediaRectInScreen, showcaseMediaZoomPreview, showcaseViewerMediaPicture, zoomCloseItemId, type ZoomPreview } from '@/lib/media-zoom-transition';
 import { useMediaSource } from '@/lib/use-media-source';
 import { useVideoLoadDeadline } from '@/lib/use-video-load-deadline';
-import { restoreVideoPlayback } from '@/lib/video-playback-continuity';
+import { playbackPositionOf, restoreVideoPlayback } from '@/lib/video-playback-continuity';
 import {
   beginPlaybackStall,
   beginPlaybackStart,
+  cancelPlaybackStall,
   cancelPlaybackStart,
   completePlaybackStart,
   endPlaybackStall,
   forgetPlayback,
   notePlaybackFailure,
+  notePlaybackFailureShown,
   notePlaybackRecovery,
   type PlaybackStartKind,
 } from '@/lib/playback-metrics';
@@ -3676,7 +3678,21 @@ type ActiveVideoProps = {
   height: number;
 };
 
-type VideoAttemptFailure = { cause: VideoLoadFailureCause; kind: PlaybackStartKind };
+/**
+ * What a load tried again by itself takes over from the attempt that failed:
+ * whether it may play, read from the failed attempt's gate as the next one
+ * starts (so a trip out of the app meanwhile still counts), and where the
+ * clip had got to.
+ */
+type ViewerVideoCarry = { allowed: () => boolean; currentTime: number };
+
+type VideoAttemptFailure = {
+  cause: VideoLoadFailureCause;
+  kind: PlaybackStartKind;
+  /** The attempt that failed: one that is over is not told. */
+  attempt: number;
+  carry: ViewerVideoCarry;
+};
 
 type ActiveVideoAttemptProps = ActiveVideoProps & {
   attempt: number;
@@ -3684,8 +3700,12 @@ type ActiveVideoAttemptProps = ActiveVideoProps & {
   uncached: boolean;
   /** Whether the next attempt starts by itself: the failed one keeps its sparkles meanwhile, not the card. */
   retrying: boolean;
+  /** What this attempt takes over from the one that failed before it; null for the first and after Retry. */
+  carry: ViewerVideoCarry | null;
   /** The attempt failed: once per player, from the player's error or the load deadline. */
   onFailure: (failure: VideoAttemptFailure) => void;
+  /** "Video couldn’t load" is on the slide on screen. */
+  onFailureSeen: () => void;
   /** The attempt showed motion: its first frame, or the player playing. */
   onMotion: () => void;
   onRetry: () => void;
@@ -3700,8 +3720,14 @@ function ActiveVideo(props: ActiveVideoProps) {
   // each request failed it (lib/video-load-recovery.ts).
   const loads = useVideoLoadRecovery();
   const { fail } = loads;
+  // What the next attempt takes over from the one that failed, when it starts
+  // by itself: paused if the reader or the app had paused that one, and from
+  // where it had got to. None after Retry, which is the reader asking to play.
+  const [carry, setCarry] = useState<ViewerVideoCarry | null>(null);
   // The bucket of the failure an automatic retry is making up for, until it shows motion.
   const recoveringKindRef = useRef<PlaybackStartKind | null>(null);
+  // The bucket of a give-up not yet filed as shown: it is, once its slide is on screen.
+  const shownKindRef = useRef<PlaybackStartKind | null>(null);
   // Fleet metrics (lib/playback-metrics): keyed as the handoff keys this slide,
   // and kept across attempts, so an automatic retry's start counts from the
   // reader's first ask.
@@ -3709,18 +3735,33 @@ function ActiveVideo(props: ActiveVideoProps) {
   useEffect(() => () => forgetPlayback(metricsKey), [metricsKey]);
 
   // Stable, so an attempt's player listeners stay subscribed across renders.
-  const handleFailure = useCallback(({ cause, kind }: VideoAttemptFailure) => {
-    const { shown } = fail(cause);
-    notePlaybackFailure({ surface: 'viewer', kind, cause, shown });
-    if (shown) {
+  const handleFailure = useCallback(({ cause, kind, attempt, carry: next }: VideoAttemptFailure) => {
+    const told = fail(cause, attempt);
+    // Nothing to tell: told already (a second player within the attempt), or an attempt that is over.
+    if (!told) return;
+    setCarry(next);
+    // The failed player's buffering is the failure's, counted by its cause.
+    cancelPlaybackStall(metricsKey);
+    notePlaybackFailure({ surface: 'viewer', kind, cause });
+    if (told.shown) {
       // A load the reader is shown failing is no start: Retry asks afresh.
       cancelPlaybackStart(metricsKey);
       recoveringKindRef.current = null;
+      shownKindRef.current = kind;
     } else {
       // Not `??=`: React Compiler cannot lower it, and skips the whole component.
       if (recoveringKindRef.current === null) recoveringKindRef.current = kind;
     }
   }, [fail, metricsKey]);
+
+  // A give-up is shown once the reader can see it: a neighbour that gave up
+  // while prepared, and is never swiped to, was not.
+  const handleFailureSeen = useCallback(() => {
+    const kind = shownKindRef.current;
+    if (!kind) return;
+    shownKindRef.current = null;
+    notePlaybackFailureShown({ surface: 'viewer', kind });
+  }, []);
 
   const handleMotion = useCallback(() => {
     const kind = recoveringKindRef.current;
@@ -3731,6 +3772,8 @@ function ActiveVideo(props: ActiveVideoProps) {
 
   const retryNow = () => {
     recoveringKindRef.current = null;
+    shownKindRef.current = null;
+    setCarry(null);
     loads.retry();
   };
 
@@ -3743,7 +3786,9 @@ function ActiveVideo(props: ActiveVideoProps) {
       attempt={loads.attempt}
       uncached={loads.uncached}
       retrying={loads.retrying}
+      carry={carry}
       onFailure={handleFailure}
+      onFailureSeen={handleFailureSeen}
       onMotion={handleMotion}
       onRetry={retryNow}
     />
@@ -3761,11 +3806,19 @@ function ActiveVideoAttempt({
   attempt,
   uncached,
   retrying,
+  carry,
   onFailure,
+  onFailureSeen,
   onMotion,
   onRetry,
 }: ActiveVideoAttemptProps) {
   const theme = useAppTheme();
+  // A load tried again by itself carries on as the attempt that failed would
+  // have: paused if the reader or the app had paused it (its gate), and from
+  // where it had got to. Read once, as this attempt starts: a clip paused
+  // before its load failed would otherwise come back playing from 0:00.
+  const [carried] = useState(() => (carry ? { allowed: carry.allowed(), currentTime: carry.currentTime } : null));
+  const carriedAllowed = carried ? carried.allowed : true;
   const [hasFrame, setHasFrame] = useState(false);
   // Fleet metrics (lib/playback-metrics): keyed as the handoff keys this slide.
   const hasFrameRef = useRef(false);
@@ -3784,7 +3837,7 @@ function ActiveVideoAttempt({
   // corrects this the moment the player really is paused. A gate revoke and a
   // player replacement are the two pauses the native player never reports for
   // a source that has not started, so both update this state directly.
-  const [isPlaying, setIsPlaying] = useState(active && !reducedMotion);
+  const [isPlaying, setIsPlaying] = useState(active && !reducedMotion && carriedAllowed);
   // The paused badge must not flash when a slide becomes active. The native
   // playingChange event arrives only after the activation render has painted,
   // and correcting the state from the activation effect costs a second render
@@ -3798,7 +3851,7 @@ function ActiveVideoAttempt({
     setIsPlaying(active && !reducedMotion && (!AppState.currentState || AppState.currentState === 'active'));
   }
   const previousPlayer = useRef<VideoPlayer | null>(null);
-  const playbackAllowed = useViewerPlaybackGate(previousPlayer, () => setIsPlaying(false));
+  const playbackAllowed = useViewerPlaybackGate(previousPlayer, () => setIsPlaying(false), carriedAllowed);
   const playbackRequested = useRef(active);
   // The feed tile this reel grew out of lent the player it was already playing
   // this file on (lib/video-player-loans.ts). Using it instead of building one
@@ -3830,6 +3883,8 @@ function ActiveVideoAttempt({
     // A lent player that could not be kept is not one to carry on from: by now
     // it is back with its tile or released.
     const previous = previousPlayer.current === lentPlayerRef.current ? null : previousPlayer.current;
+    // The attempt before failed at this place: this one carries on from it.
+    if (!previous && carried && carried.currentTime > 0) instance.currentTime = carried.currentTime;
     playbackRequested.current = restoreVideoPlayback(instance, previous, active && !reducedMotion,
       active && playbackAllowed.current && !reducedMotion && (!AppState.currentState || AppState.currentState === 'active'));
   });
@@ -3845,8 +3900,13 @@ function ActiveVideoAttempt({
     if (failedPlayerRef.current === failedPlayer) return;
     failedPlayerRef.current = failedPlayer;
     setReportedPlayer(failedPlayer);
-    onFailure({ cause, kind: lentPlayerRef.current || hasFrameRef.current ? 'warm' : 'cold' });
-  }, [onFailure]);
+    onFailure({
+      cause,
+      kind: lentPlayerRef.current || hasFrameRef.current ? 'warm' : 'cold',
+      attempt,
+      carry: { allowed: () => playbackAllowed.current, currentTime: playbackPositionOf(failedPlayer) },
+    });
+  }, [attempt, onFailure, playbackAllowed]);
   // The card waits for the failure to be told (a player found failed waits a
   // moment for its cause), and then while the next attempt is on its way by itself.
   const failureShown = reportedPlayer === player && !retrying;
@@ -3855,6 +3915,10 @@ function ActiveVideoAttempt({
     if (timedOut) reportFailure(player, 'deadline');
   }, [player, reportFailure, timedOut]);
   useEffect(() => watchVideoLoadFailure(player, (cause) => reportFailure(player, cause)), [player, reportFailure]);
+  // Filed as shown once the reader can see the card: its slide is the one on screen.
+  useEffect(() => {
+    if (failureShown && active) onFailureSeen();
+  }, [active, failureShown, onFailureSeen]);
   // The slide's progress bar draws and scrubs this player while it plays
   // (components/reel-progress-bar.tsx).
   const scrubber = useContext(ReelScrubberContext);
@@ -3877,10 +3941,13 @@ function ActiveVideoAttempt({
   // A lent player joins the reel's register once the reel has taken it: until
   // then it is still the flight's picture, and the register stops every player
   // it holds whenever autoplay is disallowed, even for a moment.
+  // A player that failed leaves it: a close hands back nothing that cannot draw
+  // (`returnableVideo` in components/media-zoom.tsx), and a swipe starts
+  // nothing that cannot play.
   const awaitingLentPlayer = Boolean(lentPlayer) && !lentVideo?.attached;
   useEffect(() => (
-    awaitingLentPlayer ? undefined : playbackHandoff?.register(postId, player, url)
-  ), [awaitingLentPlayer, playbackHandoff, player, postId, url]);
+    awaitingLentPlayer || playbackFailed ? undefined : playbackHandoff?.register(postId, player, url)
+  ), [awaitingLentPlayer, playbackFailed, playbackHandoff, player, postId, url]);
 
   // What the reader sees, playing or the Play mark: the bar asks it whether a
   // clip it moves means to play, which the player's own `playing` cannot say
@@ -3943,7 +4010,9 @@ function ActiveVideoAttempt({
   // already carried the previous pause/position decision over in its setup
   // callback; a replaced player that stays paused reports no playingChange,
   // so the badge follows that decision instead of the optimistic state.
-  const wasActiveRef = useRef(false);
+  // An attempt taking over on the slide on screen is no new activation: it
+  // plays or stays paused as the failed attempt was asked (`carried`).
+  const wasActiveRef = useRef(Boolean(carried) && active);
   useEffect(() => {
     const becameActive = active && !wasActiveRef.current;
     wasActiveRef.current = active;
@@ -4100,9 +4169,12 @@ function ActiveVideoAttempt({
       setStatus(event.status);
       // Loading again after motion, on the active slide, is a stall, unless the
       // reader just moved the clip with the progress bar.
-      if (event.status === 'loading' && wasActiveRef.current && hasFrameRef.current) {
+      // Not a failed player's: iOS reports its emptied buffer after the error,
+      // and a stall that ends in an error is the failure's, counted by its cause.
+      if (event.status === 'loading' && wasActiveRef.current && hasFrameRef.current && failedPlayerRef.current !== player) {
         if (!scrubber?.seekedWithin(Date.now(), REEL_SEEK_LOAD_WINDOW_MS)) beginPlaybackStall(metricsKey);
-      } else if (event.status !== 'loading') endPlaybackStall(metricsKey);
+      } else if (event.status === 'error') cancelPlaybackStall(metricsKey);
+      else if (event.status !== 'loading') endPlaybackStall(metricsKey);
     });
     return () => {
       subscription.remove();

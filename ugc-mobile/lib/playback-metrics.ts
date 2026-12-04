@@ -54,9 +54,10 @@ export const PLAYBACK_METRICS_REPORTS_PER_SESSION = 12;
 /**
  * Loads that failed, before motion or mid-play, one count per failed attempt by
  * its cause, and what came of them: `recovered`, an automatic retry showed motion and the
- * reader was never shown the failure; `shown`, the reader was shown "Video
- * couldn’t load". A failure retried and then left (the reader moved on) is
- * neither.
+ * reader was never shown the failure; `shown`, the attempts gave up while the
+ * clip was on screen: the reel's "Video couldn’t load" or a feed tile's Retry
+ * chip (the two surfaces that count). A failure retried and then left (the
+ * reader moved on), or given up off screen and never come back to, is neither.
  */
 export type PlaybackFailures = Record<VideoLoadFailureCause, number> & { recovered: number; shown: number };
 
@@ -226,6 +227,15 @@ export function beginPlaybackStall(key: string) {
   pendingStalls.set(key, { at: Date.now(), surface: playback.surface, kind: playback.kind });
 }
 
+/**
+ * `key`'s load failed: the buffering it was in is the failure's, counted by its
+ * cause, not a stall. Nothing pending is recorded, and the next attempt's
+ * motion ends no stall begun by the failed player.
+ */
+export function cancelPlaybackStall(key: string) {
+  pendingStalls.delete(key);
+}
+
 /** `key`'s player is playing again, or is gone: the stall ends here either way. */
 export function endPlaybackStall(key: string) {
   const pending = pendingStalls.get(key);
@@ -247,18 +257,23 @@ export function forgetPlayback(key: string) {
 
 /**
  * A load on `surface` failed, before motion or mid-play, for `cause`. A failure
- * after the player drew is filed as a `warm` start's. `shown`: the reader
- * was shown "Video couldn’t load", rather than an automatic retry started.
+ * after the player drew is filed as a `warm` start's.
  */
 export function notePlaybackFailure(at: {
   surface: PlaybackSurface;
   kind: PlaybackStartKind;
   cause: VideoLoadFailureCause;
-  shown: boolean;
 }) {
-  const { failures } = bucketFor(at.surface, at.kind);
-  failures[at.cause] += 1;
-  if (at.shown) failures.shown += 1;
+  bucketFor(at.surface, at.kind).failures[at.cause] += 1;
+}
+
+/**
+ * The attempts at a clip on `surface` gave up, and the clip is on screen: the
+ * reader sees the card, the chip or the poster in its place. Told once per
+ * give-up, when it first meets the reader's eye, under the failure's bucket.
+ */
+export function notePlaybackFailureShown(at: { surface: PlaybackSurface; kind: PlaybackStartKind }) {
+  bucketFor(at.surface, at.kind).failures.shown += 1;
 }
 
 /** An automatic retry on `surface` showed motion after failures the reader was never shown. */

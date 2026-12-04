@@ -107,7 +107,14 @@ export function MediaLoadingSparkle({
     showing.current = phase === 'shown' && state === 'loading';
   }, [phase, state]);
   useEffect(() => () => {
-    if (handoff && showing.current) cutShortAt.set(handoff, Date.now());
+    if (!handoff || !showing.current) return;
+    const now = Date.now();
+    // Kept only while it can still be taken over: a closed preview's own
+    // hand-off (`useId`) is never asked for again.
+    cutShortAt.forEach((at, name) => {
+      if (now - at >= MEDIA_SPARKLE_HANDOFF_MS) cutShortAt.delete(name);
+    });
+    cutShortAt.set(handoff, now);
   }, [handoff]);
 
   const waiting = state === 'loading';

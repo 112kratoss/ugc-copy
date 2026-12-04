@@ -14,6 +14,7 @@ import { useVideoLoadDeadline } from '@/lib/use-video-load-deadline';
 import { useVideoHasBeenReady } from '@/lib/use-video-has-been-ready';
 import { useVideoSourceAfterSurface } from '@/lib/use-video-source-after-surface';
 import { videoAttemptSource, type VideoLoadFailureCause } from '@/lib/video-load-recovery';
+import { playbackPositionOf } from '@/lib/video-playback-continuity';
 import { watchVideoLoadFailure } from '@/lib/video-load-failure-watch';
 import { useVideoLoadRecovery } from '@/lib/use-video-load-recovery';
 import { appTheme, mediaColors } from '@/lib/theme';
@@ -34,6 +35,54 @@ type VideoPreviewProps = {
 // defaults show them.
 const SINGLE_CLIP_BUTTONS = { showPrevious: false, showNext: false };
 
+/**
+ * What a load tried again by itself takes over from the attempt that failed:
+ * whether that one meant to play, its sound, and where the clip had got to.
+ */
+type PreviewCarry = { requested: boolean; muted: boolean; volume: number; currentTime: number };
+
+type PreviewFailure = {
+  cause: VideoLoadFailureCause;
+  /** The attempt that failed: one that is over is not told. */
+  attempt: number;
+  carry: PreviewCarry;
+};
+
+function carryFrom(player: VideoPlayer, requested: boolean): PreviewCarry {
+  try {
+    return { requested, muted: player.muted, volume: player.volume, currentTime: playbackPositionOf(player) };
+  } catch {
+    // Released already: the next attempt starts as a first one would.
+    return { requested, muted: false, volume: 1, currentTime: 0 };
+  }
+}
+
+/**
+ * iOS: a view torn down while its clip is in fullscreen leaves the fullscreen
+ * presentation up, black, over a player its release has emptied (expo-video
+ * 55's VideoView.swift exits nothing as it goes), and every attempt after a
+ * failure is a new player in a new view. So a failed one goes back to the
+ * page first, where the next attempt, or the card, is. On Android the app's
+ * timers stand still while expo-video's fullscreen activity is in front, so
+ * the next attempt waits for the reader to come back from it.
+ */
+function leaveFullscreen(view: VideoView | null) {
+  try {
+    void view?.exitFullscreen()?.catch(() => {});
+  } catch {
+    // The view is gone already, and its fullscreen with it.
+  }
+}
+
+/** Whether a player had loaded its clip: only such a one, stopped, was paused. */
+function isReady(player: VideoPlayer) {
+  try {
+    return player.status === 'readyToPlay';
+  } catch {
+    return false;
+  }
+}
+
 /** Shared by result previews and lightboxes; retry never starts a generation. */
 export function RecoverableVideoPreview(props: VideoPreviewProps) {
   return <VideoPreviewSession key={props.url} {...props} />;
@@ -46,10 +95,17 @@ function VideoPreviewSession(props: VideoPreviewProps) {
   // failed it (lib/video-load-recovery.ts). Those keep the link: Retry pressed
   // renews it.
   const loads = useVideoLoadRecovery();
+  const { fail } = loads;
   const [url, setUrl] = useState(props.url);
-  // Whether the next attempt plays by itself: Retry pressed means play, and an
-  // automatic retry carries on as the attempt it replaces would have.
+  // Retry pressed means play.
   const [play, setPlay] = useState(false);
+  // What the next attempt takes over from the one that failed, when it starts
+  // by itself: playing or paused as that one was, muted or not, from where it
+  // had got to. None after Retry.
+  const [carry, setCarry] = useState<PreviewCarry | null>(null);
+  const handleFailure = useCallback(({ cause, attempt, carry: next }: PreviewFailure) => {
+    if (fail(cause, attempt)) setCarry(next);
+  }, [fail]);
   const [renewing, setRenewing] = useState(false);
   const [renewalFailed, setRenewalFailed] = useState(false);
   // The next attempt's sparkles carry on from the failed one's, with no wait of their own.
@@ -64,6 +120,7 @@ function VideoPreviewSession(props: VideoPreviewProps) {
     if (pending.current) return;
     if (!props.resolveRetryUrl) {
       setPlay(true);
+      setCarry(null);
       loads.retry();
       return;
     }
@@ -76,6 +133,7 @@ function VideoPreviewSession(props: VideoPreviewProps) {
       if (mounted.current) {
         setUrl(renewed);
         setPlay(true);
+        setCarry(null);
         loads.retry();
       }
     } catch {
@@ -91,9 +149,11 @@ function VideoPreviewSession(props: VideoPreviewProps) {
       url={url}
       key={`${url}:${loads.attempt}`}
       autoPlay={props.autoPlay || play}
+      attempt={loads.attempt}
       uncached={loads.uncached}
       retrying={loads.retrying}
-      onFailure={loads.fail}
+      carry={carry}
+      onFailure={handleFailure}
       sparkleHandoff={sparkleHandoff}
       renewing={renewing}
       renewalFailed={renewalFailed}
@@ -103,12 +163,16 @@ function VideoPreviewSession(props: VideoPreviewProps) {
 }
 
 type VideoPreviewAttemptProps = VideoPreviewProps & {
+  /** Which attempt this is (lib/use-video-load-recovery.ts). */
+  attempt: number;
   /** Whether this attempt goes around expo-video's cache (lib/video-load-recovery.ts), read when it starts. */
   uncached: boolean;
   /** Whether the next attempt starts by itself: the failed one keeps its sparkles meanwhile, not the card. */
   retrying: boolean;
+  /** What this attempt takes over from the one that failed before it; null for the first and after Retry. */
+  carry: PreviewCarry | null;
   /** The attempt failed: once per player, from the player's error or the load deadline. */
-  onFailure: (cause: VideoLoadFailureCause) => void;
+  onFailure: (failure: PreviewFailure) => void;
   /** Shared by the session's attempts (`MediaLoadingSparkle`'s `handoff`). */
   sparkleHandoff: string;
   onRetry: () => void;
@@ -117,7 +181,7 @@ type VideoPreviewAttemptProps = VideoPreviewProps & {
 };
 
 function VideoPreviewAttempt({
-  url, style, nativeControls = true, autoPlay = false, contentFit, uncached, retrying, onFailure, sparkleHandoff, onRetry,
+  url, style, nativeControls = true, autoPlay = false, contentFit, attempt, uncached, retrying, carry, onFailure, sparkleHandoff, onRetry,
   renewing, renewalFailed,
 }: VideoPreviewAttemptProps) {
   const theme = useAppTheme();
@@ -126,6 +190,11 @@ function VideoPreviewAttempt({
   // Decided when the attempt starts: the failure that turns the cache off for
   // the next attempt must not rebuild this one's player under it.
   const [cacheOff] = useState(uncached);
+  // Read once, as the attempt starts: what it takes over from the one that failed.
+  const [carried] = useState(carry);
+  // Whether this attempt means to play, for the one that takes over if it fails:
+  // its first request, then the reader's own play and pause.
+  const requestedRef = useRef(false);
   const previousPlayer = useRef<VideoPlayer | null>(null);
   // Cached, because this player loops: uncached, every repeat downloads the
   // clip again (see cachedVideoSource), so only an iPhone's attempt after a
@@ -140,7 +209,7 @@ function VideoPreviewAttempt({
   const player = useVideoPlayer(afterSurface ? null : videoAttemptSource(cachedVideoSource(source), cacheOff), instance => {
     const previous = previousPlayer.current;
     instance.loop = true;
-    instance.muted = previous?.muted ?? false;
+    instance.muted = previous?.muted ?? carried?.muted ?? false;
     instance.audioMixingMode = 'auto';
     // The hook recreates its native player when credentials or the effective
     // URL change. The old player is still alive during setup, so preserve the
@@ -151,11 +220,20 @@ function VideoPreviewAttempt({
       instance.currentTime = previous.currentTime;
       instance.volume = previous.volume;
       instance.playbackRate = previous.playbackRate;
+    } else if (carried) {
+      // The attempt before failed at this place: this one carries on from it.
+      if (carried.currentTime > 0) instance.currentTime = carried.currentTime;
+      instance.volume = carried.volume;
     }
     // A player replaced before it reached readiness still carries this
     // component's own autoplay request: `playing` only turns true once the
     // native player renders. Only a ready, paused player was actually stopped.
-    const requested = previous ? previous.playing || (previous.status !== 'readyToPlay' && autoPlay) : autoPlay;
+    // A load tried again by itself plays if the one that failed meant to,
+    // started from the native controls or not.
+    const requested = previous
+      ? previous.playing || (previous.status !== 'readyToPlay' && autoPlay)
+      : carried ? carried.requested : autoPlay;
+    requestedRef.current = requested;
     if (requested && isFocused) instance.play();
     else if (previous) instance.pause();
   });
@@ -177,12 +255,16 @@ function VideoPreviewAttempt({
   // moment to say why (watchVideoLoadFailure), and only the telling decides
   // whether the next attempt starts by itself, so the card waits for it.
   const [reportedPlayer, setReportedPlayer] = useState<VideoPlayer | null>(null);
+  const videoViewRef = useRef<VideoView>(null);
+  // Whether this attempt's clip is in the platform's fullscreen player.
+  const fullscreenRef = useRef(false);
   const reportFailure = useCallback((failedPlayer: VideoPlayer, cause: VideoLoadFailureCause) => {
     if (failedPlayerRef.current === failedPlayer) return;
     failedPlayerRef.current = failedPlayer;
     setReportedPlayer(failedPlayer);
-    onFailure(cause);
-  }, [onFailure]);
+    if (Platform.OS === 'ios' && fullscreenRef.current) leaveFullscreen(videoViewRef.current);
+    onFailure({ cause, attempt, carry: carryFrom(failedPlayer, requestedRef.current) });
+  }, [attempt, onFailure]);
   // The card waits while the next attempt is on its way by itself.
   const failureShown = failed && reportedPlayer === player && !retrying;
   const awaitingAttempt = retrying || (failed && reportedPlayer !== player);
@@ -210,6 +292,17 @@ function VideoPreviewAttempt({
     return () => subscription.remove();
   }, [player]);
 
+  // The reader's play and pause, from the native controls or the app's own
+  // pauses. A clip that stops because it failed, or is waiting for data, has
+  // not been paused: only a ready one has.
+  useEffect(() => {
+    const subscription = player.addListener('playingChange', (event) => {
+      if (event.isPlaying) requestedRef.current = true;
+      else if (isReady(player)) requestedRef.current = false;
+    });
+    return () => subscription.remove();
+  }, [player]);
+
   return (
     <View
       ref={playback.viewRef}
@@ -234,9 +327,10 @@ function VideoPreviewAttempt({
           leaveTouchToNativeView). */}
       <View collapsable={false} pointerEvents={nativeControls ? 'auto' : 'none'} style={{ width: '100%', height: '100%' }}>
         <VideoView
+          ref={videoViewRef}
           player={player}
-          onFullscreenEnter={playback.onFullscreenEnter}
-          onFullscreenExit={playback.onFullscreenExit}
+          onFullscreenEnter={() => { fullscreenRef.current = true; playback.onFullscreenEnter(); }}
+          onFullscreenExit={() => { fullscreenRef.current = false; playback.onFullscreenExit(); }}
           nativeControls={nativeControls}
           buttonOptions={SINGLE_CLIP_BUTTONS}
           contentFit={contentFit}

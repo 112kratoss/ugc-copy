@@ -7,6 +7,8 @@ const state = vi.hoisted(() => ({
   focused: true,
   os: 'ios',
   sourceVersion: 0,
+  /** The player view's `exitFullscreen`. */
+  exitFullscreen: vi.fn(async () => {}),
   players: [] as Array<{
     source: unknown;
     status: string;
@@ -20,6 +22,7 @@ const state = vi.hoisted(() => ({
     release: ReturnType<typeof vi.fn>;
     replaceAsync: ReturnType<typeof vi.fn>;
     listener?: (event: { status: string }) => void;
+    emit: (name: string, event: unknown) => void;
   }>,
 }));
 vi.mock('@/lib/use-native-preview-playback', () => ({ useNativePreviewPlayback: () => ({ viewRef: { current: null }, onLayout: () => {}, onFullscreenEnter: () => {}, onFullscreenExit: () => {} }) }));
@@ -41,21 +44,29 @@ vi.mock('react-native', () => ({
   Platform: { get OS() { return state.os; } },
 }));
 vi.mock('expo-video', () => ({
-  VideoView: (props: object) => React.createElement('video', props),
+  VideoView: ({ ref, ...props }: { ref?: React.Ref<unknown> }) => {
+    React.useImperativeHandle(ref, () => ({ exitFullscreen: state.exitFullscreen }));
+    return React.createElement('video', props);
+  },
   useVideoPlayer: (source: unknown, setup: (player: unknown) => void) => {
     const player = React.useMemo(() => {
-      const listeners = new Set<(event: { status: string }) => void>();
+      const listeners = new Set<{ name: string; listener: (event: never) => void }>();
       const instance = {
         source,
         currentTime: 0, playing: false, muted: false, volume: 1, playbackRate: 1,
         status: state.initialStatus, play: vi.fn(), pause: vi.fn(), release: vi.fn(), replaceAsync: vi.fn(async () => { instance.currentTime = 0; }),
         listener: undefined as ((event: { status: string }) => void) | undefined,
-        addListener: (_name: string, listener: (event: { status: string }) => void) => {
-          // The real player calls every listener added, and the preview listens twice:
-          // for its status, and for whether its clip has been able to play.
-          listeners.add(listener);
-          instance.listener = event => { [...listeners].forEach(each => each(event)); };
-          return { remove: () => { listeners.delete(listener); } };
+        /** Sends `event` to every listener of `name`, as the real player does. */
+        emit: (name: string, event: unknown) => {
+          [...listeners].filter(each => each.name === name).forEach(each => (each.listener as (event: unknown) => void)(event));
+        },
+        addListener: (name: string, listener: (event: never) => void) => {
+          // The preview listens for its status twice (its own, and whether its
+          // clip has been able to play), and for play and pause.
+          const entry = { name, listener };
+          listeners.add(entry);
+          instance.listener = event => instance.emit('statusChange', event);
+          return { remove: () => { listeners.delete(entry); } };
         },
       };
       state.players.push(instance);
@@ -71,7 +82,7 @@ import { touchBelongsToNativeView } from '../lib/native-touch-owner';
 import { AUTOMATIC_VIDEO_RETRY_DELAYS_MS } from '../lib/video-load-recovery';
 import { VIDEO_FAILURE_EVENT_WAIT_MS } from '../lib/video-load-failure-watch';
 let tree: renderer.ReactTestRenderer | undefined;
-beforeEach(() => { state.initialStatus = 'loading'; state.focused = true; state.os = 'ios'; state.sourceVersion = 0; state.players = []; });
+beforeEach(() => { state.initialStatus = 'loading'; state.focused = true; state.os = 'ios'; state.sourceVersion = 0; state.players = []; state.exitFullscreen = vi.fn(async () => {}); });
 afterEach(() => { renderer.act(() => tree?.unmount()); tree = undefined; });
 function mount(autoPlay = false) {
   renderer.act(() => { tree = renderer.create(<RecoverableVideoPreview url="https://media.test/video.mp4" style={{ height: 300 }} autoPlay={autoPlay} />); });
@@ -713,4 +724,82 @@ it('leaves an iPhone’s player as it was: made with its clip, and not given it 
   nextFrame();
   nextFrame();
   expect(state.players[0].replaceAsync).not.toHaveBeenCalled();
+}));
+
+// A load tried again by itself is not the reader asking to play (review,
+// 2026-12-04): each automatic attempt started as a first one, so a paused,
+// muted clip came back playing aloud, and one started from the native
+// controls came back paused.
+it('keeps a clip the reader paused and muted paused and muted, from where it was, when its load is tried again', withFakeTimers(() => {
+  mount(true);
+  const first = state.players[0];
+  expect(first.play).toHaveBeenCalledOnce();
+  first.status = 'readyToPlay';
+  renderer.act(() => first.emit('playingChange', { isPlaying: true }));
+  first.muted = true;
+  first.currentTime = 4.2;
+  renderer.act(() => first.emit('playingChange', { isPlaying: false }));
+
+  renderer.act(() => first.listener?.({ status: 'error' }));
+  renderer.act(() => { vi.advanceTimersByTime(AUTOMATIC_VIDEO_RETRY_DELAYS_MS[0]); });
+
+  const next = state.players[1];
+  expect(next.play).not.toHaveBeenCalled();
+  expect(next).toMatchObject({ muted: true, currentTime: 4.2 });
+}));
+
+it('plays again a clip the reader started when its load is tried again, though it stopped as it failed', withFakeTimers(() => {
+  mount(false);
+  const first = state.players[0];
+  expect(first.play).not.toHaveBeenCalled();
+  first.status = 'readyToPlay';
+  renderer.act(() => first.emit('playingChange', { isPlaying: true }));
+  // The failing player stops: that is not a pause.
+  first.status = 'error';
+  renderer.act(() => first.emit('playingChange', { isPlaying: false }));
+  renderer.act(() => first.listener?.({ status: 'error' }));
+  renderer.act(() => { vi.advanceTimersByTime(AUTOMATIC_VIDEO_RETRY_DELAYS_MS[0]); });
+
+  expect(state.players[1].play).toHaveBeenCalledOnce();
+  expect(state.players[1].muted).toBe(false);
+}));
+
+it('plays on Retry, whatever the attempt that failed was doing', withFakeTimers(() => {
+  mount(false);
+  failUntilTheCardShows();
+  const count = state.players.length;
+  renderer.act(() => tree!.root.findByType('retry-button' as never).props.onPress());
+
+  expect(state.players).toHaveLength(count + 1);
+  expect(state.players.at(-1)!.play).toHaveBeenCalledOnce();
+}));
+
+// On iOS a view torn down while its clip is in fullscreen leaves the fullscreen
+// presentation up, black, over a player its release has emptied (expo-video 55's
+// VideoView.swift), and each attempt after a failure is a new player in a new
+// view (review sweep, 2026-12-04).
+it('takes an iPhone clip that fails in fullscreen back to the page before it tries again', withFakeTimers(() => {
+  const view = mount(true);
+  const video = view.root.findByType('video' as never);
+  renderer.act(() => video.props.onFullscreenEnter());
+  renderer.act(() => state.players[0].listener?.({ status: 'error' }));
+  expect(state.exitFullscreen).toHaveBeenCalledOnce();
+  expect(state.players).toHaveLength(1);
+  renderer.act(() => { vi.advanceTimersByTime(AUTOMATIC_VIDEO_RETRY_DELAYS_MS[0]); });
+  expect(state.players).toHaveLength(2);
+}));
+
+it('leaves fullscreen alone for a clip that fails on the page, and on Android, whose next attempt waits for the reader to come back', withFakeTimers(() => {
+  const onPage = mount(true);
+  const video = onPage.root.findByType('video' as never);
+  renderer.act(() => { video.props.onFullscreenEnter(); video.props.onFullscreenExit(); });
+  renderer.act(() => state.players[0].listener?.({ status: 'error' }));
+  expect(state.exitFullscreen).not.toHaveBeenCalled();
+  renderer.act(() => tree?.unmount());
+
+  state.os = 'android';
+  const android = mount(true);
+  renderer.act(() => android.root.findByType('video' as never).props.onFullscreenEnter());
+  renderer.act(() => state.players.at(-1)!.listener?.({ status: 'error' }));
+  expect(state.exitFullscreen).not.toHaveBeenCalled();
 }));

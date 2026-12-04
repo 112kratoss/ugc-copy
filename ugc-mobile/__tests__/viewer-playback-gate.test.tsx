@@ -30,6 +30,16 @@ it('keeps playback revoked on return and pauses the current replacement player',
   renderer.act(() => listeners.get('change')?.('active'));
   expect(next.pause).toHaveBeenCalledOnce();
 });
+it('starts revoked when told to, as a load tried again by itself after the reader paused', () => {
+  const player = createRef<VideoPlayer>();
+  let gate: { current: boolean };
+  function Probe({ allowed }: { allowed: boolean }) { gate = useViewerPlaybackGate(player, undefined, allowed); return null; }
+  renderer.act(() => { tree = renderer.create(<Probe allowed={false} />); });
+  expect(gate!.current).toBe(false);
+  renderer.act(() => { tree!.unmount(); tree = undefined; });
+  renderer.act(() => { tree = renderer.create(<Probe allowed />); });
+  expect(gate!.current).toBe(true);
+});
 it('revokes playback on Android window blur and removes listeners on unmount', () => {
   const instance = { pause: vi.fn() }, player = createRef<VideoPlayer>(); player.current = instance as never;
   let gate: { current: boolean };

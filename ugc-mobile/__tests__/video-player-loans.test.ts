@@ -13,6 +13,7 @@ import {
   isVideoLoanHeld,
   isVideoPlayerHandedBack,
   isVideoPlayerOnLoan,
+  isVideoPlayerUnusable,
   isVideoReturnPending,
   lenderUnmounting,
   lendVideoPlayer,
@@ -154,6 +155,20 @@ describe('a player the reel never adopts', () => {
 describe('a player that is not on loan', () => {
   it('is the tile’s own to pause and release', () => {
     expect(lenderUnmounting(fakePlayer())).toBe(false);
+  });
+
+  // A tile waiting to try again keeps its failed player under the poster, and
+  // a tap then opened the reel on a dead picture (review, 2026-12-04).
+  it('is never a player that failed, nor one whose native side is gone', () => {
+    const failed = Object.assign(fakePlayer(), { status: 'error' });
+    const gone = fakePlayer();
+    Object.defineProperty(gone, 'status', { get: () => { throw new Error('released'); } });
+
+    expect(isVideoPlayerUnusable(failed)).toBe(true);
+    expect(isVideoPlayerUnusable(gone)).toBe(true);
+    expect(isVideoPlayerUnusable(Object.assign(fakePlayer(), { status: 'readyToPlay' }))).toBe(false);
+    expect(lendVideoPlayer(failed, vi.fn())).toBe(false);
+    expect(isVideoPlayerOnLoan(failed)).toBe(false);
   });
 
   it('cannot be lent twice or adopted twice', () => {
