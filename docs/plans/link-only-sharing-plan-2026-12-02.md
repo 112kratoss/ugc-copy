@@ -3,7 +3,8 @@
 Status 2026-12-03: built on branch `link-only-sharing`, pushed as PR 1020 on the owner's word ("Push and open PR"),
 reviewed twice and its findings fixed or answered (section 6); merged 2026-12-03 on the owner's word ("Merge PR
 1020") as squash commit `16f3d76a5`. The owner accepted D1 to D8 as recommended ("Accept all eight") and then said "Start building"; D9 was built
-as yes, as said before the start. D5 is not built (section 6). What was built, what differs from this plan and what
+as yes, as said before the start. D5 was left unbuilt then and was built on 2026-12-04 on branch
+`link-only-paid-recipe`, committed locally and not pushed (section 6, "D5: a recipe on a link-only post"). What was built, what differs from this plan and what
 is left is section 6; sections 1 to 5 are the plan as it was written. A follow-up of 2026-12-03, on branch
 `link-only-source-post-id`, has a run start name its post (section 6, "Follow-up: a run start names its post").
 
@@ -158,7 +159,8 @@ the end of this section.
 
 ### Where the build differs from the plan
 
-- **D5 is not built.** `sync_post_resource_bundle_exposure` publishes a recipe only while its post is public, so a
+- **D5 is not built.** (Built on 2026-12-04; the section "D5: a recipe on a link-only post" below replaces this
+  bullet.) `sync_post_resource_bundle_exposure` publishes a recipe only while its post is public, so a
   link-only post's paid recipe is a draft and cannot be unlocked from the link. Changing that trigger needs proof
   that marketplace listings stay public-only, so it is a phase of its own. Until then a link-only post whose
   creation's remix terms are paid, or that remixes a paid recipe, is view-only for link holders:
@@ -303,7 +305,7 @@ public-only; a mature link-only post closed to remix; Share link answering the l
   and built on 2026-12-03 as a follow-up PR (section below); it lands before the app's OTA.
 - Merge, the live check with two accounts, the OTA (after the web release), each on the owner's word, and this
   file's move to `docs/archive/`.
-- D5 as a phase of its own.
+- ~~D5 as a phase of its own.~~ Built on 2026-12-04, not pushed (the D5 section below).
 
 ### Follow-up: a run start names its post (2026-12-03)
 
@@ -501,3 +503,96 @@ solutions").
    does, for the revision and sold-content triggers such a write fires). Link-only posts are two days old, so
    these are few; putting them on offer in one pass is a production write for the owner to ask for.
 9. Agents gain nothing: another account's link-only post reads as carrying no resource.
+10. A link-only save that carries a recipe, free or paid, is held to the remix recipe terms a public save is held
+    to (a version of someone's paid recipe is offered at no less than the original's price, never for free). Before
+    D5 a link-only save was held to none, because its recipe was a draft; now it is on offer. A link-only save with
+    no recipe is still held to nothing: it is view-only where the terms are paid, as before.
+
+#### Built (2026-12-04, branch `link-only-paid-recipe`, seven commits on `d2dc5d3cc`, nothing pushed)
+
+`afb4700b2` this note · `8cb74303c` the migration and its tests · `f2157bbdd` the server and both clients ·
+`dbf959e73` the detail read's tests and the reach guard · `522e0c921` the E2E spec · `ccbad7d87` the contract · `9bb1e9b8d` the new tests' types (from the gate).
+
+- **Migration** `supabase/migrations/20261203195625_link_only_recipes.sql`: the three functions the design names,
+  each differing from its last definition by the link-only rule alone (`link-only-recipes-migration.test.ts` holds
+  that, and that no money, sale or list function is in it). pgTAP: `supabase/tests/database/link_only_recipes.test.sql`
+  (37 checks); `post_resource_bundle_exposure_sync.test.sql` had one assertion that an unlisted post keeps its
+  recipe a draft, changed to "stays on offer". No stored row is written.
+- **The read** (`src/lib/post-resource-bundles-server.ts`): `getPostResourceBundleDetailByPostId` takes
+  `reachedByPostId` (off by default). With it, and for a reader who neither owns nor bought the recipe, the post is
+  read by `readPostOnShowByLink`: that one post id, `visibility in (public, unlisted)`, not archived, visible in
+  review. It is the module's only query for an unlisted post, and every fallback under it is the public one. What
+  comes back is hydrated with the public presentation, so the allowlist is the one a public post's visitor gets.
+  Set by `public-posts.ts` (the post page), `post-resource-bundle-route-service.ts` (`GET
+  /api/posts/<id>/resource-bundle`) and `marketplace-viewer-filter.ts` (`isPostResourceBundleBuyWithheld`, the check
+  the order, credit-unlock and free-unlock services run), and by nothing else:
+  `link-only-recipe-reach-guard.test.ts` names those callers and fails for a fourth.
+- **The recipe route** answers a link-only recipe `private, no-store` to a visitor too (`sharedByLink` on the
+  service's result), as the post's own read does.
+- **Saved inputs**: the third gate of `passesGenerationRecipeInputGates` takes a link-only post whose creation
+  still lends its inputs (`linkOnlyCreationLendsInputs` in `remix-access.ts`: not mature, creation not archived or
+  removed), for someone who holds the recipe.
+- **Agents**: `toAgentPostResource` tells another account of a recipe only on a public post.
+- **Seller views**: web `seller-recipes.ts` has a state `link-only` ("Link only · not in the marketplace") that
+  counts as on sale; the app's seller dashboard reads "Published · Link only" and raises no "Needs work" for it.
+- **Composer words** (`ugc-mobile/lib/post-publish-policy/post-visibility.ts`, read by both composers):
+  `LINK_ONLY_RECIPE_NOTICE`, "People with the link can unlock this recipe. It stays out of the marketplace."; the
+  private wording now ends "until the post is public or shared by link"; the app's success line for a link-only
+  post with a recipe says its recipe can be unlocked from the link.
+- **Saves** (`showcase-publish-service.ts`, `post-update-service.ts`): choice 10. `post-lifecycle-policy.ts` (web
+  and app copies) reads a link-only recipe as on offer.
+- **Contract**: `getPostResourceBundle.responseVariants.sharedByLink` in `contracts/mobile-api-v1.json`, read by
+  both suites. The app reaches a link-only recipe as it reaches any recipe with no listing: the read by recipe id
+  answers 404 and its client falls back to the post's route (`getMarketplaceResourceDetail` in
+  `ugc-mobile/lib/api-client.ts`, unchanged). `.claude/rules/web-mobile-contract.md` says the new rule.
+- **Not touched**: the files of PR 1028 (`link-only-followups`), the seven money functions, every list function,
+  `hydrateBundleRows`'s allowlist, the MCP tools (an agent makes public or private posts only, so "a resource is
+  on offer only while its post is public" stays what its tools say).
+
+#### Proof that the lists stay public-only
+
+- SQL: `link-only-recipes-migration.test.ts` reads the newest definition of `refresh_marketplace_bundle_listings`,
+  `list_showcase_top_sales_post_ids`, `refresh_post_search_documents` and `get_creator_profile_stats` and fails if
+  one stops asking for a public post, and holds `list_marketplace_resource_bundles` to `listings.listable`. The
+  pgTAP file asserts it on rows: a published link-only recipe is not `listable`, not in the marketplace list or
+  the top-sales ids, not counted in the profile's stats, and its asset is `unlisted`. (Search is held by the
+  migration test alone: the search documents are written for public posts only.)
+- App code: `link-only-posts-stay-out-of-lists.test.ts` (PR 1020's guard over every visibility filter in `src`)
+  now allows the recipe module's one read; `link-only-recipe-reach-guard.test.ts` holds that read to the link scope
+  and the scope to the three callers. `post-resource-bundles-server.test.ts` ("a recipe on a post shared by link"):
+  an unpurchased link holder's answer has the same keys as a public post's visitor's and none of the sold fields,
+  with or without a session; nothing without `reachedByPostId`; nothing on a private, archived, hidden or flagged
+  post, nor for a draft; a buyer keeps it after the post goes private.
+- `marketplace-list-public-read-rules-migration.test.ts` still pins the loader's public line, unchanged.
+
+#### What was run, and what was not
+
+- **Run**: the local gate (`.agents/skills/local-checks/scripts/run.sh --e2e`, by the `test-runner` agent) at
+  `ccbad7d87`, 2026-12-04 01:58 to 03:17. Web vitest: 1,488 files and 21,351 tests passed (80 files skipped, the
+  database ones among them). Lint, typecheck, typecheck:scripts and the perf self-tests: green. Mobile: 572 files,
+  9,054 tests passed, typecheck green. **typecheck:tests failed** on two of this branch's new tests (three calls
+  of the route service without `countryCode`; a spread that lost a row's type): fixed in `9bb1e9b8d`, after which
+  `npm run typecheck:tests` exits 0 and the two files' 195 tests pass. **Playwright: 514 passed, 2 skipped, 5
+  failed** in the 1.2-hour run: `app-shell-sidebar.spec.ts:26`, `blocked-users.spec.ts:74`,
+  `create-video-omni-id-before-script.spec.ts:51`, `kling-o3-named-subjects.spec.ts:241` and
+  `typed-mention-handles.spec.ts:244` (a `page.goto` timeout, `ERR_EMPTY_RESPONSE` on `/create-video`, lists that
+  never filled), none on a page this branch changes. Those five files rerun alone, once: 20 passed. All 7 of
+  `link-only-sharing.spec.ts` passed in the full run. The whole gate was not run again after `9bb1e9b8d`, a change
+  to two test files only. Summary and the failing logs: `archive/link-only-sharing-2026-12/d5/gate-*`.
+- Playwright, `tests/e2e/link-only-sharing.spec.ts`: 7 passed alone (2026-12-04 01:58), the two new ones among
+  them: a visitor's page of a link-only post with a paid recipe draws the recipe at $9.00 · 900 credits, the locked
+  "Remix · 900 credits", "Use 900 credits", the Link only mark and `noindex`, and neither the server's HTML nor the
+  page holds the prompt; the recipe route answers 200, `private, no-store`, `resources: null`. Screenshot:
+  `archive/link-only-sharing-2026-12/d5/web-link-only-post-paid-recipe-visitor.jpg`.
+- **SQL, not on the real schema**: Docker is down on the dev Mac, so `supabase db reset --local` and `supabase test
+  db` were not run. The three functions were loaded into a throwaway Homebrew Postgres 18.3 over a stub of the
+  tables they touch and exercised with 26 checks, all passing (`archive/link-only-sharing-2026-12/d5/harness_*`).
+  The pgTAP file and the migration's replay are first run for real by CI's migration job. **Unverified until then.**
+- **App half, not on a device**: the seller dashboard's line, the composer's notice and success message, and the
+  unlock from a link-only post's page in the app are covered by vitest and the contract only. The app's post page
+  hides nothing for a link-only post in code read here, but no simulator or phone drew it.
+- **No purchase was made anywhere**: no order, credit unlock or free claim ran against any database. The buy
+  paths are covered by their services' tests with the detail read mocked.
+- **No live check**: nothing is pushed, merged or deployed. The migration applies before the code (its header says
+  so); a recipe saved on a link-only post before the release stays a draft until its post's next save (choice 8).
+- **Review**: a max review (paywall, purchases, a migration), started by the hub session after this report.
