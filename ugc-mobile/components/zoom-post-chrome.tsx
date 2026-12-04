@@ -12,8 +12,10 @@ import { setCreatorProfilePreparer } from '@/lib/creator-profile-opening';
 import { hasImmersiveAudibleMedia, type ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { BackGlyph } from '@/lib/platform-glyphs';
 import { drawsPreparedFollowPill, getReelFollowTarget } from '@/lib/reel-overlay-view-model';
-import { reelPanelLayout, reelScreenFor } from '@/lib/reel-panel-layout';
+import { reelPanelLayout, reelScreenFor, reelStageSides } from '@/lib/reel-panel-layout';
+import { ReelStageSidesContext } from '@/lib/reel-stage-sides';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
+import { useSideInsets } from '@/lib/side-insets-context';
 import { appTheme } from '@/lib/theme';
 import { creatorFollowStateQueryKey, prefetchCreatorFollowState } from '@/lib/use-creator-follow';
 import { creatorProfileGridQueryOptions } from '@/lib/use-creator-reel-source';
@@ -80,9 +82,13 @@ export function ZoomPostChrome({ post, controls = true }: {
   // panel on an expanded window (lib/reel-panel-layout.ts), and so is the page
   // this draws on; beside the panel the rail draws no Details.
   const window = useWindowDimensions();
-  const { width, height } = reelScreenFor(window);
+  // The window's side insets, as the reel reads them (W8): the panel takes the
+  // right one, and the pane keeps its chrome clear of the rest.
+  const windowSides = useSideInsets();
+  const { width, height } = reelScreenFor(window, windowSides.right);
   const { fontScale } = window;
-  const detailsPage = !reelPanelLayout(window);
+  const detailsPage = !reelPanelLayout(window, windowSides.right);
+  const stageSides = reelStageSides(windowSides, !detailsPage);
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
   const { user } = useAuth();
@@ -104,7 +110,7 @@ export function ZoomPostChrome({ post, controls = true }: {
     : null;
 
   return (
-    <>
+    <ReelStageSidesContext.Provider value={stageSides}>
       <ReelSlideChrome
         item={post}
         width={width}
@@ -132,12 +138,12 @@ export function ZoomPostChrome({ post, controls = true }: {
       />
       <TopScrim topInset={topInset} over="media" />
       {controls ? (
-        <View style={[topControlStyle(topInset), { left: 16 }]}>
+        <View style={[topControlStyle(topInset), { left: 16 + stageSides.left }]}>
           <IconShadow><BackGlyph size={appTheme.icon.feature} color="#ffffff" /></IconShadow>
         </View>
       ) : null}
       {controls && hasImmersiveAudibleMedia(post) ? (
-        <View style={[topControlStyle(topInset), { right: 16 }]}>
+        <View style={[topControlStyle(topInset), { right: 16 + stageSides.right }]}>
           <IconShadow>
             {audioMuted
               ? <VolumeX size={appTheme.icon.feature} color="#ffffff" />
@@ -145,7 +151,7 @@ export function ZoomPostChrome({ post, controls = true }: {
           </IconShadow>
         </View>
       ) : null}
-    </>
+    </ReelStageSidesContext.Provider>
   );
 }
 

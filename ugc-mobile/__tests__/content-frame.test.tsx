@@ -5,7 +5,7 @@ import React from 'react';
 import renderer from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
-import type { AppShellLayout, ContentFrame } from '../lib/app-shell-layout';
+import { dockShellFor, type AppShellLayout, type ContentFrame } from '../lib/app-shell-layout';
 import { getMagicTabBarMetrics } from '../lib/tab-bar-layout';
 import { appTheme } from '../lib/theme';
 
@@ -71,6 +71,7 @@ import {
 } from '../lib/use-content-frame';
 import { useReadableColumn } from '../lib/use-readable-column';
 import { resetSidebarPreferenceForTests, setSidebarFolded } from '../lib/sidebar-preference';
+import { SideInsetsContext } from '../lib/side-insets-context';
 
 /**
  * `useContentFrame()` is the room a screen has: inside the tabs the frame the
@@ -158,6 +159,8 @@ const RAIL_SHELL: AppShellLayout = {
   navigation: 'rail',
   navigationWidth: 80,
   navigationInset: 0,
+  frameLeft: 80,
+  frameRight: 0,
   holdsSidebar: true,
   frame: { width: 1200, height: 800, windowClass: 'expanded' },
 };
@@ -261,8 +264,13 @@ describe('useContentFrame', () => {
     const probe = probeIn(inTabs);
     expect(probe.shell.navigationWidth).toBe(112);
     expect(probe.frame.width).toBe(811);
-    // A phone upright ignores it: the dock spans the window as it always has.
+    // A compact window keeps the dock, which takes nothing from the side, and
+    // its frame keeps clear of the inset as every frame does (W8). A phone held
+    // upright reports none, and its frame is the window.
     windowState.size = { width: 411, height: 923, scale: 2.625, fontScale: 1 };
+    expect(probeIn(inTabs).shell.navigation).toBe('dock');
+    expect(probeIn(inTabs).frame.width).toBe(379);
+    insetsState.insets = { top: 24, bottom: 34, left: 0, right: 0 };
     expect(probeIn(inTabs).frame.width).toBe(411);
   });
 
@@ -361,5 +369,56 @@ describe('what reads the frame', () => {
   it("leaves a pushed screen's Screen at its own bottom padding", () => {
     expect(screenPadding(alone, false)).toEqual({ side: appTheme.spacing.screen, bottom: 36 });
     expect(screenPadding(inTabs, false)).toEqual({ side: appTheme.spacing.screen, bottom: 36 });
+  });
+});
+
+// W8: the iPhone Duo reports 84pt on the right of both its screens (C5), and a
+// phone turned with its camera cutout to one side reports it on that side.
+describe("the window's side insets", () => {
+  const DUO_CLOSED = { width: 466, height: 920, scale: 3, fontScale: 1 };
+  const windowSides = (sides: { left: number; right: number }) => (children: React.ReactNode) => (
+    <SideInsetsContext.Provider value={sides}>{children}</SideInsetsContext.Provider>
+  );
+  const sidePaddings = (wrap: (children: React.ReactNode) => React.ReactElement, insideTab: boolean) => {
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(wrap(<Screen insideTab={insideTab}><React.Fragment /></Screen>));
+    });
+    const style = tree.root.find((node) => String(node.type) === 'scroll-view').props.contentContainerStyle as {
+      paddingHorizontal?: number;
+      paddingLeft?: number;
+      paddingRight?: number;
+    };
+    renderer.act(() => tree.unmount());
+    return { left: style.paddingLeft ?? style.paddingHorizontal, right: style.paddingRight ?? style.paddingHorizontal };
+  };
+
+  it('gives a pushed screen the room between them, and pads its rows clear of them', () => {
+    windowState.size = DUO_CLOSED;
+    const sides = { left: 0, right: 84 };
+    const probe = probeIn(windowSides(sides));
+    expect(probe.shell).toEqual(dockShellFor({ width: 466, height: 920 }, sides));
+    expect(probe.frame).toEqual({ width: 382, height: 920, windowClass: 'compact' });
+    expect(sidePaddings(windowSides(sides), false)).toEqual({ left: appTheme.spacing.screen, right: appTheme.spacing.screen + 84 });
+    // Under `CoversNavigation` the screen spans the window too (Create).
+    insetsState.insets = { top: 24, bottom: 34, left: 0, right: 84 };
+    expect(sidePaddings((children) => windowSides(sides)(covering(inTabs)(children)), false))
+      .toEqual({ left: appTheme.spacing.screen, right: appTheme.spacing.screen + 84 });
+  });
+
+  it("leaves a tab screen's rows where they were: its scene stands inside the insets", () => {
+    windowState.size = DUO_CLOSED;
+    insetsState.insets = { top: 24, bottom: 34, left: 0, right: 84 };
+    const both = (children: React.ReactNode) => windowSides({ left: 0, right: 84 })(inTabs(children));
+    const probe = probeIn(both);
+    expect(probe.shell.frameRight).toBe(84);
+    expect(probe.frame).toEqual({ width: 382, height: 920, windowClass: 'compact' });
+    expect(sidePaddings(both, true)).toEqual({ left: appTheme.spacing.screen, right: appTheme.spacing.screen });
+  });
+
+  it('changes nothing for a phone held upright', () => {
+    windowState.size = { width: 411, height: 923, scale: 2.625, fontScale: 1 };
+    expect(probeIn(windowSides({ left: 0, right: 0 }))).toEqual(probeIn(alone));
+    expect(screenPadding(windowSides({ left: 0, right: 0 }), false)).toEqual(screenPadding(alone, false));
   });
 });

@@ -185,6 +185,7 @@ import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { accentColor, appTheme, mediaColors, type ToolAccent } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useScreenSideInsets } from '@/lib/use-content-frame';
 import { useReadableColumn } from '@/lib/use-readable-column';
 import { CREATOR_CARD_HAND_OVER } from '@/lib/creation-publish';
 import { useCreationPublishCard } from '@/lib/use-creation-publish-card';
@@ -1095,8 +1096,10 @@ function IdentityCreationScreen({
   const { width, height } = useWindowDimensions();
   // On one pane the page and its Generate bar sit in the readable column on a foldable or a
   // tablet, and a phone's padding is unchanged. An expanded window puts them in a pane on the
-  // left and the run's result in one on the right (lib/create-pane-layout.ts).
-  const layout = createLayout({ width, height });
+  // left and the run's result in one on the right (lib/create-pane-layout.ts). Both keep clear of
+  // the window's side insets (W8): the page covers the navigation, so it keeps clear of them itself.
+  const sides = useScreenSideInsets();
+  const layout = createLayout({ width, height }, sides);
   const insets = useSafeAreaInsets();
   // Generating and enhancing key off `identityUserId` so a guest can spend the
   // credits they just bought. So does the remix restore: the server serves a
@@ -1793,12 +1796,14 @@ function IdentityCreationScreen({
   // beneath the opaque status-bar scrim below, which is what keeps that band
   // readable.
   const contentTopPadding = topInset + (insideTab ? 10 : 8);
-  // Where the inputs stand in from each side of the window: the readable column's margin on one
-  // pane (none on a phone); beside the result, the window's left edge and the result pane's.
-  const inputsSides = { left: layout.inputsInset, right: layout.inputsInset + (layout.panes?.resultWidth ?? 0) };
+  // Where the inputs stand in from each side of the window: the readable column's margin and the
+  // side insets on one pane (none on a phone held upright); beside the result, the left inset and
+  // the result pane's edge.
+  const inputsSides = { left: layout.inputsSides.left, right: layout.inputsSides.right + (layout.panes?.resultWidth ?? 0) };
   // The result pane beside the page, its heading level with the page's.
   const resultPane = layout.panes ? {
     width: layout.panes.resultWidth,
+    rightInset: sides.right,
     topPadding: contentTopPadding,
     bottomInset,
     height: height - contentTopPadding - bottomInset,
@@ -3676,7 +3681,8 @@ function IdentityCreationScreen({
           style={{ flex: 1 }}
           contentContainerStyle={{
             paddingTop: contentTopPadding,
-            paddingHorizontal: (isCompact ? 16 : 20) + layout.inputsInset,
+            paddingLeft: (isCompact ? 16 : 20) + layout.inputsSides.left,
+            paddingRight: (isCompact ? 16 : 20) + layout.inputsSides.right,
             paddingBottom: contentBottom,
             gap: 14,
           }}
@@ -3965,7 +3971,8 @@ function IdentityCreationScreen({
           style={{ flex: 1 }}
           contentContainerStyle={{
             paddingTop: contentTopPadding,
-            paddingHorizontal: (isCompact ? 16 : 20) + layout.inputsInset,
+            paddingLeft: (isCompact ? 16 : 20) + layout.inputsSides.left,
+            paddingRight: (isCompact ? 16 : 20) + layout.inputsSides.right,
             paddingBottom: contentBottom,
             gap: 14,
           }}
@@ -6950,8 +6957,10 @@ function useGenerationElapsedSeconds(startedAt: number | null) {
 
 /** Where a run is drawn beside the page on an expanded window (`createLayout`), rather than over it. */
 interface GenerationResultPane {
-  /** The pane's width, against the window's right edge. */
+  /** The pane's width, against the window's right edge, its ground under the right inset included. */
   width: number;
+  /** The window's right inset (W8), which the pane's content keeps clear of. 0 without one. */
+  rightInset: number;
   /** Where the page's content starts under the status bar: the pane's heading stands level with the page's. */
   topPadding: number;
   bottomInset: number;
@@ -7058,8 +7067,10 @@ function GenerationWorkspace({
   const reducedMotion = useReducedMotion();
   const safeAreaInsets = useSafeAreaInsets();
   // The run's page sits in the readable column on a foldable or a tablet, the
-  // result's frame with it; its header bar keeps the window's width.
+  // result's frame with it; its header bar keeps the window's width. Both keep
+  // clear of the window's side insets (W8): over the page it spans the window.
   const column = useReadableColumn();
+  const sides = useScreenSideInsets();
   const succeeded = Boolean(outputUrl);
   const outputs = outputUrls.length > 0 ? outputUrls : outputUrl ? [outputUrl] : [];
   // Which output is on screen, kept for this run's outputs only: the next run opens on its primary.
@@ -7266,7 +7277,7 @@ function GenerationWorkspace({
   const besidePage = pane ? (
     <View
       testID="create-result-pane"
-      style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: pane.width, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.colors.border, backgroundColor: theme.colors.background }}
+      style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: pane.width, paddingRight: pane.rightInset, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.colors.border, backgroundColor: theme.colors.background }}
     >
       <View style={{ minHeight: pane.topPadding + 48, paddingTop: pane.topPadding, paddingHorizontal: 18, justifyContent: 'center', gap: 2 }}>
         <Text accessibilityRole="header" style={{ color: theme.colors.text, fontSize: 20, fontWeight: '800' }}>
@@ -7303,7 +7314,7 @@ function GenerationWorkspace({
       {besidePage}
       <Modal visible={visible && !pane} animationType={reducedMotion ? 'none' : 'slide'} presentationStyle="fullScreen" onRequestClose={onMinimize}>
         <View testID="generation-workspace" accessibilityViewIsModal style={{ flex: 1, backgroundColor: theme.colors.background }}>
-          <View style={{ minHeight: safeAreaInsets.top + 60, paddingTop: safeAreaInsets.top, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <View style={{ minHeight: safeAreaInsets.top + 60, paddingTop: safeAreaInsets.top, paddingLeft: 18 + sides.left, paddingRight: 18 + sides.right, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={{ color: theme.colors.text, fontSize: 20, fontWeight: '800' }}>
                 {title}
@@ -7321,7 +7332,7 @@ function GenerationWorkspace({
             />
           </View>
 
-          <ScrollView keyboardShouldPersistTaps="never" contentContainerStyle={{ flexGrow: 1, padding: 18, paddingHorizontal: 18 + column.inset, paddingBottom: safeAreaInsets.bottom + 18, gap: 18 }}>
+          <ScrollView keyboardShouldPersistTaps="never" contentContainerStyle={{ flexGrow: 1, padding: 18, paddingLeft: 18 + column.inset + sides.left, paddingRight: 18 + column.inset + sides.right, paddingBottom: safeAreaInsets.bottom + 18, gap: 18 }}>
             {runView}
           </ScrollView>
         </View>
@@ -7363,6 +7374,7 @@ function ResultPaneWithPublishCard({
 }) {
   const theme = useAppTheme();
   const window = useWindowDimensions();
+  const sides = useScreenSideInsets();
   const card = useCreationPublishCard(generationId);
   const isPublishing = card.phase === 'ready' && card.isPublishing;
   useEffect(() => {
@@ -7397,13 +7409,13 @@ function ResultPaneWithPublishCard({
   };
   const creation = card.phase === 'loading' ? null : card.creation;
   const aspect = createResultAspect(creation?.media ?? null, settingsSummary);
-  const placement = createPublishPlacement(window, aspect);
+  const placement = createPublishPlacement(window, aspect, sides);
   const body = (showsAction: boolean) => (
     <CreationPublishCardBody card={card} showsAction={showsAction} bottomInset={pane.bottomInset} onOpenComposer={openComposer} />
   );
 
   if (placement === 'beside' && aspect !== null) {
-    const columns = createPublishColumns(pane.width);
+    const columns = createPublishColumns(pane.width - pane.rightInset);
     return (
       <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
         <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pane.bottomInset + 18 }}>

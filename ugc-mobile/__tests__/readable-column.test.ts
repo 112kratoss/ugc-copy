@@ -312,7 +312,10 @@ describe('screens in the readable column', () => {
     const ui = source('components/ui.tsx');
     const screen = ui.slice(ui.indexOf('export function Screen('), ui.indexOf('/** A display role'));
     expect(screen).toContain('const sidePadding = appTheme.spacing.screen + column.inset;');
-    expect(screen.match(/paddingHorizontal: sidePadding,/g)).toHaveLength(2);
+    // At both sides, and the window's side insets with it on a screen that spans the window (W8).
+    expect(screen.match(/\.\.\.sidePaddings,/g)).toHaveLength(2);
+    expect(screen).toContain('const sidePaddings = screenSidePadding(sidePadding, useScreenSideInsets());');
+    expect(screen).toContain('? { paddingHorizontal: base }\n    : { paddingLeft: base + sides.left, paddingRight: base + sides.right };');
     expect(screen).not.toContain('paddingHorizontal: appTheme.spacing.screen,');
     for (const page of ['app/settings.tsx', 'app/invite.tsx']) expect(source(page), page).toContain('<Screen');
   });
@@ -326,13 +329,14 @@ describe('screens in the readable column', () => {
     const create = source('components/media-creation-screen.tsx');
     // The page's layout comes from Create's own rule, which on one pane is the readable column
     // (`createLayout`, held to it for every compact and medium window in create-pane-layout.test).
-    expect(create).toContain('const layout = createLayout({ width, height });');
+    // The window's side insets go in with it (W8), the page covering the navigation.
+    expect(create).toContain('const layout = createLayout({ width, height }, sides);');
     // Both creators' pages (video and motion, and image).
-    expect(create.match(/paddingHorizontal: \(isCompact \? 16 : 20\) \+ layout\.inputsInset,/g)).toHaveLength(2);
+    expect(create.match(/paddingLeft: \(isCompact \? 16 : 20\) \+ layout\.inputsSides\.left,\n\s+paddingRight: \(isCompact \? 16 : 20\) \+ layout\.inputsSides\.right,/g)).toHaveLength(2);
     expect(create.match(/sides=\{inputsSides\}/g)).toHaveLength(2);
-    expect(create).toContain('const inputsSides = { left: layout.inputsInset, right: layout.inputsInset + (layout.panes?.resultWidth ?? 0) };');
+    expect(create).toContain('const inputsSides = { left: layout.inputsSides.left, right: layout.inputsSides.right + (layout.panes?.resultWidth ?? 0) };');
     expect(create).toContain('left: 14 + sides.left, right: 14 + sides.right');
     // The run over the page (one pane) keeps to the column too.
-    expect(create).toContain('paddingHorizontal: 18 + column.inset, paddingBottom: safeAreaInsets.bottom + 18');
+    expect(create).toContain('paddingLeft: 18 + column.inset + sides.left, paddingRight: 18 + column.inset + sides.right, paddingBottom: safeAreaInsets.bottom + 18');
   });
 });

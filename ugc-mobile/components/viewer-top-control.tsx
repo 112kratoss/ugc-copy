@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, Platform, Pressable, type ViewStyle } from 'react-native';
 
 import { useAnimatedState, useReducedMotion } from '@/lib/motion';
+import { useReelStageSides } from '@/lib/reel-stage-sides';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import { viewerTopControlTop, VIEWER_TOP_CONTROL_SIZE } from '@/lib/viewer-chrome';
@@ -30,6 +31,9 @@ export function ViewerTopControl({ label, onPress, topInset, side, selected, chi
   // 'auto' it follows the window, and a light-mode window would put light glass
   // over the video.
   const theme = useAppTheme();
+  // Inside the window's side insets, which the reel's pane keeps clear of (W8):
+  // the iPhone Duo draws its own controls in its 84pt column on the right.
+  const stageSides = useReelStageSides();
   // Not seen under UIKit's zoom into the reel until the push has crossfaded,
   // nor once a close has begun (lib/viewer-top-controls.ts).
   const shown = useViewerTopControlsShown();
@@ -61,7 +65,7 @@ export function ViewerTopControl({ label, onPress, topInset, side, selected, chi
   const glass = glassAvailable && !reduceTransparency;
   const frame: ViewStyle = {
     position: 'absolute',
-    [side]: 16,
+    [side]: 16 + stageSides[side],
     top: viewerTopControlTop(topInset),
     width: VIEWER_TOP_CONTROL_SIZE,
     height: VIEWER_TOP_CONTROL_SIZE,

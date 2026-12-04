@@ -8,7 +8,8 @@ import { useSidebarFolded } from './sidebar-preference';
 
 /**
  * Gives the tab screens the shell for the window as it is now: its size, its
- * left safe-area inset (which the rail and the sidebar run under) and whether
+ * side safe-area insets (the rail and the sidebar run under the left one, and
+ * the frame keeps clear of both) and whether
  * the person folded the sidebar. Drawn by `app/(tabs)/_layout.tsx` around the
  * tabs, so every tab screen and what it draws is inside it, and nothing pushed
  * over the tabs is. A fold, a turn or a fold of the sidebar gives the same
@@ -20,11 +21,11 @@ import { useSidebarFolded } from './sidebar-preference';
  */
 export function AppShellProvider({ children }: { children: ReactNode }) {
   const { width, height } = useWindowDimensions();
-  const { left } = useSafeAreaInsets();
+  const { left, right } = useSafeAreaInsets();
   const sidebarFolded = useSidebarFolded();
   const shell = useMemo(
-    () => appShellFor({ width, height }, { leftInset: left, sidebarFolded }),
-    [width, height, left, sidebarFolded],
+    () => appShellFor({ width, height }, { leftInset: left, rightInset: right, sidebarFolded }),
+    [width, height, left, right, sidebarFolded],
   );
   return <AppShellContext.Provider value={shell}>{children}</AppShellContext.Provider>;
 }

@@ -43,6 +43,7 @@ import { creatorProfilePress } from '@/lib/creator-profile-opening';
 import { canRevealNsfwInApp } from '@/lib/nsfw-reveal-policy';
 import { readPostDetailsSection } from '@/lib/post-details-view-model';
 import { reelPanelLayout } from '@/lib/reel-panel-layout';
+import { useScreenSideInsets } from '@/lib/use-content-frame';
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
 import { isPostLookOnScreen, viewReportPostId } from '@/lib/post-view-look';
 import { getProfileHandle } from '@/lib/profile-view-model';
@@ -106,23 +107,28 @@ export default function PostScreen() {
   const bottomInset = resolvedBottomInset(insets.bottom);
   const isFocused = useIsFocused();
   const { width: windowWidth, height } = useWindowDimensions();
+  // The page and its details stand inside the window's side insets (W8: the
+  // iPhone Duo's 84pt column on the right, a camera cutout turned to a side);
+  // its ground runs under them. A phone held upright has none.
+  const sides = useScreenSideInsets();
+  const pageWidth = windowWidth - sides.left - sides.right;
   // On an expanded window the details stand beside the post, as beside the
   // reel (lib/reel-panel-layout.ts): the post and its thread take the rest of
   // the window, and there is no page to swipe to. A post with no details keeps
   // the whole window (`width`, below).
-  const detailsPanel = reelPanelLayout({ width: windowWidth, height });
+  const detailsPanel = reelPanelLayout({ width: windowWidth, height }, sides.right);
   const pagerRef = useRef<FlatList<'post' | 'details'>>(null);
   // The arrow belongs to the post page: on the way to Details it leaves with
   // that page, under the finger, instead of standing over the Details header,
   // and comes back with it. Followed on the native side, as the reel's is.
   const [pagerScrollX] = useState(() => new Animated.Value(0, { useNativeDriver: true }));
   // The pager pages only where the details are a page of their own, a page as
-  // wide as the window.
+  // wide as the room between the insets: the window, on a phone.
   const backShift = useMemo(() => pagerScrollX.interpolate({
-    inputRange: [0, windowWidth],
-    outputRange: [0, -windowWidth],
+    inputRange: [0, pageWidth],
+    outputRange: [0, -pageWidth],
     extrapolate: 'clamp',
-  }), [pagerScrollX, windowWidth]);
+  }), [pagerScrollX, pageWidth]);
   const onPagerScroll = useMemo(() => Animated.event(
     [{ nativeEvent: { contentOffset: { x: pagerScrollX } } }],
     { useNativeDriver: true },
@@ -307,7 +313,7 @@ export default function PostScreen() {
   const detailsItem = item && isCoveredNsfwPost(item) ? revealedItem : item;
   const hasDetails = Boolean(detailsItem && hasImmersiveDetailsPage(detailsItem));
   const detailsBeside = Boolean(detailsPanel) && hasDetails;
-  const width = detailsBeside && detailsPanel ? detailsPanel.reelWidth : windowWidth;
+  const width = detailsBeside && detailsPanel ? detailsPanel.reelWidth - sides.left : pageWidth;
   const pages = useMemo<Array<'post' | 'details'>>(
     () => (hasDetails && !detailsBeside ? ['post', 'details'] : ['post']),
     [detailsBeside, hasDetails]
@@ -423,8 +429,8 @@ export default function PostScreen() {
   if (!item) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.colors.app }}>
-        <BackControl topInset={topInset} />
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: appTheme.spacing.panel, gap: appTheme.spacing.gap }}>
+        <BackControl topInset={topInset} left={sides.left} />
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingLeft: appTheme.spacing.panel + sides.left, paddingRight: appTheme.spacing.panel + sides.right, gap: appTheme.spacing.gap }}>
           {postQueryIsError && postIsGone && !resolvingPost ? (
             <>
               <Text style={{ color: theme.colors.text, ...appTheme.type.cardTitle, fontWeight: '800', textAlign: 'center' }}>
@@ -534,9 +540,9 @@ export default function PostScreen() {
           comments. The details page carries its own header and its own way
           back to the post, so the arrow steps aside there. */}
       <Stack.Screen options={{ gestureEnabled: !onDetailsPage, fullScreenGestureEnabled: false }} />
-      <BackControl topInset={topInset} shift={backShift} hidden={onDetailsPage} />
+      <BackControl topInset={topInset} shift={backShift} hidden={onDetailsPage} left={sides.left} />
 
-      <View style={{ flex: 1, flexDirection: 'row' }}>
+      <View style={{ flex: 1, flexDirection: 'row', marginLeft: sides.left, marginRight: sides.right }}>
       <Animated.FlatList
         ref={pagerRef}
         style={{ width, flexGrow: 0 }}
@@ -625,8 +631,8 @@ export default function PostScreen() {
         )}
       />
       {detailsBeside && detailsPanel ? (
-        <View style={{ width: detailsPanel.panelWidth, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.colors.border }}>
-          {renderDetails({ active: true, width: detailsPanel.panelWidth })}
+        <View style={{ width: detailsPanel.panelWidth - detailsPanel.panelInset, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.colors.border }}>
+          {renderDetails({ active: true, width: detailsPanel.panelWidth - detailsPanel.panelInset })}
         </View>
       ) : null}
       </View>
@@ -660,8 +666,10 @@ function leavePost() {
   router.replace('/(tabs)/showcase' as never);
 }
 
-function BackControl({ topInset, shift, hidden = false }: {
+function BackControl({ topInset, shift, hidden = false, left = 0 }: {
   topInset: number;
+  /** The window's left inset, which the arrow stands clear of (W8). */
+  left?: number;
   /** How far the pager has slid the post page away (`backShift`); the arrow goes with it. */
   shift?: Animated.AnimatedInterpolation<number>;
   /**
@@ -675,7 +683,7 @@ function BackControl({ topInset, shift, hidden = false }: {
       pointerEvents={hidden ? 'none' : 'box-none'}
       accessibilityElementsHidden={hidden}
       importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
-      style={{ position: 'absolute', zIndex: 2, left: appTheme.spacing.gap, top: topInset + appTheme.spacing.compact, transform: shift ? [{ translateX: shift }] : undefined }}
+      style={{ position: 'absolute', zIndex: 2, left: appTheme.spacing.gap + left, top: topInset + appTheme.spacing.compact, transform: shift ? [{ translateX: shift }] : undefined }}
     >
       <IconButton icon={BackGlyph} label="Go back" onPress={leavePost} />
     </Animated.View>

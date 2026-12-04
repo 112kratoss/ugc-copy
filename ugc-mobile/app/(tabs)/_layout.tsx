@@ -6,7 +6,7 @@ import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanima
 import { screenErrorLayout } from '@/components/app-error-boundary';
 import { MagicTabBar } from '@/components/magic-tab-bar';
 import { useReducedMotion } from '@/lib/motion';
-import { tabRouteCoversNavigation, tabSceneMarginLeft } from '@/lib/app-shell-layout';
+import { tabRouteCoversNavigation, tabSceneMarginLeft, tabSceneMarginRight } from '@/lib/app-shell-layout';
 import { AppShellProvider } from '@/lib/app-shell-provider';
 import { useAppTheme } from '@/lib/theme-context';
 import { useAppShell } from '@/lib/use-content-frame';
@@ -70,10 +70,13 @@ function ShellTabs() {
       )}
       screenOptions={({ route }) => {
         // A tab screen beside the rail or the sidebar starts where they end, laid
-        // out once for its frame at a fold, a turn or a fold of the sidebar. A
-        // route that covers the navigation (`TAB_ROUTES_COVERING_NAVIGATION`,
-        // Create) keeps the window, and the dock takes nothing from the side.
+        // out once for its frame at a fold, a turn or a fold of the sidebar, and
+        // stops at the window's right inset (W8). A route that covers the
+        // navigation (`TAB_ROUTES_COVERING_NAVIGATION`, Create) keeps the window,
+        // and the dock takes nothing from the side. A phone held upright has
+        // neither margin.
         const marginLeft = tabSceneMarginLeft(shell, route.name);
+        const marginRight = tabSceneMarginRight(shell, route.name);
         return {
           // Android changes content immediately; the custom dock provides the
           // transition feedback without making the page wait for a fade.
@@ -81,9 +84,11 @@ function ShellTabs() {
           headerShown: false,
           headerStyle: { backgroundColor: theme.colors.background },
           headerTintColor: theme.colors.text,
-          sceneStyle: marginLeft > 0
-            ? { backgroundColor: theme.colors.background, marginLeft }
-            : { backgroundColor: theme.colors.background },
+          sceneStyle: {
+            backgroundColor: theme.colors.background,
+            ...(marginLeft > 0 ? { marginLeft } : null),
+            ...(marginRight > 0 ? { marginRight } : null),
+          },
         };
       }}>
       <Tabs.Screen

@@ -359,6 +359,8 @@ import { screenFocus } from './mocks/react-navigation-native';
 import { buildPublishGenerationPostPayload } from '../lib/post-new-view-model';
 import type { GenerationListItem } from '../lib/types';
 import { readableColumnInset } from '../lib/readable-column';
+import { SideInsetsContext } from '../lib/side-insets-context';
+import { windowClassFor } from '../lib/window-class';
 
 const referenceModeIs = (value: 'frames' | 'elements') => [{ source: 'setting' as const, key: 'referenceMode', operator: 'equals' as const, value }];
 const frameSlots: CatalogInputSlot[] = [
@@ -5981,7 +5983,8 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         const inset = readableColumnInset(width);
         expect(pane(tree!), tool).toHaveLength(0);
         // The page's padding and its Generate bar's sides, as the readable column laid them out.
-        expect(page(tree!).props.contentContainerStyle.paddingHorizontal, tool).toBe((width < 380 ? 16 : 20) + inset);
+        const padding = (width < 380 ? 16 : 20) + inset;
+        expect(page(tree!).props.contentContainerStyle, tool).toMatchObject({ paddingLeft: padding, paddingRight: padding });
         expect(bar(tree!).props.style, tool).toMatchObject({ left: 14 + inset, right: 14 + inset });
         // The page spans the window: nothing narrows its keyboard area.
         expect(pageArea(tree!).map((node) => node.props.style), tool).toEqual([undefined]);
@@ -6021,10 +6024,10 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
 
       // 520 for the inputs, 760 for the result.
       expect(pageArea(tree!).map((node) => node.props.style)).toEqual([{ marginRight: 760 }]);
-      expect(page(tree!).props.contentContainerStyle.paddingHorizontal).toBe(20);
+      expect(page(tree!).props.contentContainerStyle).toMatchObject({ paddingLeft: 20, paddingRight: 20 });
       expect(bar(tree!).props.style).toMatchObject({ left: 14, right: 14 + 760 });
       expect(pane(tree!)).toHaveLength(1);
-      expect(pane(tree!)[0].props.style).toMatchObject({ position: 'absolute', top: 0, right: 0, bottom: 0, width: 760 });
+      expect(pane(tree!)[0].props.style).toMatchObject({ position: 'absolute', top: 0, right: 0, bottom: 0, width: 760, paddingRight: 0 });
       const paneText = collectText(pane(tree!)[0]);
       expect(paneText).toContain('Your image');
       expect(paneText).toContain('Describe it in the prompt, then press Generate to see it here.');
@@ -6032,6 +6035,40 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       expect(pane(tree!)[0].findByProps({ accessibilityRole: 'header' }).props.accessibilityLiveRegion).toBeUndefined();
       expect(tree!.root.findAllByProps({ testID: 'create-result-empty' }, { deep: false })).toHaveLength(1);
       expect(workspace(tree!)).toHaveLength(0);
+    });
+
+    it("keeps the page, its Generate bar and the result pane clear of the window's side insets (W8)", () => {
+      // The iPhone Duo's 84pt column at the right of a tablet-sized window: the room is 1196, the
+      // inputs take 502 of it, and the result pane the rest of the window, its ground under the column.
+      setWindow(1280, 800);
+      let tree: renderer.ReactTestRenderer | undefined;
+      renderer.act(() => {
+        tree = renderer.create(
+          <SideInsetsContext.Provider value={{ left: 0, right: 84 }}>
+            <MediaCreationScreen initialTool="image" />
+          </SideInsetsContext.Provider>,
+        );
+      });
+      expect(pageArea(tree!).map((node) => node.props.style)).toEqual([{ marginRight: 778 }]);
+      expect(page(tree!).props.contentContainerStyle).toMatchObject({ paddingLeft: 20, paddingRight: 20 });
+      expect(bar(tree!).props.style).toMatchObject({ left: 14, right: 14 + 778 });
+      expect(pane(tree!)[0].props.style).toMatchObject({ right: 0, width: 778, paddingRight: 84 });
+      renderer.act(() => { tree!.unmount(); });
+
+      // A phone turned with its cutout at the left: one pane, laid out in the window less the cutout.
+      setWindow(923, 411);
+      renderer.act(() => {
+        tree = renderer.create(
+          <SideInsetsContext.Provider value={{ left: 48, right: 0 }}>
+            <MediaCreationScreen initialTool="image" />
+          </SideInsetsContext.Provider>,
+        );
+      });
+      const inset = readableColumnInset(875, windowClassFor(923));
+      expect(pane(tree!)).toHaveLength(0);
+      expect(page(tree!).props.contentContainerStyle).toMatchObject({ paddingLeft: 20 + 48 + inset, paddingRight: 20 + inset });
+      expect(bar(tree!).props.style).toMatchObject({ left: 14 + 48 + inset, right: 14 + inset });
+      renderer.act(() => { tree!.unmount(); });
     });
 
     it("says what the motion creator needs in its empty pane", () => {

@@ -6,10 +6,12 @@ import {
   MEDIUM_WINDOW_MIN_WIDTH,
   READABLE_COLUMN_MAX_WIDTH,
   readableColumnMaxWidth,
+  SHEET_MAX_WIDTH,
+  sheetPanelFrame,
   TWO_PANE_MIN_HEIGHT,
+  type AdaptiveGrid,
   windowClassFor,
   windowHoldsTwoPanes,
-  type AdaptiveGrid,
 } from '../lib/window-class';
 import { reelPanelLayout } from '../lib/reel-panel-layout';
 import { createPanes } from '../lib/create-pane-layout';
@@ -115,5 +117,26 @@ describe('windowHoldsTwoPanes', () => {
         expect(createPanes({ width, height }) !== null, `create ${width}x${height}`).toBe(twoPanes);
       }
     }
+  });
+});
+
+// W8: a sheet keeps clear of the window's side insets (the iPhone Duo's 84pt
+// on the right, a camera cutout turned to one side), centred in the room
+// between them; its scrim still covers the window. Without an inset nothing
+// changes.
+describe('sheetPanelFrame', () => {
+  it('is what a sheet has always been without an inset: the window on a phone, 560 centred wider', () => {
+    expect(sheetPanelFrame(411, { left: 0, right: 0 })).toBeNull();
+    expect(sheetPanelFrame(1280, { left: 0, right: 0 })).toEqual({ width: '100%', maxWidth: SHEET_MAX_WIDTH, alignSelf: 'center' });
+  });
+
+  it('spans the room between the insets on a compact window', () => {
+    expect(sheetPanelFrame(466, { left: 0, right: 84 })).toEqual({ marginLeft: 0, marginRight: 84 });
+    expect(sheetPanelFrame(560, { left: 24, right: 0 })).toEqual({ marginLeft: 24, marginRight: 0 });
+  });
+
+  it('is held to 560, or to the room if less, and centred in that room on a wider one', () => {
+    expect(sheetPanelFrame(951, { left: 0, right: 84 })).toEqual({ width: SHEET_MAX_WIDTH, alignSelf: 'center', marginLeft: 0, marginRight: 84 });
+    expect(sheetPanelFrame(620, { left: 0, right: 84 })).toEqual({ width: 536, alignSelf: 'center', marginLeft: 0, marginRight: 84 });
   });
 });

@@ -1,0 +1,22 @@
+import { createContext, useContext } from 'react';
+
+import { NO_SIDE_INSETS, type SideInsets } from './app-shell-layout';
+
+/**
+ * The window's side safe-area insets (`SideInsets` in `lib/app-shell-layout.ts`,
+ * W8 of the foldables and tablets plan), from the safe-area provider at the
+ * root (`SideInsetsProvider`, `lib/side-insets-provider.tsx`) to every screen,
+ * sheet and overlay. A screen drawn over the tabs (the reel, a post, a sheet)
+ * keeps its controls and text clear of them; the tab screens are kept clear by
+ * the tabs layout (`tabSceneMarginLeft`, `tabSceneMarginRight`).
+ *
+ * Kept apart from the provider, with nothing but React, so a component that
+ * reads it needs no safe-area module: drawn without the provider (a focused
+ * test) it reads no insets and lays out as on a phone held upright.
+ */
+export const SideInsetsContext = createContext<SideInsets>(NO_SIDE_INSETS);
+
+/** The window's side insets: none unless the root's provider says otherwise. */
+export function useSideInsets(): SideInsets {
+  return useContext(SideInsetsContext);
+}

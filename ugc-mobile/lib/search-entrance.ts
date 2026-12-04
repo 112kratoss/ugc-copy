@@ -125,7 +125,9 @@ export function usableSearchEntranceOrigin(
 /**
  * The field's resting frame before it is measured, from the header's own
  * numbers: under the status bar by `topGap`, after the back button and the gap
- * beside it, across to the screen's margin. Measuring corrects it.
+ * beside it, across to the screen's margin. Measuring corrects it. `sides` are
+ * the window's side insets (W8, `SideInsets` in `lib/app-shell-layout.ts`),
+ * which the header's margins stand inside.
  */
 export function searchFieldRestingFrame({
   windowWidth,
@@ -135,6 +137,7 @@ export function searchFieldRestingFrame({
   leadingWidth,
   gap,
   height,
+  sides = { left: 0, right: 0 },
 }: {
   windowWidth: number;
   topInset: number;
@@ -143,9 +146,10 @@ export function searchFieldRestingFrame({
   leadingWidth: number;
   gap: number;
   height: number;
+  sides?: { left: number; right: number };
 }): SearchFieldFrame {
-  const x = screenPadding + leadingWidth + gap;
-  return { x, y: topInset + topGap, width: Math.max(0, windowWidth - screenPadding - x), height };
+  const x = sides.left + screenPadding + leadingWidth + gap;
+  return { x, y: topInset + topGap, width: Math.max(0, windowWidth - sides.right - screenPadding - x), height };
 }
 
 /**

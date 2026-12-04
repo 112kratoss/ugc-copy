@@ -508,6 +508,9 @@ describe('tab screens read the content frame', () => {
     // a suite that draws one) loads no more than it did before the rail.
     const hook = withoutComments(read('lib/use-content-frame.tsx'));
     const imported = [...hook.matchAll(/from '([^']+)'/g)].map((match) => match[1]).sort();
-    expect(imported).toEqual(['./app-shell-context', './app-shell-context', './app-shell-layout', 'react', 'react-native']);
+    expect(imported).toEqual(['./app-shell-context', './app-shell-context', './app-shell-layout', './side-insets-context', 'react', 'react-native']);
+    // The side insets (W8) arrive through a context of their own, which needs no safe-area module either.
+    const sides = withoutComments(read('lib/side-insets-context.ts'));
+    expect([...sides.matchAll(/from '([^']+)'/g)].map((match) => match[1]).sort()).toEqual(['./app-shell-layout', 'react']);
   });
 });

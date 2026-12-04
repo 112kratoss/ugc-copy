@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { NO_SIDE_INSETS } from '../lib/app-shell-layout';
 import type { ImmersivePreviewItem } from '../lib/immersive-preview-view-model';
 import {
   compactReelChromeLayout,
@@ -10,10 +11,12 @@ import {
   REEL_CAPTION_MAX_WIDTH,
   REEL_CAPTION_MIN_WIDTH,
   REEL_CAPTION_RAIL_GAP,
+  REEL_CAPTION_SIDE_INSET,
   REEL_CHROME_MIN_FRAME_WIDTH,
   REEL_COUNTER_SIDE_INSET,
   REEL_NOMINAL_ASPECT_RATIO,
   REEL_NOTE_CARD_MAX_WIDTH,
+  REEL_PLATE_SIDE_INSET,
   REEL_RAIL_BARE_BUTTON_HEIGHT,
   REEL_RAIL_BARE_LABEL_PULL,
   REEL_RAIL_BUTTON_MAX_WIDTH,
@@ -382,3 +385,64 @@ describe('every wide slide keeps its chrome on screen, apart and readable', () =
     expect(broken.slice(0, 20)).toEqual([]);
   });
 });
+
+// W8: the iPhone Duo's right inset (84pt, C5) and a phone turned with its
+// camera cutout to one side. The picture may run under an inset; the rail, the
+// caption, the counter, the bar and a plate keep clear of it, at the gaps they
+// keep from the edge where there is none.
+describe("the window's side insets", () => {
+  it('moves a phone\'s chrome in from each side by its inset, and changes nothing without one', () => {
+    expect(compactReelChromeLayout(48, NO_SIDE_INSETS)).toEqual(phoneLayout(48));
+    const sides = { left: 24, right: 84 };
+    const phone = phoneLayout(48);
+    expect(compactReelChromeLayout(48, sides)).toEqual({
+      frame: { left: 24, right: 84 },
+      rail: { ...phone.rail, right: REEL_RAIL_EDGE_INSET + 84 },
+      caption: { left: phone.caption.left + 24, right: phone.caption.right + 84 },
+      counterRight: REEL_COUNTER_SIDE_INSET + 84,
+      progress: { left: 24, right: 84 },
+      plate: { left: phone.plate.left + 24, right: phone.plate.right + 84 },
+    });
+    // The Duo closed is compact: the post's layout is the phone's, moved in.
+    const closed = reelChromeLayoutFor(post(), { width: 466, height: 920, topInset: 0, bottomInset: 34, sides: { left: 0, right: 84 } });
+    expect(closed).toEqual(compactReelChromeLayout(34, { left: 0, right: 84 }));
+    expect(reelChromeLayoutFor(post(), { width: 411, height: 923, topInset: 24, bottomInset: 48, sides: NO_SIDE_INSETS }))
+      .toEqual(phoneLayout(48));
+  });
+
+  it('keeps a wide slide\'s chrome clear of either side, as a phone turned either way needs', () => {
+    const turned = { width: 923, height: 411, topInset: 54, bottomInset: 48 };
+    for (const aspectRatio of [16 / 9, 4 / 3, 1, 9 / 16]) {
+      // Rotation 3: the camera on the right. A picture as wide as the slide runs
+      // under it; the rail and the counter stand inside it.
+      const right = reelChromeLayout({ ...turned, aspectRatio, rail: GUEST_RAIL, sides: { left: 0, right: 48 } });
+      expect(right.frame.right).toBeGreaterThanOrEqual(48);
+      expect(right.counterRight).toBeGreaterThanOrEqual(48 + REEL_COUNTER_SIDE_INSET);
+      expect(right.progress.right).toBeGreaterThanOrEqual(48);
+      if (right.rail.placement === 'inside') expect(right.rail.right).toBeGreaterThanOrEqual(48 + REEL_RAIL_EDGE_INSET);
+      else expect(right.rail.left! + railWidth(right.rail.columns, REEL_RAIL_BUTTON_MIN_WIDTH)).toBeLessThanOrEqual(923 - 48 - REEL_RAIL_EDGE_INSET + 0.001);
+      // Rotation 1: the camera on the left, where the caption and a plate start.
+      const left = reelChromeLayout({ ...turned, aspectRatio, rail: GUEST_RAIL, sides: { left: 48, right: 0 } });
+      expect(left.frame.left).toBeGreaterThanOrEqual(48);
+      expect(left.caption.left).toBeGreaterThanOrEqual(48 + REEL_CAPTION_SIDE_INSET);
+      expect(left.plate.left).toBeGreaterThanOrEqual(48 + REEL_PLATE_SIDE_INSET);
+      expect(left.progress.left).toBeGreaterThanOrEqual(48);
+    }
+  });
+
+  it('changes nothing on a wide slide whose sides hold no inset, or whose picture stands clear of them', () => {
+    for (const aspectRatio of [16 / 9, 4 / 3, 9 / 16]) {
+      for (const size of [{ width: 923, height: 411, topInset: 54, bottomInset: 48 }, { width: 1280, height: 800, topInset: 24, bottomInset: 48 }]) {
+        const input = { ...size, aspectRatio, rail: GUEST_RAIL };
+        expect(reelChromeLayout({ ...input, sides: NO_SIDE_INSETS })).toEqual(reelChromeLayout(input));
+      }
+    }
+    // A 9:16 picture in the middle of a tablet held sideways is far from a 32pt inset.
+    const tablet = { width: 1280, height: 800, topInset: 24, bottomInset: 48, aspectRatio: 9 / 16, rail: GUEST_RAIL };
+    expect(reelChromeLayout({ ...tablet, sides: { left: 32, right: 32 } })).toEqual(reelChromeLayout(tablet));
+  });
+});
+
+function railWidth(columns: number, buttonWidth: number) {
+  return columns * buttonWidth + (columns - 1) * 4;
+}

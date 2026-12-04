@@ -1,3 +1,4 @@
+import { sideInsetsFor, type SideInsets } from './app-shell-layout';
 import { TWO_PANE_MIN_HEIGHT, windowHoldsTwoPanes } from './window-class';
 
 /**
@@ -34,27 +35,54 @@ export const REEL_PANEL_MIN_WIDTH = 360;
 export const REEL_PANEL_MAX_WIDTH = 440;
 
 export interface ReelPanelLayout {
-  /** The panel's width, on the right of the window. */
+  /** The panel's width, on the right of the window, its ground under the right inset included. */
   panelWidth: number;
   /** What is left for the reel, on the left: its slides' width. */
   reelWidth: number;
+  /**
+   * The window's right safe-area inset (W8: the iPhone Duo's 84pt, a camera
+   * cutout turned to the right), which the panel's ground runs under and its
+   * content keeps clear of (`SideInsets` in `lib/app-shell-layout.ts`). 0
+   * without one.
+   */
+  panelInset: number;
 }
 
-export function reelPanelLayout(window: { width: number; height: number }): ReelPanelLayout | null {
+/**
+ * `rightInset` is the window's right safe-area inset: the panel's content is
+ * sized from the room it leaves, as every pane is, and the panel's ground runs
+ * under it, so the panel is its content and the inset, and the reel's pane is
+ * what is left of the window. Where the content is held at its floor or its
+ * cap, the pane gives up the whole inset (an 841pt window with a 49pt inset:
+ * a 360 content, a panel of 409, a pane of 432 where it was 481).
+ */
+export function reelPanelLayout(window: { width: number; height: number }, rightInset = 0): ReelPanelLayout | null {
   if (!windowHoldsTwoPanes(window)) return null;
-  const { width } = window;
-  const panelWidth = Math.round(Math.min(REEL_PANEL_MAX_WIDTH, Math.max(REEL_PANEL_MIN_WIDTH, width * REEL_PANEL_WIDTH_FRACTION)));
-  return { panelWidth, reelWidth: width - panelWidth };
+  const panelInset = Number.isFinite(rightInset) && rightInset > 0 ? rightInset : 0;
+  const room = window.width - panelInset;
+  const content = Math.round(Math.min(REEL_PANEL_MAX_WIDTH, Math.max(REEL_PANEL_MIN_WIDTH, room * REEL_PANEL_WIDTH_FRACTION)));
+  const panelWidth = content + panelInset;
+  return { panelWidth, reelWidth: window.width - panelWidth, panelInset };
 }
 
 /**
  * The size the reel's media is laid out in: the window, or the window less the
  * panel. The zoom into the reel and the close out of it fly to and from this,
- * so the picture they carry lands where the reel draws it.
+ * so the picture they carry lands where the reel draws it. `rightInset` as
+ * `reelPanelLayout` takes it: the zoom must ask with the inset the reel asks with.
  */
-export function reelScreenFor(window: { width: number; height: number }): { width: number; height: number } {
-  const panel = reelPanelLayout(window);
+export function reelScreenFor(window: { width: number; height: number }, rightInset = 0): { width: number; height: number } {
+  const panel = reelPanelLayout(window, rightInset);
   return panel ? { width: panel.reelWidth, height: window.height } : { width: window.width, height: window.height };
+}
+
+/**
+ * The side insets the reel's pane keeps its chrome clear of (W8): the window's,
+ * less the right one where the details panel stands beside the pane, since the
+ * panel takes it (`ReelPanelLayout.panelInset`).
+ */
+export function reelStageSides(sides: SideInsets, besidePanel: boolean): SideInsets {
+  return besidePanel ? sideInsetsFor({ left: sides.left, right: 0 }) : sides;
 }
 
 /**

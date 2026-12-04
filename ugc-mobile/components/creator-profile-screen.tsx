@@ -73,6 +73,7 @@ import { useAppTheme } from '@/lib/theme-context';
 import { postViewCountLabels, viewCountLabels, VIEW_COUNT_TOTAL_LABEL } from '@/lib/view-count/view-count';
 import type { CreatorProfileResponse, CreatorProfileStats, ShowcaseFeedItem, ShowcaseFeedResponse } from '@/lib/types';
 import { buildShareUrl } from '@/lib/viewer-actions';
+import { useScreenSideInsets } from '@/lib/use-content-frame';
 import { formatUnlockCreditPrice } from '@/lib/pricing';
 import type { AppleZoomOpen } from '@/lib/apple-zoom';
 
@@ -143,7 +144,12 @@ export function CreatorProfileScreen({
   const topInset = resolvedTopInset(insets.top);
   // Where UIKit's zoom runs, the page draws its own bar; see `CreatorTopBar`.
   const ownBar = isAppleZoomAvailable();
-  const { width } = useWindowDimensions();
+  // The page stands inside the window's side insets (W8: the iPhone Duo's 84pt
+  // column on the right, a camera cutout turned to a side) and lays out in the
+  // room between them; its ground runs under them. A phone upright has none.
+  const sides = useScreenSideInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const width = windowWidth - sides.left - sides.right;
   const [activeTab, setActiveTab] = useState<CreatorProfileTab>(initialTab);
   const [activeVideoItemId, setActiveVideoItemId] = useState<string | null>(null);
   const [followError, setFollowError] = useState<string | null>(null);
@@ -543,7 +549,7 @@ export function CreatorProfileScreen({
   // No post of theirs is held (a typed link, a search result): nothing to draw yet.
   if (profileQuery.isLoading && !headerProfile) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+      <View style={{ flex: 1, backgroundColor: theme.colors.background, paddingLeft: sides.left, paddingRight: sides.right }}>
         <Stack.Screen options={{ title: 'Creator' }} />
         {ownBar ? <CreatorTopBar topInset={topInset} /> : null}
         <CreatorProfileSkeleton columns={columns} readableMaxWidth={readableWidth} />
@@ -561,7 +567,7 @@ export function CreatorProfileScreen({
     const failure = creatorProfileLoadErrorCopy(profileQuery.error);
     const notFound = !failure.canRetry;
     return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+      <View style={{ flex: 1, backgroundColor: theme.colors.background, paddingLeft: sides.left, paddingRight: sides.right }}>
         <Stack.Screen options={{ title: 'Creator' }} />
         {ownBar ? <CreatorTopBar topInset={topInset} /> : null}
         <View style={{ flex: 1, paddingTop: 16, paddingHorizontal: 16, gap: appTheme.spacing.gap, ...(readableWidth === null ? null : { width: '100%', maxWidth: readableWidth + 32, alignSelf: 'center' }) }}>
@@ -660,7 +666,7 @@ export function CreatorProfileScreen({
   return (
     // Tiles on this profile are what the reel grows out of and returns to.
     <MediaZoomSurface>
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    <View style={{ flex: 1, backgroundColor: theme.colors.background, paddingLeft: sides.left, paddingRight: sides.right }}>
       {/* The bar says what the view is, not who it contains: a username has no
           length bound, the profile header already prints the display name, and a
           title that changes as the query lands flickers on every open. */}

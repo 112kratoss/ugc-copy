@@ -3,9 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   RAIL_WIDTH,
   SIDEBAR_WIDTH,
+  NO_SIDE_INSETS,
   appShellFor,
   dockShellFor,
+  sideInsetsFor,
   tabContentBottomRoom,
+  tabSceneMarginLeft,
+  tabSceneMarginRight,
   type AppShellLayout,
   type TabNavigation,
 } from '../lib/app-shell-layout';
@@ -63,13 +67,15 @@ describe('appShellFor', () => {
   it('keeps the dock on a compact window (every phone upright), byte for byte as before', () => {
     for (const width of [320, 360, 379, 380, 393, 411, 430, 599]) {
       for (const height of [411, 780, 852, 923]) {
-        const shell = appShellFor({ width, height }, { leftInset: 24, sidebarFolded: true });
+        const shell = appShellFor({ width, height }, { sidebarFolded: true });
         expect(shell).toEqual(dockShellFor({ width, height }));
         expect(shell).toEqual({
           window: { width, height },
           navigation: 'dock',
           navigationWidth: 0,
           navigationInset: 0,
+          frameLeft: 0,
+          frameRight: 0,
           holdsSidebar: false,
           frame: { width, height, windowClass: 'compact' },
         });
@@ -165,6 +171,98 @@ describe('appShellFor', () => {
   });
 });
 
+// W8 (archive/foldables-and-tablets-2026-12-01/w8-right-inset/BRIEF.md): the
+// iPhone Duo reports a right inset of 84pt on both screens (C5), and a phone
+// turned with its camera cutout to the right one of about 24 to 48. Nothing a
+// person presses or reads stands under it: the room the tab screens get is the
+// window less both side insets, and where both are 0 nothing changes.
+describe("the window's side insets", () => {
+  it('reads an inset as a size above 0, or none', () => {
+    expect(sideInsetsFor({ left: 24, right: 84 })).toEqual({ left: 24, right: 84 });
+    expect(sideInsetsFor({ left: 0 })).toEqual({ left: 0, right: 0 });
+    expect(sideInsetsFor(null)).toEqual(NO_SIDE_INSETS);
+    expect(sideInsetsFor(undefined)).toEqual(NO_SIDE_INSETS);
+    for (const bad of [-12, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(sideInsetsFor({ left: bad, right: bad })).toEqual(NO_SIDE_INSETS);
+    }
+    expect(NO_SIDE_INSETS).toEqual({ left: 0, right: 0 });
+    expect(Object.isFrozen(NO_SIDE_INSETS)).toBe(true);
+  });
+
+  it("ends the frame before the right inset, beside the rail and the sidebar", () => {
+    // A phone turned with its camera to the right (rotation 3).
+    const rail = appShellFor({ width: 923, height: 411 }, { rightInset: 48 });
+    expect(rail).toMatchObject({ navigation: 'rail', navigationWidth: 80, frameLeft: 80, frameRight: 48 });
+    expect(rail.frame.width).toBe(795);
+    // The iPhone Duo opened: 951 x 669, 84 on the right.
+    const sidebar = appShellFor({ width: 951, height: 669 }, { rightInset: 84 });
+    expect(sidebar).toMatchObject({ navigation: 'sidebar', navigationWidth: 216, frameLeft: 216, frameRight: 84 });
+    expect(sidebar.frame.width).toBe(651);
+    const folded = appShellFor({ width: 951, height: 669 }, { rightInset: 84, sidebarFolded: true });
+    expect(folded.frame.width).toBe(787);
+  });
+
+  it('keeps both sides at once, and the frame and its margins always make the window', () => {
+    const both = appShellFor({ width: 923, height: 411 }, { leftInset: 24, rightInset: 48 });
+    expect(both).toMatchObject({ navigationInset: 24, navigationWidth: 104, frameLeft: 104, frameRight: 48 });
+    expect(both.frame.width).toBe(771);
+    for (const window of [{ width: 411, height: 923 }, { width: 466, height: 920 }, { width: 701, height: 841 }, { width: 923, height: 411 }, { width: 1280, height: 800 }]) {
+      for (const [leftInset, rightInset] of [[0, 0], [24, 0], [0, 48], [24, 48], [0, 84]]) {
+        for (const sidebarFolded of [false, true]) {
+          const shell = appShellFor(window, { leftInset, rightInset, sidebarFolded });
+          expect(shell.frameLeft + shell.frame.width + shell.frameRight).toBe(window.width);
+          expect(shell.frameRight).toBe(rightInset);
+        }
+      }
+    }
+  });
+
+  it('keeps the dock clear of both sides on a compact window, as the iPhone Duo closed needs', () => {
+    // The Duo closed: 466pt wide, 84 on the right.
+    const closed = appShellFor({ width: 466, height: 920 }, { rightInset: 84 });
+    expect(closed).toEqual(dockShellFor({ width: 466, height: 920 }, { left: 0, right: 84 }));
+    expect(closed).toMatchObject({ navigation: 'dock', navigationWidth: 0, navigationInset: 0, frameLeft: 0, frameRight: 84 });
+    expect(closed.frame).toEqual({ width: 382, height: 920, windowClass: 'compact' });
+    const turnedLeft = appShellFor({ width: 560, height: 360 }, { leftInset: 24 });
+    expect(turnedLeft).toMatchObject({ navigation: 'dock', frameLeft: 24, frameRight: 0 });
+    expect(turnedLeft.frame.width).toBe(536);
+  });
+
+  it('lets the window, not the room left, decide the navigation and the class of layout', () => {
+    // 951 less 84 is under 900, still the sidebar's and still an expanded window.
+    const shell = appShellFor({ width: 951, height: 669 }, { rightInset: 84 });
+    expect(shell.navigation).toBe('sidebar');
+    expect(shell.frame.windowClass).toBe('expanded');
+    // 620 less 48 is under 600, still the rail's.
+    expect(appShellFor({ width: 620, height: 400 }, { rightInset: 48 }).navigation).toBe('rail');
+  });
+
+  it('reads a right inset that is not a size as none', () => {
+    for (const rightInset of [-12, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(appShellFor({ width: 1280, height: 800 }, { rightInset })).toEqual(appShellFor({ width: 1280, height: 800 }));
+      expect(appShellFor({ width: 411, height: 923 }, { rightInset })).toEqual(appShellFor({ width: 411, height: 923 }));
+    }
+  });
+
+  it("puts a tab screen's scene between the margins, and a route that covers the navigation keeps the window", () => {
+    const shell = appShellFor({ width: 923, height: 411 }, { leftInset: 24, rightInset: 48 });
+    expect(tabSceneMarginLeft(shell, 'index')).toBe(104);
+    expect(tabSceneMarginRight(shell, 'index')).toBe(48);
+    expect(tabSceneMarginLeft(shell, 'creator')).toBe(0);
+    expect(tabSceneMarginRight(shell, 'creator')).toBe(0);
+    const dock = appShellFor({ width: 466, height: 920 }, { rightInset: 84 });
+    expect(tabSceneMarginLeft(dock, 'showcase')).toBe(0);
+    expect(tabSceneMarginRight(dock, 'showcase')).toBe(84);
+    // A phone upright: no margins, as before.
+    const phone = appShellFor({ width: 411, height: 923 });
+    expect([tabSceneMarginLeft(phone, 'index'), tabSceneMarginRight(phone, 'index')]).toEqual([0, 0]);
+  });
+
+  it("gives a screen outside the tabs the whole window: it keeps clear of the sides itself", () => {
+    expect(dockShellFor({ width: 923, height: 411 })).toMatchObject({ frameLeft: 0, frameRight: 0, frame: { width: 923 } });
+  });
+});
+
 describe('tabContentBottomRoom', () => {
   it("reserves under a tab screen exactly what the dock's metrics reserved, at the numbers drawn today", () => {
     // A phone with a gesture bar (Android's resolved inset is at least 48).
@@ -204,6 +302,8 @@ describe('tabContentBottomRoom', () => {
       navigation: 'dock',
       navigationWidth: 0,
       navigationInset: 0,
+      frameLeft: 10,
+      frameRight: 10,
       holdsSidebar: false,
       frame: { width: 370, height: 844, windowClass: 'compact' },
     };
