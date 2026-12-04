@@ -119,12 +119,13 @@ describe('reported keyboard events', () => {
     return { keyboard, listeners, removed };
   }
 
-  function listen(visible: boolean | undefined, ios: boolean) {
+  function listen(visible: boolean | undefined, ios: boolean, windowHeight?: number) {
     const fake = fakeKeyboard(visible);
     const heard: string[] = [];
     const stop = listenToReportedKeyboard({
       keyboard: fake.keyboard,
       ios,
+      windowHeight: () => windowHeight,
       onShow: (event) => heard.push(`show ${event.endCoordinates.height}`),
       onHide: (event) => heard.push(event ? 'hide' : 'found down'),
     });
@@ -155,6 +156,48 @@ describe('reported keyboard events', () => {
     expect(listen(false, false).heard).toEqual(['found down']);
     expect(listen(true, false).heard).toEqual([]);
     expect(listen(undefined, false).heard).toEqual([]);
+  });
+
+  // React Native reports an iOS keyboard's whole height in the screen's coordinates, never clipped
+  // to the app's window (REVIEW-1039, finding 6). Unproved on an iPad: these are the numbers alone.
+  describe('on iOS, a show clipped to the window', () => {
+    // An iPad Pro 13-inch upright: a screen 1366 pt tall, the keyboard's top at 1018.
+    const keyboard = { height: 348, screenY: 1018 };
+
+    it('is the whole keyboard on an iPhone, or an iPad app that fills the screen', () => {
+      const { listeners, heard } = listen(true, true, 1366);
+      listeners.get('keyboardWillShow')!({ endCoordinates: keyboard });
+      const phone = listen(true, true, 874);
+      phone.listeners.get('keyboardWillShow')!({ endCoordinates: { height: 336, screenY: 538 } });
+      expect([...heard, ...phone.heard]).toEqual(['show 348', 'show 336']);
+    });
+
+    it('is nothing in a window that stops above the keys', () => {
+      const { listeners, heard } = listen(true, true, 900);
+      listeners.get('keyboardWillShow')!({ endCoordinates: keyboard });
+      listeners.get('keyboardDidShow')!({ endCoordinates: keyboard });
+      expect(heard).toEqual(['show 0', 'show 0']);
+    });
+
+    it('is the part over the window in one that stops among them', () => {
+      const { listeners, heard } = listen(true, true, 1200);
+      listeners.get('keyboardWillShow')!({ endCoordinates: keyboard });
+      expect(heard).toEqual(['show 182']);
+    });
+
+    it('is the whole keyboard where the window or the keyboard says nothing of where it is', () => {
+      const unknownWindow = listen(true, true, undefined);
+      unknownWindow.listeners.get('keyboardWillShow')!({ endCoordinates: keyboard });
+      const unplaced = listen(true, true, 900);
+      unplaced.listeners.get('keyboardWillShow')!({ endCoordinates: { height: 348 } });
+      expect([...unknownWindow.heard, ...unplaced.heard]).toEqual(['show 348', 'show 348']);
+    });
+
+    it('leaves Android as it reports it', () => {
+      const { listeners, heard } = listen(true, false, 900);
+      listeners.get('keyboardDidShow')!({ endCoordinates: keyboard });
+      expect(heard).toEqual(['show 348']);
+    });
   });
 
   it('stops hearing every event it started hearing', () => {

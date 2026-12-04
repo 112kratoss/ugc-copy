@@ -123,7 +123,27 @@ export function isTrackerMotion({
 }
 
 /** A React Native keyboard event, as far as a surface reads one. */
-export type ReportedKeyboardEvent = { endCoordinates: { height: number }; duration?: number };
+export type ReportedKeyboardEvent = { endCoordinates: { height: number; screenY?: number }; duration?: number };
+
+/**
+ * How much of the app's window an iOS keyboard covers, from React Native's event.
+ *
+ * React Native reports the keyboard's whole height and where its top is in the screen's
+ * coordinates (`RCTKeyboardObserver`), never clipped to the window; Reanimated's tracker reports the
+ * overlap with the window. On an iPhone, and an iPad app that fills the screen, the window ends
+ * where the screen does and the two agree. An iPad window that stops above the screen's bottom
+ * (Stage Manager, iPadOS 26's windows) is covered by less of the keyboard or none of it, and the
+ * whole height lifted fields 300 to 400 pt over keys that covered nothing (REVIEW-1039, finding 6).
+ *
+ * The window is taken to start at the screen's top, which React Native does not say: one placed
+ * lower is covered by more than this, and the tracker, the larger of the two
+ * (`resolveKeyboardHeight`), gives that. A keyboard or a window with no place reads whole.
+ * Unproved on an iPad.
+ */
+export function keyboardOverlapOfWindow(keyboard: { height: number; screenY?: number }, windowHeight: number | undefined) {
+  if (keyboard.screenY === undefined || !windowHeight) return keyboard.height;
+  return Math.max(0, Math.min(keyboard.height, windowHeight - keyboard.screenY));
+}
 
 type ReportedKeyboardEventName = 'keyboardWillShow' | 'keyboardDidShow' | 'keyboardWillHide' | 'keyboardDidHide';
 
@@ -153,19 +173,28 @@ export type ReportedKeyboardApi = {
 export function listenToReportedKeyboard({
   keyboard,
   ios,
+  windowHeight,
   onShow,
   onHide,
 }: {
   keyboard: ReportedKeyboardApi;
   ios: boolean;
+  /** The app window's height now, in points: an iOS show is clipped to it (`keyboardOverlapOfWindow`). */
+  windowHeight?: () => number | undefined;
   onShow: (event: ReportedKeyboardEvent) => void;
   /** Called with no event for a keyboard found already down. */
   onHide: (event?: ReportedKeyboardEvent) => void;
 }) {
   const showEvents: ReportedKeyboardEventName[] = ios ? ['keyboardWillShow', 'keyboardDidShow'] : ['keyboardDidShow'];
   const hideEvents: ReportedKeyboardEventName[] = ios ? ['keyboardWillHide', 'keyboardDidHide'] : ['keyboardDidHide'];
+  const show = ios && windowHeight
+    ? (event: ReportedKeyboardEvent) => onShow({
+      ...event,
+      endCoordinates: { ...event.endCoordinates, height: keyboardOverlapOfWindow(event.endCoordinates, windowHeight()) },
+    })
+    : onShow;
   const subscriptions = [
-    ...showEvents.map((name) => keyboard.addListener(name, onShow)),
+    ...showEvents.map((name) => keyboard.addListener(name, show)),
     ...hideEvents.map((name) => keyboard.addListener(name, onHide)),
   ];
 
