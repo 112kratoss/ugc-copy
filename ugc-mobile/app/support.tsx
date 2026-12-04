@@ -37,6 +37,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
 import { MediaLightbox, type LightboxMediaItem } from '@/components/media-lightbox';
+import { SideInsetArea } from '@/components/side-inset-area';
 import { SupportRoadmapTab } from '@/components/support-hub-roadmap';
 import { SupportUpdatesTab } from '@/components/support-hub-updates';
 import {
@@ -279,7 +280,9 @@ export default function SupportScreen() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    // The tabs, the three panes and the chat's bars stand between the window's
+    // side insets (W8): a `Screen` inside keeps clear of them once, here.
+    <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
       {tab === 'chat' && user ? null : <Stack.Screen options={HUB_HEADER_OPTIONS} />}
       <View
         style={{
@@ -313,7 +316,7 @@ export default function SupportScreen() {
           </SupportTabPane>
         ) : null}
       </View>
-    </View>
+    </SideInsetArea>
   );
 }
 

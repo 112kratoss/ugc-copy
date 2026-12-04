@@ -27,8 +27,8 @@ import { fittedWordmarkSize } from '@/lib/wordmark-fit';
 import { MIN_HIT_TARGET_PT } from '@/lib/hit-target';
 import { getAvatarInitial } from '@/lib/profile-view-model';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
-import { tabContentBottomRoom, type SideInsets } from '@/lib/app-shell-layout';
-import { useAppShell, useScreenSideInsets } from '@/lib/use-content-frame';
+import { tabContentBottomRoom } from '@/lib/app-shell-layout';
+import { useAppShell, useScreenSidePadding } from '@/lib/use-content-frame';
 import { useReadableColumn } from '@/lib/use-readable-column';
 import { haptic } from '@/lib/haptics';
 import { useAnimatedState, usePressMotion } from '@/lib/motion';
@@ -135,7 +135,7 @@ export function Screen({
   const sidePadding = appTheme.spacing.screen + column.inset;
   // A pushed screen spans the window and keeps its rows clear of the window's
   // side insets itself (W8); a tab screen's scene already stands inside them.
-  const sidePaddings = screenSidePadding(sidePadding, useScreenSideInsets());
+  const sidePaddings = useScreenSidePadding(sidePadding);
   const topPadding = appTheme.spacing.screen + (insideTab || safeTop ? resolvedTopInset(insets.top) : 0);
   // `contentBottomPadding` (`tabContentBottomRoom`, the dock's own numbers
   // beside the dock) clears the raised centre button as well as the bar;
@@ -188,17 +188,6 @@ export function Screen({
       {scroller}
     </KeyboardAvoidingArea>
   );
-}
-
-/**
- * A page's padding at its sides: `base` on each, and at a side with a safe-area
- * inset the inset as well. Without one, the one padding every page has always
- * had.
- */
-function screenSidePadding(base: number, sides: SideInsets) {
-  return sides.left === 0 && sides.right === 0
-    ? { paddingHorizontal: base }
-    : { paddingLeft: base + sides.left, paddingRight: base + sides.right };
 }
 
 /** A display role's look before its face has loaded: the system face, by name. */

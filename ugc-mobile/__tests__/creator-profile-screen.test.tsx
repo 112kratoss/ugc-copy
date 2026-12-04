@@ -195,6 +195,7 @@ vi.mock('@/lib/viewer-actions', () => ({
 }));
 
 import { CreatorProfileScreen } from '@/components/creator-profile-screen';
+import { SideInsetsContext } from '@/lib/side-insets-context';
 
 function post(id: string, creatorId = 'creator-1'): ShowcaseFeedItem {
   return {
@@ -951,5 +952,41 @@ describe('the tool a post was made with', () => {
       row.props.onPress();
     });
     expect(mocks.router.push).toHaveBeenCalledWith({ pathname: '/(tabs)/showcase', params: { tool: 'magicbooklet' } });
+  });
+});
+
+// W8, and the review of #1032 (finding 3): the page's paddings were held by nothing.
+describe("the creator page and the window's side insets", () => {
+  const rootStyle = (tree: renderer.ReactTestRenderer) => {
+    const roots = byType(tree, 'view').filter((node) => {
+      const style = node.props.style as Record<string, unknown> | undefined;
+      return style?.flex === 1 && style !== undefined && 'paddingRight' in style;
+    });
+    expect(roots.length).toBeGreaterThan(0);
+    return roots[0].props.style as Record<string, unknown>;
+  };
+
+  async function renderInsideInsets(queryClient: QueryClient) {
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(screen(queryClient, (node) => (
+        <SideInsetsContext.Provider value={{ left: 0, right: 84 }}>{node}</SideInsetsContext.Provider>
+      )));
+    });
+    await settle();
+    return tree;
+  }
+
+  it('stands the page inside them, and spans the window without them', async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage());
+    expect(rootStyle(await renderScreen(newQueryClient()))).toMatchObject({ paddingLeft: 0, paddingRight: 0 });
+    expect(rootStyle(await renderInsideInsets(newQueryClient()))).toMatchObject({ paddingLeft: 0, paddingRight: 84 });
+  });
+
+  it('stands a page that cannot be drawn inside them too', async () => {
+    mocks.api.getCreatorProfile.mockRejectedValue(new ApiError('Creator not found.', 404));
+    const tree = await renderInsideInsets(newQueryClient());
+    expect(byType(tree, 'status-block').map((node) => node.props.title)).toEqual(['Creator not found']);
+    expect(rootStyle(tree)).toMatchObject({ paddingLeft: 0, paddingRight: 84 });
   });
 });

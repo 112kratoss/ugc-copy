@@ -2,8 +2,16 @@ import { useContext, useMemo } from 'react';
 import { useWindowDimensions } from 'react-native';
 
 import { AppShellContext } from './app-shell-context';
-import { dockShellFor, NO_SIDE_INSETS, type AppShellLayout, type ContentFrame, type SideInsets } from './app-shell-layout';
-import { useSideInsets } from './side-insets-context';
+import {
+  dockShellFor,
+  NO_SIDE_INSETS,
+  screenSidePadding,
+  type AppShellLayout,
+  type ContentFrame,
+  type ScreenSidePadding,
+  type SideInsets,
+} from './app-shell-layout';
+import { SideInsetsTakenContext, useSideInsets } from './side-insets-context';
 
 export { AppShellContext, CoversNavigation } from './app-shell-context';
 
@@ -29,12 +37,24 @@ export function useAppShell(): AppShellLayout {
  * (W8): none inside the tabs, whose scene the tabs layout already stands
  * inside them (`tabSceneMarginLeft`, `tabSceneMarginRight`), and the window's
  * outside them and under `CoversNavigation`, where the screen spans the
- * window. A picture may run under them.
+ * window. None, too, under a root that already stands inside them
+ * (`SideInsetArea`). A picture may run under them.
  */
 export function useScreenSideInsets(): SideInsets {
   const shell = useContext(AppShellContext);
+  const taken = useContext(SideInsetsTakenContext);
   const sides = useSideInsets();
-  return shell ? NO_SIDE_INSETS : sides;
+  return shell || taken ? NO_SIDE_INSETS : sides;
+}
+
+/**
+ * A page's side padding (`screenSidePadding`): `base`, and this screen's own
+ * side insets (`useScreenSideInsets`) at the sides that have one. For a list
+ * or a scroll view's content that spans the window; on a phone held upright
+ * the one `paddingHorizontal` it always had.
+ */
+export function useScreenSidePadding(base: number): ScreenSidePadding {
+  return screenSidePadding(base, useScreenSideInsets());
 }
 
 /**

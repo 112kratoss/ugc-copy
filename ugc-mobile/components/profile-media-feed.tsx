@@ -14,7 +14,6 @@ import {
   Pressable,
   Share,
   Text,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,6 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CommentsSheet } from '@/components/comments-sheet';
 import { FeedLoadMoreErrorFooter } from '@/components/feed-pagination-footer';
 import { MediaZoomSurface } from '@/components/media-zoom';
+import { SideInsetArea } from '@/components/side-inset-area';
 import { ProfileFeedCardView } from '@/components/profile-feed-card';
 import { IconButton, SecondaryButton, StatusBlock } from '@/components/ui';
 import { ViewerActionSheet } from '@/components/viewer-action-sheet';
@@ -78,6 +78,7 @@ import { useNextFeedPageRequest } from '@/lib/use-next-feed-page-request';
 import { useProfileLibrarySource } from '@/lib/use-profile-library-source';
 import { useProfileMediaRevalidation } from '@/lib/use-profile-media-revalidation';
 import { useScrollWithinContent } from '@/lib/use-scroll-within-content';
+import { useContentFrame } from '@/lib/use-content-frame';
 import { applyPostVisibilityToCaches } from '@/lib/viewer-media-cache';
 import type { AppleZoomOpen } from '@/lib/apple-zoom';
 
@@ -149,7 +150,8 @@ export function ProfileMediaFeedScreen() {
   const libraryOwnerId = user?.id ?? (isGuest && libraryName === 'Creations' ? identityUserId ?? undefined : undefined);
   const queryClient = useQueryClient();
   const isFocused = useIsFocused();
-  const { width } = useWindowDimensions();
+  // The room between the window's side insets, where the column is centred.
+  const { width } = useContentFrame();
   const insets = useSafeAreaInsets();
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
@@ -659,7 +661,8 @@ export function ProfileMediaFeedScreen() {
 
   return (
     <ViewerActionsMenuProvider callbacksFor={actionCallbacksFor}>
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    {/* The bar and the column stand between the window's side insets (W8). */}
+    <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <FeedTopBar title={libraryName} topInset={topInset} />
       {landing.phase === 'failed' ? (
         <FeedNotice
@@ -805,7 +808,7 @@ export function ProfileMediaFeedScreen() {
           visible={commentsOpenItemId === commentsItem.id}
         />
       ) : null}
-    </View>
+    </SideInsetArea>
     </ViewerActionsMenuProvider>
   );
 }

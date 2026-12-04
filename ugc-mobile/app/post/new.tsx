@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ContentPolicyGate } from '@/components/content-policy-gate';
 import { AppText, IconButton, PrimaryButton, ReadinessRow, SecondaryButton, StatusBlock, SurfaceSection, ToggleRow } from '@/components/ui';
+import { SideInsetArea } from '@/components/side-inset-area';
 import { ComposerMediaLightbox, getComposerMediaFileName, getComposerMediaLabel } from '@/components/composer-media-lightbox';
 import { CompactFieldLabel, ComposerFieldShell, ComposerInput, FieldErrorText } from '@/components/composer-fields';
 import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
@@ -2941,39 +2942,47 @@ function NewPostComposer() {
 
   if (isEditMode && (postQuery.isLoading || (postQuery.isSuccess && Boolean(postQuery.data?.post) && !hasPrefilledEdit))) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.background, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 }}>
-        <ActivityIndicator color={theme.colors.primary} />
-        <AppText variant="bodySm" color="muted">Loading your post</AppText>
-      </View>
+      <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 }}>
+          <ActivityIndicator color={theme.colors.primary} />
+          <AppText variant="bodySm" color="muted">Loading your post</AppText>
+        </View>
+      </SideInsetArea>
     );
   }
 
   if (isEditMode && (postQuery.isError || (postQuery.isSuccess && !postQuery.data?.post))) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.background, justifyContent: 'center', gap: 12, padding: 24, paddingHorizontal: 24 + column.inset }}>
-        <StatusBlock tone="danger" title="Could not load this post" body="Nothing has been changed. Check your connection, then try again." />
-        <SecondaryButton label="Retry post" onPress={() => void postQuery.refetch()} />
-        <SecondaryButton label="Back to profile" onPress={() => router.replace('/(tabs)/profile?tab=posts' as never)} />
-      </View>
+      <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        <View style={{ flex: 1, justifyContent: 'center', gap: 12, padding: 24, paddingHorizontal: 24 + column.inset }}>
+          <StatusBlock tone="danger" title="Could not load this post" body="Nothing has been changed. Check your connection, then try again." />
+          <SecondaryButton label="Retry post" onPress={() => void postQuery.refetch()} />
+          <SecondaryButton label="Back to profile" onPress={() => router.replace('/(tabs)/profile?tab=posts' as never)} />
+        </View>
+      </SideInsetArea>
     );
   }
 
   if (generationId && generationsQuery.isLoading) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.background, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 }}>
-        <ActivityIndicator color={theme.colors.primary} />
-        <AppText variant="bodySm" color="muted">Loading your creation</AppText>
-      </View>
+      <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 }}>
+          <ActivityIndicator color={theme.colors.primary} />
+          <AppText variant="bodySm" color="muted">Loading your creation</AppText>
+        </View>
+      </SideInsetArea>
     );
   }
 
   if (generationId && (generationsQuery.isError || (generationsQuery.isSuccess && !explicitGeneration))) {
     return (
-      <View style={{ flex: 1, backgroundColor: theme.colors.background, justifyContent: 'center', gap: 12, padding: 24, paddingHorizontal: 24 + column.inset }}>
-        <StatusBlock tone="danger" title="Could not load this creation" body="Open the creation from your library and try publishing it again." />
-        <SecondaryButton label="Retry creation" onPress={() => void generationsQuery.refetch()} />
-        <SecondaryButton label="Back to creations" onPress={() => router.replace('/(tabs)/profile?tab=creations' as never)} />
-      </View>
+      <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        <View style={{ flex: 1, justifyContent: 'center', gap: 12, padding: 24, paddingHorizontal: 24 + column.inset }}>
+          <StatusBlock tone="danger" title="Could not load this creation" body="Open the creation from your library and try publishing it again." />
+          <SecondaryButton label="Retry creation" onPress={() => void generationsQuery.refetch()} />
+          <SecondaryButton label="Back to creations" onPress={() => router.replace('/(tabs)/profile?tab=creations' as never)} />
+        </View>
+      </SideInsetArea>
     );
   }
 
@@ -3925,7 +3934,9 @@ function NewPostComposer() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    // The header, the fields, the undo offer and the footer stand between the
+    // window's side insets (W8), the readable column centred in the room.
+    <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
       {/* On iOS 26 the back swipe completes the pop natively before the
           usePreventRemove veto can run — the leave sheet then opens over the
           previous screen and JS/native navigation state desync (upstream:
@@ -4158,7 +4169,7 @@ function NewPostComposer() {
           setIsVisibilityOpen(false);
         }}
       />
-    </View>
+    </SideInsetArea>
   );
 }
 

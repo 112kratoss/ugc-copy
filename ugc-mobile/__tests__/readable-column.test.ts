@@ -314,8 +314,8 @@ describe('screens in the readable column', () => {
     expect(screen).toContain('const sidePadding = appTheme.spacing.screen + column.inset;');
     // At both sides, and the window's side insets with it on a screen that spans the window (W8).
     expect(screen.match(/\.\.\.sidePaddings,/g)).toHaveLength(2);
-    expect(screen).toContain('const sidePaddings = screenSidePadding(sidePadding, useScreenSideInsets());');
-    expect(screen).toContain('? { paddingHorizontal: base }\n    : { paddingLeft: base + sides.left, paddingRight: base + sides.right };');
+    expect(screen).toContain('const sidePaddings = useScreenSidePadding(sidePadding);');
+    expect(source('lib/app-shell-layout.ts')).toContain('? { paddingHorizontal: base }\n    : { paddingLeft: base + sides.left, paddingRight: base + sides.right };');
     expect(screen).not.toContain('paddingHorizontal: appTheme.spacing.screen,');
     for (const page of ['app/settings.tsx', 'app/invite.tsx']) expect(source(page), page).toContain('<Screen');
   });

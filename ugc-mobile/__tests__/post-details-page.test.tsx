@@ -1175,3 +1175,38 @@ describe('a recipe the viewer has that no listing carries any more', () => {
   });
 });
 
+
+// W8, and the review of #1032 (finding 3): the page's `sideInsets` were held by nothing.
+describe("the details page and the window's side insets", () => {
+  type Styled = { props: { style?: Record<string, unknown>; contentContainerStyle?: Record<string, unknown> } };
+  const rowsOf = (tree: renderer.ReactTestRenderer) => {
+    const rows = tree.root.findAll((node) => {
+      const style = (node as unknown as Styled).props.contentContainerStyle;
+      return style?.paddingTop === 8 && style?.paddingBottom === 36;
+    });
+    expect(rows.length).toBeGreaterThan(0);
+    return (rows[0] as unknown as Styled).props.contentContainerStyle;
+  };
+  const headerOf = (tree: renderer.ReactTestRenderer) => {
+    const headers = tree.root.findAll((node) => {
+      const style = (node as unknown as Styled).props.style;
+      return String(node.type) === 'view' && style?.flexDirection === 'row' && style?.paddingTop === 4 && style?.paddingBottom === 6;
+    });
+    expect(headers).toHaveLength(1);
+    return (headers[0] as unknown as Styled).props.style;
+  };
+
+  it('keeps its header and its rows clear of the insets it is given, and as before without them', () => {
+    const upright = render(page({ onBack: vi.fn() }));
+    expect(rowsOf(upright)).toMatchObject({ paddingLeft: 22, paddingRight: 22 });
+    expect(headerOf(upright)).toMatchObject({ paddingLeft: 12, paddingRight: 12 });
+
+    const duo = render(page({ onBack: vi.fn(), sideInsets: { left: 0, right: 84 } }));
+    expect(rowsOf(duo)).toMatchObject({ paddingLeft: 22, paddingRight: 106 });
+    expect(headerOf(duo)).toMatchObject({ paddingLeft: 12, paddingRight: 96 });
+
+    const cutout = render(page({ onBack: vi.fn(), sideInsets: { left: 48, right: 0 } }));
+    expect(rowsOf(cutout)).toMatchObject({ paddingLeft: 70, paddingRight: 22 });
+    expect(headerOf(cutout)).toMatchObject({ paddingLeft: 60, paddingRight: 12 });
+  });
+});

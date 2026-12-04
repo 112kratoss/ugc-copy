@@ -16,10 +16,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SheetGrabber, useSheetDismissDrag } from '@/components/sheet-chrome';
 import { IconButton } from '@/components/ui';
 import { placeMenuBeside, type MenuRect } from '@/lib/anchored-menu-layout';
-import { CREATE_MENU_ACTIONS, type CreateMenuAction, type CreateMenuActionId } from '@/lib/create-menu-view-model';
+import {
+  CREATE_MENU_ACTIONS,
+  createMenuSheetFrame,
+  type CreateMenuAction,
+  type CreateMenuActionId,
+} from '@/lib/create-menu-view-model';
 import { CloseGlyph } from '@/lib/platform-glyphs';
 import { useReducedMotion } from '@/lib/motion';
 import { resolvedBottomInset } from '@/lib/safe-area';
+import { useSideInsets } from '@/lib/side-insets-context';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
@@ -120,8 +126,10 @@ export function MagicCreateMenu({
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const safeBottom = Math.max(resolvedBottomInset(insets.bottom), bottomInset);
-  const panelInset = Math.max(12, horizontalInset);
-  const panelWidth = Math.min(520, Math.max(0, width - panelInset * 2));
+  const sides = useSideInsets();
+  // Clear of the window's side insets and centred in the room between them (W8).
+  const panelFrame = createMenuSheetFrame(width, sides, horizontalInset);
+  const panelWidth = panelFrame.width;
   const actionWidth = Math.max(116, (panelWidth - 52) / 2);
   const reduceMotionEnabled = useReducedMotion();
   // The sheet, wherever no Create control beside the window is known.
@@ -226,7 +234,7 @@ export function MagicCreateMenu({
             setSheetHeight((current) => (Math.abs(current - nextHeight) > 1 ? nextHeight : current));
           }}
           style={{
-            width: panelWidth,
+            ...panelFrame,
             alignSelf: 'center',
             overflow: 'hidden',
             borderTopLeftRadius: appTheme.radii.xl,

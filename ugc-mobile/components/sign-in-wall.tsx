@@ -26,6 +26,7 @@ import { isAppleAuthCanceled } from '@/lib/apple-auth';
 import { useAuth } from '@/lib/auth';
 import { describeProviderSignInError, type AuthNotice } from '@/lib/auth-error-copy';
 import { completeAuthScreen, leaveAuthScreen, tookReturnsPlace } from '@/lib/auth-navigation';
+import { useScreenSideInsets } from '@/lib/use-content-frame';
 import { clearCreatorSetupAnswers, creatorSetupHasStep, handOffCreatorSetupAnswers, readCreatorSetupAnswers } from '@/lib/creator-setup-answers';
 import { isGoogleAuthCanceled } from '@/lib/google-auth';
 import { providerSignInNext } from '@/lib/join-navigation';
@@ -109,6 +110,10 @@ function SignInWallBody({
   // Android's navigation bar over the dark wall, as the first run's (app/onboarding.tsx).
   useNavigationBarSurface(isFocused ? 'dark' : null);
   const { width, height } = useWindowDimensions();
+  // The wall and its shade run under the window's side insets; both halves,
+  // with their buttons and fields, stand between them (W8).
+  const sides = useScreenSideInsets();
+  const halfSides = { left: sides.left, right: sides.right };
   const { api, user, signInWithApple, signInWithGoogle, isAuthConfigured } = useAuth();
   const { state: onboardingState } = useOnboarding();
   const queryClient = useQueryClient();
@@ -355,6 +360,7 @@ function SignInWallBody({
         importantForAccessibility={onChoose ? 'auto' : 'no-hide-descendants'}
         style={[
           StyleSheet.absoluteFill,
+          halfSides,
           {
             opacity: turn.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 0, 0] }),
             transform: [{ translateY: turn.interpolate({ inputRange: [0, 1], outputRange: [0, -28] }) }],
@@ -486,6 +492,7 @@ function SignInWallBody({
           importantForAccessibility={onChoose ? 'no-hide-descendants' : 'auto'}
           style={[
             StyleSheet.absoluteFill,
+            halfSides,
             {
               opacity: turn.interpolate({ inputRange: [0, 0.2, 0.85, 1], outputRange: [0, 0, 1, 1] }),
               transform: [{ translateY: turn.interpolate({ inputRange: [0, 1], outputRange: [36, 0] }) }],
