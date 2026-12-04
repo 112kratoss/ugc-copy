@@ -656,6 +656,26 @@
         },
         "status": 204,
         "stored": { "window_class": null, "window_changed": null }
+      },
+      "failureCauses": ["timeout", "network", "response", "deadline", "other"],
+      "failureReport": {
+        "request": {
+          "sessionId": "session-1234",
+          "app": { "version": "0.1.10", "build": "80", "update": "0558882d" },
+          "device": { "platform": "ios", "os": "26.1", "model": null, "network": "cellular" },
+          "windowClass": "compact",
+          "windowChanged": false,
+          "spanMs": 65000,
+          "buckets": [
+            { "surface": "viewer", "kind": "cold", "starts": 1, "startTotalMs": 2400, "startMaxMs": 2400, "samples": [2400], "stalls": 0, "stallTotalMs": 0, "stallMaxMs": 0, "failures": { "timeout": 2, "network": 0, "response": 0, "deadline": 0, "other": 0, "recovered": 1, "shown": 0 } },
+            { "surface": "viewer", "kind": "warm", "starts": 0, "startTotalMs": 0, "startMaxMs": 0, "samples": [], "stalls": 0, "stallTotalMs": 0, "stallMaxMs": 0, "failures": { "timeout": 0, "network": 3, "response": 0, "deadline": 0, "other": 0, "recovered": 0, "shown": 1 } }
+          ]
+        },
+        "status": 204,
+        "stored": [
+          { "failed_timeout": 2, "failed_network": 0, "failed_response": 0, "failed_deadline": 0, "failed_other": 0, "failures_recovered": 1, "failures_shown": 0 },
+          { "failed_timeout": 0, "failed_network": 3, "failed_response": 0, "failed_deadline": 0, "failed_other": 0, "failures_recovered": 0, "failures_shown": 1 }
+        ]
       }
     },
     "fetchModelCatalogCurrent": {

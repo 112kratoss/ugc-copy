@@ -21,6 +21,15 @@ describe('a video post closing into its tile', () => {
     expect(viewer).toContain('playerFor: playbackHandoff.playerFor,');
   });
 
+  // A failed player's status does not stay `error` on iOS (lib/video-player-failures.ts):
+  // read as playable again, it went back in the register and a close handed it to its
+  // tile, which drew nothing and offered no Retry (re-review of PR 1038).
+  it('keeps a slide whose player failed out of the hand-back register, whatever its status says since', () => {
+    const viewer = read('app/viewer.tsx');
+    expect(viewer).toContain('const playbackFailed = hasError || timedOut || reportedPlayer === player;');
+    expect(viewer).toContain('awaitingLentPlayer || playbackFailed ? undefined : playbackHandoff?.register(postId, player, url)');
+  });
+
   it('leaves a handed-back player alone as the reel loses focus', () => {
     expect(read('app/viewer.tsx')).toContain('if (!isVideoPlayerHandedBack(player)) player.pause();');
     expect(read('lib/viewer-playback-handoff.ts')).toContain('if (isVideoPlayerHandedBack(player)) return;');

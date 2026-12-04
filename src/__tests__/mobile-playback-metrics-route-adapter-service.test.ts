@@ -45,6 +45,13 @@ function bucket(overrides: Record<string, unknown> = {}) {
   };
 }
 
+const EMPTY_BUCKET = { starts: 0, startTotalMs: 0, startMaxMs: 0, samples: [], stalls: 0, stallTotalMs: 0, stallMaxMs: 0 };
+
+/** A bucket's failure counts as a build that counts them sends them: all seven, zeros included. */
+function failures(overrides: Record<string, unknown> = {}) {
+  return { timeout: 0, network: 0, response: 0, deadline: 0, other: 0, recovered: 0, shown: 0, ...overrides };
+}
+
 function report(overrides: Record<string, unknown> = {}) {
   return {
     sessionId: 'a1b2c3d4-e5f6',
@@ -96,6 +103,13 @@ describe('parsePlaybackMetricsReport', () => {
         stalls: 1,
         stall_total_ms: 800,
         stall_max_ms: 800,
+        failed_timeout: null,
+        failed_network: null,
+        failed_response: null,
+        failed_deadline: null,
+        failed_other: null,
+        failures_recovered: null,
+        failures_shown: null,
       },
       expect.objectContaining({ surface: 'feed', start_kind: 'cold', stalls: 0 }),
     ]);
@@ -141,6 +155,55 @@ describe('parsePlaybackMetricsReport', () => {
     ['a changed flag that is not a boolean', report({ windowChanged: 'true' })],
   ])('refuses %s, as the table would', (_label, body) => {
     expect(parsePlaybackMetricsReport(body)).toBeNull();
+  });
+
+  it('stores a bucket\'s failure counts in their columns, zeros included', () => {
+    const rows = parsePlaybackMetricsReport(report({
+      buckets: [bucket({ failures: failures({ timeout: 2, recovered: 1 }) })],
+    }));
+
+    expect(rows?.[0]).toEqual(expect.objectContaining({
+      starts: 3,
+      failed_timeout: 2,
+      failed_network: 0,
+      failed_response: 0,
+      failed_deadline: 0,
+      failed_other: 0,
+      failures_recovered: 1,
+      failures_shown: 0,
+    }));
+  });
+
+  it('keeps a bucket of failures alone: a session whose only clip failed has no start and no stall', () => {
+    const rows = parsePlaybackMetricsReport(report({
+      buckets: [bucket({ ...EMPTY_BUCKET, failures: failures({ deadline: 1, shown: 1 }) })],
+    }));
+
+    expect(rows).toEqual([expect.objectContaining({ starts: 0, stalls: 0, failed_deadline: 1, failures_shown: 1 })]);
+  });
+
+  it('keeps a bucket whose only count is a recovery, whose failures an earlier report carried', () => {
+    expect(parsePlaybackMetricsReport(report({
+      buckets: [bucket({ ...EMPTY_BUCKET, failures: failures({ recovered: 1 }) })],
+    }))).toHaveLength(1);
+  });
+
+  it('reads failures sent as null as none sent', () => {
+    expect(parsePlaybackMetricsReport(report({ buckets: [bucket({ failures: null })] }))?.[0])
+      .toEqual(expect.objectContaining({ failed_timeout: null, failures_shown: null }));
+  });
+
+  it.each([
+    ['a failure count missing', bucket({ failures: (({ other: _other, ...rest }) => rest)(failures()) })],
+    ['a negative failure count', bucket({ failures: failures({ network: -1 }) })],
+    ['a fractional failure count', bucket({ failures: failures({ timeout: 0.5 }) })],
+    ['a failure count as a string', bucket({ failures: failures({ shown: '1' }) })],
+    ['a failure count beyond any session', bucket({ failures: failures({ response: 100_001 }) })],
+    ['failures as a list', bucket({ failures: [0, 0, 0, 0, 0, 0, 0] })],
+    ['failures as a number', bucket({ failures: 3 })],
+    ['an empty bucket whose failures are all zero', bucket({ ...EMPTY_BUCKET, failures: failures() })],
+  ])('refuses %s', (_label, refused) => {
+    expect(parsePlaybackMetricsReport(report({ buckets: [refused] }))).toBeNull();
   });
 
   it.each([

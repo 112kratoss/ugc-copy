@@ -6,9 +6,12 @@ import type { VideoPlayer } from 'expo-video';
  * Backgrounding revokes autoplay until the viewer explicitly presses Play.
  * `onRevoke` runs with each revoke: a player that has not started yet emits no
  * playingChange when paused, so the caller's badge state needs the decision.
+ * `initiallyAllowed` false starts it revoked: a load tried again by itself
+ * carries on from the gate of the attempt that failed, paused if the reader
+ * or the app had paused it.
  */
-export function useViewerPlaybackGate(player: RefObject<VideoPlayer | null>, onRevoke?: () => void) {
-  const allowed = useRef(!AppState.currentState || AppState.currentState === 'active');
+export function useViewerPlaybackGate(player: RefObject<VideoPlayer | null>, onRevoke?: () => void, initiallyAllowed = true) {
+  const allowed = useRef(initiallyAllowed && (!AppState.currentState || AppState.currentState === 'active'));
   const revoke = useRef(onRevoke);
   revoke.current = onRevoke;
   useEffect(() => {

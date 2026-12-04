@@ -52,3 +52,39 @@ describe('playback metrics window fields, as the operations contract pins them',
     }
   });
 });
+
+describe('playback metrics failure counts, as the operations contract pins them', () => {
+  const fixture = operation.failureReport;
+  const failureColumns = Object.keys(fixture.stored[0]);
+
+  it('stores each bucket\'s failure counts on its own row, a bucket of failures alone included', async () => {
+    const { response, rows } = await send(fixture.request);
+
+    expect(response.status).toBe(fixture.status);
+    expect(rows).toHaveLength(fixture.request.buckets.length);
+    rows.forEach((row, index) => {
+      expect(row).toEqual(expect.objectContaining(fixture.stored[index]));
+    });
+    expect(fixture.request.buckets.some((bucket) => bucket.starts === 0 && bucket.stalls === 0)).toBe(true);
+  });
+
+  it('stores the counts empty for a build from before them', async () => {
+    const { rows } = await send(operation.reportWithoutWindow.request);
+
+    expect(rows).toHaveLength(1);
+    for (const column of failureColumns) {
+      expect(rows[0]).toHaveProperty(column, null);
+    }
+  });
+
+  it('reads exactly the causes the contract lists, then recovered and shown', () => {
+    const counts = fixture.request.buckets[0].failures;
+    expect(Object.keys(counts)).toEqual([...operation.failureCauses, 'recovered', 'shown']);
+
+    for (const key of Object.keys(counts)) {
+      const { [key as keyof typeof counts]: _left, ...missingOne } = counts;
+      const report = { ...fixture.request, buckets: [{ ...fixture.request.buckets[0], failures: missingOne }] };
+      expect(parsePlaybackMetricsReport(report)).toBeNull();
+    }
+  });
+});

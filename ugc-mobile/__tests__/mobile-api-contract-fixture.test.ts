@@ -97,7 +97,7 @@ it('exposes the shared invalid diagnostics timestamp as a typed API error', asyn
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it.each(['windowReport', 'reportWithoutWindow'] as const)(
+it.each(['windowReport', 'reportWithoutWindow', 'failureReport'] as const)(
   'sends the shared playback metrics %s unchanged, with no session token',
   async (fixtureName) => {
     const operation = mobileApiOperationsV1.operations.reportPlaybackMetrics;
@@ -776,7 +776,10 @@ const extendedOperationCases: Array<{
       app: { version: '0.1.4', build: '72', update: '0558882d' },
       device: { platform: 'android', os: '15', model: 'samsung SM-S928B', network: 'wifi' },
       spanMs: 65000,
-      buckets: [{ surface: 'viewer', kind: 'warm', starts: 1, startTotalMs: 40, startMaxMs: 40, samples: [40], stalls: 0, stallTotalMs: 0, stallMaxMs: 0 }],
+      buckets: [{
+        surface: 'viewer', kind: 'warm', starts: 1, startTotalMs: 40, startMaxMs: 40, samples: [40], stalls: 0, stallTotalMs: 0, stallMaxMs: 0,
+        failures: { timeout: 0, network: 0, response: 0, deadline: 0, other: 0, recovered: 0, shown: 0 },
+      }],
     }),
   },
   {
