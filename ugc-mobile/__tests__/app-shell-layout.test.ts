@@ -6,10 +6,13 @@ import {
   NO_SIDE_INSETS,
   appShellFor,
   dockShellFor,
+  rootRailState,
+  rootRouteStandsBeside,
   sideInsetsFor,
   tabContentBottomRoom,
   tabSceneMarginLeft,
   tabSceneMarginRight,
+  tabRouteHref,
   type AppShellLayout,
   type TabNavigation,
 } from '../lib/app-shell-layout';
@@ -322,5 +325,61 @@ describe('tabContentBottomRoom', () => {
       expect(tabContentBottomRoom(shell, 48)).toEqual({ contentBottomPadding: 48, contentBottomOverlapPadding: 48 });
       expect(tabContentBottomRoom(shell, 0)).toEqual({ contentBottomPadding: 0, contentBottomOverlapPadding: 0 });
     }
+  });
+});
+
+// W7: the owner's W1b decision (2026-12-03), the sidebar stays beside pushed screens.
+describe('pushed screens beside the rail or the sidebar', () => {
+  const sidebar = appShellFor({ width: 1280, height: 800 });
+  const rail = appShellFor({ width: 701, height: 841 });
+  const phone = appShellFor({ width: 411, height: 914 });
+  const PUSHED = ['creators/[username]', 'post/[id]', 'settings', 'search', 'credit-history', 'support', 'edit-profile', 'post/new', 'templates/[slug]'];
+  const KEEP_THE_WINDOW = ['(tabs)', 'viewer', 'create/[tool]', 'onboarding', 'auth', 'join', 'update-required'];
+
+  it('stands every pushed screen beside the navigation, and keeps the window for the tabs and the full-screen surfaces', () => {
+    for (const route of PUSHED) {
+      expect(rootRouteStandsBeside(sidebar, route), route).toBe(true);
+      expect(rootRouteStandsBeside(rail, route), route).toBe(true);
+    }
+    for (const route of KEEP_THE_WINDOW) {
+      expect(rootRouteStandsBeside(sidebar, route), route).toBe(false);
+      expect(rootRouteStandsBeside(rail, route), route).toBe(false);
+    }
+    expect(rootRouteStandsBeside(sidebar, undefined)).toBe(false);
+  });
+
+  it('stands nothing beside the dock: a phone keeps every screen as it always has', () => {
+    for (const route of [...PUSHED, ...KEEP_THE_WINDOW]) expect(rootRouteStandsBeside(phone, route), route).toBe(false);
+  });
+
+  it("keeps a screen iOS presents as a sheet off the rail's side", () => {
+    expect(rootRouteStandsBeside(sidebar, 'edit-profile', true)).toBe(false);
+    expect(rootRouteStandsBeside(sidebar, 'settings', true)).toBe(true);
+  });
+
+  it('draws the rail over the root navigator beside a pushed screen, and under a reel opened from one', () => {
+    // Over the tabs the tabs draw their own.
+    expect(rootRailState(sidebar, ['(tabs)'], 0)).toBe('hidden');
+    expect(rootRailState(sidebar, ['(tabs)', 'settings'], 1)).toBe('beside');
+    expect(rootRailState(rail, ['(tabs)', 'creators/[username]', 'post/[id]'], 2)).toBe('beside');
+    // A link opened with nothing under it.
+    expect(rootRailState(sidebar, ['settings'], 0)).toBe('beside');
+    // A reel opened from a pushed screen: the rail is under it, as the tabs' own is under one opened from a tab.
+    expect(rootRailState(sidebar, ['(tabs)', 'creators/[username]', 'viewer'], 2)).toBe('under-reel');
+    expect(rootRailState(sidebar, ['(tabs)', 'viewer'], 1)).toBe('hidden');
+    // The full-screen surfaces cover it.
+    expect(rootRailState(sidebar, ['(tabs)', 'settings', 'create/[tool]'], 2)).toBe('hidden');
+    expect(rootRailState(sidebar, ['(tabs)', 'settings', 'auth'], 2)).toBe('hidden');
+    // A pushed screen under the focused one does not count.
+    expect(rootRailState(sidebar, ['(tabs)', 'settings', 'onboarding'], 2)).toBe('hidden');
+    expect(rootRailState(phone, ['(tabs)', 'settings'], 1)).toBe('hidden');
+    expect(rootRailState(sidebar, [], 0)).toBe('hidden');
+    expect(rootRailState(sidebar, ['(tabs)', 'edit-profile'], 1, true)).toBe('hidden');
+  });
+
+  it('leads a press on a tab of that rail back to the tabs, at that tab', () => {
+    expect(tabRouteHref('index')).toBe('/(tabs)');
+    expect(tabRouteHref('studio')).toBe('/(tabs)/studio');
+    expect(tabRouteHref('profile')).toBe('/(tabs)/profile');
   });
 });

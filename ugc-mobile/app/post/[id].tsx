@@ -43,7 +43,7 @@ import { creatorProfilePress } from '@/lib/creator-profile-opening';
 import { canRevealNsfwInApp } from '@/lib/nsfw-reveal-policy';
 import { readPostDetailsSection } from '@/lib/post-details-view-model';
 import { reelPanelLayout } from '@/lib/reel-panel-layout';
-import { useScreenSideInsets } from '@/lib/use-content-frame';
+import { useContentFrame, useScreenSideInsets } from '@/lib/use-content-frame';
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
 import { isPostLookOnScreen, viewReportPostId } from '@/lib/post-view-look';
 import { getProfileHandle } from '@/lib/profile-view-model';
@@ -106,17 +106,21 @@ export default function PostScreen() {
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
   const isFocused = useIsFocused();
-  const { width: windowWidth, height } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   // The page and its details stand inside the window's side insets (W8: the
   // iPhone Duo's 84pt column on the right, a camera cutout turned to a side);
-  // its ground runs under them. A phone held upright has none.
+  // its ground runs under them. A phone held upright has none. Beside the rail
+  // or the sidebar the page is the room beside them, which keeps clear of the
+  // insets itself (W7, `components/pushed-screen-shell.tsx`).
   const sides = useScreenSideInsets();
-  const pageWidth = windowWidth - sides.left - sides.right;
+  const { width: pageWidth } = useContentFrame();
+  // What the page's ground spans: the window on a phone, the room beside the navigation.
+  const groundWidth = pageWidth + sides.left + sides.right;
   // On an expanded window the details stand beside the post, as beside the
   // reel (lib/reel-panel-layout.ts): the post and its thread take the rest of
   // the window, and there is no page to swipe to. A post with no details keeps
   // the whole window (`width`, below).
-  const detailsPanel = reelPanelLayout({ width: windowWidth, height }, sides.right);
+  const detailsPanel = reelPanelLayout({ width: groundWidth, height }, sides.right);
   const pagerRef = useRef<FlatList<'post' | 'details'>>(null);
   // The arrow belongs to the post page: on the way to Details it leaves with
   // that page, under the finger, instead of standing over the Details header,

@@ -320,13 +320,10 @@ export function MetricGridSkeleton({ tiles = 4, label }: { tiles?: number; label
 export function CreatorProfileSkeleton({
   label = 'Loading creator',
   columns = 2,
-  readableMaxWidth = null,
 }: {
   label?: string;
-  /** The page's columns, so the bones stand as its tiles will: two on a phone. */
+  /** The page's columns, so the bones stand as its tiles will: two on a phone. The header's bones span the page as its card does. */
   columns?: number;
-  /** A wider window's readable column, which the header's bones sit in, centred; null on a phone. */
-  readableMaxWidth?: number | null;
 }) {
   // Two across is a phone's 47%; more share the row as the page's tiles do.
   const tileWidth = columns <= 2 ? '47%' : (`${Math.floor((100 - 3 * (columns - 1)) / columns)}%` as const);
@@ -336,10 +333,7 @@ export function CreatorProfileSkeleton({
       accessibilityLabel={label}
       style={{ flex: 1, gap: appTheme.spacing.section, padding: appTheme.spacing.screen }}
     >
-      <View style={readableMaxWidth === null
-        ? { gap: appTheme.spacing.gap }
-        : { gap: appTheme.spacing.gap, width: '100%', maxWidth: readableMaxWidth, alignSelf: 'center' }}
-      >
+      <View style={{ gap: appTheme.spacing.gap }}>
         <SkeletonBone width="100%" height={104} radius={appTheme.radii.xl} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: appTheme.spacing.gap }}>
           <SkeletonBone width={64} height={64} radius={appTheme.radii.pill} strong />

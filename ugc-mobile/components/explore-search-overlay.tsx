@@ -33,7 +33,7 @@ import { ApiError, type MagicbookletApiClient } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import { useReducedMotion } from '@/lib/motion';
 import { searchFieldRestingFrame, type SearchEntranceOrigin } from '@/lib/search-entrance';
-import { useScreenSideInsets } from '@/lib/use-content-frame';
+import { useAppShell, useScreenSideInsets } from '@/lib/use-content-frame';
 import {
   NO_SEARCH_FILTERS,
   SEARCH_CLEAR_FIELD_LABEL,
@@ -727,10 +727,12 @@ export function ExploreSearchOverlay({
   const { user } = useAuth();
   const canFollow = Boolean(user);
   const insets = useSafeAreaInsets();
-  const { fontScale, width: windowWidth } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
   // A pushed screen spans the window, so it keeps its controls and text clear
-  // of the window's side insets itself (W8).
+  // of the window's side insets itself (W8); beside the rail or the sidebar it
+  // stands in the room the tabs have (W7), whose frame its results fill.
   const sides = useScreenSideInsets();
+  const shell = useAppShell();
   // The field grows out of the pressed control while the keyboard rises, as
   // iOS's own Search does (lib/search-entrance.ts). The header's numbers below
   // place it before it is measured.
@@ -738,14 +740,15 @@ export function ExploreSearchOverlay({
     origin: entranceFrom,
     reducedMotion: useReducedMotion(),
     restingFrame: searchFieldRestingFrame({
-      windowWidth,
+      windowWidth: shell.window.width,
       topInset: insets.top,
       topGap: SEARCH_HEADER_TOP_GAP,
       screenPadding: appTheme.spacing.screen,
       leadingWidth: SEARCH_HEADER_LEADING_WIDTH,
       gap: SEARCH_HEADER_GAP,
       height: SEARCH_FIELD_HEIGHT,
-      sides,
+      // In the window's coordinates: where the screen's frame starts and ends.
+      sides: { left: shell.frameLeft, right: shell.frameRight },
     }),
     iconSize: appTheme.icon.default,
     iconInset: SEARCH_FIELD_ICON_INSET,
@@ -755,7 +758,7 @@ export function ExploreSearchOverlay({
   const exitEntrance = entrance.exit;
   // Two posts across on a phone, one at the accessibility text sizes; more
   // across a wider window (search-post-grid.ts).
-  const postColumns = searchPostGridColumns(fontScale, windowWidth - sides.left - sides.right);
+  const postColumns = searchPostGridColumns(fontScale, shell.frame.width);
   // Opened on a search (a link's `q`): its results from the first render, when
   // the tab it names searches a text that long; a shorter one opens as any
   // opening does, its text in the field and the keyboard up (review of #795).

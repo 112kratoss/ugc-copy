@@ -18,6 +18,7 @@ import { buildTextPostPlate } from '@/lib/text-post-plate-view-model';
 import { accentColor, appTheme, themes } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import type { ShowcaseFeedItem } from '@/lib/types';
+import { useContentFrame } from '@/lib/use-content-frame';
 
 // As Explore's grid spaces its pins (`getShowcaseGridLayout`), less a little:
 // the search's results sit inside the screen's margins.
@@ -136,8 +137,11 @@ export function SearchPostMasonry({
   testID?: string;
 }) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
+  // Laid out in the search screen's room: the window less its side insets on a
+  // phone, the room beside the rail or the sidebar on a wider one (W7).
+  const { width: frameWidth } = useContentFrame();
   const count = Math.max(1, columns);
-  const columnWidth = (windowWidth - appTheme.spacing.screen * 2 - COLUMN_GAP * (count - 1)) / count;
+  const columnWidth = (frameWidth - appTheme.spacing.screen * 2 - COLUMN_GAP * (count - 1)) / count;
   // A phone's 320; in a wider window the phone's tallest shape, as Explore's.
   const maxMediaHeight = searchPostMaxMediaHeight(columnWidth, windowWidth);
   const narrowedId = narrowedTo?.id ?? null;

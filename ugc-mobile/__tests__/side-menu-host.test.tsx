@@ -240,11 +240,15 @@ describe('where the side menu is drawn', () => {
       root.indexOf('<SideMenuHostContext.Provider value={sideMenu}>'),
       root.indexOf('</SideMenuHostContext.Provider>'),
     );
-    expect(provided).toContain('<Stack');
-    // A plain memoised sibling of the Stack, inside the navigator's error
-    // boundary: not mounted through the overlay host (the 11-03 attempt).
-    const besideStack = provided.slice(provided.indexOf('</Stack>'), provided.indexOf('</AppErrorBoundary>'));
+    expect(provided).toContain('<ShellStack');
+    // A plain memoised sibling of the root navigator (the Stack that stands
+    // pushed screens beside the rail or the sidebar, W7), inside the navigator's
+    // error boundary: not mounted through the overlay host (the 11-03 attempt).
+    // Drawn over the rail beside pushed screens, as over the tabs' own.
+    const besideStack = provided.slice(provided.indexOf('</ShellStack>'), provided.indexOf('</AppErrorBoundary>'));
     expect(besideStack).toContain('<RootSideMenu />');
+    expect(besideStack.indexOf('<PushedScreenRail />')).toBeGreaterThan(-1);
+    expect(besideStack.indexOf('<PushedScreenRail />')).toBeLessThan(besideStack.indexOf('<RootSideMenu />'));
     expect(root).toContain('const [sideMenu] = useState(createSideMenuStore);');
 
     expect(read('app/(tabs)/_layout.tsx')).not.toContain('SideMenuHostContext');

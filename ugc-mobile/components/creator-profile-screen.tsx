@@ -54,7 +54,7 @@ import { env } from '@/lib/env';
 import { formatCompactCount } from '@/lib/home-view-model';
 import { MediaZoomSourceView, MediaZoomSurface, useMediaZoomSource } from '@/components/media-zoom';
 import { CREATOR_GRID_GAP, creatorGridLayout } from '@/lib/profile-grid-layout';
-import { readableColumnMaxWidth } from '@/lib/window-class';
+import { READABLE_COLUMN_MAX_WIDTH, readableColumnMaxWidth } from '@/lib/window-class';
 import { installKeyedMasonryLayouts } from '@/lib/keyed-masonry-layouts';
 import { mediaItemAspectRatio, showcaseMediaZoomPreview } from '@/lib/media-zoom-transition';
 import { buildImmersiveShowcaseItems, showcaseFeedItemOpenHref } from '@/lib/immersive-preview-view-model';
@@ -73,7 +73,7 @@ import { useAppTheme } from '@/lib/theme-context';
 import { postViewCountLabels, viewCountLabels, VIEW_COUNT_TOTAL_LABEL } from '@/lib/view-count/view-count';
 import type { CreatorProfileResponse, CreatorProfileStats, ShowcaseFeedItem, ShowcaseFeedResponse } from '@/lib/types';
 import { buildShareUrl } from '@/lib/viewer-actions';
-import { useScreenSideInsets } from '@/lib/use-content-frame';
+import { useContentFrame, useScreenSideInsets } from '@/lib/use-content-frame';
 import { formatUnlockCreditPrice } from '@/lib/pricing';
 import type { AppleZoomOpen } from '@/lib/apple-zoom';
 
@@ -147,9 +147,10 @@ export function CreatorProfileScreen({
   // The page stands inside the window's side insets (W8: the iPhone Duo's 84pt
   // column on the right, a camera cutout turned to a side) and lays out in the
   // room between them; its ground runs under them. A phone upright has none.
+  // Beside the rail or the sidebar its room is the one beside them, which
+  // keeps clear of the insets itself (W7, `components/pushed-screen-shell.tsx`).
   const sides = useScreenSideInsets();
-  const { width: windowWidth } = useWindowDimensions();
-  const width = windowWidth - sides.left - sides.right;
+  const { width, windowClass } = useContentFrame();
   const [activeTab, setActiveTab] = useState<CreatorProfileTab>(initialTab);
   const [activeVideoItemId, setActiveVideoItemId] = useState<string | null>(null);
   const [followError, setFollowError] = useState<string | null>(null);
@@ -167,13 +168,15 @@ export function CreatorProfileScreen({
   // keeps the reader's place through FlashList's own
   // `maintainVisibleContentPosition`, which this list leaves on, with rule 5 of
   // `lib/keyed-masonry-layouts.ts` drawing the tiles where its correction lands.
-  const { columns, listPadding: horizontalPadding, tileWidth, listMaxWidth } = creatorGridLayout(width);
-  // The header, the tabs and the rows that read across sit in the readable
-  // column of a wider window, centred over the grid.
-  const readableWidth = readableColumnMaxWidth(width);
-  const readable = (node: ReactElement) => (readableWidth === null ? node : (
-    <View style={{ width: '100%', maxWidth: readableWidth, alignSelf: 'center' }}>{node}</View>
+  const { columns, listPadding: horizontalPadding, tileWidth, listMaxWidth, frameInset } = creatorGridLayout(width, windowClass);
+  // The header's card, the tabs and the rows across the page stand in the
+  // grid's frame, their edges on the tiles' outer edges: one frame for both, as
+  // the web's page holds them (W7). A phone's page draws them as it always has.
+  const framed = (node: ReactElement) => (frameInset === 0 ? node : (
+    <View style={{ paddingHorizontal: frameInset }}>{node}</View>
   ));
+  // A page that cannot be drawn says so in the readable column of a wider window.
+  const readableWidth = readableColumnMaxWidth(width, windowClass);
   const queryKey = useMemo(() => creatorProfileGridQueryKey(username), [username]);
   // The reel opened on this page reads the same query, so the page size and
   // the key come from one place: two sizes would leave a gap at a refetch.
@@ -552,7 +555,7 @@ export function CreatorProfileScreen({
       <View style={{ flex: 1, backgroundColor: theme.colors.background, paddingLeft: sides.left, paddingRight: sides.right }}>
         <Stack.Screen options={{ title: 'Creator' }} />
         {ownBar ? <CreatorTopBar topInset={topInset} /> : null}
-        <CreatorProfileSkeleton columns={columns} readableMaxWidth={readableWidth} />
+        <CreatorProfileSkeleton columns={columns} />
       </View>
     );
   }
@@ -592,7 +595,7 @@ export function CreatorProfileScreen({
     if (item.kind === 'header') {
       return (
         <View style={{ paddingBottom: 14 }}>
-          {readable(<CreatorHeader
+          {framed(<CreatorHeader
             data={data ?? null}
             followError={followError}
             isFollowLoading={followMutation.isPending}
@@ -627,18 +630,18 @@ export function CreatorProfileScreen({
       if (!data) return null;
       return (
         <View style={{ backgroundColor: theme.colors.background, paddingBottom: 12 }}>
-          {readable(<CreatorTabs activeTab={activeTab} data={data} onChange={setActiveTab} />)}
+          {framed(<CreatorTabs activeTab={activeTab} data={data} onChange={setActiveTab} />)}
         </View>
       );
     }
     if (item.kind === 'tool') {
-      return readable(<CreatorToolRow tool={item.tool} />);
+      return framed(<CreatorToolRow tool={item.tool} />);
     }
     if (item.kind === 'blocked') {
-      return readable(<CreatorBlockedPanel onUnblock={handleUnblockUser} unblocking={unblocking} username={headerProfile.username} />);
+      return framed(<CreatorBlockedPanel onUnblock={handleUnblockUser} unblocking={unblocking} username={headerProfile.username} />);
     }
     if (item.kind === 'empty') {
-      return readable(
+      return framed(
         <EmptyState
           icon={item.tab === 'unlocks' ? <Lock size={appTheme.icon.hero} color={theme.colors.faint} /> : item.tab === 'tools' ? <Layers3 size={appTheme.icon.hero} color={theme.colors.faint} /> : <ImageIcon size={appTheme.icon.hero} color={theme.colors.faint} />}
           title={item.tab === 'unlocks' ? 'No recipes yet' : item.tab === 'tools' ? 'No tagged tools yet' : 'No posts yet'}
@@ -865,7 +868,8 @@ function CreatorHeader({
               <Text selectable numberOfLines={1} style={{ color: theme.colors.muted, ...appTheme.type.caption }}>{profile.location}</Text>
             </View>
           ) : null}
-          {profile.bio ? <Text selectable style={{ color: theme.colors.textSecondary, ...appTheme.type.bodySm }}>{profile.bio}</Text> : null}
+          {/* A card across a wide page keeps the bio to a readable line, as the web's does. */}
+          {profile.bio ? <Text selectable style={{ color: theme.colors.textSecondary, ...appTheme.type.bodySm, maxWidth: READABLE_COLUMN_MAX_WIDTH }}>{profile.bio}</Text> : null}
           {followError ? <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.danger, ...appTheme.type.caption }}>{followError}</Text> : null}
         </View>
 

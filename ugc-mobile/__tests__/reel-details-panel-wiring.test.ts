@@ -98,7 +98,8 @@ describe('the reel beside its details panel', () => {
 
 describe('a written post\'s page beside its details panel', () => {
   it('stands the details beside the post and its thread, with no page to swipe to', () => {
-    expect(postPage).toContain('const detailsPanel = reelPanelLayout({ width: windowWidth, height }, sides.right);');
+    // Laid out in the page's ground: the window on a phone, the room beside the rail or the sidebar (W7).
+    expect(postPage).toContain('const detailsPanel = reelPanelLayout({ width: groundWidth, height }, sides.right);');
     expect(postPage).toContain("() => (hasDetails && !detailsBeside ? ['post', 'details'] : ['post']),");
     expect(postPage).toContain('{renderDetails({ active: true, width: detailsPanel.panelWidth - detailsPanel.panelInset })}');
   });
