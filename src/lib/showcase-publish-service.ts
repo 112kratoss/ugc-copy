@@ -132,6 +132,7 @@ type GenerationRow = {
 
 type StoredGenerationBundleRow = {
   access_mode: 'none' | 'free' | 'paid';
+  status?: 'draft' | 'published' | null;
   sales_count: number | null;
   // Free unlocks count as unlocks here, as they did while sales_count held them.
   free_unlock_count?: number | null;
@@ -378,6 +379,15 @@ async function loadOwnedGeneration({
   };
 }
 
+/**
+ * The stored recipe a visibility change to public would list, for the listing
+ * check to grade before the post is written: one that people hold, and one on
+ * offer from a link-only post (decision D5; PR 1031's review, 2026-12-04),
+ * which was never graded and which the posts trigger makes a draft if it
+ * fails. Graded first, the flip is refused, the post stays link-only and its
+ * recipe stays on offer. An unsold draft is none: it stays a draft until
+ * fixed, as a private post's does.
+ */
 async function loadFrozenSoldGenerationBundleForQuality({
   generationId,
   ownerUserId,
@@ -389,7 +399,7 @@ async function loadFrozenSoldGenerationBundleForQuality({
 }): Promise<PostResourceBundleInput | null> {
   const { data: post, error: postError } = await supabase
     .from('posts')
-    .select('id')
+    .select('id, visibility')
     .eq('generation_id', generationId)
     .eq('user_id', ownerUserId)
     .maybeSingle();
@@ -403,7 +413,7 @@ async function loadFrozenSoldGenerationBundleForQuality({
   const { data, error } = await supabase
     .from('post_resource_bundles')
     .select(
-      'access_mode, sales_count, free_unlock_count, summary, preview_text, prompt_text, notes_markdown, workflow_share_url, workflow_snapshot, attachments, allow_remix, price_usd_cents, resource_sections, resource_items',
+      'access_mode, status, sales_count, free_unlock_count, summary, preview_text, prompt_text, notes_markdown, workflow_share_url, workflow_snapshot, attachments, allow_remix, price_usd_cents, resource_sections, resource_items',
     )
     .eq('post_id', post.id)
     .eq('owner_user_id', ownerUserId)
@@ -413,7 +423,12 @@ async function loadFrozenSoldGenerationBundleForQuality({
   }
 
   const bundle = data as StoredGenerationBundleRow | null;
-  if (!bundle || ((bundle.sales_count ?? 0) + (bundle.free_unlock_count ?? 0)) <= 0 || bundle.access_mode === 'none') {
+  if (!bundle || bundle.access_mode === 'none') {
+    return null;
+  }
+  const hasHolders = ((bundle.sales_count ?? 0) + (bundle.free_unlock_count ?? 0)) > 0;
+  const onOfferByLink = (post as { visibility?: unknown }).visibility === 'unlisted' && bundle.status === 'published';
+  if (!hasHolders && !onOfferByLink) {
     return null;
   }
 

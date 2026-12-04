@@ -1757,10 +1757,21 @@ export async function updateOwnerPostForRoute({
       });
     }
     const titleReplacedForRecipe = nextTitle !== titleAsGiven;
+    // A stored recipe that a move to public would list, graded before the save
+    // so the save is refused where the posts trigger would otherwise take it
+    // off sale without a word: one that people hold, and one on offer from a
+    // link-only post (decision D5; PR 1031's review, 2026-12-04), which was
+    // never graded and which the trigger makes a draft if it fails the listing
+    // check. Refused, the post stays link-only and keeps its recipe on offer.
+    // A draft has nothing to lose: it stays a draft until fixed, as a private
+    // post's does.
+    const storedRecipeOnOfferByLink = post.visibility === 'unlisted'
+      && liveBundle?.status === 'published'
+      && liveBundle.access_mode !== 'none';
     const frozenSoldBundleForRepublish = checkedAsPublic
       && !hasResourceBundlePayload
       && liveBundle
-      && recipeHasHolders(liveBundle)
+      && (recipeHasHolders(liveBundle) || storedRecipeOnOfferByLink)
       ? buildStoredBundleForQualityCheck(liveBundle)
       : null;
     const bundleForPublicValidation = hasResourceBundlePayload
