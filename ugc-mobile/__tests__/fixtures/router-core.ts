@@ -12,6 +12,10 @@ import type { useNavigationState } from 'expo-router/build/react-navigation/core
 import type { usePreventRemove } from 'expo-router/build/react-navigation/core/usePreventRemove.js';
 import type { useRoute } from 'expo-router/build/react-navigation/core/useRoute.js';
 import type { StackActions, StackRouter, TabRouter } from 'expo-router/build/react-navigation/routers/index.js';
+import type {
+  appendMissingPlaceholderTabDescriptors,
+  appendMissingPlaceholderTabRoutes,
+} from 'expo-router/build/standard-navigation/appendMissingPlaceholderTabRoutes.js';
 import type { ComponentType, ReactNode } from 'react';
 
 /**
@@ -39,6 +43,13 @@ export interface RouterCore {
   StackActions: typeof StackActions;
   StackRouter: typeof StackRouter;
   TabRouter: typeof TabRouter;
+  /**
+   * What `expo-router/js-tabs` runs over its state and descriptors before its bar gets them
+   * (`processDescriptors`, `processState` in `layouts/TabsClient.js`): a tab not opened yet is a
+   * placeholder route keyed by its name, with a descriptor of its own.
+   */
+  appendMissingPlaceholderTabDescriptors: typeof appendMissingPlaceholderTabDescriptors;
+  appendMissingPlaceholderTabRoutes: typeof appendMissingPlaceholderTabRoutes;
   /** Router 58's navigators read these two at the root, as the app's root layout provides them. */
   RemovalPreventionProvider: ComponentType<{ children: ReactNode }>;
   RoutingQueueProvider: ComponentType<{ children: ReactNode }>;
@@ -91,6 +102,7 @@ export function routerCore(): RouterCore {
     const requireFromMobile = createRequire(path.join(__dirname, '..', '..', 'package.json'));
     const core = 'expo-router/build/react-navigation/core';
     const routers = requireFromMobile('expo-router/build/react-navigation/routers/index.js');
+    const tabPlaceholders = requireFromMobile('expo-router/build/standard-navigation/appendMissingPlaceholderTabRoutes.js');
     loaded = {
       BaseNavigationContainer: requireFromMobile(`${core}/BaseNavigationContainer`).BaseNavigationContainer,
       createNavigationContainerRef: requireFromMobile(`${core}/createNavigationContainerRef`).createNavigationContainerRef,
@@ -104,6 +116,8 @@ export function routerCore(): RouterCore {
       StackActions: routers.StackActions,
       StackRouter: routers.StackRouter,
       TabRouter: routers.TabRouter,
+      appendMissingPlaceholderTabDescriptors: tabPlaceholders.appendMissingPlaceholderTabDescriptors,
+      appendMissingPlaceholderTabRoutes: tabPlaceholders.appendMissingPlaceholderTabRoutes,
       RemovalPreventionProvider: requireFromMobile('expo-router/build/global-state/removalPrevention').RemovalPreventionProvider,
       RoutingQueueProvider: requireFromMobile('expo-router/build/global-state/routingQueueContext').RoutingQueueProvider,
     };

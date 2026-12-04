@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import React from 'react';
 import renderer from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1215,6 +1218,8 @@ describe('MagicTabBar beside the tab screens', () => {
  */
 describe("a press on Expo Router 58's tabs", () => {
   const {
+    appendMissingPlaceholderTabDescriptors,
+    appendMissingPlaceholderTabRoutes,
     BaseNavigationContainer,
     createNavigationContainerRef,
     createNavigatorFactory,
@@ -1224,17 +1229,24 @@ describe("a press on Expo Router 58's tabs", () => {
     useNavigationBuilder,
   } = routerCore();
 
-  // The tabs, handing their bar what Expo Router 58's tabs hand it: the state, the descriptors, an
+  /** The routes the bar was last handed, placeholders included. */
+  let barRoutes: string[] = [];
+
+  // The tabs, handing their bar what Expo Router 58's tabs hand it: the state and the descriptors
+  // with a placeholder for each tab not opened yet (`processState`, `processDescriptors`), an
   // emitter, and a `navigateToTab` that keeps the tab's params, as the router's own does.
   function TabsNavigator(props: { children: React.ReactNode }) {
-    const { state, navigation, descriptors, NavigationContent } = useNavigationBuilder(TabRouter, props);
+    const { state: openedState, navigation, descriptors: openedDescriptors, describe, NavigationContent } = useNavigationBuilder(TabRouter, props);
+    const descriptors = appendMissingPlaceholderTabDescriptors(openedDescriptors, openedState, describe);
+    const state = appendMissingPlaceholderTabRoutes(openedState, descriptors);
+    barRoutes = state.routes.map((route) => route.key);
     const navigateToTab = (routeKey: string) => {
       const route = state.routes.find((candidate) => candidate.key === routeKey);
       if (route) navigation.dispatch({ type: 'NAVIGATE', payload: { name: route.name, params: route.params }, target: state.key });
     };
     return (
       <NavigationContent>
-        {state.routes.map((route) => <React.Fragment key={route.key}>{descriptors[route.key].render()}</React.Fragment>)}
+        {openedState.routes.map((route) => <React.Fragment key={route.key}>{openedDescriptors[route.key].render()}</React.Fragment>)}
         {/* All four, spread as the tabs layout spreads them (`app/(tabs)/_layout.tsx`). */}
         <MagicTabBar {...({ state, descriptors, emitter: { emit: navigation.emit }, navigateToTab } as unknown as React.ComponentProps<typeof MagicTabBar>)} />
       </NavigationContent>
@@ -1244,10 +1256,15 @@ describe("a press on Expo Router 58's tabs", () => {
   const Blank = () => null;
   const tabNames = ['index', 'showcase', 'creator', 'studio', 'profile'];
 
-  /** The tabs, `focused` in front with `params`, as the link that opened it left it. */
-  function openTabs(focused: string, params: Record<string, string>) {
+  /**
+   * The tabs, `focused` in front with `params`, as the link that opened it left it. Router 58 makes
+   * a tab's route when the tab is first opened: only `opened` have one.
+   */
+  function openTabs(focused: string, params: Record<string, string>, opened: string[] = tabNames) {
     const navigation = createNavigationContainerRef<Record<string, object | undefined>>();
-    const routes = tabNames.map((name, index) => ({ key: `${name}-${index + 1}`, name, ...(name === focused ? { params } : {}) }));
+    const routes = opened.map((name) => ({ key: `${name}-${tabNames.indexOf(name) + 1}`, name, ...(name === focused ? { params } : {}) }));
+    const focusedIndex = opened.indexOf(focused);
+    const history = [...new Set([routes[opened.indexOf('index')]?.key, routes[focusedIndex].key])].filter(Boolean);
     let tree!: ReturnType<typeof renderer.create>;
     renderer.act(() => {
       tree = renderer.create(
@@ -1259,11 +1276,11 @@ describe("a press on Expo Router 58's tabs", () => {
                 stale: false,
                 type: 'tab',
                 key: 'tabs',
-                index: tabNames.indexOf(focused),
+                index: focusedIndex,
                 routeKeySeq: tabNames.length,
                 routeNames: tabNames,
                 routes,
-                history: [{ type: 'route', key: 'index-1' }, { type: 'route', key: routes[tabNames.indexOf(focused)].key }],
+                history: history.map((key) => ({ type: 'route', key })),
                 preloadedRouteKeys: [],
               } as never}
             >
@@ -1308,5 +1325,47 @@ describe("a press on Expo Router 58's tabs", () => {
     expect(app.focused().name).toBe('profile');
     expect(app.params('profile')).toBeUndefined();
     renderer.act(() => app.tree.unmount());
+  });
+
+  // A tab not opened yet reaches the bar as a placeholder: a route keyed by its name, with a
+  // descriptor of its own, which is the one the bar navigates through (REVIEW-1039-DELTA, "Tests").
+  it('opens a tab not opened yet, which Router 58 hands the bar as a placeholder', () => {
+    const app = openTabs('index', {}, ['index']);
+    expect(barRoutes).toEqual(['index-1', 'showcase', 'creator', 'studio', 'profile']);
+
+    app.press('Profile');
+    expect(app.focused().name).toBe('profile');
+    app.press('Open create menu');
+    app.press('Generate');
+    expect(app.focused().name).toBe('creator');
+    expect(app.params('creator')).toBeUndefined();
+    app.press('Explore');
+    expect(app.focused().name).toBe('showcase');
+    app.press('Home');
+    expect(app.focused().name).toBe('index');
+    // Each tab pressed has a route of its own now; Alerts, never pressed, is still a placeholder.
+    expect(barRoutes).toEqual(['index-1', expect.stringMatching(/^showcase:/), expect.stringMatching(/^creator:/), 'studio', expect.stringMatching(/^profile:/)]);
+    renderer.act(() => app.tree.unmount());
+  });
+
+  it("clears an opened tab's params while the others are still placeholders", () => {
+    const app = openTabs('creator', { tool: 'video', guided: '1' }, ['index', 'creator']);
+    expect(barRoutes).toEqual(['index-1', 'showcase', 'creator-3', 'studio', 'profile']);
+
+    app.press('Home');
+    app.press('Open create menu');
+    app.press('Generate');
+
+    expect(app.focused().name).toBe('creator');
+    expect(app.params('creator')).toBeUndefined();
+    renderer.act(() => app.tree.unmount());
+  });
+
+  // The fixture runs what js-tabs runs: held to the installed router, so an upgrade that hands the
+  // bar something else fails here first.
+  it('hands the bar what expo-router/js-tabs hands it', () => {
+    const tabsClient = readFileSync(join(__dirname, '..', 'node_modules', 'expo-router', 'build', 'layouts', 'TabsClient.js'), 'utf8');
+    expect(tabsClient).toContain('processDescriptors: _appendMissingPlaceholderTabRoutes.appendMissingPlaceholderTabDescriptors');
+    expect(tabsClient).toContain('processState: _appendMissingPlaceholderTabRoutes.appendMissingPlaceholderTabRoutes');
   });
 });
