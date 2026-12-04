@@ -2409,6 +2409,8 @@ describe('Home screen', () => {
 
       expect(openedId(tree)).toBe('post-1');
       expect(pane(tree).place).toBeNull();
+      // Under the sheet's scrim the feed is out of reach: its taps as before.
+      expect(listProps(tree).keyboardShouldPersistTaps).toBe('never');
       // The cards are handed nothing new on one pane.
       expect(card(tree, 0).commentsOpen).toBeUndefined();
       expect(card(tree, 0).onCommentControlRef).toBeUndefined();
@@ -2419,6 +2421,28 @@ describe('Home screen', () => {
       renderer.act(() => card(tree, 1).onComments());
       expect(openedId(tree)).toBeNull();
       expect(routerState.push).toHaveBeenCalledTimes(1);
+
+      renderer.act(() => tree.unmount());
+    });
+
+    it("lets a tap on the feed act while the thread beside it may hold the keyboard", () => {
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1')])];
+      const { tree } = renderHomeIn(WIDE);
+      expect(listProps(tree).keyboardShouldPersistTaps).toBe('never');
+
+      // The panel's composer can hold the keyboard with the feed in reach: a
+      // tap on a card, a chip or another post's comments acts, where the list
+      // would take it only to put the keyboard away.
+      renderer.act(() => card(tree, 0).onComments());
+      expect(listProps(tree).keyboardShouldPersistTaps).toBe('handled');
+      // Turned to one pane, the same thread as the sheet, over the feed: as before.
+      redraw(tree, { width: 800, height: 1280 });
+      expect(listProps(tree).keyboardShouldPersistTaps).toBe('never');
+      redraw(tree);
+      expect(listProps(tree).keyboardShouldPersistTaps).toBe('handled');
+      // Closed: as before.
+      renderer.act(() => card(tree, 0).onComments());
+      expect(listProps(tree).keyboardShouldPersistTaps).toBe('never');
 
       renderer.act(() => tree.unmount());
     });

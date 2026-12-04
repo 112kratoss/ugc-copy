@@ -1425,7 +1425,13 @@ export function HomeDashboard() {
     <View style={{ flex: 1, backgroundColor: theme.colors.background }} onTouchStart={keepSavedPageAtTouch}>
       <BookPullArea pull={pull}>
       <FlashList
-        keyboardShouldPersistTaps="never"
+        // With the thread beside the feed its composer can hold the keyboard
+        // while the feed is in reach: a tap on a card, a chip or another post's
+        // comments acts, where the list would take it to put the keyboard away
+        // (and would hold a touch on a player's controls, mobile-runtime.md).
+        // A tap on the feed's own ground still puts it away. Elsewhere the feed
+        // is under a sheet's scrim or holds no field: as it always was.
+        keyboardShouldPersistTaps={commentsBeside ? 'handled' : 'never'}
         // Deliberately not keyed by the lane. Remounting the list gave each
         // lane a true native origin (c9ed4a46a), but it threw away the header
         // with it: the shelf above the filters is a way into the creators, not
