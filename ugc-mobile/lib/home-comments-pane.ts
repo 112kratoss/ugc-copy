@@ -27,30 +27,47 @@ export function homeCommentsPlace(panes: HomePanes, topInset: number): HomeComme
   return { left: panes.railLeft, width: panes.railWidth, top: topInset + HOME_RAIL_TOP_GAP };
 }
 
-/** The feed as the open thread's rule reads it: how many pages the lane holds, and the posts Home draws from them. */
-export type HomeFeedSnapshot = { pageCount: number; postIds: readonly string[] };
+/**
+ * The feed as the open thread's rule reads it: which lane (its query key, which
+ * names the filter and whose feed it is), whether a read of it is under way,
+ * how many pages it holds, and the posts Home draws from them.
+ */
+export type HomeFeedSnapshot = { lane: string; reading: boolean; pageCount: number; postIds: readonly string[] };
 
-export function homeFeedSnapshot(pageCount: number | undefined, items: ReadonlyArray<{ id: string }>): HomeFeedSnapshot {
-  return { pageCount: pageCount ?? 0, postIds: items.map((item) => item.id) };
+export function homeFeedSnapshot(
+  laneKey: readonly unknown[],
+  reading: boolean,
+  pageCount: number | undefined,
+  items: ReadonlyArray<{ id: string }>,
+): HomeFeedSnapshot {
+  return { lane: JSON.stringify(laneKey), reading, pageCount: pageCount ?? 0, postIds: items.map((item) => item.id) };
 }
 
 /**
  * Whether the open thread's post left the feed's data: deleted or no longer
  * public, hidden, its creator blocked, or its media found gone. Each of those
  * takes posts out of the pages the lane holds, in place, and adds none
- * (`applyShowcaseFeedLaneChange`, Home's own removals). A refresh is not the
- * post leaving, though it may take the post from view: it trims the lane to its
- * first page and reads that page afresh, ranked anew, with posts it did not
- * hold (owner's brief: "Pull to refresh keeps it open unless the post is
- * gone"). Nor is another filter's lane, or a page loaded. A post the lane never
- * held, as a thread brought back from sign-in may be, never leaves it.
+ * (`applyShowcaseFeedLaneChange`, Home's own removals).
+ *
+ * A read's answer is not the post leaving, though it may leave the post out: a
+ * refresh trims the lane to its first page and reads that page afresh, ranked
+ * anew, which can come back as the same posts less some (owner's brief: "Pull
+ * to refresh keeps it open unless the post is gone"). A read always shows as
+ * under way at a render before its answer does, so a change after a snapshot
+ * taken while one was under way is read as its answer. Nor is another lane the
+ * post leaving, loading or read before (the cache answers a chip in the same
+ * render, empty or holding only posts this lane held), nor a page loaded. A
+ * post the lane never held, as a thread brought back from sign-in may be, never
+ * leaves it. A removal made while a read is under way is not seen, and the
+ * thread stays open: the side to be wrong on.
  */
 export function homeThreadPostLeftFeed(
   before: HomeFeedSnapshot | null,
   after: HomeFeedSnapshot,
   postId: string,
 ): boolean {
-  if (!before || before.pageCount !== after.pageCount) return false;
+  if (!before || before.lane !== after.lane || before.reading) return false;
+  if (before.pageCount !== after.pageCount) return false;
   if (!before.postIds.includes(postId) || after.postIds.includes(postId)) return false;
   const held = new Set(before.postIds);
   return after.postIds.every((id) => held.has(id));

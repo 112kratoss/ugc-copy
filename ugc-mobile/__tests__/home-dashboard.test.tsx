@@ -2467,10 +2467,50 @@ describe('Home screen', () => {
       redraw(tree);
       expect(openedId(tree)).toBe('post-3');
 
+      // A pull whose answer holds the same posts less some and none new, the
+      // thread's among those left out: a read's answer, not the post gone.
+      renderer.act(() => card(tree, 0).onComments());
+      expect(openedId(tree)).toBe('post-9');
+      queryState.isFetching = true;
+      redraw(tree);
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1')])];
+      queryState.isFetching = false;
+      redraw(tree);
+      expect(openedId(tree)).toBe('post-9');
+
       // The open post deleted, hidden or its creator blocked: out of the pages in place.
-      renderer.act(() => card(tree, 1).onComments());
+      renderer.act(() => card(tree, 0).onComments());
       expect(openedId(tree)).toBe('post-1');
-      queryState.pages = [page([mediaItem('post-9', 'delivery-9')])];
+      queryState.pages = [page([])];
+      redraw(tree);
+      expect(openedId(tree)).toBeNull();
+
+      renderer.act(() => tree.unmount());
+    });
+
+    it('stays through a lane switch to a lane already read, empty or holding only posts of this one', () => {
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1'), mediaItem('post-2', 'delivery-2')])];
+      const { tree } = renderHomeIn(WIDE);
+      renderer.act(() => card(tree, 1).onComments());
+      expect(openedId(tree)).toBe('post-2');
+
+      // A lane read before comes from the cache in the render the chip's press
+      // makes, with as many pages as this one.
+      const choose = (label: string, pages: typeof queryState.pages) => {
+        queryState.pages = pages;
+        const header = renderHeader(tree);
+        press(header, label);
+        renderer.act(() => header.unmount());
+      };
+      choose('Notes', [page([mediaItem('post-1', 'delivery-1')])]);
+      expect(openedId(tree)).toBe('post-2');
+      choose('Recipes', [page([])]);
+      expect(openedId(tree)).toBe('post-2');
+      choose('For You', [page([mediaItem('post-1', 'delivery-1'), mediaItem('post-2', 'delivery-2')])]);
+      expect(openedId(tree)).toBe('post-2');
+
+      // Within the lane, a removal still closes it.
+      queryState.pages = [page([mediaItem('post-1', 'delivery-1')])];
       redraw(tree);
       expect(openedId(tree)).toBeNull();
 

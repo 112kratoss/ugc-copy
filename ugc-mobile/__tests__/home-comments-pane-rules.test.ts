@@ -31,7 +31,13 @@ describe("the thread's place beside the feed", () => {
 });
 
 describe("the thread's post leaving the feed", () => {
-  const lane = (pageCount: number, ...postIds: string[]): HomeFeedSnapshot => ({ pageCount, postIds });
+  // Two lanes, as their query keys read: For You and Notes.
+  const FOR_YOU = '["showcase-feed",{"sort":"for-you"},"guest-1"]';
+  const NOTES = '["showcase-feed",{"sort":"for-you","category":"text"},"guest-1"]';
+  const lane = (pageCount: number, ...postIds: string[]): HomeFeedSnapshot => ({ lane: FOR_YOU, reading: false, pageCount, postIds });
+  const notes = (pageCount: number, ...postIds: string[]): HomeFeedSnapshot => ({ ...lane(pageCount, ...postIds), lane: NOTES });
+  // The same lane while a read of it is under way.
+  const reading = (snapshot: HomeFeedSnapshot): HomeFeedSnapshot => ({ ...snapshot, reading: true });
 
   it('reads a removal in place as the post gone: deleted, hidden, or its creator blocked', () => {
     // Deleted or hidden: the same pages, without it.
@@ -40,16 +46,26 @@ describe("the thread's post leaving the feed", () => {
     expect(homeThreadPostLeftFeed(lane(2, 'a', 'b', 'c', 'd'), lane(2, 'a', 'd'), 'b')).toBe(true);
     // The last post of the lane.
     expect(homeThreadPostLeftFeed(lane(1, 'b'), lane(1), 'b')).toBe(true);
+    // A read that starts with the removal: its answer cannot have come yet.
+    expect(homeThreadPostLeftFeed(lane(1, 'a', 'b'), reading(lane(1, 'a')), 'b')).toBe(true);
   });
 
   it('keeps the thread through a refresh, a lane switch and a page loaded', () => {
     // A refresh first trims the lane to its first page (`refreshFirstPage`)…
     expect(homeThreadPostLeftFeed(lane(3, 'a', 'b', 'c'), lane(1, 'a'), 'c')).toBe(false);
-    // …then the first page comes back ranked afresh, with posts it did not hold.
-    expect(homeThreadPostLeftFeed(lane(1, 'a', 'b'), lane(1, 'x', 'a'), 'b')).toBe(false);
-    // Another filter: another lane, loading or loaded.
-    expect(homeThreadPostLeftFeed(lane(2, 'a', 'b'), lane(0), 'b')).toBe(false);
-    expect(homeThreadPostLeftFeed(lane(2, 'a', 'b'), lane(2, 'x', 'y'), 'b')).toBe(false);
+    // …then the first page comes back ranked afresh, with posts it did not hold…
+    expect(homeThreadPostLeftFeed(reading(lane(1, 'a', 'b')), lane(1, 'x', 'a'), 'b')).toBe(false);
+    // …or with the same posts less some, and none new: what changes while a
+    // read is under way is its answer, not a removal.
+    expect(homeThreadPostLeftFeed(reading(lane(1, 'a', 'b')), lane(1, 'a'), 'b')).toBe(false);
+    expect(homeThreadPostLeftFeed(reading(lane(1, 'a', 'b')), lane(1), 'b')).toBe(false);
+    // Another filter: another lane, loading or loaded…
+    expect(homeThreadPostLeftFeed(lane(2, 'a', 'b'), notes(0), 'b')).toBe(false);
+    expect(homeThreadPostLeftFeed(lane(2, 'a', 'b'), notes(2, 'x', 'y'), 'b')).toBe(false);
+    // …or read before, which the cache answers in the same render as the chip:
+    // empty, or holding only posts this lane holds too.
+    expect(homeThreadPostLeftFeed(lane(1, 'a', 'b'), notes(1), 'b')).toBe(false);
+    expect(homeThreadPostLeftFeed(lane(1, 'a', 'b'), notes(1, 'a'), 'b')).toBe(false);
     // More of the lane.
     expect(homeThreadPostLeftFeed(lane(1, 'a', 'b'), lane(2, 'a', 'b', 'c'), 'b')).toBe(false);
   });
@@ -61,9 +77,15 @@ describe("the thread's post leaving the feed", () => {
     expect(homeThreadPostLeftFeed(null, lane(1), 'b')).toBe(false);
   });
 
-  it("takes the snapshot from the lane's pages and the posts Home draws from them", () => {
-    expect(homeFeedSnapshot(3, [{ id: 'a' }, { id: 'b' }])).toEqual({ pageCount: 3, postIds: ['a', 'b'] });
-    expect(homeFeedSnapshot(undefined, [])).toEqual({ pageCount: 0, postIds: [] });
+  it("takes the snapshot from the lane's key, whether it is being read, its pages and the posts Home draws from them", () => {
+    const key = ['showcase-feed', { sort: 'for-you' }, 'guest-1'] as const;
+    expect(homeFeedSnapshot(key, true, 3, [{ id: 'a' }, { id: 'b' }])).toEqual({
+      lane: FOR_YOU,
+      reading: true,
+      pageCount: 3,
+      postIds: ['a', 'b'],
+    });
+    expect(homeFeedSnapshot(key, false, undefined, [])).toEqual({ lane: FOR_YOU, reading: false, pageCount: 0, postIds: [] });
   });
 });
 

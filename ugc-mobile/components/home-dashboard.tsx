@@ -640,11 +640,12 @@ export function HomeDashboard() {
   }, [commentsPanel, tabSelected]);
 
   // The thread's post leaving the feed's data closes it beside the feed:
-  // deleted, hidden, its creator blocked. A refresh, which ranks the first
-  // page afresh, does not (`homeThreadPostLeftFeed`).
+  // deleted, hidden, its creator blocked. Another lane, a page loaded or a
+  // read's answer (a refresh ranks the first page afresh) does not
+  // (`homeThreadPostLeftFeed`).
   const feedSnapshot = useMemo(
-    () => homeFeedSnapshot(feedQuery.data?.pages.length, feedItems),
-    [feedItems, feedQuery.data?.pages.length],
+    () => homeFeedSnapshot(queryKey, feedQuery.isFetching, feedQuery.data?.pages.length, feedItems),
+    [feedItems, feedQuery.data?.pages.length, feedQuery.isFetching, queryKey],
   );
   const lastFeedSnapshotRef = useRef<HomeFeedSnapshot | null>(null);
   useEffect(() => {
