@@ -833,6 +833,92 @@ describe('Share link on a creation with no post', () => {
     expect(mocks.auth.api.publishGeneration).toHaveBeenCalledTimes(1);
   });
 
+  // The library's read took seconds on a device, with the menu closed and nothing on screen:
+  // the sheet opens as the publish answers, and the read goes on under it.
+  it('opens the share sheet before the library read answers, and asks for no second link meanwhile', async () => {
+    mocks.auth.api.publishGeneration.mockResolvedValueOnce(answer).mockResolvedValueOnce(answer);
+    mocks.share.mockResolvedValueOnce({ action: 'sharedAction' }).mockResolvedValueOnce({ action: 'sharedAction' });
+    let finishRead!: () => void;
+    vi.mocked(refreshViewerMediaCaches).mockReturnValueOnce(new Promise<undefined>((resolve) => {
+      finishRead = () => resolve(undefined);
+    }));
+    const onSourceRefresh = vi.fn();
+    const handlers = mountHandlers(creationItem({ postTitleSource: titleSource }), { onSourceRefresh });
+
+    handlers.handleAction('share-link');
+    await vi.waitFor(() => expect(mocks.share).toHaveBeenCalledTimes(1));
+    expect(refreshViewerMediaCaches).toHaveBeenCalledTimes(1);
+    expect(onSourceRefresh).not.toHaveBeenCalled();
+
+    // The card does not read posted yet: a second press makes no second post.
+    handlers.handleAction('share-link');
+    await Promise.resolve();
+    expect(mocks.auth.api.publishGeneration).toHaveBeenCalledTimes(1);
+
+    finishRead();
+    await vi.waitFor(() => expect(mocks.queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['profile', 'viewer-1'] }));
+    expect(onSourceRefresh).toHaveBeenCalledTimes(1);
+    // Both settled, the guard lets go.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    handlers.handleAction('share-link');
+    await vi.waitFor(() => expect(mocks.share).toHaveBeenCalledTimes(2));
+    expect(mocks.auth.api.publishGeneration).toHaveBeenCalledTimes(2);
+  });
+
+  it('a library read that fails still opens the sheet and throws nothing', async () => {
+    mocks.auth.api.publishGeneration.mockResolvedValueOnce(answer);
+    mocks.share.mockResolvedValueOnce({ action: 'sharedAction' });
+    vi.mocked(refreshViewerMediaCaches).mockRejectedValueOnce(new Error('Network request failed'));
+    mountHandlers(creationItem({ postTitleSource: titleSource })).handleAction('share-link');
+
+    await vi.waitFor(() => expect(mocks.share).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mocks.showErrorDialog).not.toHaveBeenCalled();
+  });
+
+  it('says it is waiting while the link is made, and stops saying so when it is made', async () => {
+    let settle!: (value: typeof answer) => void;
+    mocks.auth.api.publishGeneration.mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
+    mocks.share.mockResolvedValueOnce({ action: 'sharedAction' });
+    const onPending = vi.fn();
+    mountHandlers(creationItem({ postTitleSource: titleSource }), { onPending }).handleAction('share-link');
+
+    expect(onPending.mock.calls).toEqual([['share-link']]);
+    settle(answer);
+    await vi.waitFor(() => expect(mocks.share).toHaveBeenCalledTimes(1));
+    expect(onPending.mock.calls).toEqual([['share-link'], [null]]);
+    // Cleared as the publish answered, before the sheet opened.
+    expect(onPending.mock.invocationCallOrder[1]).toBeLessThan(mocks.share.mock.invocationCallOrder[0]);
+  });
+
+  it('stops saying it is waiting when no link could be made', async () => {
+    mocks.auth.api.publishGeneration.mockRejectedValueOnce(new Error('This creation cannot be shared.'));
+    const onPending = vi.fn();
+    mountHandlers(creationItem({ postTitleSource: titleSource }), { onPending }).handleAction('share-link');
+
+    await vi.waitFor(() => expect(mocks.showErrorDialog).toHaveBeenCalledTimes(1));
+    expect(onPending.mock.calls).toEqual([['share-link'], [null]]);
+  });
+
+  // The guard and the wait were let go only on the paths that returned: a share sheet that threw
+  // as it opened left Share link dead, and every card grey, until the screen was mounted again.
+  it('lets go of the wait and the guard when the share sheet cannot open', async () => {
+    mocks.auth.api.publishGeneration.mockResolvedValueOnce(answer).mockResolvedValueOnce(answer);
+    mocks.share
+      .mockImplementationOnce(() => { throw new Error('No share sheet.'); })
+      .mockResolvedValueOnce({ action: 'sharedAction' });
+    const onPending = vi.fn();
+    const handlers = mountHandlers(creationItem({ postTitleSource: titleSource }), { onPending });
+
+    handlers.handleAction('share-link');
+    await vi.waitFor(() => expect(mocks.share).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onPending.mock.calls).toEqual([['share-link'], [null]]);
+
+    handlers.handleAction('share-link');
+    await vi.waitFor(() => expect(mocks.share).toHaveBeenCalledTimes(2));
+  });
+
   it("says the server's reason when no link was made, and opens no share sheet", async () => {
     const refused = new Error('This creation cannot be shared.');
     mocks.auth.api.publishGeneration.mockRejectedValueOnce(refused);

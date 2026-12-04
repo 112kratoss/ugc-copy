@@ -9,7 +9,7 @@ import {
 } from '@/lib/backend-rate-limit';
 import { logBackendError, logBackendWarning } from '@/lib/backend-logger';
 import { removeQueuedPostMediaPublicCopies, syncPostMediaPublicCopies } from '@/lib/post-media-public-copies';
-import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE, type PostModerationMedia } from '@/lib/post-content-moderation';
+import { checkPostContent, postNeedsCover, POST_CONTENT_REFUSED_MESSAGE } from '@/lib/post-content-moderation';
 import {
   invalidateShowcaseFeedAndRefreshPostPages,
   invalidateShowcaseFeedCache,
@@ -214,17 +214,6 @@ type RestoreCheckRow = {
   description: string | null;
   body: string | null;
   prompt: string | null;
-  category: string | null;
-  output_url: string | null;
-};
-
-type RestoreMediaRow = {
-  media_kind: string | null;
-  storage_path: string | null;
-  display_storage_path: string | null;
-  preview_storage_path: string | null;
-  rendition_storage_path: string | null;
-  duration_seconds: number | null;
 };
 
 /** `refuse`, `true` (restore it private) or `false` (restore it as it was). */
@@ -238,7 +227,7 @@ async function restoredPostNeedsCover(
   if (checkContent === checkPostContent && !process.env.OPENAI_API_KEY?.trim()) return false;
   const { data } = await adminSupabase
     .from('posts')
-    .select('visibility, is_nsfw, title, description, body, prompt, category, output_url')
+    .select('visibility, is_nsfw, title, description, body, prompt')
     .eq('id', postId)
     .eq('user_id', ownerUserId)
     .maybeSingle();
@@ -246,32 +235,9 @@ async function restoredPostNeedsCover(
   if (!post || post.visibility === 'private') return false;
   // A mature post comes back covered already: its words are read for minors alone.
   const minorsOnly = post.is_nsfw === true;
-  let media: PostModerationMedia[] = [];
-  if (minorsOnly) {
-    media = [];
-  } else if (post.output_url) {
-    media = [{ storagePath: post.output_url, kind: post.category === 'image' ? 'image' : 'video' }];
-  } else {
-    const rows = await adminSupabase
-      .from('post_media')
-      .select('media_kind, storage_path, display_storage_path, preview_storage_path, rendition_storage_path, duration_seconds')
-      .eq('post_id', postId);
-    media = ((rows.data ?? []) as RestoreMediaRow[]).flatMap((row): PostModerationMedia[] => {
-      if (row.media_kind === 'image') {
-        const storagePath = row.display_storage_path ?? row.preview_storage_path ?? row.storage_path;
-        return storagePath ? [{ storagePath, kind: 'image' }] : [];
-      }
-      if (row.media_kind === 'video') {
-        const storagePath = row.rendition_storage_path ?? row.storage_path;
-        return storagePath ? [{ storagePath, kind: 'video' }] : [];
-      }
-      return [];
-    });
-  }
   const verdict = await checkContent({
     adminSupabase,
     texts: [post.title, post.description, post.body, post.prompt],
-    media,
     context: { postId, userId: ownerUserId },
     minorsOnly,
   });

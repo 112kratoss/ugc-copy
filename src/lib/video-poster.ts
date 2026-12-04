@@ -93,6 +93,9 @@ export async function createVideoPosterBufferFromFile(inputPath: string, sourceL
  * clean and turn sexual later, as Google Play's evidence video did at its third
  * second; OpenAI rated the grid of that video exactly as the frame alone (0.78),
  * and one picture per clip is one request, not nine. Null when no frame decodes.
+ *
+ * It has no caller since 2026-12-03: the post check reads a post's words only
+ * (owner: "remove it"). Kept for the day a clip is read again.
  */
 export const VIDEO_MODERATION_GRID_FRAMES = 9;
 const MODERATION_TILE = 341;

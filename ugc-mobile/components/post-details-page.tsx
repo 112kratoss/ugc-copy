@@ -547,14 +547,18 @@ export function PostDetailsPage({
             />
           ) : null}
           <View style={{ flexDirection: 'row', gap: 10 }}>
-            <SecondaryButton
-              disabled={!item.canSave}
-              label={item.isSaved ? 'Saved' : 'Save'}
-              icon={<SaveHeart saved={item.isSaved} size={appTheme.icon.sm} enabled={item.canSave} />}
-              loading={saveLoading}
-              onPress={() => onSave(item)}
-              style={{ flex: 1 }}
-            />
+            {/* A post shared by link takes no saves, so Save is left out as on every other surface
+                (an old save keeps `canSave`, so Saved still takes it back); the buttons left share
+                the row evenly, as they do without Comments. */}
+            {item.canSave ? (
+              <SecondaryButton
+                label={item.isSaved ? 'Saved' : 'Save'}
+                icon={<SaveHeart saved={item.isSaved} size={appTheme.icon.sm} />}
+                loading={saveLoading}
+                onPress={() => onSave(item)}
+                style={{ flex: 1 }}
+              />
+            ) : null}
             <SecondaryButton
               disabled={!item.canShare}
               label="Share"

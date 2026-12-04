@@ -730,26 +730,25 @@ export async function publishMediaTemplate(
     throw new MediaTemplateError('Run a successful test of this exact workflow revision before publishing.', 409, 'TEST_REQUIRED');
   }
 
-  // A template's example is shown to everyone on Templates, in the apps too
-  // (owner, 2026-11-30; `post-content-moderation`). One rated sexual, or that
-  // could not be read, is not published: a template has no mature cover.
-  const demoCheck = await (dependencies.checkContent ?? checkPostContent)({
+  // A template is shown to everyone on Templates, in the apps too (owner,
+  // 2026-11-30; `post-content-moderation`), and has no mature cover: one whose
+  // name or description is rated sexual, or could not be read, is not
+  // published. Its example picture or clip is not screened (owner, 2026-12-04:
+  // "no need of screening on templates for now"), as a post's is not.
+  const wordsCheck = await (dependencies.checkContent ?? checkPostContent)({
     adminSupabase: client,
     texts: [template.name, template.description],
-    media: testRun.result_url && (compiled.outputKind === 'image' || compiled.outputKind === 'video')
-      ? [{ storagePath: testRun.result_url, kind: compiled.outputKind }]
-      : [],
     context: { templateId: template.id, userId },
   });
-  if (demoCheck.minors) {
+  if (wordsCheck.minors) {
     logBackendError('post_content_moderation_minors', { templateId: template.id, userId });
     throw new MediaTemplateError(POST_CONTENT_REFUSED_MESSAGE, 400, 'TEMPLATE_CONTENT_REFUSED');
   }
-  if (demoCheck.sexual) {
-    throw new MediaTemplateError('This template’s example shows sexual content, so it can’t be published as a template.', 400, 'TEMPLATE_CONTENT_REFUSED');
+  if (wordsCheck.sexual) {
+    throw new MediaTemplateError('This template’s name or description reads as sexual content, so it can’t be published as a template.', 400, 'TEMPLATE_CONTENT_REFUSED');
   }
-  if (postNeedsCover(demoCheck)) {
-    throw new MediaTemplateError('We couldn’t check this template’s example. Try again in a moment.', 503, 'TEMPLATE_CONTENT_UNCHECKED');
+  if (postNeedsCover(wordsCheck)) {
+    throw new MediaTemplateError('We couldn’t check this template’s name and description. Try again in a moment.', 503, 'TEMPLATE_CONTENT_UNCHECKED');
   }
 
   const versionId = randomUUID();

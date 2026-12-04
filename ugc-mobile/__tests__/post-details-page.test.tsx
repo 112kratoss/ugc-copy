@@ -537,6 +537,27 @@ describe('PostDetailsPage', () => {
     expect(textValues(tree)).toContain('Image · 2 comments');
   });
 
+  // A post shared by link takes no saves: every other surface leaves Save out, and so does the page,
+  // rather than draw a dimmed button that answers nothing.
+  it('draws no Save on a post that takes none, and leaves Share live', () => {
+    const tree = render(page({ onComments: vi.fn(), item: showcaseItem({ canSave: false, canComment: false }) }));
+
+    expect(pressable(tree, 'Save')).toBeUndefined();
+    expect(pressable(tree, 'Saved')).toBeUndefined();
+    expect(tree.root.findAllByType('save-heart' as never)).toHaveLength(0);
+    expect(pressable(tree, 'Share')).toBeDefined();
+    expect(pressable(tree, 'Share').props.disabled).toBeFalsy();
+  });
+
+  it('keeps Saved on a post saved before it went link-only, so the save can be taken back', () => {
+    const onSave = vi.fn();
+    const item = showcaseItem({ canSave: true, isSaved: true, canComment: false });
+    const tree = render(page({ onSave, item }));
+
+    renderer.act(() => pressable(tree, 'Saved').props.onPress());
+    expect(onSave).toHaveBeenCalledWith(item);
+  });
+
   it('has no page-level primary for a locked paid post', () => {
     const tree = render(page({
       item: showcaseItem({ availableActions: ['save', 'comment', 'share', 'unlock-remix', 'view-details'] }),

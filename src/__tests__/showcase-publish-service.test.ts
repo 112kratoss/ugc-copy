@@ -506,9 +506,11 @@ describe('publishGenerationToShowcaseForRoute', () => {
       });
 
       expect(result).toMatchObject({ ok: true });
+      // Its words are what is read: the creation's file is not named to the check (2026-12-03).
       expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
-        media: [expect.objectContaining({ storagePath: madeAsGuest.output_url })],
+        texts: expect.arrayContaining([madeAsGuest.prompt]),
       }));
+      expect(checkPostContent).not.toHaveBeenCalledWith(expect.objectContaining({ media: expect.anything() }));
       expect(dependencies.publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
         post: expect.objectContaining({ is_nsfw: true, visibility: 'unlisted' }),
       }));
@@ -527,9 +529,11 @@ describe('publishGenerationToShowcaseForRoute', () => {
       });
 
       expect(result).toMatchObject({ ok: true });
+      // Its words are what is read: the creation's file is not named to the check (2026-12-03).
       expect(checkPostContent).toHaveBeenCalledWith(expect.objectContaining({
-        media: [expect.objectContaining({ storagePath: madeAsGuest.output_url })],
+        texts: expect.arrayContaining([madeAsGuest.prompt]),
       }));
+      expect(checkPostContent).not.toHaveBeenCalledWith(expect.objectContaining({ media: expect.anything() }));
       expect(dependencies.publishGenerationPostWithResourceBundleAtomically).toHaveBeenCalledWith(expect.objectContaining({
         post: expect.objectContaining({ is_nsfw: true }),
       }));
