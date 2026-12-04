@@ -128,17 +128,18 @@ export type ReportedKeyboardEvent = { endCoordinates: { height: number; screenY?
 /**
  * How much of the app's window an iOS keyboard covers, from React Native's event.
  *
- * React Native reports the keyboard's whole height and where its top is in the screen's
- * coordinates (`RCTKeyboardObserver`), never clipped to the window; Reanimated's tracker reports the
- * overlap with the window. On an iPhone, and an iPad app that fills the screen, the window ends
- * where the screen does and the two agree. An iPad window that stops above the screen's bottom
- * (Stage Manager, iPadOS 26's windows) is covered by less of the keyboard or none of it, and the
- * whole height lifted fields 300 to 400 pt over keys that covered nothing (REVIEW-1039, finding 6).
+ * React Native reports the keyboard's whole height, never clipped to the window, and where its top
+ * is in the window's coordinates: `RCTKeyboardObserver` converts the frame from the screen's,
+ * whatever the name `screenY` says. Reanimated's tracker reports the overlap with the window. On an
+ * iPhone, and an iPad app that fills the screen, the window ends where the screen does and the two
+ * agree. An iPad window that stops above the screen's bottom (Stage Manager, iPadOS 26's windows)
+ * is covered by less of the keyboard or none of it, and the whole height lifted fields 300 to 400 pt
+ * over keys that covered nothing (REVIEW-1039, finding 6).
  *
- * The window is taken to start at the screen's top, which React Native does not say: one placed
- * lower is covered by more than this, and the tracker, the larger of the two
- * (`resolveKeyboardHeight`), gives that. A keyboard or a window with no place reads whole.
- * Unproved on an iPad.
+ * The window's height less the keyboard's top is so the overlap wherever the window sits. On the
+ * iPad Air simulator (iPadOS 26.4, C7, 2026-12-05) it equalled the tracker's height in a window
+ * 90 pt below the screen's top, in one at the top and full screen: 217, 379 and 422 pt. A keyboard
+ * or a window with no place reads whole.
  */
 export function keyboardOverlapOfWindow(keyboard: { height: number; screenY?: number }, windowHeight: number | undefined) {
   if (keyboard.screenY === undefined || !windowHeight) return keyboard.height;

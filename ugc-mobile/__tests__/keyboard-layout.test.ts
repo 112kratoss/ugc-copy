@@ -158,8 +158,8 @@ describe('reported keyboard events', () => {
     expect(listen(undefined, false).heard).toEqual([]);
   });
 
-  // React Native reports an iOS keyboard's whole height in the screen's coordinates, never clipped
-  // to the app's window (REVIEW-1039, finding 6). Unproved on an iPad: these are the numbers alone.
+  // React Native reports an iOS keyboard's whole height, never clipped to the app's window, with its
+  // top in the window's coordinates (REVIEW-1039, finding 6). The last case is an iPad's measurement.
   describe('on iOS, a show clipped to the window', () => {
     // An iPad Pro 13-inch upright: a screen 1366 pt tall, the keyboard's top at 1018.
     const keyboard = { height: 348, screenY: 1018 };
@@ -197,6 +197,17 @@ describe('reported keyboard events', () => {
       const { listeners, heard } = listen(true, false, 900);
       listeners.get('keyboardDidShow')!({ endCoordinates: keyboard });
       expect(heard).toEqual(['show 348']);
+    });
+
+    // The iPad Air 11-inch simulator sideways (iPadOS 26.4, C7, 2026-12-05): a keyboard 422 pt tall
+    // with its top 398 pt down the screen. A window 525 pt tall placed 90 pt down read `screenY` 308,
+    // one 777 pt tall at the top read 398, and Reanimated's tracker said 217 and 379.
+    it('is the part over a window wherever the window sits, as the iPad reported it', () => {
+      const lower = listen(true, true, 525);
+      lower.listeners.get('keyboardDidShow')!({ endCoordinates: { height: 422, screenY: 308 } });
+      const atTop = listen(true, true, 777);
+      atTop.listeners.get('keyboardDidShow')!({ endCoordinates: { height: 422, screenY: 398 } });
+      expect([...lower.heard, ...atTop.heard]).toEqual(['show 217', 'show 379']);
     });
   });
 
