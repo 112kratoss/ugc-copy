@@ -38,7 +38,9 @@ const mediaCreationState = vi.hoisted(() => ({
   props: null as Record<string, unknown> | null,
 }));
 
-const navigationState = vi.hoisted(() => ({ dispatch: vi.fn(), prevent: vi.fn() }));
+// The route's `focus` listener (REVIEW-1039-DELTA, note 4) runs on the router's own core in
+// `create-tool-leave-guard.test.tsx`; here it only has to subscribe.
+const navigationState = vi.hoisted(() => ({ dispatch: vi.fn(), prevent: vi.fn(), addListener: vi.fn(() => () => undefined) }));
 // The community-rules gate has its own tests (content-policy-gate.test.tsx);
 // here it passes straight through to the screen under test, unless a case puts
 // the rules in front of it (a first run).
@@ -58,7 +60,7 @@ vi.mock('@/components/ai-data-consent-on-open', () => ({
 }));
 
 vi.mock('@/lib/navigation-hooks', () => ({
-  useNavigation: () => ({ dispatch: navigationState.dispatch }),
+  useNavigation: () => ({ dispatch: navigationState.dispatch, addListener: navigationState.addListener }),
   usePreventRemove: navigationState.prevent,
   useRoute: () => ({ key: 'create-1', name: 'create/[tool]', params: routeState.params }),
 }));

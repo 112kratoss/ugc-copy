@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { usePreventRemove, useRoute } from '@/lib/navigation-hooks';
+import { useNavigation, usePreventRemove, useRoute } from '@/lib/navigation-hooks';
 import { router, Stack } from 'expo-router';
 
 import { AiDataConsentOnOpen } from '@/components/ai-data-consent-on-open';
@@ -30,6 +30,7 @@ export default function CreateToolScreen() {
   // once. expo-router's `useLocalSearchParams` decodes them again, which turned each valid %XX in
   // a prompt, a source title or a poster URL into another character ("50%50" read "50P").
   const route = useRoute();
+  const navigation = useNavigation();
   const params = (route.params ?? {}) as {
     tool?: string | string[];
     prompt?: string | string[];
@@ -63,6 +64,13 @@ export default function CreateToolScreen() {
       repeat();
     });
   });
+  // The action a save let go can still be stopped by another screen's guard when it removes that
+  // screen too: on a wide Android window a rail press beside the profile editor, over the composer
+  // over this creator, pops all three at once, and the router asks every guard it meets. Kept
+  // editing there, this route stays with its guard off. It guards again once it is in front, so
+  // its next Back saves what was typed since; while that screen still stands over it, its Discard
+  // sends the action again and this route goes with it, saved once (REVIEW-1039-DELTA, note 4).
+  useEffect(() => navigation.addListener('focus', () => setLeaving(false)), [navigation]);
   // A Remix tap opens this route before its start is answered. The creator follows the
   // answer, but on a first run the community rules stand in front of it and it is not
   // open: a refused start then sat under its dialog, and an unlock sheet opened under

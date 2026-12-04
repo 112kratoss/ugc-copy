@@ -74,8 +74,11 @@ const {
   createNavigatorFactory,
   RemovalPreventionProvider,
   RoutingQueueProvider,
+  StackActions,
   StackRouter,
+  useNavigation,
   useNavigationBuilder,
+  usePreventRemove,
 } = routerCore();
 
 // A stack that keeps every screen mounted, as the app's native stack keeps the ones under the top.
@@ -91,6 +94,26 @@ const RootStack = createNavigatorFactory(StackNavigator)();
 const Home = () => null;
 const Elsewhere = () => null;
 
+/**
+ * A screen over the creator with a draft of its own, as the composer the creator pushes has: its
+ * guard stops every action that would remove it and asks, and waits for the test's answer. Discard
+ * drops the guard and sends the stopped action again on the next turn, as `app/post/new.tsx` does.
+ */
+const above = { stopped: [] as object[], keepEditing: null as (() => void) | null, discard: null as (() => void) | null };
+function GuardedAbove() {
+  const navigation = useNavigation();
+  const [guarding, setGuarding] = React.useState(true);
+  usePreventRemove(guarding, ({ data }) => {
+    above.stopped.push(data.action);
+  });
+  above.keepEditing = () => setGuarding(false);
+  above.discard = () => {
+    setGuarding(false);
+    setTimeout(() => navigation.dispatch(above.stopped[0] as Parameters<typeof navigation.dispatch>[0]), 0);
+  };
+  return null;
+}
+
 // Expo Router 58 seeds every mounted navigator's state before it draws them.
 const SEEDED_STATE = {
   stale: false as const,
@@ -98,7 +121,7 @@ const SEEDED_STATE = {
   key: 'root-stack',
   index: 0,
   routeKeySeq: 1,
-  routeNames: ['home', 'create/[tool]', 'elsewhere'],
+  routeNames: ['home', 'create/[tool]', 'elsewhere', 'above'],
   routes: [{ key: 'home-1', name: 'home' }],
 };
 
@@ -117,6 +140,7 @@ function openCreator(params: Record<string, string>) {
               <RootStack.Screen name="home" component={Home} />
               <RootStack.Screen name="create/[tool]" component={CreateToolScreen} />
               <RootStack.Screen name="elsewhere" component={Elsewhere} />
+              <RootStack.Screen name="above" component={GuardedAbove} />
             </RootStack.Navigator>
           </BaseNavigationContainer>
         </RemovalPreventionProvider>
@@ -124,7 +148,12 @@ function openCreator(params: Record<string, string>) {
     );
   });
   renderer.act(() => navigation.navigate('create/[tool]', params));
-  return { routes: () => navigation.getRootState().routes.map((route) => route.name), back: () => navigation.goBack() };
+  return {
+    routes: () => navigation.getRootState().routes.map((route) => route.name),
+    back: () => navigation.goBack(),
+    open: (name: string) => navigation.navigate(name),
+    dispatch: (action: object) => navigation.dispatch(action as Parameters<typeof navigation.dispatch>[0]),
+  };
 }
 
 /** Something typed: the creator says it has an edit to lose, and hands the route its save. */
@@ -161,6 +190,9 @@ describe('the creator route leaves after one save, on Expo Router 58', () => {
   beforeEach(() => {
     creator.props = null;
     app.replacedWith = [];
+    above.stopped = [];
+    above.keepEditing = null;
+    above.discard = null;
     warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
   afterEach(() => {
@@ -252,5 +284,54 @@ describe('the creator route leaves after one save, on Expo Router 58', () => {
     expect(app.replacedWith).toEqual(['/create/video?prompt=Another%20start']);
     expect(save).toHaveBeenCalledOnce();
     expect(creatorRoute.routes()).toEqual(['home', 'elsewhere']);
+  });
+
+  // One action can remove the creator and a guarded screen over it: on a wide Android window the
+  // rail stands beside the profile editor the composer pushes, and a tab press pops the editor, the
+  // composer and the creator at once (`goToTab` in `components/pushed-screen-shell.tsx`, a pop to
+  // the tabs). Router 58 asks every guard that action meets. The creator saves and lets go; the
+  // composer stops the same action again (REVIEW-1039-DELTA, note 4).
+  it('guards again once it is in front, after another guard stopped the action its save let go', async () => {
+    const creatorRoute = openCreator({ tool: 'image' });
+    const save = vi.fn(async () => true);
+    edit(save);
+    renderer.act(() => creatorRoute.open('above'));
+
+    renderer.act(() => creatorRoute.dispatch(StackActions.popTo('home')));
+    await settle();
+    expect(save).toHaveBeenCalledOnce();
+    expect(above.stopped.length).toBeGreaterThan(0);
+    expect(creatorRoute.routes()).toEqual(['home', 'create/[tool]', 'above']);
+
+    // Keep editing there; later its own Back once its draft is gone: the creator is in front again.
+    renderer.act(() => above.keepEditing!());
+    renderer.act(() => creatorRoute.back());
+    await settle();
+    expect(creatorRoute.routes()).toEqual(['home', 'create/[tool]']);
+
+    // What was typed since is saved on the next Back too, before the creator leaves.
+    renderer.act(() => creatorRoute.back());
+    await settle();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(creatorRoute.routes()).toEqual(['home']);
+  });
+
+  // The other answer to the same press: Discard there sends the stopped action again, and the creator
+  // goes with it after its one save. A guard back on before the creator is in front would stop it
+  // and save a second time.
+  it("leaves with the other screen's Discard, after one save", async () => {
+    const creatorRoute = openCreator({ tool: 'image' });
+    const save = vi.fn(async () => true);
+    edit(save);
+    renderer.act(() => creatorRoute.open('above'));
+
+    renderer.act(() => creatorRoute.dispatch(StackActions.popTo('home')));
+    await settle();
+    expect(save).toHaveBeenCalledOnce();
+
+    renderer.act(() => above.discard!());
+    await settle();
+    expect(save).toHaveBeenCalledOnce();
+    expect(creatorRoute.routes()).toEqual(['home']);
   });
 });
