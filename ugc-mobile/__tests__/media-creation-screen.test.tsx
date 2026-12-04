@@ -66,6 +66,10 @@ const authState = vi.hoisted(() => ({
     createSeedanceAsset: vi.fn(),
     getSeedanceAsset: vi.fn(),
     reportGeneration: vi.fn(),
+    // The result pane's publish card on a two-pane window: the creation, the account's name, the post.
+    getGenerationDetails: vi.fn(),
+    getProfile: vi.fn(),
+    publishGeneration: vi.fn(),
   },
 }));
 
@@ -165,6 +169,9 @@ vi.mock('react-native', () => ({
         this.value = next;
       }
 
+      // A switch row (`ToggleRow`, on the result pane's publish card) stops its thumb before moving it.
+      stopAnimation() {}
+
       interpolate(config: unknown) {
         return { interpolate: config };
       }
@@ -240,6 +247,9 @@ vi.mock('lucide-react-native', () => ({
   ChevronDown: (props: MockProps) => React.createElement('chevron-down-icon', props),
   ChevronRight: (props: MockProps) => React.createElement('chevron-right-icon', props),
   Expand: (props: MockProps) => React.createElement('expand-icon', props),
+  Globe2: (props: MockProps) => React.createElement('globe-icon', props),
+  ImageIcon: (props: MockProps) => React.createElement('image-icon', props),
+  Music: (props: MockProps) => React.createElement('music-icon', props),
   GripHorizontal: (props: MockProps) => React.createElement('grip-horizontal-icon', props),
   Image: (props: MockProps) => React.createElement('image-icon', props),
   Layers: (props: MockProps) => React.createElement('layers-icon', props),
@@ -342,7 +352,12 @@ import productionMotion from '../../contracts/production-motion-descriptors-v1.j
 import { parseModelCatalogDetail } from '../lib/generation-model-catalog';
 import { forgetQuotedCosts } from '../lib/quote-memo';
 import { KeyboardAvoidingArea } from '../components/keyboard-aware';
-import { createResultMediaHeight } from '../lib/create-pane-layout';
+import { createResultMediaHeight, createResultMediaHeightOverCard } from '../lib/create-pane-layout';
+import { startCreationCardDraft } from '../lib/creation-publish-card';
+import { PostVisibilitySheet } from '../components/post-visibility-sheet';
+import { screenFocus } from './mocks/react-navigation-native';
+import { buildPublishGenerationPostPayload } from '../lib/post-new-view-model';
+import type { GenerationListItem } from '../lib/types';
 import { readableColumnInset } from '../lib/readable-column';
 
 const referenceModeIs = (value: 'frames' | 'elements') => [{ source: 'setting' as const, key: 'referenceMode', operator: 'equals' as const, value }];
@@ -621,6 +636,13 @@ beforeEach(() => {
   // case says otherwise the post cannot be read, so the row stays the plain one.
   testQueryClient.removeQueries({ queryKey: ['showcase-post'] });
   authState.api.getShowcasePost.mockReset().mockRejectedValue(new ApiError('Post not found.', 404));
+  // The publish card of a two-pane window reads the creation and the profile. Unless a case says
+  // otherwise the creation cannot be read, so the pane keeps Post to feed.
+  testQueryClient.removeQueries({ queryKey: ['post-new-generations'] });
+  testQueryClient.removeQueries({ queryKey: ['profile'] });
+  authState.api.getGenerationDetails.mockReset().mockRejectedValue(new ApiError('Creation not found.', 404));
+  authState.api.getProfile.mockReset().mockResolvedValue({ id: 'user-123', username: 'creator', displayName: 'Creator' });
+  authState.api.publishGeneration.mockReset();
   windowState.fontScale = 1;
   windowState.width = 390;
   windowState.height = 844;
@@ -6051,7 +6073,7 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       expect(authState.api.startGeneration).toHaveBeenCalledTimes(1);
     });
 
-    it('keeps the result in the pane with its actions, and Generate ready for the next run', async () => {
+    it('keeps the result in the pane with its actions, and Generate ready for the next run, where the creation cannot be read for a card', async () => {
       vi.useFakeTimers();
       setWindow(1280, 800);
       authState.api.startGeneration.mockResolvedValue({
@@ -6070,10 +6092,14 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
       await renderer.act(async () => {
         await findPressableByText(tree!.root, 'Generate · 8 credits').props.onPress();
       });
+      // The card's read of the creation fails, and the pane is as it was before the card.
+      await renderer.act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(authState.api.getGenerationDetails).toHaveBeenCalledWith('gen-pane');
 
       expect(workspace(tree!)).toHaveLength(0);
       const result = pane(tree!)[0];
       expect(collectText(result)).toContain('Your image');
+      expect(result.findAllByProps({ testID: 'creation-publish-card' }, { deep: false })).toHaveLength(0);
       // As tall as the pane shows it with Post to feed under it: 800 tall, the page 32 down, 24 at the foot.
       expect(result.find((node) => String(node.type) === 'media-preview').props).toMatchObject({
         url: 'https://cdn.example.com/pane.png',
@@ -6095,6 +6121,482 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         findPressableByText(result, 'Post to feed').props.onPress();
       });
       expect(routerState.push).toHaveBeenCalledWith({ pathname: '/post/new', params: { generationId: 'gen-pane' } });
+    });
+
+    // W5 of the large-screen plan (owner, 2026-12-03: "Yes, option (b)"): a finished run offers its
+    // post on a card in the result pane, sent by the composer's own call.
+    describe('the publish card of a finished run', () => {
+      const creation = (overrides: Partial<GenerationListItem> = {}): GenerationListItem => ({
+        id: 'gen-pane',
+        output_url: 'https://cdn.example.com/pane.png',
+        status: 'succeeded',
+        created_at: '2026-12-03T10:00:00.000Z',
+        completed_at: '2026-12-03T10:01:00.000Z',
+        model: 'nano-banana-2',
+        category: 'image',
+        prompt: 'Keep this product prompt.',
+        ...overrides,
+      });
+      const byTestId = (root: renderer.ReactTestInstance, testID: string) => root.findAllByProps({ testID }, { deep: false });
+      const settle = async () => {
+        for (let turn = 0; turn < 3; turn += 1) {
+          await renderer.act(async () => { await vi.advanceTimersByTimeAsync(50); });
+        }
+      };
+      // A device store that remembers, so a late write or clear of the card's would show.
+      const rememberingStore = () => {
+        const stored = new Map<string, string>();
+        draftStorage.getItem.mockImplementation(async (key: string) => stored.get(key) ?? null);
+        draftStorage.setItem.mockImplementation(async (key: string, value: string) => { stored.set(key, value); });
+        draftStorage.removeItem.mockImplementation(async (key: string) => { stored.delete(key); });
+        return stored;
+      };
+      const titleField = (root: renderer.ReactTestInstance) => root.find((node) => String(node.type) === 'textinput' && node.props.accessibilityLabel === 'Title, required');
+      const alreadyPosted = (answer: { visibility: string; showcasePath: string | null }) => new ApiError(
+        'This creation already has a post. Open the post to change who can see it.',
+        409,
+        { code: 'CREATION_ALREADY_POSTED', postId: 'post-9', ...answer },
+      );
+      afterEach(() => { screenFocus.reset(); });
+      const finishRun = async (read: GenerationListItem | null, outputs?: string[]) => {
+        vi.useFakeTimers();
+        authState.api.startGeneration.mockResolvedValue({
+          success: true,
+          predictionId: 'prediction-pane',
+          generationId: 'gen-pane',
+          status: 'processing',
+          remainingCredits: 980,
+        });
+        authState.api.getImageGeneration.mockResolvedValue({ status: 'succeeded', output: 'https://cdn.example.com/pane.png', ...(outputs ? { outputs } : {}) });
+        if (read) authState.api.getGenerationDetails.mockResolvedValue(read);
+        let tree: renderer.ReactTestRenderer | undefined;
+        renderer.act(() => {
+          tree = renderer.create(<MediaCreationScreen initialTool="image" />);
+        });
+        await typePrompt(tree!, 'Keep this product prompt.');
+        await renderer.act(async () => {
+          await findPressableByText(tree!.root, 'Generate · 8 credits').props.onPress();
+        });
+        await settle();
+        return tree!;
+      };
+      const labels = (root: renderer.ReactTestInstance, type: typeof PrimaryButton) => root.findAll((node) => node.type === type).map((node) => node.props.label);
+
+      it('stands beside a tall result in place of Post to feed and Share, on the draft the composer would open on', async () => {
+        setWindow(1280, 800);
+        const tree = await finishRun(creation());
+        const result = pane(tree)[0];
+
+        expect(byTestId(result, 'create-result-beside-card')).toHaveLength(1);
+        expect(byTestId(result, 'creation-publish-card-footer')).toHaveLength(0);
+        const card = byTestId(result, 'creation-publish-card')[0];
+        expect(collectText(card)).toContain('Post it to the feed');
+        expect(collectText(card)).toContain('Posting as Creator · @creator');
+        expect(collectText(card)).toContain('Free recipe');
+        const title = card.find((node) => String(node.type) === 'textinput' && node.props.accessibilityLabel === 'Title, required');
+        expect(title.props.value).toBe(startCreationCardDraft(creation()).title);
+        expect(title.props.value).not.toBe('');
+        expect(labels(result, PrimaryButton)).toEqual(['Publish public']);
+        expect(labels(result, SecondaryButton)).toEqual([
+          'Public',
+          'More options',
+          'Generate again · 8 credits',
+          'Open Alerts',
+          'Report AI output',
+        ]);
+        expect(collectText(result)).not.toContain('Post to feed');
+        expect(workspace(tree)).toHaveLength(0);
+      });
+
+      it('sends the composer’s own request, never over a post made elsewhere, and holds every Generate until the post is made', async () => {
+        setWindow(1280, 800);
+        let answer: (value: unknown) => void = () => undefined;
+        authState.api.publishGeneration.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+        const tree = await finishRun(creation());
+
+        renderer.act(() => { byTestId(pane(tree)[0], 'creation-publish-card-publish')[0].props.onPress(); });
+        await settle();
+        expect(authState.api.publishGeneration).toHaveBeenCalledTimes(1);
+        expect(authState.api.publishGeneration).toHaveBeenCalledWith({
+          ...buildPublishGenerationPostPayload(creation(), startCreationCardDraft(creation())),
+          onlyIfUnposted: true,
+        });
+        // No run starts under a post on its way, from the bar or from the pane.
+        expect(barAction(tree).props.disabled).toBe(true);
+        const again = pane(tree)[0].find((node) => node.type === SecondaryButton && node.props.label === 'Generate again · 8 credits');
+        expect(again.props.disabled).toBe(true);
+        renderer.act(() => { barAction(tree).props.onPress?.(); });
+        expect(authState.api.startGeneration).toHaveBeenCalledTimes(1);
+
+        await renderer.act(async () => {
+          answer({ success: true, postId: 'post-1', visibility: 'public' });
+          await vi.advanceTimersByTimeAsync(50);
+        });
+        await settle();
+        const posted = byTestId(pane(tree)[0], 'creation-publish-card-posted')[0];
+        expect(collectText(posted)).toContain('Posted to the feed');
+        expect(collectText(posted)).toContain('Your post is now live in your profile.');
+        // Said to VoiceOver as well as TalkBack: a live region is Android's alone.
+        expect(announcementState.announce).toHaveBeenCalledWith('Posted to the feed');
+        expect(announcementState.announce.mock.calls.filter(([said]) => said === 'Posted to the feed')).toHaveLength(1);
+        // Not said a second time by a live region around the heading (TalkBack would read both).
+        expect(posted.findAll((node) => node.props.accessibilityLiveRegion !== undefined && collectText(node).includes('Posted to the feed'))).toHaveLength(0);
+        expect(byTestId(pane(tree)[0], 'creation-publish-card-publish')).toHaveLength(0);
+        expect(barAction(tree).props.disabled).toBe(false);
+        renderer.act(() => { findPressableByText(posted, 'View your post').props.onPress(); });
+        expect(routerState.push).toHaveBeenCalledWith('/showcase/post-1');
+      });
+
+      it('shows the post a creation was given elsewhere while the card stood open, and writes over nothing', async () => {
+        setWindow(1280, 800);
+        authState.api.publishGeneration.mockRejectedValue(alreadyPosted({ visibility: 'public', showcasePath: '/showcase/post-9' }));
+        const tree = await finishRun(creation());
+
+        renderer.act(() => { byTestId(pane(tree)[0], 'creation-publish-card-publish')[0].props.onPress(); });
+        await settle();
+        const posted = byTestId(pane(tree)[0], 'creation-publish-card-posted')[0];
+        renderer.act(() => { findPressableByText(posted, 'View your post').props.onPress(); });
+        expect(routerState.push).toHaveBeenCalledWith('/showcase/post-9');
+        expect(authState.api.publishGeneration).toHaveBeenCalledTimes(1);
+      });
+
+      // The post that is there is the one described, whatever this card's draft said (a publish
+      // whose answer was lost, then a try with another choice).
+      it('never offers the link of a private post the creation already has, though the draft said Public', async () => {
+        setWindow(1280, 800);
+        authState.api.publishGeneration.mockRejectedValue(alreadyPosted({ visibility: 'private', showcasePath: null }));
+        const tree = await finishRun(creation());
+
+        renderer.act(() => { byTestId(pane(tree)[0], 'creation-publish-card-publish')[0].props.onPress(); });
+        await settle();
+        const posted = byTestId(pane(tree)[0], 'creation-publish-card-posted')[0];
+        expect(collectText(posted)).toContain('Saved as a private post');
+        expect(collectText(posted)).not.toContain('Posted to the feed');
+        expect(labels(posted, SecondaryButton)).not.toContain('Share the link');
+        expect(labels(posted, PrimaryButton)).toEqual(['View your post']);
+      });
+
+      it('says a public post the creation already has is public, though the draft said Private', async () => {
+        setWindow(1280, 800);
+        authState.api.publishGeneration.mockRejectedValue(alreadyPosted({ visibility: 'public', showcasePath: '/showcase/post-9' }));
+        const tree = await finishRun(creation());
+        renderer.act(() => { pane(tree)[0].findByType(PostVisibilitySheet).props.onChange('private'); });
+        expect(byTestId(pane(tree)[0], 'creation-publish-card-publish')[0].props.label).toBe('Save private');
+
+        renderer.act(() => { byTestId(pane(tree)[0], 'creation-publish-card-publish')[0].props.onPress(); });
+        await settle();
+        const posted = byTestId(pane(tree)[0], 'creation-publish-card-posted')[0];
+        expect(collectText(posted)).toContain('Posted to the feed');
+        expect(collectText(posted)).not.toContain('Saved as a private post');
+        expect(labels(posted, SecondaryButton)).toContain('Share the link');
+      });
+
+      it('offers no link for a post that is not on show: archived, or held for review', async () => {
+        setWindow(1280, 800);
+        authState.api.publishGeneration.mockRejectedValue(alreadyPosted({ visibility: 'public', showcasePath: null }));
+        const tree = await finishRun(creation());
+
+        renderer.act(() => { byTestId(pane(tree)[0], 'creation-publish-card-publish')[0].props.onPress(); });
+        await settle();
+        const posted = byTestId(pane(tree)[0], 'creation-publish-card-posted')[0];
+        expect(collectText(posted)).toContain('This creation already has a post');
+        expect(collectText(posted)).not.toContain('Posted to the feed');
+        expect(labels(posted, SecondaryButton)).not.toContain('Share the link');
+      });
+
+      it('does not say a publish whose answer never came was refused: it looks for the post, and offers another try', async () => {
+        setWindow(1280, 800);
+        const timedOut = new ApiError('The request timed out.', 0, { timedOut: true });
+        authState.api.publishGeneration.mockRejectedValueOnce(timedOut);
+        const tree = await finishRun(creation());
+        authState.api.getGenerationDetails.mockClear();
+
+        renderer.act(() => { byTestId(pane(tree)[0], 'creation-publish-card-publish')[0].props.onPress(); });
+        await settle();
+        // The creation is read again: it has no post, so nothing is claimed either way.
+        expect(authState.api.getGenerationDetails).toHaveBeenCalledWith('gen-pane');
+        const card = byTestId(pane(tree)[0], 'creation-publish-card')[0];
+        expect(collectText(card)).toContain('We could not confirm this post');
+        expect(collectText(card)).not.toContain('This post was not published');
+        const retry = byTestId(card, 'creation-publish-card-publish')[0];
+        expect(retry.props.label).toBe('Try again');
+        expect(retry.props.disabled).toBe(false);
+
+        // The try after it is the same request, which the server never writes over a post.
+        authState.api.publishGeneration.mockResolvedValue({ success: true, postId: 'post-2', visibility: 'public' });
+        renderer.act(() => { retry.props.onPress(); });
+        await settle();
+        expect(authState.api.publishGeneration).toHaveBeenCalledTimes(2);
+        expect(authState.api.publishGeneration.mock.calls[1][0]).toMatchObject({ onlyIfUnposted: true });
+        expect(byTestId(pane(tree)[0], 'creation-publish-card-posted')).toHaveLength(1);
+      });
+
+      it('shows the post a timed-out publish did make, as it is stored', async () => {
+        setWindow(1280, 800);
+        authState.api.publishGeneration.mockRejectedValue(new ApiError('The request timed out.', 0, { timedOut: true }));
+        const tree = await finishRun(creation());
+        authState.api.getGenerationDetails.mockResolvedValue(creation({ linked_post_id: 'post-3', linked_post_visibility: 'public' }));
+
+        renderer.act(() => { byTestId(pane(tree)[0], 'creation-publish-card-publish')[0].props.onPress(); });
+        await settle();
+        const posted = byTestId(pane(tree)[0], 'creation-publish-card-posted')[0];
+        expect(collectText(posted)).toContain('Posted to the feed');
+        expect(collectText(pane(tree)[0])).not.toContain('We could not confirm this post');
+        expect(authState.api.publishGeneration).toHaveBeenCalledTimes(1);
+        renderer.act(() => { findPressableByText(posted, 'View your post').props.onPress(); });
+        expect(routerState.push).toHaveBeenCalledWith('/showcase/post-3');
+      });
+
+      it('says why a public post cannot be sent when the profile cannot be read, and reads it again on Try again', async () => {
+        setWindow(1280, 800);
+        authState.api.getProfile.mockRejectedValue(new ApiError('Network request failed.', 0));
+        const tree = await finishRun(creation());
+        const result = () => pane(tree)[0];
+
+        expect(byTestId(result(), 'creation-publish-card-publish')).toHaveLength(0);
+        expect(collectText(result())).toContain('Your profile could not be loaded, so this cannot be published publicly yet.');
+        const again = byTestId(result(), 'creation-publish-card-retry-profile')[0];
+        expect(again.props.label).toBe('Try again');
+
+        authState.api.getProfile.mockResolvedValue({ id: 'user-123', username: 'creator', displayName: 'Creator' });
+        renderer.act(() => { again.props.onPress(); });
+        await settle();
+        expect(byTestId(result(), 'creation-publish-card-retry-profile')).toHaveLength(0);
+        const publish = byTestId(result(), 'creation-publish-card-publish')[0];
+        expect(publish.props.label).toBe('Publish public');
+        expect(publish.props.disabled).toBe(false);
+      });
+
+      it('keeps a private post within reach when the profile cannot be read: no name goes out with it', async () => {
+        setWindow(1280, 800);
+        authState.api.getProfile.mockRejectedValue(new ApiError('Network request failed.', 0));
+        const tree = await finishRun(creation());
+
+        renderer.act(() => { pane(tree)[0].findByType(PostVisibilitySheet).props.onChange('private'); });
+        const publish = byTestId(pane(tree)[0], 'creation-publish-card-publish')[0];
+        expect(publish.props.label).toBe('Save private');
+        expect(publish.props.disabled).toBe(false);
+      });
+
+      it('offers no price: the card has one field, and a recipe is priced in the composer', async () => {
+        setWindow(1280, 800);
+        const tree = await finishRun(creation());
+        const card = byTestId(pane(tree)[0], 'creation-publish-card')[0];
+
+        expect(card.findAll((node) => String(node.type) === 'textinput').map((node) => node.props.accessibilityLabel)).toEqual(['Title, required']);
+        const words = collectText(card).join(' ');
+        expect(words).toContain('Free recipe');
+        expect(words).not.toMatch(/price|tokens|\$|₹/i);
+        expect(card.findAll((node) => /price/i.test(String(node.props.accessibilityLabel ?? '')))).toHaveLength(0);
+        const more = card.find((node) => node.type === SecondaryButton && node.props.label === 'More options');
+        expect(more.props.accessibilityHint).toContain('its price');
+      });
+
+      describe('when another screen comes over it and goes', () => {
+        const draftsOf = (stored: Map<string, string>) => [...stored.values()].join('\n');
+
+        it('keeps what is typed the moment the screen is left, ahead of its own delay', async () => {
+          setWindow(1280, 800);
+          const stored = rememberingStore();
+          const tree = await finishRun(creation());
+
+          renderer.act(() => { titleField(pane(tree)[0]).props.onChangeText('Typed, then left at once'); });
+          expect(draftsOf(stored)).not.toContain('Typed, then left at once');
+          await renderer.act(async () => {
+            screenFocus.blur();
+            await vi.advanceTimersByTimeAsync(0);
+          });
+          expect(draftsOf(stored)).toContain('Typed, then left at once');
+        });
+
+        it('opens again on the draft as the composer left it', async () => {
+          setWindow(1280, 800);
+          const stored = rememberingStore();
+          const tree = await finishRun(creation());
+          renderer.act(() => { titleField(pane(tree)[0]).props.onChangeText('Typed on the card'); });
+          await renderer.act(async () => { await vi.advanceTimersByTimeAsync(700); });
+          const key = 'magicbooklet.post.drafts.v1';
+          expect(stored.get(key)).toContain('Typed on the card');
+
+          await renderer.act(async () => {
+            screenFocus.blur();
+            await vi.advanceTimersByTimeAsync(0);
+          });
+          // The composer, over the creator, changes the kept draft.
+          stored.set(key, stored.get(key)!.replace('Typed on the card', 'Changed in the composer'));
+          await renderer.act(async () => {
+            screenFocus.focus();
+            await vi.advanceTimersByTimeAsync(0);
+          });
+          await settle();
+          expect(titleField(pane(tree)[0]).props.value).toBe('Changed in the composer');
+        });
+
+        it('writes nothing while the composer has the draft, and writes again once the creator is back in front', async () => {
+          setWindow(1280, 800);
+          const stored = rememberingStore();
+          const tree = await finishRun(creation());
+          const card = () => byTestId(pane(tree)[0], 'creation-publish-card')[0];
+          await renderer.act(async () => {
+            findPressableByText(card(), 'More options').props.onPress();
+            await vi.advanceTimersByTimeAsync(0);
+          });
+          const key = 'magicbooklet.post.drafts.v1';
+          const handedOver = stored.get(key);
+
+          // Under the composer: the screen is left, and its save on leaving is the composer's to make.
+          await renderer.act(async () => {
+            screenFocus.blur();
+            await vi.advanceTimersByTimeAsync(2000);
+          });
+          expect(stored.get(key)).toBe(handedOver);
+
+          await renderer.act(async () => {
+            screenFocus.focus();
+            await vi.advanceTimersByTimeAsync(0);
+          });
+          await settle();
+          renderer.act(() => { titleField(pane(tree)[0]).props.onChangeText('Typed after coming back'); });
+          await renderer.act(async () => { await vi.advanceTimersByTimeAsync(700); });
+          expect(draftsOf(stored)).toContain('Typed after coming back');
+        });
+
+        it('does not write the draft back once its post is made', async () => {
+          setWindow(1280, 800);
+          const stored = rememberingStore();
+          authState.api.publishGeneration.mockResolvedValue({ success: true, postId: 'post-1', visibility: 'public' });
+          const tree = await finishRun(creation());
+          renderer.act(() => { titleField(pane(tree)[0]).props.onChangeText('A title that was posted'); });
+          await renderer.act(async () => { await vi.advanceTimersByTimeAsync(700); });
+          expect(draftsOf(stored)).toContain('A title that was posted');
+
+          renderer.act(() => { byTestId(pane(tree)[0], 'creation-publish-card-publish')[0].props.onPress(); });
+          await settle();
+          expect(byTestId(pane(tree)[0], 'creation-publish-card-posted')).toHaveLength(1);
+          expect(draftsOf(stored)).not.toContain('A title that was posted');
+
+          await renderer.act(async () => {
+            screenFocus.blur();
+            await vi.advanceTimersByTimeAsync(2000);
+          });
+          expect(draftsOf(stored)).not.toContain('A title that was posted');
+        });
+      });
+
+      it('lets the pager’s row wrap beside the card, and leaves a phone’s row as it was', async () => {
+        const several = ['https://cdn.example.com/pane.png', 'https://cdn.example.com/two.png'];
+        setWindow(1280, 800);
+        const wide = await finishRun(creation({ output_urls: several } as Partial<GenerationListItem>), several);
+        expect(byTestId(pane(wide)[0], 'creation-publish-card')).toHaveLength(1);
+        expect(byTestId(pane(wide)[0], 'result-output-pager')[0].props.style.flexWrap).toBe('wrap');
+        renderer.act(() => { wide.unmount(); });
+
+        setWindow(390, 844);
+        const phone = await finishRun(creation({ output_urls: several } as Partial<GenerationListItem>), several);
+        const row = byTestId(workspace(phone)[0], 'result-output-pager')[0];
+        expect(row.props.style).toEqual({ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 });
+      });
+
+      it('says a refusal in the server’s words and keeps the form for another try', async () => {
+        setWindow(1280, 800);
+        authState.api.publishGeneration.mockRejectedValue(new ApiError('Posting is paused for this account.', 403));
+        const tree = await finishRun(creation());
+
+        renderer.act(() => { byTestId(pane(tree)[0], 'creation-publish-card-publish')[0].props.onPress(); });
+        await settle();
+        const card = byTestId(pane(tree)[0], 'creation-publish-card')[0];
+        expect(collectText(card)).toContain('Posting is paused for this account.');
+        expect(byTestId(card, 'creation-publish-card-publish')[0].props.disabled).toBe(false);
+        expect(barAction(tree).props.disabled).toBe(false);
+      });
+
+      it('sits under a wide result, with Publish pinned at the pane’s foot', async () => {
+        setWindow(1280, 800);
+        const wide = creation({ media: { width: 1600, height: 900 } as GenerationListItem['media'] });
+        const tree = await finishRun(wide);
+        const result = pane(tree)[0];
+
+        expect(byTestId(result, 'create-result-beside-card')).toHaveLength(0);
+        expect(result.find((node) => String(node.type) === 'media-preview').props.height)
+          .toBe(createResultMediaHeightOverCard(800 - 32 - 24));
+        const card = byTestId(result, 'creation-publish-card')[0];
+        expect(byTestId(card, 'creation-publish-card-publish')).toHaveLength(0);
+        const foot = byTestId(result, 'creation-publish-card-footer')[0];
+        expect(byTestId(foot, 'creation-publish-card-publish')).toHaveLength(1);
+      });
+
+      it('opens the composer from More options on the draft typed here', async () => {
+        setWindow(1280, 800);
+        const tree = await finishRun(creation());
+        const card = () => byTestId(pane(tree)[0], 'creation-publish-card')[0];
+
+        renderer.act(() => {
+          card().find((node) => String(node.type) === 'textinput' && node.props.accessibilityLabel === 'Title, required')
+            .props.onChangeText('A title typed beside the result');
+        });
+        draftStorage.setItem.mockClear();
+        await renderer.act(async () => {
+          findPressableByText(card(), 'More options').props.onPress();
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(draftStorage.setItem).toHaveBeenCalledTimes(1);
+        expect(String(draftStorage.setItem.mock.calls[0][1])).toContain('A title typed beside the result');
+        expect(routerState.push).toHaveBeenCalledWith({
+          pathname: '/post/new',
+          params: { generationId: 'gen-pane', from: 'creator-card' },
+        });
+        expect(authState.api.publishGeneration).not.toHaveBeenCalled();
+      });
+
+      it('sends a first public post to the composer’s last step, where a name and a handle are claimed', async () => {
+        setWindow(1280, 800);
+        authState.api.getProfile.mockResolvedValue({ id: 'user-123', username: null, displayName: null });
+        const stored = rememberingStore();
+        const keptForLastStep = () => [...stored.values()].filter((value) => value.includes('"step":"resources"'));
+        const tree = await finishRun(creation());
+        const result = pane(tree)[0];
+        expect(keptForLastStep()).toHaveLength(0);
+
+        expect(byTestId(result, 'creation-publish-card-publish')).toHaveLength(0);
+        const review = byTestId(result, 'creation-publish-card-review')[0];
+        expect(review.props.label).toBe('Add your name to publish');
+        expect(collectText(result)).toContain('Add your name and handle to publish publicly.');
+        await renderer.act(async () => {
+          review.props.onPress();
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(routerState.push).toHaveBeenCalledWith({
+          pathname: '/post/new',
+          params: { generationId: 'gen-pane', focus: 'resources', from: 'creator-card' },
+        });
+        expect(authState.api.publishGeneration).not.toHaveBeenCalled();
+        // The draft is the composer's from here: kept for its last step, and nothing the card
+        // still had waiting (its own save, a moment after the last change) writes over it.
+        expect(keptForLastStep()).toHaveLength(1);
+        await renderer.act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+        expect(keptForLastStep()).toHaveLength(1);
+      });
+
+      it('shows the post of a creation that already has one', async () => {
+        setWindow(1280, 800);
+        const tree = await finishRun(creation({ linked_post_id: 'post-7', linked_post_visibility: 'unlisted' }));
+        const posted = byTestId(pane(tree)[0], 'creation-publish-card-posted')[0];
+
+        expect(collectText(posted)).toContain('Shared by link');
+        expect(byTestId(pane(tree)[0], 'creation-publish-card-publish')).toHaveLength(0);
+        expect(collectText(pane(tree)[0])).not.toContain('Post to feed');
+      });
+
+      it('is never drawn on one pane, where Post to feed opens the composer', async () => {
+        setWindow(390, 844);
+        const tree = await finishRun(creation());
+
+        expect(pane(tree)).toHaveLength(0);
+        expect(authState.api.getGenerationDetails).not.toHaveBeenCalled();
+        expect(byTestId(tree.root, 'creation-publish-card')).toHaveLength(0);
+        renderer.act(() => { findPressableByText(workspace(tree)[0], 'Post to feed').props.onPress(); });
+        expect(routerState.push).toHaveBeenCalledWith({ pathname: '/post/new', params: { generationId: 'gen-pane' } });
+      });
     });
 
     it('says a failure once, in the pane, with Try again beside it', async () => {

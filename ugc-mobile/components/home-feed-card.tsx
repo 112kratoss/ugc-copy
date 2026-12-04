@@ -45,6 +45,8 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
   onCreatorOpen,
   onSave,
   onComments,
+  commentsOpen,
+  onCommentControlRef,
   onRemix,
   onShare,
   onAssetPress,
@@ -68,6 +70,14 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
   onCreatorOpen: () => void;
   onSave: () => void;
   onComments: () => void;
+  /**
+   * Beside the feed (two panes), whether this post's thread is the one open
+   * there: its comment control is then drawn selected. Left out in one pane,
+   * where the control is the plain button it always was.
+   */
+  commentsOpen?: boolean;
+  /** The comment control, for Home to hand focus back to when the thread beside the feed closes. */
+  onCommentControlRef?: (node: View | null) => void;
   onRemix: () => void;
   onShare: () => void;
   /** Opens the post's details, where the recipe is. */
@@ -186,9 +196,11 @@ export const HomeFeedCardView = memo(function HomeFeedCardView({
           />
           <FeedCardAction
             accessibilityLabel={`Comments on ${card.title}`}
-            icon={<MessageCircle size={appTheme.icon.compact} color={theme.colors.faint} />}
+            controlRef={onCommentControlRef}
+            icon={<MessageCircle size={appTheme.icon.compact} color={commentsOpen ? theme.colors.primary : theme.colors.faint} />}
             label={card.commentLabel}
             onPress={onComments}
+            selected={commentsOpen}
           />
           {/* Drawn for every post that can be remixed, whoever is looking: the
               tap takes a free unlock on its way, and a paid one opens its sheet,

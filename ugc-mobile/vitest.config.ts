@@ -24,6 +24,10 @@ export default defineConfig({
       // reach only its scroll view (the rows on a pager page; no suite draws the
       // root layout's GestureHandlerRootView), so the double is React Native's.
       'react-native-gesture-handler': path.resolve(__dirname, '__tests__/mocks/react-native-gesture-handler.ts'),
+      // @react-navigation/native's module build imports its own files without
+      // extensions, which vitest cannot resolve. The double is a screen always in
+      // focus; a suite that moves focus mocks the module itself.
+      '@react-navigation/native': path.resolve(__dirname, '__tests__/mocks/react-navigation-native.ts'),
     },
   },
   test: {

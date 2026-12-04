@@ -1,9 +1,8 @@
-import { useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useNavigation, usePreventRemove } from '@react-navigation/native';
 import { Redirect, router, Stack, useLocalSearchParams } from 'expo-router';
-import { Image } from 'expo-image';
 import type { ImagePickerAsset } from 'expo-image-picker';
-import { BookOpen, Check, ChevronDown, ChevronRight, CircleMinus, Ellipsis, ExternalLink, FileText, FolderOpen, Globe2, ImageIcon, Images, Lock, Music, Package, Pencil, Play, Plus, Repeat2, ScrollText, Shapes, SlidersHorizontal, Sparkles, Trash2, Upload, Workflow, X } from 'lucide-react-native';
+import { BookOpen, Check, ChevronDown, ChevronRight, CircleMinus, Ellipsis, ExternalLink, FileText, FolderOpen, Globe2, ImageIcon, Images, Lock, Package, Pencil, Play, Plus, Repeat2, ScrollText, Shapes, SlidersHorizontal, Sparkles, Trash2, Upload, Workflow, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, ActivityIndicator, findNodeHandle, Keyboard, Modal, PanResponder, Platform, Pressable, ScrollView, Share, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,16 +14,18 @@ import { CompactFieldLabel, ComposerFieldShell, ComposerInput, FieldErrorText } 
 import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
 import { PublicIdentityCard } from '@/components/public-identity-card';
 import { Overlay } from '@/components/overlay-host';
+import { CreationInputThumbnails } from '@/components/creation-input-thumbnails';
+import { PostVisibilitySheet } from '@/components/post-visibility-sheet';
 import { SheetBackdrop, SheetGrabber, SheetPanel, sheetMotion, useSheetDismissDrag, useSheetPresentation, type SheetDismissDrag } from '@/components/sheet-chrome';
-import { applyEditedPostToShowcaseFeedLanes, refreshShowcaseFeedTimelines } from '@/lib/showcase-feed-lane-refresh';
+import { applyEditedPostToShowcaseFeedLanes } from '@/lib/showcase-feed-lane-refresh';
 import { showConfirmDialog, showMessageDialog } from '@/lib/dialog';
 import { showActionSheet } from '@/lib/action-sheet';
 import { displaySourceToolLabel } from '@/lib/app-source-tool';
 import { StableMediaImage } from '@/components/media-preview';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
-import { truncateInfiniteDataToFirstPage } from '@/lib/profile-media-query';
-import { adjustProfileStats, invalidateProfileStats, profileQueryKey } from '@/lib/profile-stats';
+import { profileQueryKey } from '@/lib/profile-stats';
+import { applyNewPostToCaches, CREATOR_CARD_HAND_OVER, describeKeptDraftOpened, describeNewPostSaved, getNewPostStart, invalidatePostCaches, MATURE_POST_DETAIL, MATURE_POST_LABEL, publishCreationDraft, restoreKeptDraft, startCreationDraft, validateDraftForPublish } from '@/lib/creation-publish';
 import { useClaimPublicIdentity } from '@/lib/use-claim-public-identity';
 import {
   CREATION_INPUTS_INCLUDED,
@@ -41,9 +42,7 @@ import {
   CREATION_INPUTS_ALL_REMOVED,
   CREATION_RECIPE_FILES_LINE,
   DEFAULT_PAID_RECIPE_PRICE_CREDITS,
-  describePutRemovedInputsBack,
   PAID_RECIPE_RESALE_LINE,
-  type GenerationReference,
 } from '@/lib/creation-recipe/creation-recipe';
 import {
   getInitialPublicIdentity,
@@ -92,16 +91,12 @@ import {
 import { createPostCreateKey, postCreateKeyAfterFailure, readSavedAsDraft } from '@/lib/post-create-key';
 import {
   buildCreatePostFormData,
-  buildOptimisticOwnerPostListItem,
-  buildPublishGenerationPostPayload,
   buildUpdatePostPayload,
-  buildCreationMadeWithRow,
   createPostComposerResourceCard,
   createMadeWithRow,
   getComposerVisibility,
   getMadeWithToolLabel,
   getDefaultCreationPackageDraft,
-  getDefaultPostComposerDraft,
   getPostComposerDetailErrors,
   getPostComposerPackageStatus,
   getPostComposerPriceTokens,
@@ -128,7 +123,6 @@ import {
   getExplicitPublishGeneration,
   getPublishGenerationMediaKind,
   getPublishGenerationTitle,
-  getCreationPostTitleSuggestion,
   getCreationTitleSuggestionHint,
   followCreationTitleSuggestion,
   BODY_MAX_LENGTH,
@@ -137,15 +131,11 @@ import {
   hydratePostComposerAllowRemix,
   hydratePostComposerMediaItems,
   hydratePostComposerResourceCards,
-  migratePostComposerResourceDraftToCards,
-  sanitizePostComposerResourceCardIds,
   isTemplateGeneration,
   isPostComposerResourceCardReady,
   postComposerReturnPath,
   POST_COMPOSER_RESOURCE_CARD_OPTIONS,
   POST_COMPOSER_SOURCE_OPTIONS,
-  validatePostComposerDraft,
-  type PostComposerValidationOptions,
   adoptRecipeItemsAdded,
   getCreationInputsInRecipe,
   getCreationInputsOutOfStoredRecipe,
@@ -155,14 +145,11 @@ import {
   draftAllowsRemixes,
   withCreationInputRemoved,
   withRemovedCreationInputsPutBack,
-  withRestoredCreationChoices,
   hasCreationPromptCard,
   isLockedCreationPromptCard,
   followCreationPromptRule,
   getCreationRecipePrompt,
-  withCreationRecipeDefaults,
   withoutStandInCreationPrompt,
-  upsertOptimisticOwnerPostInfiniteData,
   type PostComposerDraft,
   type PostComposerDetailErrors,
   type PostComposerDetailField,
@@ -175,7 +162,7 @@ import {
   getDefaultResourceDraft,
   MAX_MADE_WITH_ROWS,
 } from '@/lib/post-new-view-model';
-import { POST_VISIBILITY_CHOICES, POST_VISIBILITY_WORDS } from '@/lib/post-publish-policy/post-visibility';
+import { POST_VISIBILITY_WORDS } from '@/lib/post-publish-policy/post-visibility';
 import { homeModelLabel } from '@/lib/home-feed-view-model';
 import {
   COMPOSER_UNDO_WINDOW_MS,
@@ -214,7 +201,7 @@ import { useAppTheme } from '@/lib/theme-context';
 import { useReadableColumn } from '@/lib/use-readable-column';
 import { isUploadCancelledError, runWeightedUploadQueue } from '@/lib/upload-file';
 import { useHardwareBack } from '@/lib/use-hardware-back';
-import type { CreatePostResponse, GenerationListItem, OwnerPostsResponse, PostResourceAttachment, PostResourceItemType, SourceToolOption } from '@/lib/types';
+import type { CreatePostResponse, GenerationListItem, PostResourceAttachment, PostResourceItemType, SourceToolOption } from '@/lib/types';
 import { buildShareUrl } from '@/lib/viewer-actions';
 import { shareLinkContent } from '@/lib/share-sheet-content';
 import { haptic } from '@/lib/haptics';
@@ -1133,146 +1120,6 @@ function PostPublishSummary({
   );
 }
 
-/**
- * A creation's saved inputs, small, in "From this creation": what "Include
- * creation references" would hand to whoever unlocks the recipe. Out of view,
- * the option read as nothing at all. Only the inputs the server copies are
- * drawn and counted (`getCreationInputsInRecipe`), each by its kind.
- */
-function CreationInputThumbnails({
-  generationId,
-  inputs,
-  onRemove,
-  removedCount = 0,
-  onRestoreRemoved,
-  filesLine = null,
-  emptyLine = 'No saved inputs go with this recipe.',
-  disabled = false,
-}: {
-  generationId: string;
-  inputs: GenerationReference[];
-  /** Given, each input has a remove button (owner, 2026-11-05): the recipe then takes it no more. */
-  onRemove?: (inputId: string) => void;
-  removedCount?: number;
-  onRestoreRemoved?: () => void;
-  /** Under the files while the recipe takes them: "Anyone who gets this recipe gets these files." */
-  filesLine?: string | null;
-  /** In place of the count once every input is removed. */
-  emptyLine?: string;
-  /**
-   * The buttons take nothing while a publish or a save is on its way: a removal then would be
-   * drawn but not sent, and the file copied anyway (#711's review).
-   */
-  disabled?: boolean;
-}) {
-  const theme = useAppTheme();
-  if (inputs.length === 0 && removedCount === 0) return null;
-  return (
-    <View style={{ gap: 6 }}>
-      <AppText variant="caption" color="muted">
-        {inputs.length > 0 ? `${inputs.length} saved ${inputs.length === 1 ? 'input' : 'inputs'}` : emptyLine}
-      </AppText>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {inputs.map((input) => (
-          <View key={input.id} style={{ width: 56, height: 56 }}>
-          <View
-            accessible
-            accessibilityLabel={input.label}
-            style={{
-              width: 56,
-              height: 56,
-              overflow: 'hidden',
-              alignItems: 'center',
-              justifyContent: 'center',
-              borderRadius: appTheme.radii.sm,
-              borderCurve: 'continuous',
-              backgroundColor: theme.colors.surfaceStrong,
-            }}
-          >
-            {input.mediaKind === 'image' && input.url ? (
-              // Keyed by the input, not its signed link, which changes on every read.
-              <Image
-                source={{ uri: input.url, cacheKey: `creation-input:${generationId}:${input.id}` }}
-                style={{ width: 56, height: 56 }}
-                contentFit="cover"
-              />
-            ) : input.mediaKind === 'video' ? (
-              <Play size={appTheme.icon.default} color={theme.colors.textSecondary} />
-            ) : input.mediaKind === 'audio' ? (
-              <Music size={appTheme.icon.default} color={theme.colors.textSecondary} />
-            ) : (
-              <ImageIcon size={appTheme.icon.default} color={theme.colors.textSecondary} />
-            )}
-          </View>
-          {onRemove ? (
-            // The whole 44pt press area sits inside the tile, over its top-right corner, with the mark
-            // drawn smaller in that corner: Android delivers no touch past a parent's edge, and hitSlop
-            // reaches no further, so a button hung off the corner answered to about 26pt (#711's review).
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Remove ${input.label} from the recipe`}
-              accessibilityState={{ disabled }}
-              disabled={disabled}
-              onPress={() => {
-                if (disabled) return;
-                haptic.select();
-                onRemove(input.id);
-              }}
-              style={({ pressed }) => ({
-                position: 'absolute',
-                top: 0,
-                right: 0,
-                width: 44,
-                height: 44,
-                alignItems: 'flex-end',
-                justifyContent: 'flex-start',
-                padding: 4,
-                opacity: disabled ? appTheme.opacity.disabled : pressed ? appTheme.opacity.pressed : 1,
-              })}
-            >
-              <View
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: appTheme.radii.pill,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: theme.colors.surface,
-                  borderWidth: 1,
-                  borderColor: theme.colors.border,
-                }}
-              >
-                <X size={appTheme.icon.compact} color={theme.colors.text} />
-              </View>
-            </Pressable>
-          ) : null}
-          </View>
-        ))}
-      </View>
-      {filesLine ? <AppText variant="caption" color="muted">{filesLine}</AppText> : null}
-      {removedCount > 0 && onRestoreRemoved ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled }}
-          disabled={disabled}
-          onPress={() => {
-            if (!disabled) onRestoreRemoved();
-          }}
-          hitSlop={8}
-          style={({ pressed }) => ({
-            alignSelf: 'flex-start',
-            minHeight: 44,
-            justifyContent: 'center',
-            opacity: disabled ? appTheme.opacity.disabled : pressed ? appTheme.opacity.pressed : 1,
-          })}
-        >
-          <AppText variant="caption" color="primary">{describePutRemovedInputsBack(removedCount)}</AppText>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
 function ResourceCardRow({
   card,
   mediaItems,
@@ -1522,87 +1369,6 @@ function PostComposerFooter({
         </View>
       )}
     </View>
-  );
-}
-
-function VisibilitySheet({
-  visible,
-  value,
-  bottomInset,
-  onClose,
-  onChange,
-}: {
-  visible: boolean;
-  value: PostComposerDraft['visibility'];
-  bottomInset: number;
-  onClose: () => void;
-  onChange: (value: PostComposerDraft['visibility']) => void;
-}) {
-  const theme = useAppTheme();
-  // Public, shared by link, private: widest first, in the words the web's menu says.
-  const options: Array<{ id: PostComposerDraft['visibility']; label: string; body: string }> =
-    POST_VISIBILITY_CHOICES.map((id) => ({ id, label: POST_VISIBILITY_WORDS[id].label, body: POST_VISIBILITY_WORDS[id].hint }));
-  const drag = useSheetDismissDrag({ onDismiss: onClose, visible });
-  const reducedMotion = useReducedMotion();
-  return (
-    <Modal visible={visible} transparent animationType={reducedMotion ? 'none' : 'fade'} presentationStyle="overFullScreen" onRequestClose={onClose}>
-      <View style={{ flex: 1, justifyContent: 'flex-end' }}>
-        <SheetBackdrop drag={drag} color={theme.colors.overlayStrong} onPress={onClose} />
-        <SheetPanel
-          {...drag.contentPanHandlers}
-          accessibilityViewIsModal
-          style={[
-            {
-              borderTopLeftRadius: appTheme.radii.xl,
-              borderTopRightRadius: appTheme.radii.xl,
-              borderCurve: 'continuous',
-              borderWidth: 1,
-              borderBottomWidth: 0,
-              borderColor: theme.colors.border,
-              backgroundColor: theme.colors.panel,
-              paddingHorizontal: 18,
-              paddingBottom: bottomInset + 18,
-              gap: 12,
-            },
-            drag.dragStyle,
-          ]}
-        >
-          <SheetGrabber drag={drag} />
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <AppText heading variant="sectionTitle" style={{ flex: 1 }}>Who can see this?</AppText>
-            <HeaderIconButton label="Close visibility options" icon="close" onPress={onClose} />
-          </View>
-          {options.map((option) => (
-            <Pressable
-              key={option.id}
-              accessibilityRole="button"
-              accessibilityState={{ selected: value === option.id }}
-              onPress={() => onChange(option.id)}
-              style={({ pressed }) => ({
-                minHeight: 66,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 12,
-                borderRadius: appTheme.radii.md,
-                borderCurve: 'continuous',
-                borderWidth: 1,
-                borderColor: value === option.id ? `${theme.colors.primary}99` : theme.colors.borderSubtle,
-                backgroundColor: value === option.id ? theme.colors.selected : pressed ? theme.colors.surfaceStrong : theme.colors.surface,
-                padding: 12,
-              })}
-            >
-              <View style={{ width: 24, height: 24, borderRadius: appTheme.radii.pill, borderWidth: 1, borderColor: value === option.id ? theme.colors.primary : theme.colors.borderStrong, alignItems: 'center', justifyContent: 'center' }}>
-                {value === option.id ? <View style={{ width: 12, height: 12, borderRadius: appTheme.radii.pill, backgroundColor: theme.colors.primary }} /> : null}
-              </View>
-              <View style={{ flex: 1, gap: 2 }}>
-                <AppText variant="label">{option.label}</AppText>
-                <AppText variant="caption" color="muted">{option.body}</AppText>
-              </View>
-            </Pressable>
-          ))}
-        </SheetPanel>
-      </View>
-    </Modal>
   );
 }
 
@@ -2324,6 +2090,7 @@ function NewPostComposer() {
     postId?: string;
     focus?: string;
     shareAfterPublish?: string;
+    from?: string;
   }>();
   const generationId = params.generationId;
   const postId = params.postId;
@@ -2334,6 +2101,9 @@ function NewPostComposer() {
     ? params.shareAfterPublish[0]
     : params.shareAfterPublish) === '1';
 
+  // Opened from the creator's publish card (a two-pane window), on the draft typed there.
+  const handedOver = (Array.isArray(params.from) ? params.from[0] : params.from) === CREATOR_CARD_HAND_OVER;
+
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const bottomInset = resolvedBottomInset(insets.bottom);
@@ -2342,13 +2112,7 @@ function NewPostComposer() {
   // column on a foldable or a tablet; the header and footer bars keep the
   // window's width, as navigation bars and toolbars do.
   const column = useReadableColumn();
-  const [draft, setDraft] = useState<PostComposerDraft>(() => ({
-    ...getDefaultPostComposerDraft(),
-    mode: 'upload',
-    proofMode: 'media',
-    category: 'image',
-    madeWithRows: [createMadeWithRow()],
-  }));
+  const [draft, setDraft] = useState<PostComposerDraft>(getNewPostStart);
   const [message, setMessage] = useState<{
     tone: 'danger' | 'success' | 'neutral';
     title: string;
@@ -2435,6 +2199,9 @@ function NewPostComposer() {
   // server does; stays null for new posts, where nothing is grandfathered.
   const initialTitleRef = useRef<string | null>(null);
   const initialDraftSignatureRef = useRef<string | null>(null);
+  // The draft the creator's publish card handed over, as the card kept it: where "Discard changes"
+  // goes back to, so leaving the composer never loses what was typed on the card.
+  const handedOverDraftRef = useRef<PostComposerDraft | null>(null);
   // An edit save that sends media re-inserts every media row of the post under a
   // new id, and can go through and still fail. From then on the ids the draft
   // holds may name rows that are gone, so every later save reads the rows back
@@ -2512,7 +2279,7 @@ function NewPostComposer() {
     [draft, selectedGeneration]
   );
   const publishValidation = useMemo(
-    () => validateCurrentDraft(draft, selectedGeneration, isEditMode && isGenerationBacked, { grandfatheredTitle: initialTitleRef.current }),
+    () => validateDraftForPublish(draft, selectedGeneration, isEditMode && isGenerationBacked, { grandfatheredTitle: initialTitleRef.current }),
     [draft, isEditMode, isGenerationBacked, selectedGeneration]
   );
   const hasUnsavedChanges = hasHydratedPersistedDraft && (
@@ -2532,25 +2299,9 @@ function NewPostComposer() {
   useEffect(() => {
     if (generationId && explicitGeneration) {
       const found = explicitGeneration;
-        setDraft((current) => {
-          if (current.selectedGenerationId === generationId) return current;
-          const category = found.category === 'video' || found.category === 'motion' || found.category === 'ugc-ad' ? 'video' : 'image';
-          // A free recipe with the exact prompt in it, where a new post of a
-          // creation starts (owner, 2026-11-03); its title follows that recipe.
-          const withRecipe = isEditMode ? current : withCreationRecipeDefaults(current, found);
-          return {
-            ...withRecipe,
-            mode: 'creation',
-            proofMode: 'media',
-            selectedGenerationId: found.id,
-            title: current.title || getCreationPostTitleSuggestion(found, withRecipe.resource.accessMode).title,
-            contentText: '',
-            sourceTool: 'Magic Booklet',
-            sourceToolSlug: 'magicbooklet',
-            madeWithRows: [buildCreationMadeWithRow(found.model)],
-            category,
-          };
-        });
+      // A free recipe with the exact prompt in it, where a new post of a
+      // creation starts (owner, 2026-11-03); its title follows that recipe.
+      setDraft((current) => startCreationDraft(current, found, { keepsRecipe: isEditMode }));
     }
   }, [explicitGeneration, generationId, isEditMode]);
 
@@ -2738,27 +2489,12 @@ function NewPostComposer() {
     void loadPersistedPostComposerDraft(draftStorageId!).then(async (persisted) => {
       if (!active) return;
       if (persisted) {
-        // The creation choices an older build's draft lacks come from where the composer starts
-        // (an edit's from its post), and a new post's draft on No recipe for a creation that
-        // carries one moves to Free or its remix's terms (#711's review).
-        const keptDraft: PostComposerDraft = withRestoredCreationChoices({
-          ...persisted.draft,
-          // An older build could save a draft as unlisted, which is private now.
-          // Opened from Share, the post is being published, as in the prefill.
-          visibility: shareAfterPublish && isEditMode ? 'public' : getComposerVisibility(persisted.draft.visibility),
-          // Drafts saved by older builds can carry duplicate card ids; dedupe
-          // them before they become React keys and edit/remove targets. Their
-          // summary, a field the composer no longer has, becomes the one preview.
-          resource: foldRecipeSummaryIntoPreview(sanitizePostComposerResourceCardIds(
-            migratePostComposerResourceDraftToCards(persisted.draft.resource),
-          )),
-          // A creation's Made with is locked to the row publishing stores, so it
-          // is the creation's, never the kept one: older builds kept the
-          // model's id there.
-          ...(generationId && explicitGeneration && !isEditMode
-            ? { madeWithRows: [buildCreationMadeWithRow(explicitGeneration.model)] }
-            : {}),
-        }, draft, explicitGeneration, { isEdit: isEditMode });
+        // Over where the composer starts (`restoreKeptDraft`): an older build's draft gains the
+        // creation choices it lacks, and a creation's Made with is the creation's.
+        const keptDraft: PostComposerDraft = restoreKeptDraft(persisted.draft, draft, explicitGeneration, {
+          isEdit: isEditMode,
+          opensPublic: shareAfterPublish && isEditMode,
+        });
         // A kept edit names its media by the ids from when it was kept, and a
         // save since then (one that went through and then failed included)
         // re-inserted every row under a new id. Only a post whose saves send
@@ -2771,17 +2507,17 @@ function NewPostComposer() {
           : { draft: keptDraft, lost: [] as PostComposerMediaItem[] };
         const details = getPostComposerDetailErrors(restoredDraft, { grandfatheredTitle: initialTitleRef.current });
         const canOpenReview = Object.keys(details).length === 0;
+        if (handedOver) {
+          // The card's draft is where this visit starts, not something changed here: Back with
+          // nothing touched asks no question, and the draft stays kept for the card.
+          initialDraftSignatureRef.current = getPostComposerDraftSignature(restoredDraft);
+          handedOverDraftRef.current = persisted.draft;
+        }
         setDraft(restoredDraft);
         setComposerStep(persisted.step === 'resources' && canOpenReview ? 'resources' : 'details');
         setDetailErrors(canOpenReview ? {} : details);
-        const lostMessage = describeLostRecoveryMedia(lostOnRestore);
-        setMessage(lostMessage
-          ? { tone: 'danger', title: 'Some media could not be restored', body: lostMessage }
-          : {
-              tone: 'neutral',
-              title: 'Draft restored',
-              body: 'Your unfinished post was recovered on this device.',
-            });
+        const opened = describeKeptDraftOpened(describeLostRecoveryMedia(lostOnRestore), { handedOver });
+        if (opened) setMessage(opened);
         // Deliberately not awaited: the draft is already usable, and verifying
         // its uploads is a background repair the user should not wait behind.
         void recoverRestoredDraftMedia(restoredDraft, lostOnRestore);
@@ -2806,6 +2542,7 @@ function NewPostComposer() {
     explicitGeneration,
     focusTarget,
     generationId,
+    handedOver,
     hasHydratedPersistedDraft,
     hasPrefilledEdit,
     isEditMode,
@@ -2946,7 +2683,7 @@ function NewPostComposer() {
   const publishMutation = useMutation({
     mutationFn: async (sending?: PostComposerDraft['visibility'] | PostComposerDraft) => {
       const effectiveDraft = draftToSend(sending);
-      const validation = validateCurrentDraft(
+      const validation = validateDraftForPublish(
         effectiveDraft,
         selectedGeneration,
         isEditMode && isGenerationBacked,
@@ -2972,7 +2709,7 @@ function NewPostComposer() {
 
         if (submittedDraft.mode === 'creation') {
           if (!selectedGeneration) throw new Error('Choose a finished creation before publishing.');
-          return await api.publishGeneration(buildPublishGenerationPostPayload(selectedGeneration, submittedDraft));
+          return await publishCreationDraft(api, selectedGeneration, submittedDraft);
         }
 
         if (savedAsDraftRef.current) return savedAsDraftRef.current;
@@ -3034,31 +2771,14 @@ function NewPostComposer() {
         title: isEditMode ? 'Saved' : 'Posted',
         body: isEditMode
           ? 'Your post has been updated.'
-          : context?.submittedDraft.visibility === 'public'
-            ? 'Your post is now live in your profile.'
-            : context?.submittedDraft.visibility === 'unlisted'
-              ? context.submittedDraft.resource.accessMode !== 'none'
-                ? 'Your post is saved. Anyone with the link can open it and unlock its recipe.'
-                : 'Your post is saved. Anyone with the link can open it.'
-              : context?.submittedDraft.resource.accessMode !== 'none'
-                ? 'Your post is saved. Its recipe stays a draft until the post is public or shared by link.'
-                : 'Your post is saved to your profile.',
+          : describeNewPostSaved(context?.submittedDraft ?? draft),
       });
       const targetPostId = response.postId || postId;
       if (!isEditMode) {
-        // The header's Posts count moves now; the profile refetch confirms it.
-        adjustProfileStats(queryClient, user?.id, { posts: 1 });
-        const optimisticPost = buildOptimisticOwnerPostListItem(targetPostId, context?.submittedDraft ?? draft);
-        if (optimisticPost) {
-          queryClient.setQueryData<InfiniteData<OwnerPostsResponse>>(
-            ['profile-owner-posts', user?.id],
-            (current) => upsertOptimisticOwnerPostInfiniteData(current, optimisticPost)
-          );
-        }
-        // Your Sales keeps the list it read, so a post made with a recipe, a new
-        // listing, was missing from it; an edit refreshes it with the screens it
-        // returns to.
-        void queryClient.invalidateQueries({ queryKey: ['seller-dashboard-posts', user?.id] });
+        // The Posts count, the stand-in at the top of the profile's posts and
+        // Your Sales (`lib/creation-publish.ts`); an edit refreshes Your Sales
+        // with the screens it returns to.
+        applyNewPostToCaches(queryClient, user?.id, targetPostId, context?.submittedDraft ?? draft);
       }
       void invalidatePostCaches(queryClient, user?.id);
       if (isEditMode && targetPostId) {
@@ -3176,9 +2896,14 @@ function NewPostComposer() {
         {
           label: 'Discard changes',
           destructive: true,
-          onPress: () => leave(() => (
-            draftStorageId ? clearPersistedPostComposerDraft(draftStorageId) : Promise.resolve()
-          )),
+          onPress: () => leave(() => {
+            if (!draftStorageId) return Promise.resolve();
+            // What was changed here goes; what the card handed over is the card's again.
+            const handed = handedOverDraftRef.current;
+            return handed
+              ? persistPostComposerDraft(draftStorageId, { draft: handed, step: 'details' })
+              : clearPersistedPostComposerDraft(draftStorageId);
+          }),
         },
         {
           label: 'Save draft',
@@ -4305,8 +4030,8 @@ function NewPostComposer() {
         ) : null}
 
         <ToggleRow
-          label="Mark as NSFW / mature"
-          body="Cover this post until viewers choose to reveal it. Community rules still apply."
+          label={MATURE_POST_LABEL}
+          body={MATURE_POST_DETAIL}
           value={draft.isNsfw === true}
           onValueChange={(isNsfw) => updateDraft({ isNsfw })}
         />
@@ -4423,7 +4148,7 @@ function NewPostComposer() {
         }}
       />
 
-      <VisibilitySheet
+      <PostVisibilitySheet
         visible={isVisibilityOpen}
         value={draft.visibility}
         bottomInset={bottomInset}
@@ -5677,24 +5402,6 @@ function MediaGalleryCard({
   );
 }
 
-function validateCurrentDraft(
-  draft: PostComposerDraft,
-  selectedGeneration: GenerationListItem | null,
-  skipGenerationSelection = false,
-  options: PostComposerValidationOptions = {},
-) {
-  const result = validatePostComposerDraft(draft, {
-    ...options,
-    // A publish or an edit's save copies the creation's saved inputs into its recipe.
-    includesCreationReferences: willAttachGenerationReferences(selectedGeneration, draft),
-  });
-  if (!result.valid) return result;
-  if (draft.mode === 'creation' && !selectedGeneration && !skipGenerationSelection) {
-    return { valid: false, message: 'Choose a finished creation before publishing.' };
-  }
-  return result;
-}
-
 /**
  * The files still on this device of the media with no staged upload, which is
  * where a new upload of them would be read from. A remote URL is media the post
@@ -5758,29 +5465,6 @@ function deriveResourceSelections(bundle: any): PostComposerDraft['resource']['s
     notes: Boolean(resources.notesMarkdown || items.some((item: any) => item.type === 'note' || item.type === 'settings')),
     remix: Boolean(resources.allowRemix || items.some((item: any) => item.type === 'remix_access')),
   };
-}
-
-async function invalidatePostCaches(queryClient: QueryClient, userId: string | undefined) {
-  // Collapse the paginated profile caches first — invalidating them while several pages are
-  // loaded would refetch every one of those pages.
-  queryClient.setQueryData(['profile-generations', userId], truncateInfiniteDataToFirstPage);
-  queryClient.setQueryData(['profile-owner-posts', userId], truncateInfiniteDataToFirstPage);
-
-  await Promise.all([
-    queryClient.invalidateQueries({ queryKey: ['post-new-generations', userId] }),
-    queryClient.invalidateQueries({ queryKey: ['profile-generations', userId] }),
-    queryClient.invalidateQueries({ queryKey: ['profile-owner-posts', userId] }),
-    // The header's post count and the seller total ride on the profile.
-    invalidateProfileStats(queryClient, userId),
-    queryClient.invalidateQueries({ queryKey: ['generations', userId] }),
-    // Only the Recent timeline is read again, where the new post belongs at
-    // the top. Reading a ranked lane again re-ranked every loaded page of Home
-    // and Explore behind the composer (`showcase-feed-lane-refresh.ts`).
-    refreshShowcaseFeedTimelines(queryClient),
-    // Home's shelf asks a member who has never posted to post; after a first
-    // post it offers the next thing instead.
-    queryClient.invalidateQueries({ queryKey: ['home-shelf'] }),
-  ]);
 }
 
 /** The screens a saved edit can return to, which still hold the post as it was. */

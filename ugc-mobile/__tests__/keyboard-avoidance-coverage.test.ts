@@ -42,10 +42,13 @@ const PROVIDED_BY_ANCESTOR = new Set([
   // The name-and-handle card: swept as a field where it is drawn, on the
   // composer's step 2 and in the sheet a list opens (`FIELD` names it).
   'components/public-identity-card.tsx',
+  // The creator's publish card: swept as a field where it is drawn, in the
+  // result pane of a two-pane window (`FIELD` names it).
+  'components/creation-publish-card.tsx',
 ]);
 
 // The text inputs, and a component made of them that more than one surface draws.
-const FIELD = /(?:^|\.)(?:TextInput|AppTextInput|ProfileTextField|ComposerInput|WorkspaceInput|PublicIdentityCard)$/;
+const FIELD = /(?:^|\.)(?:TextInput|AppTextInput|ProfileTextField|ComposerInput|WorkspaceInput|PublicIdentityCard|CreationPublishCardBody)$/;
 /** Surfaces drawn somewhere else (the overlay host, a Modal's window): an area around one does not reach inside. */
 const ELSEWHERE = new Set(['Overlay', 'Modal']);
 
