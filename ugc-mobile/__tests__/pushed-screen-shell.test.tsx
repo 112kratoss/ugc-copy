@@ -6,6 +6,7 @@ type Props = { children?: React.ReactNode } & Record<string, unknown>;
 
 const mocks = vi.hoisted(() => ({
   stack: null as null | Record<string, unknown>,
+  reelClosing: { value: 0 },
   router: { canDismiss: vi.fn(() => true), dismissTo: vi.fn(), navigate: vi.fn() },
   state: undefined as unknown,
   listeners: new Set<() => void>(),
@@ -49,7 +50,7 @@ vi.mock('expo-router', () => ({
 vi.mock('@/components/magic-tab-bar', () => ({
   MagicTabBar: (props: Props) => React.createElement('magic-tab-bar', props),
 }));
-vi.mock('@/lib/zoom-underlay', () => ({ zoomUnderlayHidden: { value: 1 }, ZOOM_UNDERLAY_HIDES: true }));
+vi.mock('@/lib/zoom-underlay', () => ({ useZoomReelClosing: () => mocks.reelClosing.value === 1, ZOOM_UNDERLAY_HIDES: true }));
 vi.mock('@/lib/app-shell-provider', () => ({ WindowShellContext: React.createContext(null) }));
 
 import {
@@ -71,6 +72,7 @@ const mounted: renderer.ReactTestRenderer[] = [];
 afterEach(() => {
   mounted.splice(0).forEach((tree) => renderer.act(() => tree.unmount()));
   mocks.stack = null;
+  mocks.reelClosing.value = 0;
   mocks.listeners.clear();
   vi.clearAllMocks();
 });
@@ -195,7 +197,7 @@ describe('a pushed screen beside the rail or the sidebar', () => {
 });
 
 describe('the rail over the root navigator', () => {
-  const wrapper = (tree: renderer.ReactTestRenderer) => tree.root.find((node) => (node.type as unknown) === 'animated-view').props;
+  const wrapper = (tree: renderer.ReactTestRenderer) => tree.root.find((node) => (node.type as unknown) === 'view').props;
   const bar = (tree: renderer.ReactTestRenderer) => tree.root.find((node) => (node.type as unknown) === 'magic-tab-bar').props;
 
   it('stands beside a pushed screen with the tab it came from, and leaves the pushed screens for a tab pressed', () => {
@@ -229,12 +231,25 @@ describe('the rail over the root navigator', () => {
     expect(bar(tree).hidden).toBe(true);
   });
 
-  it('takes no touches under a reel opened from a pushed screen, and is hidden with what is under it once it has settled', () => {
+  it('takes no touches under a reel opened from a pushed screen, and is hidden from its push until its close begins', () => {
     mocks.state = container(['(tabs)', 'creators/[username]', 'viewer']);
     const tree = mount(SIDEBAR, <PushedScreenRail />);
     expect(bar(tree).hidden).toBe(false);
     expect(wrapper(tree).pointerEvents).toBe('none');
-    // zoomUnderlayHidden is 1 here: the reel has settled.
+    // Drawn over the navigator, it would stand over the reel as it opens and rests.
+    expect(wrapper(tree).style).toContainEqual({ opacity: 0 });
+    // The close has begun: the screen the reel closes into comes back, the rail beside it.
+    mocks.reelClosing.value = 1;
+    navigateTo(['(tabs)', 'creators/[username]', 'viewer']);
+    expect(wrapper(tree).style).not.toContainEqual({ opacity: 0 });
+    expect(wrapper(tree).pointerEvents).toBe('none');
+    // Popped, the pushed screen stands beside it, the flag still set until the next reel opens.
+    navigateTo(['(tabs)', 'creators/[username]']);
+    expect(wrapper(tree).style).not.toContainEqual({ opacity: 0 });
+    expect(wrapper(tree).pointerEvents).toBe('box-none');
+    // The next reel, before its open clears the flag: under it, hidden all the same once cleared.
+    mocks.reelClosing.value = 0;
+    navigateTo(['(tabs)', 'creators/[username]', 'viewer']);
     expect(wrapper(tree).style).toContainEqual({ opacity: 0 });
   });
 });

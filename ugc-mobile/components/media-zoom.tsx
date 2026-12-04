@@ -100,7 +100,7 @@ import {
 } from '@/lib/video-player-loans';
 import { FEED_VIDEO_VIEW_PROPS } from '@/lib/feed-video-view-props';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
-import { setZoomUnderlayHidden } from '@/lib/zoom-underlay';
+import { setZoomReelClosing, setZoomUnderlayHidden } from '@/lib/zoom-underlay';
 import { listenToHardwareBack } from '@/lib/use-hardware-back';
 import { listenToTransition } from '@/lib/use-screen-leaving';
 import { signedMediaIdentity } from '@/lib/use-stable-signed-url';
@@ -638,6 +638,9 @@ function startZoomFlight(
   // the UI thread with the commit that started the close: the same frame on
   // the S24, but only by that coincidence.)
   if (spec.direction === 'close') setZoomUnderlayHidden(false);
+  // Before the reel is pushed: the rail beside a pushed screen stays hidden
+  // under it from its first frame, and comes back as the close sets off.
+  setZoomReelClosing(spec.direction === 'close');
   const still: ZoomStill | null = spec.still && spec.preview
     ? {
       preview: spec.preview,
@@ -1783,6 +1786,7 @@ export function useMediaZoomStage({
     closeSetsOff();
     clearHiddenZoomSources();
     setZoomUnderlayHidden(false);
+    setZoomReelClosing(true);
     onExitRef.current();
   }, [closeSetsOff]);
 
@@ -1844,8 +1848,15 @@ export function useMediaZoomStage({
   // deep link, a reset of the stack — must not leave the screen beneath it
   // hidden: that screen is drawn again before the reel starts to come off it,
   // and in any case once the reel has gone.
-  useEffect(() => navigation.addListener('beforeRemove', () => setZoomUnderlayHidden(false)), [navigation]);
+  useEffect(() => navigation.addListener('beforeRemove', () => {
+    setZoomUnderlayHidden(false);
+    setZoomReelClosing(true);
+  }), [navigation]);
   useEffect(() => () => setZoomUnderlayHidden(false), []);
+  // The rail beside a pushed screen, drawn over this reel, stays hidden until
+  // the reel's close begins (`useZoomReelClosing`). A reel opened without a
+  // flight clears the last close here.
+  useEffect(() => setZoomReelClosing(false), []);
 
   /**
    * The player to hand back to the tile a close lands in. On iOS this can be a
@@ -2266,6 +2277,7 @@ export function useMediaZoomStage({
     armCloseBackstop();
     // The screen beneath is drawn again from the close's first frame.
     setZoomUnderlayHidden(false);
+    setZoomReelClosing(true);
     // Into the tile the reader tapped, whatever post they have moved to since,
     // as Instagram's close goes (`zoomCloseItemId`); into the tile of the post
     // on screen only once that one has gone.

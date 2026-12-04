@@ -51,7 +51,14 @@ describe('the screen under an open reel', () => {
       const underlay = await import('@/lib/zoom-underlay');
       underlay.setZoomUnderlayHidden(true);
       expect(vi.getTimerCount()).toBe(0);
-      expect(Object.keys(underlay).sort()).toEqual(['ZOOM_UNDERLAY_HIDES', 'setZoomUnderlayHidden', 'zoomUnderlayHidden']);
+      // The reel's close flag beside it is for the rail over the root navigator (W7).
+      expect(Object.keys(underlay).sort()).toEqual([
+        'ZOOM_UNDERLAY_HIDES',
+        'setZoomReelClosing',
+        'setZoomUnderlayHidden',
+        'useZoomReelClosing',
+        'zoomUnderlayHidden',
+      ]);
     } finally {
       vi.useRealTimers();
     }
@@ -74,10 +81,55 @@ describe('the screen under an open reel', () => {
     expect(leave).toContain('setZoomUnderlayHidden(false)');
     expect(leave).toContain('useEffect(() => () => setZoomUnderlayHidden(false), [])');
     // A reel replaced or popped by any other navigation brings the screen back before it goes.
-    expect(leave).toContain("navigation.addListener('beforeRemove', () => setZoomUnderlayHidden(false))");
+    expect(leave.replace(/\s+/g, ' ')).toContain(
+      "navigation.addListener('beforeRemove', () => { setZoomUnderlayHidden(false); setZoomReelClosing(true); })",
+    );
     // With the flight's own values, so the screen beneath is drawn in the close's first moving frame.
     const flight = zoom.slice(zoom.indexOf('function startZoomFlight('), zoom.indexOf('function takeOffZoomFlight('));
     expect(flight).toContain("if (spec.direction === 'close') setZoomUnderlayHidden(false);");
+  });
+
+  it("says a reel's close has begun wherever the screen beneath comes back, and not before (W7)", () => {
+    const zoom = source('components/media-zoom.tsx');
+    const dismiss = zoom.slice(zoom.indexOf('const dismiss = useCallback'), zoom.indexOf('handle.measure((rect) =>'));
+    expect(dismiss).toContain('setZoomReelClosing(true)');
+    const leave = zoom.slice(zoom.indexOf('const leave = useCallback'), zoom.indexOf('const returnableVideo = useCallback'));
+    expect(leave).toContain('setZoomReelClosing(true)');
+    // Cleared as a reel opens: by its flight, before the reel is pushed, or by
+    // its stage for one opened without a flight. Never as a stage goes: the pop
+    // reaches the navigator's state later, and the rail would leave before it.
+    const flight = zoom.slice(zoom.indexOf('function startZoomFlight('), zoom.indexOf('function takeOffZoomFlight('));
+    expect(flight).toContain("setZoomReelClosing(spec.direction === 'close');");
+    expect(leave).toContain('useEffect(() => setZoomReelClosing(false), []);');
+    expect(zoom).not.toMatch(/return \(\) => setZoomReelClosing/);
+    const finishOpen = zoom.slice(zoom.indexOf('const finishOpen = useCallback'), zoom.indexOf('const handoff = useCallback'));
+    expect(finishOpen).not.toContain('setZoomReelClosing');
+    // The rail over the root navigator reads it in its render, under a reel only, and nothing else does.
+    const rail = source('components/pushed-screen-shell.tsx');
+    expect(rail).toContain('const closing = useZoomReelClosing();');
+    expect(rail).toContain("const seen = state !== 'under-reel' || closing;");
+    expect(rail).not.toContain('useAnimatedStyle');
+    expect(source('app/(tabs)/_layout.tsx')).not.toContain('ZoomReelClosing');
+  });
+
+  it("tells its readers when a reel's close begins, once", async () => {
+    const underlay = await import('@/lib/zoom-underlay');
+    const React = await import('react');
+    const renderer = (await import('react-test-renderer')).default;
+    const seen: boolean[] = [];
+    function Reader() {
+      seen.push(underlay.useZoomReelClosing());
+      return null;
+    }
+    let tree!: ReturnType<typeof renderer.create>;
+    renderer.act(() => {
+      tree = renderer.create(React.createElement(Reader));
+    });
+    renderer.act(() => underlay.setZoomReelClosing(true));
+    renderer.act(() => underlay.setZoomReelClosing(true));
+    renderer.act(() => underlay.setZoomReelClosing(false));
+    expect(seen).toEqual([false, true, false]);
+    renderer.act(() => tree.unmount());
   });
 
   it('is the tab screens, wrapped as one animated view', () => {

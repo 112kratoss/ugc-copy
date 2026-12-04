@@ -4,14 +4,13 @@ import type { NativeStackHeaderProps } from '@react-navigation/native-stack';
 import { router, Stack, useNavigationContainerRef } from 'expo-router';
 import { useContext, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MagicTabBar } from '@/components/magic-tab-bar';
 import { AppShellContext } from '@/lib/app-shell-context';
 import { rootRailState, rootRouteStandsBeside, tabRouteHref, type RootRailState } from '@/lib/app-shell-layout';
 import { WindowShellContext } from '@/lib/app-shell-provider';
-import { zoomUnderlayHidden, ZOOM_UNDERLAY_HIDES } from '@/lib/zoom-underlay';
+import { useZoomReelClosing, ZOOM_UNDERLAY_HIDES } from '@/lib/zoom-underlay';
 
 /**
  * The rail or the sidebar beside pushed screens (W7 of the foldables and
@@ -227,8 +226,9 @@ const pushedScreenTabs = {
  * menu. A press on a tab leaves the pushed screens for it. Over the tabs it is
  * hidden and the tabs' own rail is seen, except while a pop back to them plays,
  * which it covers until they are in view. Under a reel opened from a pushed
- * screen it takes no touches and, on Android, is hidden with the screen under
- * the reel once the reel has settled (`zoomUnderlayHidden`).
+ * screen it takes no touches and, on Android, where it would be drawn over the
+ * reel, is hidden from the push until the reel's close begins
+ * (`useZoomReelClosing`).
  */
 export function PushedScreenRail() {
   const shell = useContext(WindowShellContext);
@@ -259,20 +259,21 @@ export function PushedScreenRail() {
   const held: RootRailState = holding ? 'beside' : computed;
   // iOS pushes the reel as a card that nothing is drawn beneath.
   const state: RootRailState = held === 'under-reel' && !ZOOM_UNDERLAY_HIDES ? 'hidden' : held;
-  const underReel = state === 'under-reel';
-  const underReelStyle = useAnimatedStyle(
-    () => ({ opacity: underReel ? 1 - zoomUnderlayHidden.value : 1 }),
-    [underReel],
-  );
+  // Drawn over the navigator, so over the reel too: shown there only once the
+  // reel's close has begun, as the screen it closes into comes back. Set in
+  // this render: an opacity set on the UI thread was put back by a later
+  // commit elsewhere in the tree (`useZoomReelClosing`).
+  const closing = useZoomReelClosing();
+  const seen = state !== 'under-reel' || closing;
   if (!shell || shell.navigation === 'dock') return null;
   const tabsState = (stack.tabs ?? { index: 0, routes: [] }) as unknown as BottomTabBarProps['state'];
   const beside = state === 'beside';
   return (
-    <Animated.View
+    <View
       pointerEvents={beside ? 'box-none' : 'none'}
       accessibilityElementsHidden={!beside}
       importantForAccessibility={beside ? 'auto' : 'no-hide-descendants'}
-      style={[StyleSheet.absoluteFill, underReelStyle]}
+      style={[StyleSheet.absoluteFill, !seen && styles.unseen]}
     >
       <AppShellContext.Provider value={shell}>
         <MagicTabBar
@@ -283,10 +284,11 @@ export function PushedScreenRail() {
           hidden={state === 'hidden'}
         />
       </AppShellContext.Provider>
-    </Animated.View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  unseen: { opacity: 0 },
 });

@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import { makeMutable } from 'react-native-reanimated';
 
@@ -48,4 +49,39 @@ export const ZOOM_UNDERLAY_HIDES = Platform.OS === 'android';
 export function setZoomUnderlayHidden(hidden: boolean) {
   if (!ZOOM_UNDERLAY_HIDES) return;
   zoomUnderlayHidden.set(hidden ? 1 : 0);
+}
+
+/**
+ * Whether the reel on top has begun to close: true from a close's first frame
+ * (the screen beneath comes back with it) until the next reel opens.
+ *
+ * The rail or the sidebar beside a pushed screen is drawn over the root
+ * navigator (`PushedScreenRail`, `components/pushed-screen-shell.tsx`), and so
+ * over a reel opened from that screen too, where the tabs' own rail is drawn
+ * under it. It is shown there only once a close has begun. Read in its render
+ * (`useZoomReelClosing`), not on the UI thread: on the Pixel 9a emulator (W7,
+ * 2026-12-04) an opacity set there from `zoomUnderlayHidden` let the sidebar
+ * stand over the opening reel until the hand-off, and was put back by a commit
+ * elsewhere in the tree as the reel's details panel loaded, two seconds in.
+ * Left set after the close, so the rail stays while the pop is still to reach
+ * the navigator's state; the next reel's open clears it.
+ */
+let reelClosing = false;
+const reelClosingListeners = new Set<() => void>();
+
+export function setZoomReelClosing(closing: boolean) {
+  if (reelClosing === closing) return;
+  reelClosing = closing;
+  reelClosingListeners.forEach((listener) => listener());
+}
+
+function subscribeReelClosing(listener: () => void) {
+  reelClosingListeners.add(listener);
+  return () => {
+    reelClosingListeners.delete(listener);
+  };
+}
+
+export function useZoomReelClosing(): boolean {
+  return useSyncExternalStore(subscribeReelClosing, () => reelClosing);
 }
