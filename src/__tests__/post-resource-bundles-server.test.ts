@@ -1055,6 +1055,172 @@ describe('post resource bundle server access', () => {
       await expect(getPostResourceBundleDetailByPostId('post-1', { viewerUserId: 'viewer-2', reachedByPostId: true }))
         .resolves.toBeNull();
     });
+
+    // Review of PR 1031, finding 4: the three buy services were tested with the
+    // withheld check mocked, so nothing ran a buy through the read that decides
+    // it. Here each route runs its own `isPostResourceBundleBuyWithheld` and
+    // that runs this file's detail read; only the steps that move money or
+    // record a sale are stood in for, and counted.
+    describe('bought from the link, through the check each buy route runs', () => {
+      const WITHHELD: Array<[string, Record<string, unknown>]> = [
+        ['private', { visibility: 'private' }],
+        ['archived', { archived_at: '2026-12-01T00:00:00.000Z' }],
+        ['hidden in review', { review_status: 'hidden' }],
+        ['mature, and the buyer has not revealed it', { is_nsfw: true }],
+      ];
+
+      // The fixture's service client, with the rate limit answered and the
+      // RPCs that would sell the recipe answered and counted.
+      const buyClient = async (answers: Record<string, unknown> = {}) => {
+        const { createServiceClient } = await import('@/lib/server-helpers');
+        const base = createServiceClient() as unknown as {
+          rpc: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+        };
+        const sold: string[] = [];
+        const client = {
+          ...base,
+          async rpc(name: string, args: Record<string, unknown>) {
+            if (name === 'check_backend_rate_limit') {
+              return { data: { allowed: true, limit: 20, remaining: 19, retryAfterSeconds: 0 }, error: null };
+            }
+            if (name in answers) {
+              sold.push(name);
+              return { data: answers[name], error: null };
+            }
+            return base.rpc(name, args);
+          },
+        };
+        return { client: client as never, sold };
+      };
+
+      const claimFree = async () => {
+        bundleRow = { ...(bundleRow as BundleRow), access_mode: 'free', price_usd_cents: 0 };
+        const { client, sold } = await buyClient({
+          unlock_free_post_resource_bundle: { status: 'completed', bundle_id: 'bundle-1', owner_user_id: 'owner-1' },
+        });
+        const { unlockFreePostResourceBundleForRoute } = await import('@/lib/post-resource-bundle-free-unlock-service');
+        const result = await unlockFreePostResourceBundleForRoute({
+          adminSupabase: client,
+          postId: 'post-1',
+          buyerUserId: 'viewer-1',
+          notifyPostResourceUnlockCompleted: vi.fn(async () => undefined) as never,
+          invalidateMarketplaceResourceListCache: vi.fn(),
+        });
+        return { result, sold };
+      };
+
+      const orderByCard = async () => {
+        // The quote is the first step past the check; answered as already
+        // owned, the route ends there with no provider order.
+        const { client, sold } = await buyClient({ get_post_resource_bundle_cash_quote: { status: 'already_owned' } });
+        const createRazorpayOrder = vi.fn();
+        const { createPostResourceBundleOrderForRoute } = await import('@/lib/post-resource-bundle-order-service');
+        const result = await createPostResourceBundleOrderForRoute({
+          adminSupabase: client,
+          postId: 'post-1',
+          buyerUserId: 'viewer-1',
+          countryHeader: null,
+          readBody: async () => ({ clientIntentKey: 'intent-1' }),
+          createRazorpayOrder: createRazorpayOrder as never,
+        });
+        return { result, sold, createRazorpayOrder };
+      };
+
+      const unlockWithCredits = async () => {
+        const { client } = await buyClient();
+        const spend = vi.fn(async () => ({ success: true }));
+        const { postResourceBundleCreditUnlockRouteResponse } = await import('@/lib/credit-unlock-route-adapter-service');
+        const response = await postResourceBundleCreditUnlockRouteResponse({
+          context: { params: Promise.resolve({ postId: 'post-1' }) },
+          request: new Request('http://localhost/api/posts/post-1/resource-bundle/unlock-with-credits', {
+            method: 'POST',
+            headers: { authorization: 'Bearer private-token' },
+          }),
+          dependencies: {
+            createServiceClient: () => client,
+            createUserClient: () => ({
+              auth: { getUser: async () => ({ data: { user: { id: 'viewer-1' } }, error: null }) },
+            }) as never,
+            enforceBackendRateLimit: vi.fn(async () => ({
+              allowed: true, limit: 20, remaining: 19, retryAfterSeconds: 0, resetAt: '2026-12-04T00:00:00.000Z',
+            })),
+            unlockPostResourceBundleWithCredits: spend as never,
+            runAfterResponse: () => undefined,
+          },
+        });
+        return { response, spend };
+      };
+
+      it('gives a free recipe to a link holder who claims it', async () => {
+        sharedByLink();
+        const { result, sold } = await claimFree();
+
+        expect(result).toMatchObject({ ok: true, body: { success: true, free: true } });
+        expect(sold).toEqual(['unlock_free_post_resource_bundle']);
+      });
+
+      it.each(WITHHELD)('gives no free recipe from a link-only post that is %s', async (_state, overrides) => {
+        sharedByLink(overrides);
+        const { result, sold } = await claimFree();
+
+        expect(result).toEqual({ ok: false, status: 404, body: { error: 'Unlock not found.' } });
+        expect(sold).toEqual([]);
+      });
+
+      it('takes a link holder’s card order as far as its quote', async () => {
+        sharedByLink();
+        const { result, sold } = await orderByCard();
+
+        expect(sold).toEqual(['get_post_resource_bundle_cash_quote']);
+        expect(result).toMatchObject({ ok: true });
+      });
+
+      it.each(WITHHELD)('quotes no card order on a link-only post that is %s', async (_state, overrides) => {
+        sharedByLink(overrides);
+        const { result, sold, createRazorpayOrder } = await orderByCard();
+
+        expect(result).toEqual({ ok: false, status: 404, body: { error: 'Unlock not found.' } });
+        expect(sold).toEqual([]);
+        expect(createRazorpayOrder).not.toHaveBeenCalled();
+      });
+
+      it('spends a link holder’s credits on the recipe', async () => {
+        sharedByLink();
+        const { response, spend } = await unlockWithCredits();
+
+        expect(response.status).toBe(200);
+        expect(spend).toHaveBeenCalledWith(expect.objectContaining({ postId: 'post-1', userId: 'viewer-1' }));
+      });
+
+      it.each(WITHHELD)('spends no credits on a link-only post that is %s', async (_state, overrides) => {
+        sharedByLink(overrides);
+        const { response, spend } = await unlockWithCredits();
+
+        expect(response.status).toBe(404);
+        await expect(response.json()).resolves.toEqual({ error: 'Post unlock not found.' });
+        expect(spend).not.toHaveBeenCalled();
+      });
+
+      // A buy names its post, and that alone is what reaches a link-only
+      // recipe: the same check asked without it finds no recipe to sell.
+      it('is what the check’s own read of the post id opens, and nothing else', async () => {
+        sharedByLink();
+        const { client } = await buyClient();
+        const { isPostResourceBundleBuyWithheld } = await import('@/lib/marketplace-viewer-filter');
+        const { getPostResourceBundleDetailByPostId } = await import('@/lib/post-resource-bundles-server');
+
+        await expect(isPostResourceBundleBuyWithheld({ adminSupabase: client, buyerUserId: 'viewer-1', postId: 'post-1' }))
+          .resolves.toBe(false);
+        await expect(isPostResourceBundleBuyWithheld(
+          { adminSupabase: client, buyerUserId: 'viewer-1', postId: 'post-1' },
+          {
+            getPostResourceBundleDetailByPostId: (postId, options) => (
+              getPostResourceBundleDetailByPostId(postId, { ...options, reachedByPostId: false })
+            ),
+          },
+        )).resolves.toBe(true);
+      });
+    });
   });
 
   it('does not expose paid remix inputs before the viewer purchases the bundle', async () => {
