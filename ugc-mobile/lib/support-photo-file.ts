@@ -76,7 +76,9 @@ export async function keepSupportPhoto(uri: string, name: string): Promise<strin
     if (insideFolder(folder, uri)) return uri;
     folder.create({ idempotent: true, intermediates: true });
     copy = new fs.File(folder, name);
-    new fs.File(uri).copy(copy);
+    // Asynchronous since expo-file-system 56: the copy is there, or its failure is caught below,
+    // only once the promise settles.
+    await new fs.File(uri).copy(copy);
     return copy.uri;
   } catch {
     // A copy cut short (a full disk) is not left behind.

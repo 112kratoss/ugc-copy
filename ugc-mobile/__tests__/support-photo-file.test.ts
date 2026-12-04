@@ -29,7 +29,10 @@ vi.mock('expo-file-system', () => {
     get creationTime() {
       return null;
     }
-    copy(destination: File) {
+    // Since expo-file-system 56 `copy` is asynchronous (`copySync` is the old one): the copy is made
+    // after the call returns, and a failure rejects its promise.
+    async copy(destination: File) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
       if (disk.failCopy === 'before' || !disk.files.has(this.uri)) throw new Error('Unable to copy');
       disk.files.set(destination.uri, { time: Date.now() });
       if (disk.failCopy === 'partway') throw new Error('No space left on device');
