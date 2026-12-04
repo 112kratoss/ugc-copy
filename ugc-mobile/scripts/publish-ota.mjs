@@ -75,12 +75,16 @@ export const FORBIDDEN_BUNDLE_STRINGS = [
   '127.0.0.1:8084',
 ];
 
-// hermesc -g0 leaves a 48-byte debug-info tail; -g1 leaves megabytes.
+// hermesc -g0 leaves a 48-byte debug-info tail (36 bytes from v99); -g1 leaves megabytes.
 export const MAX_DEBUG_INFO_BYTES = 4096;
 
 // Where the header stores debugInfoOffset, per bytecode version. Verified for
-// v96 (React Native 0.83) against hermesc -g0/-g1/-g2 output of the same code.
-const DEBUG_INFO_OFFSET_FIELD = { 96: 104 };
+// v96 (React Native 0.83) against hermesc -g0/-g1/-g2 output of the same code,
+// and for v99 (hermes-compiler 260318099.0.5, React Native 0.88) against
+// -g0/-g1/-g2/-g3 output and app exports with and without --source-maps.
+// publish-ota.test.ts compiles with the installed compiler, so a version
+// missing here fails there.
+const DEBUG_INFO_OFFSET_FIELD = { 96: 104, 99: 108 };
 
 export function parseArgs(argv) {
   const options = {
