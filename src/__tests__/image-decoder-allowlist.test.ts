@@ -73,13 +73,14 @@ describe('the server decodes only the raster formats it stores', () => {
     expect(() => sharp(tiff)).toThrow(/unsupported image format/i);
   });
 
-  it('refuses markup hidden behind a picture\'s first bytes, and compressed SVG', () => {
-    // GIF's and WebP's signatures are printable text; libvips looks for `<svg`
-    // near the start of a file.
+  it('refuses markup hidden behind a GIF, WebP or HEIF signature, and compressed SVG', () => {
+    // GIF's, WebP's and HEIF's opening bytes can all be printable text, and
+    // libvips takes a file whose first bytes are text and that carries `<svg`
+    // near the start for SVG.
     for (const disguise of [
       Buffer.concat([Buffer.from('GIF89a'), SVG]),
       Buffer.concat([Buffer.from('RIFF\x10\x00\x00\x00WEBP'), SVG]),
-      Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('<SVG xmlns="http://www.w3.org/2000/svg"/>')]),
+      Buffer.concat([Buffer.from('    ftypavif'), Buffer.from('<SVG xmlns="http://www.w3.org/2000/svg"/>')]),
       Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
     ]) {
       expect(sniffRasterFormat(disguise)).toBeNull();
@@ -145,6 +146,113 @@ describe('an SVG stored as a PNG is not rendered', () => {
 
   it('is an unreadable support photo', async () => {
     await expect(encodeSupportPhoto(SVG)).resolves.toEqual({ ok: false, code: 'PHOTO_UNREADABLE' });
+  });
+});
+
+/**
+ * 2026-12-05: a gpt-image-2 creation (`fc387af2`) never got its grid preview
+ * ("Input buffer contains unsupported image format", three attempts). The
+ * picture was a valid PNG; right after IHDR it carried a `caBX` chunk, the
+ * C2PA content credentials OpenAI signs its pictures with, and that manifest's
+ * `c2pa.icon` assertion is an `image/svg+xml` logo starting at byte 305. The
+ * first form of the rule refused any first kilobyte holding `<svg`, so every
+ * picture ChatGPT makes was refused.
+ */
+const C2PA_ICON = Buffer.from(
+  'jumb\x00\x00\x00\x1ejumdc2pa\x00c2pa.assertions\x00jumdc2pa.icon\x00bfdbimage/svg+xml\x00bidb'
+  + '<svg width="716" height="716" viewBox="0 0 716 716" fill="none" xmlns="http://www.w3.org/2000/svg">'
+  + '<path d="M0 0h716v716H0z" fill="#000"/></svg>',
+  'latin1',
+);
+
+function crc32(bytes: Uint8Array) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([length, body, crc]);
+}
+
+/** A PNG shaped as ChatGPT's are: the credentials chunk straight after IHDR (signature 8 bytes, IHDR 25). */
+async function pngWithContentCredentials() {
+  const png = await sample().png().toBuffer();
+  return Buffer.concat([png.subarray(0, 33), pngChunk('caBX', C2PA_ICON), png.subarray(33)]);
+}
+
+/** A JPEG with the same credentials where C2PA puts them in a JPEG, an APP11 segment straight after SOI. */
+async function jpegWithContentCredentials() {
+  const jpeg = await sample().jpeg().toBuffer();
+  const data = Buffer.concat([Buffer.from('JP'), C2PA_ICON]);
+  const segment = Buffer.concat([Buffer.from([0xff, 0xeb, (data.length + 2) >> 8, (data.length + 2) & 0xff]), data]);
+  return Buffer.concat([jpeg.subarray(0, 2), segment, jpeg.subarray(2)]);
+}
+
+describe('a PNG or JPEG carrying content credentials is read', () => {
+  it('reads ChatGPT\'s PNG, with the SVG logo inside its credentials', async () => {
+    const bytes = await pngWithContentCredentials();
+    expect(bytes.subarray(0, 1024).toString('latin1')).toContain('<svg');
+    expect(sniffRasterFormat(bytes)).toBe('png');
+    expect((await sharp(bytes).metadata()).format).toBe('png');
+    await expect(sharp(bytes).resize(8).webp().toBuffer()).resolves.toBeInstanceOf(Buffer);
+  });
+
+  it('reads a JPEG with the same credentials', async () => {
+    const bytes = await jpegWithContentCredentials();
+    expect(bytes.subarray(0, 1024).toString('latin1')).toContain('<svg');
+    expect(sniffRasterFormat(bytes)).toBe('jpeg');
+    expect((await sharp(bytes).metadata()).format).toBe('jpeg');
+  });
+
+  it('makes the creation\'s preview', async () => {
+    // A Storage stand-in that keeps what is uploaded, for the read-back check.
+    const stored = new Map<string, Blob>();
+    const upload = vi.fn(async (filePath: string, body: Blob) => {
+      stored.set(filePath, body);
+      return { error: null };
+    });
+    const download = async (filePath: string) => ({ error: null, data: stored.get(filePath) ?? null });
+    const supabase = { storage: { from: () => ({ upload, download }) } } as never;
+    const result = await createGenerationImagePreview({
+      body: new Blob([await pngWithContentCredentials()], { type: 'image/png' }),
+      storagePath: 'generated_images/11111111-1111-4111-8111-111111111111/picture.png',
+      supabase,
+    });
+    expect(result?.previewStoragePath).toMatch(/^generated_images\/11111111-1111-4111-8111-111111111111\/picture\.preview\./);
+    expect(upload).toHaveBeenCalled();
+  });
+
+  it('rests on libvips never taking a PNG or JPEG for SVG', async () => {
+    // libvips takes a file for SVG only when its first 24 bytes are plain text
+    // and `<svg` follows near the start. A PNG opens on 0x89 and a JPEG on
+    // 0xff, so markup anywhere in either is data to its own decoder: this
+    // holds the bundled libvips to that, polyglots included, so an update
+    // that loosened its SVG sniff fails here before it reaches the server.
+    const png = await sample().png().toBuffer();
+    const polyglots = [
+      await pngWithContentCredentials(),
+      await jpegWithContentCredentials(),
+      Buffer.concat([png.subarray(0, 8), SVG]),
+      Buffer.concat([png.subarray(0, 33), SVG]),
+      Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), SVG]),
+      Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), SVG]),
+    ];
+    for (const bytes of polyglots) {
+      const format = await rawSharp(bytes).metadata().then((metadata) => metadata.format, () => 'refused');
+      expect(['png', 'jpeg', 'refused']).toContain(format);
+    }
+    // The same probe does see SVG where libvips would render it.
+    expect((await rawSharp(SVG).metadata()).format).toBe('svg');
+    expect((await rawSharp(Buffer.concat([Buffer.from('  \n'), SVG])).metadata()).format).toBe('svg');
   });
 });
 
