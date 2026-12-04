@@ -6,7 +6,7 @@ type Props = { children?: React.ReactNode } & Record<string, unknown>;
 
 const mocks = vi.hoisted(() => ({
   stack: null as null | Record<string, unknown>,
-  platform: { OS: 'android' as 'android' | 'ios' },
+  platform: { OS: 'android' as 'android' | 'ios', Version: 34 as number | string },
   tabBarRenders: 0,
   // The reel's close flag, a store its readers subscribe to, as `lib/zoom-underlay.ts`'s is.
   reelClosing: { value: 0, listeners: new Set<() => void>() },
@@ -86,7 +86,7 @@ import {
 } from '../components/pushed-screen-shell';
 import { SideInsetArea } from '../components/side-inset-area';
 import { AppShellContext } from '../lib/app-shell-context';
-import { appShellFor, type AppShellLayout } from '../lib/app-shell-layout';
+import { appShellFor, ROOM_EDGE_SWIPE_WIDTH, type AppShellLayout } from '../lib/app-shell-layout';
 import { SideInsetsContext } from '../lib/side-insets-context';
 import { useScreenSideInsets } from '../lib/use-content-frame';
 import { useReadableColumn } from '../lib/use-readable-column';
@@ -101,6 +101,7 @@ afterEach(() => {
   mounted.splice(0).forEach((tree) => renderer.act(() => tree.unmount()));
   mocks.stack = null;
   mocks.platform.OS = 'android';
+  mocks.platform.Version = 34;
   mocks.tabBarRenders = 0;
   mocks.reelClosing.value = 0;
   mocks.window = { width: 923, height: 411, scale: 1, fontScale: 1 };
@@ -234,6 +235,33 @@ describe('a pushed screen beside the rail or the sidebar', () => {
     mount(PHONE, <ShellStack screenOptions={() => base} />);
     const phoneOptions = mocks.stack!.screenOptions as (args: { route: { name: string } }) => Record<string, unknown>;
     expect(phoneOptions({ route: { name: 'settings' } })).toEqual(base);
+  });
+
+  // C6, held item 1: iOS's edge swipe begins at the window's left edge, under the rail, which takes
+  // the touch. Help & Support on the iPhone Duo (iOS 27.2) had no way back by a swipe beside it.
+  it("gives a screen beside the rail a back swipe from the room's left edge where iOS would give it none", () => {
+    type Options = (args: { route: { name: string } }) => Record<string, unknown>;
+    const base = { headerShown: true };
+    const strip = { fullScreenGestureEnabled: true, gestureResponseDistance: { start: 216, end: 216 + ROOM_EDGE_SWIPE_WIDTH } };
+    mocks.platform.OS = 'ios';
+    mocks.platform.Version = '27.2';
+    mount(SIDEBAR, <ShellStack screenOptions={() => base} />);
+    const options = mocks.stack!.screenOptions as Options;
+    expect(options({ route: { name: 'support' } })).toEqual({ ...base, ...strip, header: expect.any(Function) });
+    expect(options({ route: { name: 'post/[id]' } })).toMatchObject(strip);
+    // From iOS 26 a screen with no drags of its own goes back from anywhere in the room.
+    expect(options({ route: { name: 'settings' } })).toEqual({ ...base, header: expect.any(Function) });
+
+    mocks.platform.Version = '18.6';
+    mount(SIDEBAR, <ShellStack screenOptions={() => base} />);
+    expect((mocks.stack!.screenOptions as Options)({ route: { name: 'settings' } })).toMatchObject(strip);
+
+    // A phone keeps the edge swipe, and the drags of its own a screen keeps the full-screen pan off for.
+    mocks.platform.Version = '27.2';
+    mount(PHONE, <ShellStack screenOptions={() => base} />);
+    const phone = mocks.stack!.screenOptions as Options;
+    expect(phone({ route: { name: 'support' } })).toEqual({ ...base, fullScreenGestureEnabled: false });
+    expect(phone({ route: { name: 'settings' } })).toEqual(base);
   });
 
   it("draws that header in the room, with the screen's title and a back button that goes back", () => {

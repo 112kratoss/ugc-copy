@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -7,11 +7,14 @@ import {
   RAIL_WIDTH,
   SIDEBAR_WIDTH,
   NO_SIDE_INSETS,
+  ROOM_EDGE_SWIPE_WIDTH,
   ROOT_ROUTES_KEEPING_THE_WINDOW,
   ROOT_ROUTES_PRESENTED_AS_SHEETS,
+  ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS,
   appShellFor,
   dockShellFor,
   rootRailState,
+  rootRouteBackSwipe,
   rootRouteStandsBeside,
   sideInsetsFor,
   tabContentBottomRoom,
@@ -429,5 +432,89 @@ describe('pushed screens beside the rail or the sidebar', () => {
     expect(tabRouteHref('index')).toBe('/(tabs)');
     expect(tabRouteHref('studio')).toBe('/(tabs)/studio');
     expect(tabRouteHref('profile')).toBe('/(tabs)/profile');
+  });
+});
+
+// C6 of the foldables and tablets plan, held item 1 (review of #1035, finding 3): iOS's edge swipe
+// begins at the window's left edge, under the rail, which takes the touch, so beside the rail it is
+// dead. From iOS 26 a pan anywhere in the room goes back too, unless the screen turned that off for
+// drags of its own (Help & Support on the iPhone Duo, 2026-12-04: no way back by a swipe at all).
+describe("a pushed screen's back swipe beside the rail", () => {
+  const sidebar = appShellFor({ width: 1280, height: 800 });
+  const rail = appShellFor({ width: 923, height: 411 }, { leftInset: 54 });
+  const phone = appShellFor({ width: 411, height: 914 });
+  const strip = (shell: AppShellLayout) => ({
+    fullScreenGestureEnabled: true,
+    gestureResponseDistance: { start: shell.frameLeft, end: shell.frameLeft + ROOM_EDGE_SWIPE_WIDTH },
+  });
+
+  it('keeps the pan anywhere in the room that iOS 26 gives a screen with no drags of its own', () => {
+    for (const shell of [sidebar, rail]) {
+      for (const route of ['settings', 'creators/[username]', 'search', 'credit-history']) {
+        expect(rootRouteBackSwipe(shell, route, 26), route).toEqual({});
+        expect(rootRouteBackSwipe(shell, route, 27), route).toEqual({});
+      }
+    }
+  });
+
+  it("gives a screen with drags of its own a strip at the room's left edge, where the edge swipe would begin", () => {
+    expect(ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS).toEqual(['post/[id]', 'support']);
+    for (const shell of [sidebar, rail]) {
+      for (const route of ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS) {
+        expect(rootRouteBackSwipe(shell, route, 27), route).toEqual(strip(shell));
+        expect(rootRouteBackSwipe(shell, route, 18), route).toEqual(strip(shell));
+      }
+    }
+    expect(strip(sidebar).gestureResponseDistance).toEqual({ start: 216, end: 216 + ROOM_EDGE_SWIPE_WIDTH });
+    expect(strip(rail).gestureResponseDistance.start).toBe(rail.frameLeft);
+  });
+
+  it("gives every screen beside the rail that strip before iOS 26, whose only back swipe begins at the window's edge", () => {
+    for (const route of ['settings', 'creators/[username]', 'post/[id]', 'support']) {
+      expect(rootRouteBackSwipe(sidebar, route, 18), route).toEqual(strip(sidebar));
+      expect(rootRouteBackSwipe(rail, route, 25), route).toEqual(strip(rail));
+    }
+  });
+
+  it('leaves a phone, the screens that keep the window, a sheet and Android as they were', () => {
+    for (const ios of [18, 27]) {
+      for (const route of ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS) {
+        expect(rootRouteBackSwipe(phone, route, ios), route).toEqual({ fullScreenGestureEnabled: false });
+        expect(rootRouteBackSwipe(null, route, ios), route).toEqual({ fullScreenGestureEnabled: false });
+      }
+      expect(rootRouteBackSwipe(phone, 'settings', ios)).toEqual({});
+      for (const route of ['viewer', 'post/new', 'create/[tool]', 'edit-profile']) {
+        expect(rootRouteBackSwipe(sidebar, route, ios), route).toEqual({});
+      }
+    }
+    expect(rootRouteBackSwipe(sidebar, 'support', null)).toEqual({ fullScreenGestureEnabled: false });
+    expect(rootRouteBackSwipe(sidebar, 'settings', null)).toEqual({});
+  });
+
+  // A route's own options, at its <Stack.Screen> in the root layout or in its screen, outrank the
+  // navigator's: one that set the full-screen pan or the response distance itself would bring the
+  // dead swipe back beside the rail. Only the screens that keep the window may.
+  it('leaves the back swipe of every screen that can stand beside the rail to the navigator', () => {
+    const appDir = join(__dirname, '..', 'app');
+    const OPTIONS = /fullScreenGestureEnabled|gestureResponseDistance/;
+    const code = (file: string) => readFileSync(join(appDir, file), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '');
+    const setting: string[] = [];
+    for (const file of readdirSync(appDir, { recursive: true }) as string[]) {
+      if (!/\.tsx?$/.test(file)) continue;
+      const source = code(file);
+      if (file === '_layout.tsx') {
+        const navigator = source.slice(source.indexOf('<ShellStack'), source.indexOf('</ShellStack>'));
+        for (const screen of navigator.split('<Stack.Screen').slice(1)) {
+          const name = /^\s+name="([^"]+)"/.exec(screen)?.[1];
+          if (name && OPTIONS.test(screen)) setting.push(name);
+        }
+      } else if (OPTIONS.test(source)) {
+        setting.push(file.startsWith('(tabs)/') ? '(tabs)' : file.replace(/\.tsx?$/, ''));
+      }
+    }
+    expect(setting).toEqual(expect.arrayContaining(['create/[tool]', 'post/new', 'viewer']));
+    for (const route of setting) expect(ROOT_ROUTES_KEEPING_THE_WINDOW, route).toContain(route);
   });
 });

@@ -479,8 +479,12 @@ function RootLayoutNav() {
                        the composer's media reorder runs on — one pan frame in,
                        the drag was terminated and the screen popped. Off here so
                        a card can be dragged right; the edge swipe stays live, so
-                       the screen keeps the way out Modality asks for. Any other
-                       screen that grows a horizontal drag needs the same line. */
+                       the screen keeps the way out Modality asks for. Another
+                       screen that keeps the window and grows a horizontal drag
+                       needs the same line; one that stands beside the rail is
+                       listed in `ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS` instead
+                       (`lib/app-shell-layout.ts`), since beside it the edge
+                       swipe begins under the rail and the navigator moves it. */
                     fullScreenGestureEnabled: false,
                     presentation: 'card',
                     animation: reducedMotion ? 'none' : 'simple_push',
@@ -552,9 +556,11 @@ function RootLayoutNav() {
                 <Stack.Screen name="delete-account" options={{ title: 'Delete Account' }} />
                 {/* A message is pulled right to reply to it, as in a chat
                     app: the full-screen back pan would take that drag (see
-                    post/new above), so only the edge swipe goes back here.
-                    Help & Support holds the chat, Updates and Roadmap. */}
-                <Stack.Screen name="support" options={{ title: 'Help & Support', fullScreenGestureEnabled: false }} />
+                    post/new above), so only the edge swipe goes back here:
+                    the navigator holds it to that, beside the rail too, from
+                    `ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS`. Help & Support
+                    holds the chat, Updates and Roadmap. */}
+                <Stack.Screen name="support" options={{ title: 'Help & Support' }} />
                 <Stack.Screen name="ai-data-sharing" options={{ title: 'AI Data Sharing' }} />
                 <Stack.Screen name="blocked-users" options={{ title: 'Blocked Users' }} />
                 </ShellStack>

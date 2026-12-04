@@ -9,6 +9,7 @@ import { MagicTabBar } from '@/components/magic-tab-bar';
 import { AppShellContext } from '@/lib/app-shell-context';
 import {
   rootRailState,
+  rootRouteBackSwipe,
   rootRouteStandsBeside,
   tabRouteCoversNavigation,
   tabRouteHref,
@@ -48,24 +49,34 @@ const POP_HOLD_FALLBACK_MS = 700;
 type StackProps = ComponentProps<typeof Stack>;
 type ScreenLayout = NonNullable<StackProps['screenLayout']>;
 
+/** The iOS version's major number, or null off iOS (`rootRouteBackSwipe`). */
+function iosMajorVersion(): number | null {
+  if (Platform.OS !== 'ios') return null;
+  const major = parseInt(String(Platform.Version), 10);
+  return Number.isFinite(major) ? major : null;
+}
+
 /**
  * The root navigator: expo-router's `Stack`, with each pushed screen laid out
- * beside the rail or the sidebar where the window has one. Drawn inside
- * `WindowShellProvider`, whose shell it reads.
+ * beside the rail or the sidebar where the window has one, and its back swipe
+ * begun in the room there rather than under the rail (`rootRouteBackSwipe`).
+ * Drawn inside `WindowShellProvider`, whose shell it reads.
  */
 export function ShellStack({ screenOptions, screenLayout, ...props }: StackProps) {
   const shell = useContext(WindowShellContext);
+  const iosMajor = iosMajorVersion();
   const layout: ScreenLayout = (args) => (
     <BesideScreenFrame route={args.route.name}>{screenLayout ? screenLayout(args) : args.children}</BesideScreenFrame>
   );
   const options: StackProps['screenOptions'] = (args) => {
     const base = typeof screenOptions === 'function' ? screenOptions(args) : (screenOptions ?? {});
+    const swipe = rootRouteBackSwipe(shell, args.route.name, iosMajor);
     // The native header spans the window, under the rail: beside it the
     // screen gets a header drawn in the room. A screen without a header keeps
     // none (`headerShown: false` outranks `header`).
     return shell && rootRouteStandsBeside(shell, args.route.name, presentsSheets())
-      ? { ...base, header: renderBesideHeader }
-      : base;
+      ? { ...base, ...swipe, header: renderBesideHeader }
+      : { ...base, ...swipe };
   };
   return <Stack {...props} screenLayout={layout} screenOptions={options} />;
 }

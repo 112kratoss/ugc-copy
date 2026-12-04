@@ -538,12 +538,15 @@ export default function PostScreen() {
   return (
     <ViewerActionsMenuProvider callbacksFor={() => actionCallbacks}>
     <View style={{ flex: 1, backgroundColor: theme.colors.app }}>
+      {/* The pager's drag keeps the full-screen back pan off: the navigator
+          does that (`ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS`), and beside the
+          rail moves the edge swipe into the room. */}
+      <Stack.Screen options={{ gestureEnabled: !onDetailsPage }} />
       {/* First in the tree, on top by z-order. VoiceOver reads a screen in
           hierarchy order, and behind the pager this arrow — the only visible
           way off the screen — came after the post and every one of its
           comments. The details page carries its own header and its own way
           back to the post, so the arrow steps aside there. */}
-      <Stack.Screen options={{ gestureEnabled: !onDetailsPage, fullScreenGestureEnabled: false }} />
       <BackControl topInset={topInset} shift={backShift} hidden={onDetailsPage} left={sides.left} />
 
       <View style={{ flex: 1, flexDirection: 'row', marginLeft: sides.left, marginRight: sides.right }}>

@@ -311,6 +311,56 @@ export function rootRouteStandsBeside(shell: AppShellLayout, route: string | und
   return !ROOT_ROUTES_KEEPING_THE_WINDOW.includes(route);
 }
 
+/**
+ * The pushed routes with a horizontal drag of their own, which iOS 26's back
+ * pan from anywhere on the screen would take: a written post's pages
+ * (`post/[id]`, its pager) and Help & Support, whose messages are pulled right
+ * to reply. They go back by the edge swipe alone (`rootRouteBackSwipe`).
+ */
+export const ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS: readonly string[] = ['post/[id]', 'support'];
+
+/**
+ * How far into the room, from its left edge, a back swipe beside the rail or
+ * the sidebar may begin (points): narrow, as the edge swipe is, so a drag of
+ * the screen's own keeps the rest of the room.
+ */
+export const ROOM_EDGE_SWIPE_WIDTH = 24;
+
+/** A root route's back swipe on iOS, as native-stack options (`rootRouteBackSwipe`). */
+export interface RootRouteBackSwipe {
+  fullScreenGestureEnabled?: boolean;
+  gestureResponseDistance?: { start: number; end: number };
+}
+
+/**
+ * How a root route goes back by a swipe on iOS (`iosMajor` is the iOS version,
+ * null elsewhere). iOS's edge swipe begins at the window's left edge, which
+ * beside the rail or the sidebar lies under the rail, and the rail takes the
+ * touch: there the swipe begins in a strip at the room's left edge instead,
+ * the full-screen pan held to that strip. Before iOS 26 the edge swipe is the
+ * only one, so every screen beside the rail gets the strip; from iOS 26 a pan
+ * anywhere in the room goes back too, and only a screen that keeps it off for
+ * drags of its own (`ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS`) needs it. Away from
+ * the rail such a screen keeps the edge swipe alone, and every other screen
+ * what iOS gives it. The navigator applies this (`ShellStack`), so a route's
+ * own options must not set either option: they would outrank it.
+ */
+export function rootRouteBackSwipe(
+  shell: AppShellLayout | null,
+  route: string,
+  iosMajor: number | null,
+): RootRouteBackSwipe {
+  const ownDrags = ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS.includes(route);
+  if (shell === null || iosMajor === null || !rootRouteStandsBeside(shell, route, true)) {
+    return ownDrags ? { fullScreenGestureEnabled: false } : {};
+  }
+  if (!ownDrags && iosMajor >= 26) return {};
+  return {
+    fullScreenGestureEnabled: true,
+    gestureResponseDistance: { start: shell.frameLeft, end: shell.frameLeft + ROOM_EDGE_SWIPE_WIDTH },
+  };
+}
+
 /** What the rail drawn over the root navigator does (`rootRailState`). */
 export type RootRailState = 'beside' | 'under-sheet' | 'under-reel' | 'hidden';
 
