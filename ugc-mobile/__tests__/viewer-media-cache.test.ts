@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ImmersiveSourceData } from '../lib/immersive-preview-source-data';
 import { profileArchivedGenerationsQueryKey, profileFailedGenerationsQueryKey, selectFailedCreations } from '../lib/profile-media-query';
-import type { GenerationListItem, GenerationListResponse } from '../lib/types';
+import type { GenerationListItem, GenerationListResponse, OwnerPostsResponse } from '../lib/types';
 import {
   applyGenerationArchiveToCaches,
   applyPostVisibilityToCaches,
+  patchPostVisibilityInCaches,
   refreshViewerMediaCaches,
   removeGenerationFromCaches,
 } from '../lib/viewer-media-cache';
@@ -329,5 +330,140 @@ describe("the Archived scope's pages", () => {
     await applyPostVisibilityToCaches(queryClient, USER, 'post-1', 'private');
 
     expect(archivedData()?.pages[0].generations[0].linked_post_visibility).toBe('private');
+  });
+});
+
+describe("a post's new visibility in the loaded Posts pages", () => {
+  const POSTS = ['profile-owner-posts', USER];
+  const ownerPost = (id: string, visibility: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    title: id,
+    visibility,
+    mediaUrl: null,
+    mediaKind: null,
+    bundle: null,
+    publicPath: visibility === 'private' ? null : `/showcase/${id}`,
+    ...extra,
+  });
+  const seedPosts = (posts: ReturnType<typeof ownerPost>[]) => queryClient.setQueryData(
+    POSTS,
+    { pages: [{ posts }], pageParams: [null] },
+    { updatedAt: PAGE_UPDATED_AT }
+  );
+  const cachedPost = (id: string) => queryClient.getQueryData<InfiniteData<OwnerPostsResponse>>(POSTS)?.pages
+    .flatMap((page) => page.posts)
+    .find((post) => post.id === id);
+
+  // Found on the iPhone, 2026-12-04: a private post made link-only kept no link in the cache, so
+  // its Share opened the editor on Public (the make-public path) until the library was read again.
+  it.each(['unlisted', 'public'])('gives a private post made %s its link at once, as the server would', async (visibility) => {
+    seedPosts([ownerPost('post-1', 'private'), ownerPost('post-2', 'private')]);
+
+    await applyPostVisibilityToCaches(queryClient, USER, 'post-1', visibility);
+
+    expect(cachedPost('post-1')).toMatchObject({ visibility, publicPath: '/showcase/post-1' });
+    expect(cachedPost('post-2')).toMatchObject({ visibility: 'private', publicPath: null });
+  });
+
+  it('takes the link from a post made private, so Share sends no link that opens nothing', async () => {
+    seedPosts([ownerPost('post-1', 'unlisted')]);
+
+    await applyPostVisibilityToCaches(queryClient, USER, 'post-1', 'private');
+
+    expect(cachedPost('post-1')).toMatchObject({ visibility: 'private', publicPath: null });
+  });
+
+  it('gives an archived post no link whatever it is set to', async () => {
+    seedPosts([ownerPost('post-1', 'private', { archivedAt: '2026-12-01T00:00:00.000Z' })]);
+
+    await applyPostVisibilityToCaches(queryClient, USER, 'post-1', 'unlisted');
+
+    expect(cachedPost('post-1')).toMatchObject({ visibility: 'unlisted', publicPath: null });
+  });
+
+  // The review of the first fix (2026-12-04): three more caches draw the post, and none was written.
+  it('reaches a post a screen looked up on its own, which is drawn from that lookup for the visit', () => {
+    const LOOKUP = ['profile-library-selection', 'profile-posts', USER, 'post-1'];
+    const OTHER = ['profile-library-selection', 'profile-posts', USER, 'post-2'];
+    queryClient.setQueryData(LOOKUP, ownerPost('post-1', 'private'), { updatedAt: PAGE_UPDATED_AT });
+    queryClient.setQueryData(OTHER, ownerPost('post-2', 'private'), { updatedAt: PAGE_UPDATED_AT });
+
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'unlisted');
+
+    expect(queryClient.getQueryData(LOOKUP)).toMatchObject({ visibility: 'unlisted', publicPath: '/showcase/post-1' });
+    expect(queryClient.getQueryData(OTHER)).toMatchObject({ visibility: 'private', publicPath: null });
+    expect(queryClient.getQueryState(LOOKUP)?.dataUpdatedAt).toBe(PAGE_UPDATED_AT);
+  });
+
+  it("reaches a looked-up creation's linked post, and leaves a lookup that found nothing alone", () => {
+    const LOOKUP = ['profile-library-selection', 'profile-creations', USER, 'card-40'];
+    const GONE = ['profile-library-selection', 'profile-creations', USER, 'gone-1'];
+    queryClient.setQueryData(
+      LOOKUP,
+      creation('card-40', '2026-10-01T06:00:00.000Z', { linked_post_id: 'post-1', linked_post_visibility: 'private' }),
+      { updatedAt: PAGE_UPDATED_AT }
+    );
+    queryClient.setQueryData(GONE, null);
+
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'unlisted');
+
+    expect(queryClient.getQueryData(LOOKUP)).toMatchObject({ id: 'card-40', linked_post_visibility: 'unlisted' });
+    expect(queryClient.getQueryData(GONE)).toBeNull();
+  });
+
+  it("reaches the post page's own read of the post, in both directions", () => {
+    const PAGE = ['owner-text-post', 'post-1', USER];
+    queryClient.setQueryData(PAGE, { success: true, post: ownerPost('post-1', 'unlisted') }, { updatedAt: PAGE_UPDATED_AT });
+
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'private');
+    expect(queryClient.getQueryData(PAGE)).toMatchObject({ success: true, post: { visibility: 'private', publicPath: null } });
+
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'public');
+    expect(queryClient.getQueryData(PAGE)).toMatchObject({ post: { visibility: 'public', publicPath: '/showcase/post-1' } });
+  });
+
+  // The second review (2026-12-04): a write by hand clears a stale mark, and with it the read the
+  // post page owed an edit saved while the page was off screen.
+  it('keeps a cache marked stale marked stale', async () => {
+    const PAGE = ['owner-text-post', 'post-1', USER];
+    queryClient.setQueryData(PAGE, { success: true, post: ownerPost('post-1', 'private') }, { updatedAt: PAGE_UPDATED_AT });
+    await queryClient.invalidateQueries({ queryKey: PAGE, refetchType: 'none' });
+    seedPosts([ownerPost('post-1', 'private')]);
+
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'unlisted');
+
+    expect(queryClient.getQueryData(PAGE)).toMatchObject({ post: { visibility: 'unlisted' } });
+    expect(queryClient.getQueryState(PAGE)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(PAGE)?.dataUpdatedAt).toBe(PAGE_UPDATED_AT);
+    // One that was not marked stays unmarked.
+    expect(queryClient.getQueryState(POSTS)?.isInvalidated).toBe(false);
+  });
+
+  it("reaches a creation in a reel's own window, whose post may be on no loaded page", () => {
+    const WINDOW = ['immersive-preview-source', 'studio-creations', USER, 'card-40', '', '', false, ''];
+    queryClient.setQueryData<ImmersiveSourceData>(
+      WINDOW,
+      {
+        generations: [
+          creation('card-40', '2026-10-01T06:00:00.000Z', { linked_post_id: 'post-1', linked_post_visibility: 'private' }),
+          creation('card-41', '2026-10-01T05:00:00.000Z', { linked_post_id: 'post-2', linked_post_visibility: 'private' }),
+        ],
+      } as ImmersiveSourceData,
+      { updatedAt: PAGE_UPDATED_AT }
+    );
+
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'unlisted');
+
+    const source = queryClient.getQueryData<ImmersiveSourceData>(WINDOW);
+    expect(source?.generations?.map((item) => item.linked_post_visibility)).toEqual(['unlisted', 'private']);
+    expect(queryClient.getQueryState(WINDOW)?.dataUpdatedAt).toBe(PAGE_UPDATED_AT);
+  });
+
+  it('writes nothing into a cache that was never read', () => {
+    patchPostVisibilityInCaches(queryClient, USER, 'post-1', 'unlisted');
+
+    expect(queryClient.getQueryData(POSTS)).toBeUndefined();
+    expect(queryClient.getQueryData(['owner-text-post', 'post-1', USER])).toBeUndefined();
+    expect(queryClient.getQueryData(['profile-library-selection', 'profile-posts', USER, 'post-1'])).toBeUndefined();
   });
 });

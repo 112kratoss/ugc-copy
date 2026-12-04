@@ -210,6 +210,7 @@ import {
   type PostLifecyclePost,
 } from '@/lib/post-lifecycle';
 import type { PostLifecycleVisibility } from '@/lib/post-lifecycle-policy';
+import { POST_VISIBILITY_WORDS } from '@/lib/post-publish-policy/post-visibility';
 import { readPostDetailsSection, type PostDetailsSection } from '@/lib/post-details-view-model';
 import { flattenProfileOwnerPostPages, profileOwnerPostsQueryOptions } from '@/lib/profile-media-query';
 import { isProfileLibrarySource, useProfileLibrarySource } from '@/lib/use-profile-library-source';
@@ -1590,7 +1591,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
       // Patched into the loaded pages without collapsing them; the invalidation
       // inside refreshes a loader window that is showing.
       await applyPostVisibilityToCaches(queryClient, user?.id, post.id, visibility);
-      void AccessibilityInfo.announceForAccessibility(`This post is now ${visibility}.`);
+      void AccessibilityInfo.announceForAccessibility(POST_VISIBILITY_WORDS[visibility].changed);
     };
     setOwnerActionPending(action);
     return apply().finally(() => setOwnerActionPending(null));
