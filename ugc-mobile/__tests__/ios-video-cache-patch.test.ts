@@ -69,6 +69,13 @@ it('ships counted ownership and avoids double releases on native cache teardown'
   // and counts owners, since a feed and a viewer player can hold the same cache file.
   const manager = readFileSync(join(projectRoot, 'node_modules/expo-video/ios/Cache/VideoCacheManager.swift'), 'utf8');
   expect(manager).toContain('private let openFilesLock = NSLock()');
+  // Every function that reads or writes the registry holds that lock, the patch's own included
+  // (the SDK 55 patch counted its own four lock() and unlock() pairs; REVIEW-1039, finding 9).
+  const registryUsers = manager.split(/\n(?=\s*(?:private |internal |public )?func )/).filter((body) => /openFiles(?:\[|\.)/.test(body));
+  expect(registryUsers.map((body) => body.match(/func (\w+)/)?.[1]).sort()).toEqual(['fileIsOpen', 'registerOpenFile', 'unregisterOpenFile']);
+  for (const body of registryUsers) {
+    expect(body).toContain('openFilesLock.lock()\n    defer { openFilesLock.unlock() }');
+  }
   expect(added).toContain('private var openFiles: [String: Int] = [:]');
   expect(added).toContain('openFiles[url.relativePath, default: 0] += 1');
   // A candidate opened since the eviction snapshot is skipped.
