@@ -189,9 +189,11 @@ describe('the feed picture cap', () => {
   it("stands Home's column beside the context rail by the place, and mounts the rail only in two panes", () => {
     const dashboard = source('components/home-dashboard.tsx');
     expect(dashboard).toContain('const panes = homePanes(width, frameHeight);');
-    // The pair's place holds while the thread stands in the rail's place, drawn
-    // rail or not: the column never moves as the thread opens (W4).
-    expect(dashboard).toContain('const place = homeColumnPlace(column, width, panes, railDrawn || commentsBeside);');
+    // The pair's place holds while the thread stands in the rail's place, its
+    // exit included, drawn rail or not: the column never moves as the thread
+    // opens, nor back across it as it leaves (W4, and its review's finding 5).
+    expect(dashboard).toContain('const threadHoldsPlace = commentsBeside || (commentsPanel && commentsPanelShowing);');
+    expect(dashboard).toContain('const place = homeColumnPlace(column, width, panes, railDrawn || threadHoldsPlace);');
     // Every part of the column is padded by the place, left and right: a
     // symmetric margin would centre a part in the frame, under the rail.
     expect(dashboard).not.toMatch(/paddingHorizontal: columnPadding\b/);
@@ -210,7 +212,7 @@ describe('the feed picture cap', () => {
     expect(dashboard).toMatch(/\{panes\.panes === 2 \? \(\s*<HomeRailSlot[^>]*>\s*<HomeContextRail/);
     expect(dashboard.match(/<HomeContextRail\b/g)).toHaveLength(1);
     // What floats over the feed floats over its column beside a drawn rail or the thread.
-    expect(dashboard).toContain('const columnBeside = railShown || commentsBeside;');
+    expect(dashboard).toContain('const columnBeside = railShown || threadHoldsPlace;');
     expect(dashboard).toContain('left: columnBeside ? place.left : 0,');
     expect(dashboard).toContain('right: columnBeside ? place.right : 0,');
     const rail = source('components/home-context-rail.tsx');
