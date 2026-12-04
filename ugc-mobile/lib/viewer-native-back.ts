@@ -21,6 +21,31 @@ export type ViewerNativeBarMute = {
   onPress: () => void;
 };
 
+/**
+ * Whether the reel's Back and Mute are the bar's own.
+ *
+ * Not beside the Details panel (lib/reel-panel-layout.ts): the bar spans the
+ * window, the panel included. On the iPad Air sideways (iPadOS 26.4, C7,
+ * 2026-12-05) its Mute stood over the panel's ⋮, and its clear strip took every
+ * touch in the panel's top row, the comments' "Back to details" with them, so a
+ * thread could not be left. There the reel's own Back and Mute stand in its pane,
+ * and Back waits for the route's removal as it does before iOS 26.
+ */
+export function reelUsesNativeBar({
+  nativeBack,
+  flownBack,
+  besidePanel,
+}: {
+  /** iOS 26, with a screen to go back to (app/viewer.tsx). */
+  nativeBack: boolean;
+  /** A picture flying home alone keeps the reel's Back (`IOS_BACK_FLIES_PICTURE`). */
+  flownBack: boolean;
+  /** The window is wide enough for Details to stand beside the reel. */
+  besidePanel: boolean;
+}) {
+  return nativeBack && !flownBack && !besidePanel;
+}
+
 export function viewerNativeBackOptions({
   hidden,
 }: {

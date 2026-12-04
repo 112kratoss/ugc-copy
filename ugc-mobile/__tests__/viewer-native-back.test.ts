@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createLeavesMediaReport, LEAVES_MEDIA_AFTER, leavesMediaPage, viewerNativeBackOptions, viewerNativeBarSoundOptions } from '../lib/viewer-native-back';
+import { createLeavesMediaReport, LEAVES_MEDIA_AFTER, leavesMediaPage, reelUsesNativeBar, viewerNativeBackOptions, viewerNativeBarSoundOptions } from '../lib/viewer-native-back';
 
 const viewer = readFileSync(join(__dirname, '..', 'app', 'viewer.tsx'), 'utf8');
 
@@ -147,9 +147,29 @@ describe('the reel\'s Back on iOS is the navigation bar\'s own', () => {
 describe('a picture out of a tile keeps the reel\'s own Back only while its picture flies home alone', () => {
   it('hides the bar for it, and the bar\'s Back stands aside for the rest only', () => {
     expect(viewer).toContain('const flownBack = IOS_BACK_FLIES_PICTURE && Boolean(nativeZoomSourceId) && !onEndSlide && closesPictureAlone({');
-    expect(viewer).toContain('const barBack = nativeBack && !flownBack;');
-    expect(viewer).toContain('...(nativeBack && flownBack ? { headerShown: false } : null),');
+    expect(reelUsesNativeBar({ nativeBack: true, flownBack: true, besidePanel: false })).toBe(false);
     expect(viewer).toContain('...(barBack ? viewerNativeBackOptions({');
     expect(viewer).toContain('{detailsOpenForActive || barBack ? null : (');
+  });
+});
+
+// The navigation bar spans the window, the Details panel included: on the iPad
+// Air sideways (iPadOS 26.4, C7, 2026-12-05) its Mute stood over the panel's ⋮,
+// and its clear strip took every touch in the panel's top row, the ⋮ and the
+// comments' "Back to details" with them. The reel's own Back and Mute stand in
+// its pane.
+describe('beside the Details panel the reel keeps its own Back and Mute', () => {
+  it('uses the bar only for a reel that fills the window', () => {
+    expect(reelUsesNativeBar({ nativeBack: true, flownBack: false, besidePanel: false })).toBe(true);
+    expect(reelUsesNativeBar({ nativeBack: true, flownBack: false, besidePanel: true })).toBe(false);
+    expect(reelUsesNativeBar({ nativeBack: false, flownBack: false, besidePanel: false })).toBe(false);
+    expect(viewer).toContain('const barBack = reelUsesNativeBar({ nativeBack, flownBack, besidePanel: Boolean(detailsPanel) });');
+  });
+
+  // Options are laid over the last ones set, so a bar the reel set up before
+  // the window widened stays unless it is told to go.
+  it('hides a bar it set up once the reel stops using it', () => {
+    expect(viewer).toContain('...(nativeBack && !barBack ? { headerShown: false } : null),');
+    expect(viewer).not.toContain('...(nativeBack && flownBack ? { headerShown: false } : null),');
   });
 });
