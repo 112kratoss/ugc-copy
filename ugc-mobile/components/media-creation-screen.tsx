@@ -16,13 +16,14 @@ import {
   Wand2,
   X,
 } from 'lucide-react-native';
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
 import { MediaPreview, StableMediaImage } from '@/components/media-preview';
 import { Overlay } from '@/components/overlay-host';
+import { CreationPublishCardAction, CreationPublishCardBody } from '@/components/creation-publish-card';
 import { PushOfferCard } from '@/components/push-offer-card';
 import { RemixSourceRow, remixSourcePostOf, type RemixSourceSeed } from '@/components/remix-source-row';
 import {
@@ -185,7 +186,17 @@ import { hexWithAlpha } from '@/lib/eased-fade';
 import { accentColor, appTheme, mediaColors, type ToolAccent } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import { useReadableColumn } from '@/lib/use-readable-column';
-import { createLayout, createResultMediaHeight } from '@/lib/create-pane-layout';
+import { CREATOR_CARD_HAND_OVER } from '@/lib/creation-publish';
+import { useCreationPublishCard } from '@/lib/use-creation-publish-card';
+import {
+  createLayout,
+  createPublishColumns,
+  createPublishPlacement,
+  createResultAspect,
+  createResultMediaHeight,
+  createResultMediaHeightBesideCard,
+  createResultMediaHeightOverCard,
+} from '@/lib/create-pane-layout';
 import { creatorBarAction, creatorBarMessage, generationRunView, type CreatorBarAction, type GenerationRunView } from '@/lib/generation-run-view';
 import { announceQueued } from '@/lib/accessibility-announcement';
 import type { CreatorToolId, GenerationStartResponse, GenerationStatusResponse, PromptEnhancementLevel, PromptEnhancementRequest, PromptEnhancementResponse, PromptEnhancementWarning, SeedanceAssetResponse } from '@/lib/types';
@@ -1159,6 +1170,9 @@ function IdentityCreationScreen({
   // draft can change under a result still on screen (`runLine.startedAt` names the run).
   const [runLine, setRunLine] = useState<{ startedAt: number; line: string } | null>(null);
   const [lastGenerationId, setLastGenerationId] = useState<string | null>(null);
+  // The result pane's publish card is sending its post: Generate waits, so the run under the card
+  // is not replaced while its post is on its way (a two-pane window only).
+  const [publishingPost, setPublishingPost] = useState(false);
   const [lastPredictionId, setLastPredictionId] = useState<string | null>(null);
   const [generationTool, setGenerationTool] = useState<CreatorToolId | null>(null);
   const [pollingInterrupted, setPollingInterrupted] = useState(false);
@@ -1797,7 +1811,7 @@ function IdentityCreationScreen({
   // A model still loading its details (a pick from the What's new strip, which leaves Generate in view)
   // is not in the draft yet: a run started now would go to the model before it.
   const modelPickLoading = Boolean(modelPick && !modelPick.error);
-  const generateDisabled = !draftsHydrated || isRestoringRemix || remixStartHeld || remixRestoreFailed || isClosing || isGenerating || pollingInterrupted || isUploading || modelPickLoading || !catalog || activeQuote.status !== 'ready' || appOutOfDate || validation.errors.length > 0;
+  const generateDisabled = !draftsHydrated || isRestoringRemix || remixStartHeld || remixRestoreFailed || isClosing || isGenerating || pollingInterrupted || publishingPost || isUploading || modelPickLoading || !catalog || activeQuote.status !== 'ready' || appOutOfDate || validation.errors.length > 0;
   // The sign-up sheet (owner, 2026-11-08), which comes back to this screen once
   // the name is done; the welcome popup then offers the credits here
   // (lib/welcome-popup.ts, owner 2026-11-09).
@@ -3173,6 +3187,8 @@ function IdentityCreationScreen({
     if (activeGenerationRequestKeyRef.current) return;
     // A remix whose start is still out runs nothing from any button: the answer may yet close it.
     if (remixStartHeld) return;
+    // Nor while the result pane's card is sending its post: the run under it stays until it is made.
+    if (publishingPost) return;
     if (pollingInterrupted) {
       setWorkspaceVisible(true);
       return;
@@ -3882,6 +3898,7 @@ function IdentityCreationScreen({
           onPost={() => openComposerForResult(false)}
           onShare={() => openComposerForResult(true)}
           onReport={reportResult}
+          onPublishingChange={setPublishingPost}
           onCreateAnother={() => {
             setWorkspaceVisible(false);
             setStatus(null);
@@ -4161,6 +4178,7 @@ function IdentityCreationScreen({
           onPost={() => openComposerForResult(false)}
           onShare={() => openComposerForResult(true)}
           onReport={reportResult}
+          onPublishingChange={setPublishingPost}
           onCreateAnother={() => {
             setWorkspaceVisible(false);
             setStatus(null);
@@ -6986,6 +7004,7 @@ function GenerationWorkspace({
   onShare,
   onReport,
   onCreateAnother,
+  onPublishingChange,
 }: {
   /** The run is open over the page (one pane). */
   visible: boolean;
@@ -7032,6 +7051,8 @@ function GenerationWorkspace({
   /** Sends the result to the safety team, after asking: open to a guest, whose own run it is. */
   onReport: () => void;
   onCreateAnother: () => void;
+  /** Told while the pane's publish card is sending its post, so no run starts under it. */
+  onPublishingChange?: (publishing: boolean) => void;
 }) {
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
@@ -7091,15 +7112,17 @@ function GenerationWorkspace({
     : view === 'interrupted'
       ? 'Generation is still running'
       : view === 'unconfirmed' ? 'Generation not confirmed' : view === 'failed' ? 'Generation failed' : `Creating ${medium}`;
-  const runView = view === 'result' && outputUrl ? (
-    <>
-      {/* The whole result, whatever its shape: cropping it to fill
-          would hide part of what was just made. */}
-      <MediaPreview url={shownUrl ?? outputUrl} kind={previewKind} height={pane ? createResultMediaHeight(pane.height, outputs.length > 1) : 480} radius={appTheme.radii.xl} nativeControls={previewKind === 'video'} letterbox />
-      {outputs.length > 1 ? (
+  // The whole result, whatever its shape: cropping it to fill
+  // would hide part of what was just made.
+  const resultMedia = (mediaHeight: number) => (
+    <MediaPreview url={shownUrl ?? outputUrl} kind={previewKind} height={mediaHeight} radius={appTheme.radii.xl} nativeControls={previewKind === 'video'} letterbox />
+  );
+  // `besideCard`: the row may wrap in the narrow column a result has beside the publish card. A
+  // phone's row, and a pane's without the card, is one line as it always was.
+  const resultPager = (besideCard: boolean) => (outputs.length > 1 ? (
         // A run can return several options (Grok Imagine); each is kept, and Post to feed
         // publishes the first, as the web creator says.
-        <View testID="result-output-pager" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+        <View testID="result-output-pager" style={{ flexDirection: 'row', ...(besideCard ? { flexWrap: 'wrap' as const } : null), alignItems: 'center', justifyContent: 'center', gap: 12 }}>
           {/* Words rather than chevrons: a left chevron is the app's Back glyph. */}
           <SecondaryButton
             label="Previous"
@@ -7117,15 +7140,18 @@ function GenerationWorkspace({
             onPress={() => showOutput(shownIndex + 1)}
           />
         </View>
-      ) : null}
+  ) : null);
+  // `offersPost`: Post to feed and Share, which open the composer. The pane's publish card stands
+  // in for both, and holds Generate again while its post is on its way.
+  const resultActions = ({ offersPost, held }: { offersPost: boolean; held: boolean }) => (
       <View style={{ gap: 10 }}>
-        {generationId ? <PrimaryButton label="Post to feed" onPress={onPost} /> : null}
-        {generationId ? <SecondaryButton label="Share" onPress={onShare} /> : null}
+        {offersPost && generationId ? <PrimaryButton label="Post to feed" onPress={onPost} /> : null}
+        {offersPost && generationId ? <SecondaryButton label="Share" onPress={onShare} /> : null}
         {/* Generative AI asks for controls like Edit, Undo, Retry or
             Adjust *near* generated content — the result had none, so
             running the same draft again meant leaving this view first.
             Priced, because it spends the same credits Generate does. */}
-        <SecondaryButton label={withCreditCost('Generate again', retryCost)} onPress={onRetry} />
+        <SecondaryButton label={withCreditCost('Generate again', retryCost)} disabled={held} onPress={onRetry} />
         {/* Beside the page there is no creator to go back to: the result stays until the next run. */}
         {inPane ? null : <SecondaryButton label="Back to creator" onPress={onCreateAnother} />}
         <SecondaryButton label="Open Alerts" onPress={onOpenAlerts} />
@@ -7140,6 +7166,12 @@ function GenerationWorkspace({
           />
         ) : null}
       </View>
+  );
+  const runView = view === 'result' && outputUrl ? (
+    <>
+      {resultMedia(pane ? createResultMediaHeight(pane.height, outputs.length > 1) : 480)}
+      {resultPager(false)}
+      {resultActions({ offersPost: true, held: false })}
     </>
   ) : view === 'interrupted' ? (
     <View style={inPane ? { flex: 1, justifyContent: 'center', gap: 18 } : { flex: 1, minHeight: 560, justifyContent: 'center', gap: 18 }}>
@@ -7242,13 +7274,28 @@ function GenerationWorkspace({
         </Text>
         <Text numberOfLines={1} style={{ color: theme.colors.muted, fontSize: 11 }}>{settingsSummary}</Text>
       </View>
-      {/* The keyboard is the page's prompt's, so the pane gives way to it too, its actions kept in
-          reach, and a press here acts at once rather than only putting the keyboard away. */}
-      <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
-        <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, padding: 18, paddingBottom: pane.bottomInset + 18, gap: 18 }}>
-          {hasRun ? runView : <ResultPaneEmpty tool={tool} />}
-        </ScrollView>
-      </KeyboardAvoidingArea>
+      {hasRun && view === 'result' && outputUrl && generationId ? (
+        // A finished run offers its post here, on a card, where a phone opens the composer.
+        <ResultPaneWithPublishCard
+          key={generationId}
+          generationId={generationId}
+          pane={pane}
+          settingsSummary={settingsSummary}
+          withPager={outputs.length > 1}
+          renderMedia={resultMedia}
+          pager={resultPager(true)}
+          renderActions={resultActions}
+          onPublishingChange={onPublishingChange}
+        />
+      ) : (
+        // The keyboard is the page's prompt's, so the pane gives way to it too, its actions kept in
+        // reach, and a press here acts at once rather than only putting the keyboard away.
+        <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
+          <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, padding: 18, paddingBottom: pane.bottomInset + 18, gap: 18 }}>
+            {hasRun ? runView : <ResultPaneEmpty tool={tool} />}
+          </ScrollView>
+        </KeyboardAvoidingArea>
+      )}
     </View>
   ) : null;
   return (
@@ -7280,6 +7327,119 @@ function GenerationWorkspace({
         </View>
       </Modal>
     </>
+  );
+}
+
+/**
+ * A finished run in the result pane, with its publish card (W5 of the large-screen plan; owner,
+ * 2026-12-03: "Yes, option (b)"): beside a tall or square result where the pane holds both, under
+ * the result otherwise, Publish then pinned at the pane's foot so the result, the title and the
+ * button are seen together. Where the card cannot be offered (nobody signed in, a creation that
+ * cannot be read) the pane is as it was: Post to feed and Share, which open the composer.
+ *
+ * The card's title field is typed into here, in the app's own window, where the keyboard is
+ * followed. The run over a phone's page is a Modal, which is why a one-pane window keeps the
+ * composer (`.claude/rules/mobile-runtime.md`).
+ */
+function ResultPaneWithPublishCard({
+  generationId,
+  pane,
+  settingsSummary,
+  withPager,
+  renderMedia,
+  pager,
+  renderActions,
+  onPublishingChange,
+}: {
+  generationId: string;
+  pane: GenerationResultPane;
+  /** The run's settings line, which names the shape it asked for where the creation's read has no size. */
+  settingsSummary: string;
+  withPager: boolean;
+  renderMedia: (height: number) => ReactNode;
+  pager: ReactNode;
+  renderActions: (options: { offersPost: boolean; held: boolean }) => ReactNode;
+  onPublishingChange?: (publishing: boolean) => void;
+}) {
+  const theme = useAppTheme();
+  const window = useWindowDimensions();
+  const card = useCreationPublishCard(generationId);
+  const isPublishing = card.phase === 'ready' && card.isPublishing;
+  useEffect(() => {
+    onPublishingChange?.(isPublishing);
+    return () => onPublishingChange?.(false);
+  }, [isPublishing, onPublishingChange]);
+
+  const scrollPadding = { flexGrow: 1, padding: 18, gap: 18 } as const;
+  if (card.phase === 'signed-out' || card.phase === 'unavailable') {
+    return (
+      <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
+        <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pane.bottomInset + 18 }}>
+          {renderMedia(createResultMediaHeight(pane.height, withPager))}
+          {pager}
+          {renderActions({ offersPost: true, held: false })}
+        </ScrollView>
+      </KeyboardAvoidingArea>
+    );
+  }
+
+  // The composer opens on the draft as it is typed here, written first.
+  const openComposer = (step: 'details' | 'resources') => {
+    if (card.phase !== 'ready') return;
+    void card.saveForComposer(step).finally(() => {
+      router.push({
+        pathname: '/post/new',
+        params: step === 'resources'
+          ? { generationId, focus: 'resources', from: CREATOR_CARD_HAND_OVER }
+          : { generationId, from: CREATOR_CARD_HAND_OVER },
+      } as never);
+    });
+  };
+  const creation = card.phase === 'loading' ? null : card.creation;
+  const aspect = createResultAspect(creation?.media ?? null, settingsSummary);
+  const placement = createPublishPlacement(window, aspect);
+  const body = (showsAction: boolean) => (
+    <CreationPublishCardBody card={card} showsAction={showsAction} bottomInset={pane.bottomInset} onOpenComposer={openComposer} />
+  );
+
+  if (placement === 'beside' && aspect !== null) {
+    const columns = createPublishColumns(pane.width);
+    return (
+      <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
+        <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pane.bottomInset + 18 }}>
+          <View testID="create-result-beside-card" style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 18 }}>
+            <View style={{ flex: 1, gap: 18 }}>
+              {renderMedia(createResultMediaHeightBesideCard(pane.height, columns.mediaWidth, aspect, withPager))}
+              {pager}
+            </View>
+            <View style={{ width: columns.cardWidth, gap: 18 }}>
+              {body(true)}
+              {renderActions({ offersPost: false, held: isPublishing })}
+            </View>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingArea>
+    );
+  }
+
+  const pinned = card.phase === 'ready';
+  return (
+    <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
+      <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pinned ? 18 : pane.bottomInset + 18 }}>
+        {renderMedia(createResultMediaHeightOverCard(pane.height, withPager))}
+        {pager}
+        {body(false)}
+        {renderActions({ offersPost: false, held: isPublishing })}
+      </ScrollView>
+      {pinned ? (
+        <View
+          testID="creation-publish-card-footer"
+          style={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: pane.bottomInset + 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border, backgroundColor: theme.colors.background }}
+        >
+          <CreationPublishCardAction card={card} onOpenComposer={openComposer} />
+        </View>
+      ) : null}
+    </KeyboardAvoidingArea>
   );
 }
 

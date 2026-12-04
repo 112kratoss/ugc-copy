@@ -685,7 +685,7 @@ export function buildSuggestedRecipePreview(
   return `Includes ${listed}.`;
 }
 
-function getSuggestedRecipePreview(draft: PostComposerDraft, generation: GenerationListItem | null | undefined) {
+export function getSuggestedRecipePreview(draft: PostComposerDraft, generation: GenerationListItem | null | undefined) {
   return buildSuggestedRecipePreview(draft.resource.cards ?? [], {
     creationReferences: willAttachGenerationReferences(generation, draft),
   });

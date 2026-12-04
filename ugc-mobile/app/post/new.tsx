@@ -25,7 +25,7 @@ import { StableMediaImage } from '@/components/media-preview';
 import { ApiError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import { profileQueryKey } from '@/lib/profile-stats';
-import { applyNewPostToCaches, invalidatePostCaches, publishCreationDraft, startCreationDraft, validateDraftForPublish } from '@/lib/creation-publish';
+import { applyNewPostToCaches, CREATOR_CARD_HAND_OVER, describeKeptDraftOpened, describeNewPostSaved, getNewPostStart, invalidatePostCaches, MATURE_POST_DETAIL, MATURE_POST_LABEL, publishCreationDraft, restoreKeptDraft, startCreationDraft, validateDraftForPublish } from '@/lib/creation-publish';
 import { useClaimPublicIdentity } from '@/lib/use-claim-public-identity';
 import {
   CREATION_INPUTS_INCLUDED,
@@ -92,13 +92,11 @@ import { createPostCreateKey, postCreateKeyAfterFailure, readSavedAsDraft } from
 import {
   buildCreatePostFormData,
   buildUpdatePostPayload,
-  buildCreationMadeWithRow,
   createPostComposerResourceCard,
   createMadeWithRow,
   getComposerVisibility,
   getMadeWithToolLabel,
   getDefaultCreationPackageDraft,
-  getDefaultPostComposerDraft,
   getPostComposerDetailErrors,
   getPostComposerPackageStatus,
   getPostComposerPriceTokens,
@@ -133,8 +131,6 @@ import {
   hydratePostComposerAllowRemix,
   hydratePostComposerMediaItems,
   hydratePostComposerResourceCards,
-  migratePostComposerResourceDraftToCards,
-  sanitizePostComposerResourceCardIds,
   isTemplateGeneration,
   isPostComposerResourceCardReady,
   postComposerReturnPath,
@@ -149,7 +145,6 @@ import {
   draftAllowsRemixes,
   withCreationInputRemoved,
   withRemovedCreationInputsPutBack,
-  withRestoredCreationChoices,
   hasCreationPromptCard,
   isLockedCreationPromptCard,
   followCreationPromptRule,
@@ -2095,6 +2090,7 @@ function NewPostComposer() {
     postId?: string;
     focus?: string;
     shareAfterPublish?: string;
+    from?: string;
   }>();
   const generationId = params.generationId;
   const postId = params.postId;
@@ -2105,6 +2101,9 @@ function NewPostComposer() {
     ? params.shareAfterPublish[0]
     : params.shareAfterPublish) === '1';
 
+  // Opened from the creator's publish card (a two-pane window), on the draft typed there.
+  const handedOver = (Array.isArray(params.from) ? params.from[0] : params.from) === CREATOR_CARD_HAND_OVER;
+
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const bottomInset = resolvedBottomInset(insets.bottom);
@@ -2113,13 +2112,7 @@ function NewPostComposer() {
   // column on a foldable or a tablet; the header and footer bars keep the
   // window's width, as navigation bars and toolbars do.
   const column = useReadableColumn();
-  const [draft, setDraft] = useState<PostComposerDraft>(() => ({
-    ...getDefaultPostComposerDraft(),
-    mode: 'upload',
-    proofMode: 'media',
-    category: 'image',
-    madeWithRows: [createMadeWithRow()],
-  }));
+  const [draft, setDraft] = useState<PostComposerDraft>(getNewPostStart);
   const [message, setMessage] = useState<{
     tone: 'danger' | 'success' | 'neutral';
     title: string;
@@ -2206,6 +2199,9 @@ function NewPostComposer() {
   // server does; stays null for new posts, where nothing is grandfathered.
   const initialTitleRef = useRef<string | null>(null);
   const initialDraftSignatureRef = useRef<string | null>(null);
+  // The draft the creator's publish card handed over, as the card kept it: where "Discard changes"
+  // goes back to, so leaving the composer never loses what was typed on the card.
+  const handedOverDraftRef = useRef<PostComposerDraft | null>(null);
   // An edit save that sends media re-inserts every media row of the post under a
   // new id, and can go through and still fail. From then on the ids the draft
   // holds may name rows that are gone, so every later save reads the rows back
@@ -2493,27 +2489,12 @@ function NewPostComposer() {
     void loadPersistedPostComposerDraft(draftStorageId!).then(async (persisted) => {
       if (!active) return;
       if (persisted) {
-        // The creation choices an older build's draft lacks come from where the composer starts
-        // (an edit's from its post), and a new post's draft on No recipe for a creation that
-        // carries one moves to Free or its remix's terms (#711's review).
-        const keptDraft: PostComposerDraft = withRestoredCreationChoices({
-          ...persisted.draft,
-          // An older build could save a draft as unlisted, which is private now.
-          // Opened from Share, the post is being published, as in the prefill.
-          visibility: shareAfterPublish && isEditMode ? 'public' : getComposerVisibility(persisted.draft.visibility),
-          // Drafts saved by older builds can carry duplicate card ids; dedupe
-          // them before they become React keys and edit/remove targets. Their
-          // summary, a field the composer no longer has, becomes the one preview.
-          resource: foldRecipeSummaryIntoPreview(sanitizePostComposerResourceCardIds(
-            migratePostComposerResourceDraftToCards(persisted.draft.resource),
-          )),
-          // A creation's Made with is locked to the row publishing stores, so it
-          // is the creation's, never the kept one: older builds kept the
-          // model's id there.
-          ...(generationId && explicitGeneration && !isEditMode
-            ? { madeWithRows: [buildCreationMadeWithRow(explicitGeneration.model)] }
-            : {}),
-        }, draft, explicitGeneration, { isEdit: isEditMode });
+        // Over where the composer starts (`restoreKeptDraft`): an older build's draft gains the
+        // creation choices it lacks, and a creation's Made with is the creation's.
+        const keptDraft: PostComposerDraft = restoreKeptDraft(persisted.draft, draft, explicitGeneration, {
+          isEdit: isEditMode,
+          opensPublic: shareAfterPublish && isEditMode,
+        });
         // A kept edit names its media by the ids from when it was kept, and a
         // save since then (one that went through and then failed included)
         // re-inserted every row under a new id. Only a post whose saves send
@@ -2526,17 +2507,17 @@ function NewPostComposer() {
           : { draft: keptDraft, lost: [] as PostComposerMediaItem[] };
         const details = getPostComposerDetailErrors(restoredDraft, { grandfatheredTitle: initialTitleRef.current });
         const canOpenReview = Object.keys(details).length === 0;
+        if (handedOver) {
+          // The card's draft is where this visit starts, not something changed here: Back with
+          // nothing touched asks no question, and the draft stays kept for the card.
+          initialDraftSignatureRef.current = getPostComposerDraftSignature(restoredDraft);
+          handedOverDraftRef.current = persisted.draft;
+        }
         setDraft(restoredDraft);
         setComposerStep(persisted.step === 'resources' && canOpenReview ? 'resources' : 'details');
         setDetailErrors(canOpenReview ? {} : details);
-        const lostMessage = describeLostRecoveryMedia(lostOnRestore);
-        setMessage(lostMessage
-          ? { tone: 'danger', title: 'Some media could not be restored', body: lostMessage }
-          : {
-              tone: 'neutral',
-              title: 'Draft restored',
-              body: 'Your unfinished post was recovered on this device.',
-            });
+        const opened = describeKeptDraftOpened(describeLostRecoveryMedia(lostOnRestore), { handedOver });
+        if (opened) setMessage(opened);
         // Deliberately not awaited: the draft is already usable, and verifying
         // its uploads is a background repair the user should not wait behind.
         void recoverRestoredDraftMedia(restoredDraft, lostOnRestore);
@@ -2561,6 +2542,7 @@ function NewPostComposer() {
     explicitGeneration,
     focusTarget,
     generationId,
+    handedOver,
     hasHydratedPersistedDraft,
     hasPrefilledEdit,
     isEditMode,
@@ -2789,13 +2771,7 @@ function NewPostComposer() {
         title: isEditMode ? 'Saved' : 'Posted',
         body: isEditMode
           ? 'Your post has been updated.'
-          : context?.submittedDraft.visibility === 'public'
-            ? 'Your post is now live in your profile.'
-            : context?.submittedDraft.resource.accessMode !== 'none'
-              ? 'Your post is saved. Its recipe stays a draft until the post is public.'
-              : context?.submittedDraft.visibility === 'unlisted'
-                ? 'Your post is saved. Anyone with the link can open it.'
-                : 'Your post is saved to your profile.',
+          : describeNewPostSaved(context?.submittedDraft ?? draft),
       });
       const targetPostId = response.postId || postId;
       if (!isEditMode) {
@@ -2920,9 +2896,14 @@ function NewPostComposer() {
         {
           label: 'Discard changes',
           destructive: true,
-          onPress: () => leave(() => (
-            draftStorageId ? clearPersistedPostComposerDraft(draftStorageId) : Promise.resolve()
-          )),
+          onPress: () => leave(() => {
+            if (!draftStorageId) return Promise.resolve();
+            // What was changed here goes; what the card handed over is the card's again.
+            const handed = handedOverDraftRef.current;
+            return handed
+              ? persistPostComposerDraft(draftStorageId, { draft: handed, step: 'details' })
+              : clearPersistedPostComposerDraft(draftStorageId);
+          }),
         },
         {
           label: 'Save draft',
@@ -4049,8 +4030,8 @@ function NewPostComposer() {
         ) : null}
 
         <ToggleRow
-          label="Mark as NSFW / mature"
-          body="Cover this post until viewers choose to reveal it. Community rules still apply."
+          label={MATURE_POST_LABEL}
+          body={MATURE_POST_DETAIL}
           value={draft.isNsfw === true}
           onValueChange={(isNsfw) => updateDraft({ isNsfw })}
         />

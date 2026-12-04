@@ -5,11 +5,18 @@ import {
   buildCreationMadeWithRow,
   buildOptimisticOwnerPostListItem,
   buildPublishGenerationPostPayload,
+  createMadeWithRow,
+  foldRecipeSummaryIntoPreview,
+  getComposerVisibility,
   getCreationPostTitleSuggestion,
+  getDefaultPostComposerDraft,
+  migratePostComposerResourceDraftToCards,
+  sanitizePostComposerResourceCardIds,
   upsertOptimisticOwnerPostInfiniteData,
   validatePostComposerDraft,
   willAttachGenerationReferences,
   withCreationRecipeDefaults,
+  withRestoredCreationChoices,
   type PostComposerDraft,
   type PostComposerValidationOptions,
   type PostComposerValidationResult,
@@ -26,6 +33,17 @@ import type { GenerationListItem, OwnerPostsResponse } from '@/lib/types';
  * publish card on wide windows, W5 of the large-screen plan). One publish path:
  * `__tests__/creation-publish.test.ts` fails if the composer grows a second copy.
  */
+
+/** The draft a new post opens on, before anything is chosen: an upload of media, made with nothing yet. */
+export function getNewPostStart(): PostComposerDraft {
+  return {
+    ...getDefaultPostComposerDraft(),
+    mode: 'upload',
+    proofMode: 'media',
+    category: 'image',
+    madeWithRows: [createMadeWithRow()],
+  };
+}
 
 /**
  * Where a post of a creation starts: the creation as media, made with Magic Booklet and its model,
@@ -55,6 +73,68 @@ export function startCreationDraft(
     madeWithRows: [buildCreationMadeWithRow(creation.model)],
     category,
   };
+}
+
+/**
+ * A draft kept on the device, as it opens again over where its post starts (`starting`). The
+ * creation choices an older build's draft lacks come from the start (an edit's from its post), and
+ * a new post's draft on No recipe for a creation that carries one moves to Free or its remix's
+ * terms (#711's review). `creation` is the creation a new post was opened for; an edit has none.
+ */
+export function restoreKeptDraft(
+  kept: PostComposerDraft,
+  starting: PostComposerDraft,
+  creation: GenerationListItem | null,
+  options: { isEdit: boolean; opensPublic?: boolean },
+): PostComposerDraft {
+  return withRestoredCreationChoices({
+    ...kept,
+    // An older build could save a draft as unlisted, which is private now.
+    // Opened from Share, the post is being published, as in the prefill.
+    visibility: options.opensPublic ? 'public' : getComposerVisibility(kept.visibility),
+    // Drafts saved by older builds can carry duplicate card ids; dedupe
+    // them before they become React keys and edit/remove targets. Their
+    // summary, a field the composer no longer has, becomes the one preview.
+    resource: foldRecipeSummaryIntoPreview(sanitizePostComposerResourceCardIds(
+      migratePostComposerResourceDraftToCards(kept.resource),
+    )),
+    // A creation's Made with is locked to the row publishing stores, so it
+    // is the creation's, never the kept one: older builds kept the
+    // model's id there.
+    ...(creation && !options.isEdit ? { madeWithRows: [buildCreationMadeWithRow(creation.model)] } : {}),
+  }, starting, creation, { isEdit: options.isEdit });
+}
+
+/** The `from` parameter the creator's publish card opens the composer with: the draft it opens on was typed a moment ago, on the card. */
+export const CREATOR_CARD_HAND_OVER = 'creator-card';
+
+/**
+ * What the composer says as it opens on a kept draft: media that could not be brought back, or
+ * that the unfinished post was recovered. Handed over from the creator's card nothing was
+ * recovered, the person was typing it a moment ago, so nothing is said (lost media still is).
+ */
+export function describeKeptDraftOpened(
+  lostMessage: string | null,
+  options: { handedOver: boolean },
+): { tone: 'danger' | 'neutral'; title: string; body: string } | null {
+  if (lostMessage) return { tone: 'danger', title: 'Some media could not be restored', body: lostMessage };
+  if (options.handedOver) return null;
+  return { tone: 'neutral', title: 'Draft restored', body: 'Your unfinished post was recovered on this device.' };
+}
+
+/** The mature switch of a post, in the composer and on the creator's publish card. */
+export const MATURE_POST_LABEL = 'Mark as NSFW / mature';
+export const MATURE_POST_DETAIL = 'Cover this post until viewers choose to reveal it. Community rules still apply.';
+
+/** What is said once a new post is made: live, saved with a recipe still a draft, shared by link, or private. */
+export function describeNewPostSaved(draft: Pick<PostComposerDraft, 'visibility' | 'resource'>): string {
+  return draft.visibility === 'public'
+    ? 'Your post is now live in your profile.'
+    : draft.resource.accessMode !== 'none'
+      ? 'Your post is saved. Its recipe stays a draft until the post is public.'
+      : draft.visibility === 'unlisted'
+        ? 'Your post is saved. Anyone with the link can open it.'
+        : 'Your post is saved to your profile.';
 }
 
 /**
@@ -89,8 +169,17 @@ export function publishCreationDraft(
   api: Pick<MagicbookletApiClient, 'publishGeneration'>,
   creation: GenerationListItem,
   draft: PostComposerDraft,
+  options: {
+    /**
+     * Never over a post the creation already has (the server answers 409 `CREATION_ALREADY_POSTED`
+     * with the post's id, as it does the app's Share link). The composer opens only on a creation
+     * with no post and writes over none unasked; a card left on screen can be out of date.
+     */
+    onlyIfUnposted?: boolean;
+  } = {},
 ) {
-  return api.publishGeneration(buildPublishGenerationPostPayload(creation, draft));
+  const payload = buildPublishGenerationPostPayload(creation, draft);
+  return api.publishGeneration(options.onlyIfUnposted ? { ...payload, onlyIfUnposted: true } : payload);
 }
 
 /** What a post just made changes on screen before any read comes back. */

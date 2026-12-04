@@ -86,3 +86,115 @@ export function createResultMediaHeight(paneHeight: number, withPager = false): 
   const chrome = CREATE_RESULT_PANE_CHROME + (withPager ? CREATE_RESULT_PAGER_ROOM : 0);
   return Math.round(Math.max(CREATE_RESULT_MIN_MEDIA_HEIGHT, paneHeight - chrome));
 }
+
+/**
+ * The publish card beside a finished result (W5 of the large-screen plan; owner, 2026-12-03:
+ * "Yes, option (b)"). On a two-pane window a finished run offers its post in the result's pane, as
+ * the web's creators do, instead of sending the person to the composer; every one-pane window
+ * keeps Post to feed and the composer, because its run is drawn in a system `Modal`, where
+ * Android's keyboard cannot be followed under a text field (`.claude/rules/mobile-runtime.md`).
+ */
+export type CreatePublishPlacement =
+  /** One pane: Post to feed opens the composer, as on a phone. */
+  | 'composer'
+  /** Two panes: the card under the result. */
+  | 'under'
+  /** Two panes: the card beside the result. */
+  | 'beside';
+
+/** The pane's side padding, both sides (18 each). */
+const CREATE_RESULT_PANE_PADDING = 36;
+/** The gap between the picture and the card side by side. */
+const CREATE_PUBLISH_COLUMN_GAP = 18;
+/** The narrowest picture drawn beside the card: the web's 192px, rounded up for touch. */
+export const CREATE_PUBLISH_MEDIA_MIN_WIDTH = 220;
+/** The narrowest card: the web's 336px form, rounded up for touch. */
+export const CREATE_PUBLISH_CARD_MIN_WIDTH = 342;
+/** Past this a title field and its switches stretch further than they read well. */
+export const CREATE_PUBLISH_CARD_MAX_WIDTH = 400;
+/** The narrowest result pane that holds a picture and the card side by side (616). */
+export const CREATE_PUBLISH_BESIDE_MIN_PANE = CREATE_PUBLISH_MEDIA_MIN_WIDTH
+  + CREATE_PUBLISH_COLUMN_GAP
+  + CREATE_PUBLISH_CARD_MIN_WIDTH
+  + CREATE_RESULT_PANE_PADDING;
+/** A result wider than this, width over height, is "wide": the web's line. */
+export const CREATE_PUBLISH_WIDE_RESULT = 1.05;
+
+/**
+ * Where a finished run offers its post. `resultAspect` is the result's width over its height, or
+ * null while it is not known, which is laid out as a wide one: the larger picture, the card below.
+ */
+export function createPublishPlacement(
+  window: { width: number; height: number },
+  resultAspect: number | null,
+): CreatePublishPlacement {
+  const panes = createPanes(window);
+  if (!panes) return 'composer';
+  if (panes.resultWidth < CREATE_PUBLISH_BESIDE_MIN_PANE) return 'under';
+  const known = typeof resultAspect === 'number' && Number.isFinite(resultAspect) && resultAspect > 0;
+  return known && resultAspect <= CREATE_PUBLISH_WIDE_RESULT ? 'beside' : 'under';
+}
+
+/** The picture's and the card's widths side by side in a pane this wide: halves, the card kept between its least and most. */
+export function createPublishColumns(paneWidth: number): { mediaWidth: number; cardWidth: number } {
+  const room = paneWidth - CREATE_RESULT_PANE_PADDING - CREATE_PUBLISH_COLUMN_GAP;
+  const cardWidth = Math.round(Math.min(CREATE_PUBLISH_CARD_MAX_WIDTH, Math.max(CREATE_PUBLISH_CARD_MIN_WIDTH, room / 2)));
+  return { mediaWidth: Math.max(CREATE_PUBLISH_MEDIA_MIN_WIDTH, room - cardWidth), cardWidth };
+}
+
+/**
+ * What the pane keeps besides a result with the card under it: its heading's row (48), its padding
+ * above (18), the gap under the result (18), and the card's heading, title field and its hint
+ * (150), with Publish pinned at the pane's foot (86), so the result, the title and Publish are
+ * seen together without scrolling.
+ */
+export const CREATE_RESULT_OVER_CARD_CHROME = 320;
+/** The shortest a result is drawn over the card; the pane scrolls on a window too short for both. */
+export const CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT = 200;
+
+/** How tall the result is drawn with the card under it. */
+export function createResultMediaHeightOverCard(paneHeight: number, withPager = false): number {
+  const chrome = CREATE_RESULT_OVER_CARD_CHROME + (withPager ? CREATE_RESULT_PAGER_ROOM : 0);
+  return Math.round(Math.max(CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT, paneHeight - chrome));
+}
+
+/** What the pane keeps around a result with the card beside it: its heading's row (48) and its padding above and below (36). */
+export const CREATE_RESULT_BESIDE_CARD_CHROME = 84;
+
+/**
+ * How tall the result is drawn with the card beside it: its own height at the column's width, so
+ * no band is left above or below it, and no taller than the pane shows whole.
+ */
+export function createResultMediaHeightBesideCard(
+  paneHeight: number,
+  mediaWidth: number,
+  resultAspect: number,
+  withPager = false,
+): number {
+  const most = paneHeight - CREATE_RESULT_BESIDE_CARD_CHROME - (withPager ? CREATE_RESULT_PAGER_ROOM : 0);
+  const own = resultAspect > 0 ? mediaWidth / resultAspect : most;
+  return Math.round(Math.max(CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT, Math.min(most, own)));
+}
+
+/** The shape a run's settings line names ("Nano Banana · 9:16 · 2K"), width over height, or null where it names none. */
+export function resultAspectFromSettingsLine(line: string): number | null {
+  for (const part of line.split('·')) {
+    const match = /^\s*(\d{1,2}):(\d{1,2})\s*$/.exec(part);
+    if (!match) continue;
+    const width = Number(match[1]);
+    const height = Number(match[2]);
+    if (width > 0 && height > 0) return width / height;
+  }
+  return null;
+}
+
+/** A finished result's shape: its own size where the creation says it, else the shape its run asked for. */
+export function createResultAspect(
+  size: { width: number | null; height: number | null } | null | undefined,
+  settingsLine: string,
+): number | null {
+  if (size && typeof size.width === 'number' && typeof size.height === 'number' && size.width > 0 && size.height > 0) {
+    return size.width / size.height;
+  }
+  return resultAspectFromSettingsLine(settingsLine);
+}
