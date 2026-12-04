@@ -28,10 +28,9 @@ function storageMock(options: { signFails?: boolean; downloadFails?: boolean } =
   return { client: client as never, signed, downloaded };
 }
 
-const USER = '28677503-bfbe-4e99-9105-b8f0c7e0e507';
 
 describe('checkPostContent', () => {
-  it('asks nothing, and reads no media, when no key is configured', async () => {
+  it('asks nothing, and reads no file, when no key is configured', async () => {
     const previous = process.env.OPENAI_API_KEY;
     delete process.env.OPENAI_API_KEY;
     try {
@@ -39,7 +38,6 @@ describe('checkPostContent', () => {
       await expect(checkPostContent({
         adminSupabase: storage.client,
         texts: ['a title'],
-        media: [{ storagePath: `generated_videos/${USER}/clip.mp4`, kind: 'video' }],
       })).resolves.toEqual({ sexual: false, minors: false, checked: false, configured: false });
       expect(storage.signed).toEqual([]);
       expect(storage.downloaded).toEqual([]);
@@ -58,12 +56,6 @@ describe('checkPostContent', () => {
     await expect(checkPostContent({
       adminSupabase: storage.client,
       texts: ['Steamy night', null, '  ', 'a caption'],
-      media: [
-        { storagePath: `generated_images/${USER}/photo.jpg`, kind: 'image' },
-        { storagePath: `generated_videos/${USER}/clip.mp4`, kind: 'video' },
-        { storagePath: 'posts/post-1/photo.jpg', kind: 'image' },
-        { storagePath: 'private-posts/post-1/clip.mp4', kind: 'video' },
-      ],
     }, { moderate })).resolves.toEqual({ sexual: true, minors: false, checked: true, configured: true });
 
     expect(moderate).toHaveBeenCalledWith({
@@ -77,25 +69,15 @@ describe('checkPostContent', () => {
 
   it('says which posts were rated sexual about a minor', async () => {
     const moderate = vi.fn(async () => ({ outcome: 'refused' as const, category: 'sexual/minors' as const, input: 'text' as const }));
-    await expect(checkPostContent({ adminSupabase: storageMock().client, texts: ['…'], media: [] }, { moderate }))
+    await expect(checkPostContent({ adminSupabase: storageMock().client, texts: ['…'] }, { moderate }))
       .resolves.toEqual({ sexual: true, minors: true, checked: true, configured: true });
   });
 
-  it('says unchecked when OpenAI cannot answer for the words, and never for a file', async () => {
-    // A file nobody reads cannot leave a post unchecked, however many there are
-    // and whether or not storage would hand them over.
-    const allowed = vi.fn(async () => ({ outcome: 'allowed' as const }));
-    const clips = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => ({ storagePath: `private-posts/post-1/${name}.mp4`, kind: 'video' as const }));
-    await expect(checkPostContent({
-      adminSupabase: storageMock({ downloadFails: true, signFails: true }).client,
-      texts: ['a title'],
-      media: [{ storagePath: `generated_images/${USER}/photo.jpg`, kind: 'image' }, ...clips],
-    }, { moderate: allowed })).resolves.toEqual({ sexual: false, minors: false, checked: true, configured: true });
-
+  it('says unchecked when OpenAI cannot answer for the words', async () => {
     const unchecked = vi.fn(async () => ({
       outcome: 'unchecked' as const, reason: 'aborted', textUnchecked: true, checkedImages: 0, uncheckedImages: 0,
     }));
-    await expect(checkPostContent({ adminSupabase: storageMock().client, texts: ['x'], media: [] }, { moderate: unchecked }))
+    await expect(checkPostContent({ adminSupabase: storageMock().client, texts: ['x'] }, { moderate: unchecked }))
       .resolves.toEqual({ sexual: false, minors: false, checked: false, configured: true });
   });
 
@@ -121,7 +103,6 @@ describe('checkPostContent', () => {
     await expect(checkPostContent({
       adminSupabase: storageMock().client,
       texts: ['A lighthouse at dawn'],
-      media: [{ storagePath: `generated_images/${USER}/photo.jpg`, kind: 'image' }],
     }, { moderate: allowed })).resolves.toEqual({ sexual: false, minors: false, checked: true, configured: true });
   });
 
@@ -131,14 +112,13 @@ describe('checkPostContent', () => {
     await checkPostContent({
       adminSupabase: storage.client,
       texts: ['a title'],
-      media: [{ storagePath: 'private-posts/post-1/a.mp4', kind: 'video' }],
       minorsOnly: true,
     }, { moderate });
     expect(moderate).toHaveBeenCalledWith({ prompts: ['a title'], imageUrls: [], mode: 'minors_only' });
     expect(storage.downloaded).toEqual([]);
 
     const minors = vi.fn(async () => ({ outcome: 'refused' as const, category: 'sexual/minors' as const, input: 'text' as const }));
-    await expect(checkPostContent({ adminSupabase: storage.client, texts: ['…'], media: [], minorsOnly: true }, { moderate: minors }))
+    await expect(checkPostContent({ adminSupabase: storage.client, texts: ['…'], minorsOnly: true }, { moderate: minors }))
       .resolves.toMatchObject({ minors: true });
   });
 
@@ -177,7 +157,6 @@ describe('checkPostContent', () => {
     await expect(checkPostContent({
       adminSupabase: storageMock().client,
       texts: ['a 14-year-old girl', 'posing seductively in lingerie on the bed'],
-      media: [],
     }, { moderate })).resolves.toEqual({ sexual: true, minors: true, checked: true, configured: true });
     expect(moderate).not.toHaveBeenCalled();
   });

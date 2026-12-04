@@ -40,22 +40,9 @@ import { applyPostModerationAction } from '@/lib/moderation-ops';
  * front of a sexual picture now is the start-time checks of the creation it
  * shows and the words above. A picture or clip made elsewhere and uploaded
  * under clean words is published uncovered unless its creator marks it mature.
+ * A template's example is not read either (owner, 2026-12-04: "no need of
+ * screening on templates for now"): its name and description are.
  */
-
-/**
- * A picture or clip, as a caller names it. Not read since 2026-12-03 (see
- * above), and the posting callers no longer name any: only the template publish
- * (`media-template-service`) still hands over its example.
- */
-export type PostModerationMedia = {
-  /**
-   * Where the file is stored, as posts and generations name it: a post's own
-   * `posts/…`, `private-posts/…` or `showcase/…` path, or a creation's
-   * `bucket/path` (`generated_images/…`).
-   */
-  storagePath: string;
-  kind: 'image' | 'video';
-};
 
 export type PostContentVerdict = {
   sexual: boolean;
@@ -83,8 +70,6 @@ export async function checkPostContent(
   params: {
     adminSupabase: SupabaseClient;
     texts: ReadonlyArray<string | null | undefined>;
-    /** Named by the callers and not read: see the note at the top. */
-    media?: ReadonlyArray<PostModerationMedia>;
     /** Ids for the logs: never the post's words. */
     context?: Record<string, string | null | undefined>;
     /**
