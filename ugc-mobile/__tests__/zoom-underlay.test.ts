@@ -184,8 +184,19 @@ describe('the screen under an open reel', () => {
     renderer.act(() => underlay.setZoomReelClosing(false));
     const stageA = mount(React.createElement(Stage, { route: reelA }));
     reelA.emit('focus');
-    // Its creator's page pushed over it, then one of their posts: reel B.
+    // Covered and back before it was uncovered: its flight still needs the tabs.
     reelA.emit('blur');
+    reelA.emit('focus');
+    expect(underlay.zoomUnderlayHidden.get()).toBe(0);
+    // Uncovered and settled (`media-zoom.tsx`): the tab screen beneath is hidden.
+    underlay.setZoomUnderlayHidden(true);
+    // Its creator's page pushed over it, then one of their posts: reel B. The
+    // route goes by what was last written, never a JS read of the mutable: that
+    // syncs with the UI thread and can miss a write posted in the same moment.
+    const uiRead = vi.spyOn(underlay.zoomUnderlayHidden, 'get').mockReturnValue(0);
+    reelA.emit('blur');
+    expect(uiRead).not.toHaveBeenCalled();
+    uiRead.mockRestore();
     renderer.act(() => underlay.setZoomReelClosing(false));
     const stageB = mount(React.createElement(Stage, { route: reelB }));
     reelB.emit('focus');
@@ -194,14 +205,20 @@ describe('the screen under an open reel', () => {
     renderer.act(() => underlay.setZoomReelClosing(true));
     reelB.emit('beforeRemove');
     renderer.act(() => stageB.unmount());
+    // B's close showed the tab screen again, the one flag being every reel's.
+    expect(underlay.zoomUnderlayHidden.get()).toBe(0);
     // The creator's page is back beside the rail, the flag still set for the pop.
     expect(closing).toBe(true);
     // Back: reel A in front again, its rail hidden under it.
     reelA.emit('focus');
     expect(closing).toBe(false);
+    // And the tab screen under it hidden again: left shown, Explore was drawn
+    // under reel A's video and read by TalkBack (the emulator at 701×841, W6).
+    expect(underlay.zoomUnderlayHidden.get()).toBe(1);
     // Reel A closes as any reel does.
     reelA.emit('beforeRemove');
     expect(closing).toBe(true);
+    expect(underlay.zoomUnderlayHidden.get()).toBe(0);
     renderer.act(() => stageA.unmount());
     // Unmounted, a stage hears nothing more.
     renderer.act(() => underlay.setZoomReelClosing(false));

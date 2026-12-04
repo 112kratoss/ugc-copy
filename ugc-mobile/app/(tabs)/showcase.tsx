@@ -101,6 +101,7 @@ import {
 import {
   buildShowcaseMasonry,
   getShowcaseGridLayout,
+  showcaseColumnCountWidth,
   getShowcaseMediaHeight,
   mergeAspectRatios,
   partitionAspectRatioUpdates,
@@ -273,7 +274,13 @@ export default function ShowcaseScreen() {
   const topInset = resolvedTopInset(insets.top);
   const bottomInset = resolvedBottomInset(insets.bottom);
   const tabBarRoom = tabContentBottomRoom(shell, bottomInset);
-  const gridLayout = useMemo(() => getShowcaseGridLayout(width, windowClass), [width, windowClass]);
+  // Counted from the frame the open sidebar leaves where the window holds one,
+  // so folding the sidebar widens the pins without dealing the posts again.
+  const countWidth = showcaseColumnCountWidth(shell);
+  const gridLayout = useMemo(
+    () => getShowcaseGridLayout(width, windowClass, countWidth),
+    [width, windowClass, countWidth],
+  );
   const feedRef = useRef<FlashListRef<ShowcaseMasonryCard>>(null);
   useScrollToTop(feedRef);
   // A block or hide made from a screen pushed over Explore takes posts out of

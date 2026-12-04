@@ -1,3 +1,4 @@
+import { RAIL_WIDTH, SIDEBAR_WIDTH, type AppShellLayout } from './app-shell-layout';
 import type { ToolAccent } from '@/lib/theme';
 import type { ShowcaseFeedItem } from '@/lib/types';
 import { postName } from './placeholder-title';
@@ -54,7 +55,8 @@ export const SHOWCASE_GRID_PADDING = 8;
  * S24). Beside the navigation that is three unfolded (a frame of 621), and on
  * a tablet three upright and five sideways, the sidebar open or folded (frames
  * of 584 and 720, 1064 and 1200): a fold widens the pins and never deals the
- * masonry's posts into other columns. Upright, a fourth column at 720 would
+ * masonry's posts into other columns, in any window that holds the sidebar
+ * (`showcaseColumnCountWidth`). Upright, a fourth column at 720 would
  * draw pins of 168, under the 180 floor; sideways, a cell of 215 (the lowest
  * that keeps that floor) would give 1200 six pins of 189, but the count would
  * then change as the sidebar folds. 216 rather than 220 gives the frames a
@@ -105,6 +107,20 @@ export function buildShowcaseMasonry(items: ShowcaseFeedItem[]) {
 }
 
 /**
+ * The width Explore counts its columns from: its frame, or in a window that
+ * holds the sidebar, the frame the open sidebar leaves, whether it is open or
+ * folded to the rail. The count then holds as the sidebar folds in every such
+ * window and the fold only widens the pins, which counting from each frame did
+ * only at the two tablets measured: windows 852 to 987, 1068 to 1203 and 1284
+ * to 1419 wide dealt the posts into a column more as it folded (#1022's review,
+ * note 1; the emulator at 1180×800 drew four open and five folded, W6).
+ */
+export function showcaseColumnCountWidth(shell: Pick<AppShellLayout, 'frame' | 'holdsSidebar' | 'navigation'>): number {
+  if (!shell.holdsSidebar || shell.navigation !== 'rail') return shell.frame.width;
+  return shell.frame.width - (SIDEBAR_WIDTH - RAIL_WIDTH);
+}
+
+/**
  * Explore's grid at this width: the width it is laid out in, Explore's content
  * frame (`lib/use-content-frame.tsx`), the room the navigation leaves it.
  * `windowClass` is the window's class, which a width given alone is read as:
@@ -114,11 +130,12 @@ export function buildShowcaseMasonry(items: ShowcaseFeedItem[]) {
 export function getShowcaseGridLayout(
   width: number,
   windowClass: WindowClass = windowClassFor(width),
+  countWidth = width,
 ): ShowcaseGridLayout {
   const compactPhone = width < 380;
 
   return {
-    columns: adaptiveGridColumns(width, SHOWCASE_GRID, windowClass),
+    columns: adaptiveGridColumns(countWidth, SHOWCASE_GRID, windowClass),
     columnGap: compactPhone ? 7 : 8,
     pinGap: compactPhone ? 14 : 16,
     mediaRadius: appTheme.radii.md,
