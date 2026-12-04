@@ -126,7 +126,9 @@ export type CreationCardAction =
   /** Opens the composer's last step on the saved draft: it holds something the card does not draw. */
   | { kind: 'review'; label: string; reason: string }
   /** Opens the composer's last step, where a first public post claims a name and a handle. */
-  | { kind: 'identity'; label: string; reason: string };
+  | { kind: 'identity'; label: string; reason: string }
+  /** Reads the profile again: a public post is not sent before it says whose name it goes out under. */
+  | { kind: 'profile'; label: string; reason: string };
 
 /**
  * The button under the card. A first public post needs a name and a handle, which the composer's
@@ -138,7 +140,11 @@ export function creationCardAction(input: {
   creation: GenerationListItem;
   /** The account's profile once read; a public post waits for the read. */
   profile: Pick<ProfileResponse, 'username' | 'displayName'> | null | undefined;
+  /** The profile's read failed: the button says so and reads it again, where it would only wait. */
+  profileFailed?: boolean;
   isPending: boolean;
+  /** The last publish got no answer and the creation has no post: the button is the try after it. */
+  unconfirmed?: boolean;
 }): CreationCardAction {
   const { draft, creation, profile, isPending } = input;
   if (draft.visibility === 'public' && profile && !isPublicIdentityReady(profile)) {
@@ -146,21 +152,64 @@ export function creationCardAction(input: {
   }
   const unseen = describeCreationCardUnseen(creationCardUnseen(draft, creation));
   if (unseen) return { kind: 'review', label: 'Review and publish', reason: unseen };
+  if (draft.visibility === 'public' && !profile && input.profileFailed) {
+    return { kind: 'profile', label: 'Try again', reason: CREATION_CARD_PROFILE_UNREAD };
+  }
   const validation = validateDraftForPublish(draft, creation);
   return {
     kind: 'publish',
-    label: getPostComposerSubmitLabel({ visibility: draft.visibility, isEditMode: false, isPending }),
+    label: input.unconfirmed && !isPending
+      ? 'Try again'
+      : getPostComposerSubmitLabel({ visibility: draft.visibility, isEditMode: false, isPending }),
     // A public post is not sent before the profile says whose name it goes out under.
     disabled: isPending || !validation.valid || (draft.visibility === 'public' && !profile),
     problem: validation.valid ? null : validation.message ?? null,
   };
 }
 
-/** The heading of the card once its post is made. */
-export function creationCardPostedTitle(visibility: PostComposerDraft['visibility']): string {
-  return visibility === 'public'
-    ? 'Posted to the feed'
-    : visibility === 'unlisted' ? 'Shared by link' : 'Saved as a private post';
+/** Why a public post waits when the profile could not be read; a private one goes out under no name. */
+export const CREATION_CARD_PROFILE_UNREAD = 'Your profile could not be loaded, so this cannot be published publicly yet.';
+
+/**
+ * A publish that got no answer, where the creation read after it has no post: nothing is claimed
+ * either way. The try after it is the same request, which the server never writes over a post.
+ */
+export const CREATION_CARD_UNCONFIRMED = {
+  title: 'We could not confirm this post',
+  body: 'The answer did not arrive. Try again: a creation is never posted twice.',
+};
+/** A publish the server refused, said in its words under this. */
+export const CREATION_CARD_REFUSED_TITLE = 'This post was not published';
+
+/**
+ * The heading of the card once the creation has a post. `onShow` is false for a public or
+ * link-only post with no link to hand out (archived, or held for review): the card says only that
+ * the post is there.
+ */
+export function creationCardPostedTitle(visibility: PostComposerDraft['visibility'], onShow = true): string {
+  if (visibility === 'private') return 'Saved as a private post';
+  if (!onShow) return 'This creation already has a post';
+  return visibility === 'public' ? 'Posted to the feed' : 'Shared by link';
+}
+
+/**
+ * The post a creation already has, read from the server's refusal to write over it (409
+ * `CREATION_ALREADY_POSTED`, whose body this is): the post as it is stored, never as this card's
+ * draft would have made it. `onShow` follows the answer's link, which is there only for a post on
+ * show. Null where the body names no post.
+ */
+export function readCreationStoredPost(body: unknown): {
+  postId: string;
+  visibility: PostComposerDraft['visibility'];
+  onShow: boolean;
+} | null {
+  if (!body || typeof body !== 'object') return null;
+  const answer = body as { postId?: unknown; visibility?: unknown; showcasePath?: unknown };
+  if (typeof answer.postId !== 'string' || !answer.postId) return null;
+  // An answer that does not say who can see the post is read as the narrowest: no link is offered.
+  const visibility = answer.visibility === 'public' || answer.visibility === 'unlisted' ? answer.visibility : 'private';
+  const onShow = visibility !== 'private' && typeof answer.showcasePath === 'string' && answer.showcasePath.startsWith('/');
+  return { postId: answer.postId, visibility, onShow };
 }
 
 /** Whether the card keeps its draft on the device: only once it differs from where it started. */

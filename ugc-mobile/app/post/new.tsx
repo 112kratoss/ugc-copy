@@ -2199,6 +2199,9 @@ function NewPostComposer() {
   // server does; stays null for new posts, where nothing is grandfathered.
   const initialTitleRef = useRef<string | null>(null);
   const initialDraftSignatureRef = useRef<string | null>(null);
+  // The draft the creator's publish card handed over, as the card kept it: where "Discard changes"
+  // goes back to, so leaving the composer never loses what was typed on the card.
+  const handedOverDraftRef = useRef<PostComposerDraft | null>(null);
   // An edit save that sends media re-inserts every media row of the post under a
   // new id, and can go through and still fail. From then on the ids the draft
   // holds may name rows that are gone, so every later save reads the rows back
@@ -2504,6 +2507,12 @@ function NewPostComposer() {
           : { draft: keptDraft, lost: [] as PostComposerMediaItem[] };
         const details = getPostComposerDetailErrors(restoredDraft, { grandfatheredTitle: initialTitleRef.current });
         const canOpenReview = Object.keys(details).length === 0;
+        if (handedOver) {
+          // The card's draft is where this visit starts, not something changed here: Back with
+          // nothing touched asks no question, and the draft stays kept for the card.
+          initialDraftSignatureRef.current = getPostComposerDraftSignature(restoredDraft);
+          handedOverDraftRef.current = persisted.draft;
+        }
         setDraft(restoredDraft);
         setComposerStep(persisted.step === 'resources' && canOpenReview ? 'resources' : 'details');
         setDetailErrors(canOpenReview ? {} : details);
@@ -2887,9 +2896,14 @@ function NewPostComposer() {
         {
           label: 'Discard changes',
           destructive: true,
-          onPress: () => leave(() => (
-            draftStorageId ? clearPersistedPostComposerDraft(draftStorageId) : Promise.resolve()
-          )),
+          onPress: () => leave(() => {
+            if (!draftStorageId) return Promise.resolve();
+            // What was changed here goes; what the card handed over is the card's again.
+            const handed = handedOverDraftRef.current;
+            return handed
+              ? persistPostComposerDraft(draftStorageId, { draft: handed, step: 'details' })
+              : clearPersistedPostComposerDraft(draftStorageId);
+          }),
         },
         {
           label: 'Save draft',

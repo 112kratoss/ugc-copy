@@ -7117,10 +7117,12 @@ function GenerationWorkspace({
   const resultMedia = (mediaHeight: number) => (
     <MediaPreview url={shownUrl ?? outputUrl} kind={previewKind} height={mediaHeight} radius={appTheme.radii.xl} nativeControls={previewKind === 'video'} letterbox />
   );
-  const resultPager = outputs.length > 1 ? (
+  // `besideCard`: the row may wrap in the narrow column a result has beside the publish card. A
+  // phone's row, and a pane's without the card, is one line as it always was.
+  const resultPager = (besideCard: boolean) => (outputs.length > 1 ? (
         // A run can return several options (Grok Imagine); each is kept, and Post to feed
         // publishes the first, as the web creator says.
-        <View testID="result-output-pager" style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+        <View testID="result-output-pager" style={{ flexDirection: 'row', ...(besideCard ? { flexWrap: 'wrap' as const } : null), alignItems: 'center', justifyContent: 'center', gap: 12 }}>
           {/* Words rather than chevrons: a left chevron is the app's Back glyph. */}
           <SecondaryButton
             label="Previous"
@@ -7138,7 +7140,7 @@ function GenerationWorkspace({
             onPress={() => showOutput(shownIndex + 1)}
           />
         </View>
-  ) : null;
+  ) : null);
   // `offersPost`: Post to feed and Share, which open the composer. The pane's publish card stands
   // in for both, and holds Generate again while its post is on its way.
   const resultActions = ({ offersPost, held }: { offersPost: boolean; held: boolean }) => (
@@ -7168,7 +7170,7 @@ function GenerationWorkspace({
   const runView = view === 'result' && outputUrl ? (
     <>
       {resultMedia(pane ? createResultMediaHeight(pane.height, outputs.length > 1) : 480)}
-      {resultPager}
+      {resultPager(false)}
       {resultActions({ offersPost: true, held: false })}
     </>
   ) : view === 'interrupted' ? (
@@ -7281,7 +7283,7 @@ function GenerationWorkspace({
           settingsSummary={settingsSummary}
           withPager={outputs.length > 1}
           renderMedia={resultMedia}
-          pager={resultPager}
+          pager={resultPager(true)}
           renderActions={resultActions}
           onPublishingChange={onPublishingChange}
         />

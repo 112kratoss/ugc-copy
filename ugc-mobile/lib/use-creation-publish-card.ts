@@ -2,7 +2,8 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { ApiError } from '@/lib/api-client';
+import { announceQueued } from '@/lib/accessibility-announcement';
+import { ApiError, isRequestTimeoutError } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
 import {
   applyNewPostToCaches,
@@ -12,9 +13,13 @@ import {
   validateDraftForPublish,
 } from '@/lib/creation-publish';
 import {
+  CREATION_CARD_REFUSED_TITLE,
+  CREATION_CARD_UNCONFIRMED,
   creationCardAction,
   creationCardDraftIsKept,
+  creationCardPostedTitle,
   creationCardRecipe,
+  readCreationStoredPost,
   restoreCreationCardDraft,
   startCreationCardDraft,
   type CreationCardAction,
@@ -54,7 +59,10 @@ export interface CreationCardPosted {
   postId: string;
   /** The post's title, for the share sheet; null where the creation's read carries none. */
   title: string | null;
+  /** Who can see the post as it is stored, which is not always what this card's draft said. */
   visibility: PostComposerDraft['visibility'];
+  /** The post has a link to hand out: public or shared by link, and not archived or held for review. */
+  onShow: boolean;
   /** What is said under the heading; null for a post this card did not make. */
   body: string | null;
   /** Saved inputs the server could not copy into the recipe, said so the person can add them again. */
@@ -78,8 +86,8 @@ export type CreationPublishCard =
       action: CreationCardAction;
       /** "Suggested from your prompt.", while the title is still the one suggested. */
       titleHint: string | null;
-      /** A publish that was refused, in the server's words. */
-      error: string | null;
+      /** A publish that was refused, in the server's words, or one that got no answer. */
+      error: { title: string; body: string } | null;
       isPublishing: boolean;
       setTitle: (title: string) => void;
       setVisibility: (visibility: PostComposerDraft['visibility']) => void;
@@ -88,17 +96,38 @@ export type CreationPublishCard =
       removeInput: (inputId: string) => void;
       restoreInputs: () => void;
       publish: () => void;
+      /** Reads the profile again, where its read failed and a public post waits for it. */
+      retryProfile: () => void;
       /** Saves the draft for the composer to open on, at its first step or its last. Resolves once it is written. */
       saveForComposer: (step: 'details' | 'resources') => Promise<void>;
     };
 
-/** The id of the post a creation already has, from the server's refusal to write over it; null for any other error. */
-function readAlreadyPostedId(error: unknown): string | null {
+/** A post the creation has that this card's request did not make, as it is stored. */
+type StoredPost = NonNullable<ReturnType<typeof readCreationStoredPost>> & { title: string | null };
+
+/** The post a creation already has, from the server's refusal to write over it; null for any other error. */
+function readAlreadyPosted(error: unknown): StoredPost | null {
   if (!(error instanceof ApiError) || error.status !== 409) return null;
-  const details = error.details as { code?: unknown; postId?: unknown } | null | undefined;
+  const details = error.details as { code?: unknown } | null | undefined;
   if (error.code !== CREATION_ALREADY_POSTED_CODE && details?.code !== CREATION_ALREADY_POSTED_CODE) return null;
-  return typeof details?.postId === 'string' && details.postId ? details.postId : null;
+  const stored = readCreationStoredPost(error.details);
+  return stored ? { ...stored, title: null } : null;
 }
+
+/** The post a creation's read says it has, where the read carries who can see it. */
+function readLinkedPost(creation: GenerationListItem | null | undefined): StoredPost | null {
+  if (!creation?.linked_post_id) return null;
+  const visibility = getComposerVisibility(creation.linked_post_visibility);
+  return {
+    postId: creation.linked_post_id,
+    visibility,
+    onShow: visibility !== 'private',
+    title: creation.linked_post_title?.trim() || null,
+  };
+}
+
+/** A publish that got no answer, with no post found on the creation read after it. */
+const UNCONFIRMED = new Error(CREATION_CARD_UNCONFIRMED.body);
 
 export function useCreationPublishCard(generationId: string | null): CreationPublishCard {
   const { user, api } = useAuth();
@@ -127,13 +156,15 @@ export function useCreationPublishCard(generationId: string | null): CreationPub
 
   const [held, setHeld] = useState<{ generationId: string; draft: PostComposerDraft } | null>(null);
   const [madePost, setMadePost] = useState<({ generationId: string } & CreationCardPosted) | null>(null);
-  const [error, setError] = useState<{ generationId: string; message: string } | null>(null);
+  const [error, setError] = useState<{ generationId: string; message: string; unconfirmed: boolean } | null>(null);
   const draft = held && held.generationId === generationId ? held.draft : null;
   // What is on screen, for the saves that run off it (a blur, a hand-over).
   const latest = useRef<{ storageId: string; creation: GenerationListItem; draft: PostComposerDraft } | null>(null);
+  // A creation with a post has no draft to keep: the publish cleared it, and no save writes it back.
+  const hasPost = madePost?.generationId === generationId || Boolean(read?.linked_post_id);
   useEffect(() => {
-    latest.current = storageId && creation && draft ? { storageId, creation, draft } : null;
-  }, [storageId, creation, draft]);
+    latest.current = storageId && creation && draft && !hasPost ? { storageId, creation, draft } : null;
+  }, [storageId, creation, draft, hasPost]);
   // Set once the draft is handed to the composer, which then owns the kept copy: the card under it
   // writes nothing (a save still waiting, the save on leaving) until the screen is back in front.
   const handedOver = useRef(false);
@@ -191,11 +222,18 @@ export function useCreationPublishCard(generationId: string | null): CreationPub
       if (!validation.valid) throw new Error(validation.message);
       try {
         const response = await publishCreationDraft(api, sending.creation, sending.draft, { onlyIfUnposted: true });
-        return { response, alreadyPostedId: null as string | null };
+        return { response, stored: null as StoredPost | null };
       } catch (refusal) {
         // Posted somewhere else since this card opened: nothing was written over that post.
-        const alreadyPostedId = readAlreadyPostedId(refusal);
-        if (alreadyPostedId) return { response: null, alreadyPostedId };
+        const alreadyPosted = readAlreadyPosted(refusal);
+        if (alreadyPosted) return { response: null, stored: alreadyPosted };
+        // The request left and no answer came, so the server may have made the post: the creation
+        // says. With no post on it nothing is claimed, and the next try is the same request.
+        if (isRequestTimeoutError(refusal)) {
+          const linked = readLinkedPost(await api.getGenerationDetails(sending.creation.id).catch(() => null));
+          if (linked) return { response: null, stored: linked };
+          throw UNCONFIRMED;
+        }
         throw refusal;
       }
     },
@@ -203,25 +241,32 @@ export function useCreationPublishCard(generationId: string | null): CreationPub
       setError(null);
       return sending;
     },
-    onSuccess: ({ response, alreadyPostedId }, sending) => {
-      const postId = response?.postId || alreadyPostedId;
+    onSuccess: ({ response, stored }, sending) => {
+      const postId = response?.postId || stored?.postId;
       if (response) applyNewPostToCaches(queryClient, userId, postId, sending.draft);
       void invalidatePostCaches(queryClient, userId);
       if (storageId) void clearPersistedPostComposerDraft(storageId);
       if (!postId) return;
       const referencesNotCopied = response?.referencesNotCopied ?? 0;
+      // A post this request made is as the draft said; one found in its place is as it is stored.
+      const visibility = stored?.visibility ?? getComposerVisibility(response?.visibility ?? sending.draft.visibility);
+      const onShow = stored ? stored.onShow : visibility !== 'private';
       setMadePost({
         generationId: sending.creation.id,
         postId,
-        title: response ? sending.draft.title.trim() || null : null,
-        visibility: response ? getComposerVisibility(response.visibility ?? sending.draft.visibility) : sending.draft.visibility,
+        title: stored ? stored.title : sending.draft.title.trim() || null,
+        visibility,
+        onShow,
         body: response ? describeNewPostSaved(sending.draft) : null,
         notice: referencesNotCopied > 0 ? describeUncopiedCreationInputs(referencesNotCopied) : null,
       });
+      // Said aloud on both platforms: a live region on the card would be Android's alone.
+      announceQueued(creationCardPostedTitle(visibility, onShow));
     },
     onError: (refusal, sending) => {
       setError({
         generationId: sending.creation.id,
+        unconfirmed: refusal === UNCONFIRMED,
         message: refusal instanceof Error && refusal.message ? refusal.message : 'Try again.',
       });
     },
@@ -235,23 +280,13 @@ export function useCreationPublishCard(generationId: string | null): CreationPub
     return { phase: 'posted', posted, creation: read };
   }
   // A creation that already has a post, made in the composer, on the web or by an agent.
-  if (read?.linked_post_id) {
-    return {
-      phase: 'posted',
-      creation: read,
-      posted: {
-        postId: read.linked_post_id,
-        title: read.linked_post_title?.trim() || null,
-        visibility: getComposerVisibility(read.linked_post_visibility),
-        body: null,
-        notice: null,
-      },
-    };
-  }
+  const linked = readLinkedPost(read);
+  if (linked) return { phase: 'posted', creation: read, posted: { ...linked, body: null, notice: null } };
   if (creationQuery.isError || (creationQuery.isSuccess && !creation)) return { phase: 'unavailable' };
   if (!creation || !draft) return { phase: 'loading' };
 
   const isPublishing = publishMutation.isPending;
+  const shownError = error?.generationId === generationId ? error : null;
   const change = (next: (current: PostComposerDraft) => PostComposerDraft) => {
     // Nothing changes under a publish on its way: it would be drawn and not sent.
     if (isPublishing) return;
@@ -267,9 +302,18 @@ export function useCreationPublishCard(generationId: string | null): CreationPub
     draft,
     profile: profileQuery.data,
     recipe: creationCardRecipe(draft, creation),
-    action: creationCardAction({ draft, creation, profile: profileQuery.data, isPending: isPublishing }),
+    action: creationCardAction({
+      draft,
+      creation,
+      profile: profileQuery.data,
+      profileFailed: profileQuery.isError,
+      isPending: isPublishing,
+      unconfirmed: shownError?.unconfirmed === true,
+    }),
     titleHint: getCreationTitleSuggestionHint(draft, creation),
-    error: error?.generationId === generationId ? error.message : null,
+    error: !shownError
+      ? null
+      : shownError.unconfirmed ? CREATION_CARD_UNCONFIRMED : { title: CREATION_CARD_REFUSED_TITLE, body: shownError.message },
     isPublishing,
     setTitle: (title) => change((current) => ({ ...current, title: title.slice(0, TITLE_MAX_LENGTH) })),
     setVisibility: (visibility) => change((current) => ({ ...current, visibility })),
@@ -286,6 +330,7 @@ export function useCreationPublishCard(generationId: string | null): CreationPub
       if (isPublishing) return;
       publishMutation.mutate({ creation, draft });
     },
+    retryProfile: () => { void profileQuery.refetch(); },
     saveForComposer: (step) => save(step, true),
   };
 }

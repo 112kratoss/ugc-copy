@@ -90,6 +90,19 @@ export function CreationPublishCardAction({
       </View>
     );
   }
+  if (action.kind === 'profile') {
+    return (
+      <View style={{ gap: 8 }}>
+        <AppText variant="caption" color="muted">{action.reason}</AppText>
+        <PrimaryButton
+          testID="creation-publish-card-retry-profile"
+          label={action.label}
+          size="roomy"
+          onPress={card.retryProfile}
+        />
+      </View>
+    );
+  }
   return (
     <View style={{ gap: 8 }}>
       <AppText variant="caption" color="muted">{action.reason}</AppText>
@@ -148,15 +161,15 @@ export function CreationPublishCardBody({
     };
     return (
       <CardShell testID="creation-publish-card-posted">
-        <View accessible accessibilityLiveRegion="polite" style={{ gap: 4 }}>
-          <AppText variant="cardTitle" heading>{creationCardPostedTitle(posted.visibility)}</AppText>
+        {/* A post this card made is said aloud where it is made (`announceQueued`, both platforms). */}
+        <View accessible style={{ gap: 4 }}>
+          <AppText variant="cardTitle" heading>{creationCardPostedTitle(posted.visibility, posted.onShow)}</AppText>
           {posted.body ? <AppText variant="bodySm" color="textSecondary">{posted.body}</AppText> : null}
         </View>
         {posted.notice ? <AppText variant="caption" color="warning">{posted.notice}</AppText> : null}
         <PrimaryButton label="View your post" onPress={() => router.push(`/showcase/${posted.postId}` as never)} />
-        {posted.visibility === 'private' ? null : (
-          <SecondaryButton label="Share the link" onPress={() => void sharePost()} />
-        )}
+        {/* Only a post with a link to hand out: never a private one, an archived one or one held for review. */}
+        {posted.onShow ? <SecondaryButton label="Share the link" onPress={() => void sharePost()} /> : null}
         <PushOfferCard key={`post:${posted.postId}`} moment="post" occasion={`post:${posted.postId}`} />
       </CardShell>
     );
@@ -231,7 +244,7 @@ export function CreationPublishCardBody({
         disabled={isPublishing}
       />
 
-      {card.error ? <StatusBlock tone="danger" title="This post was not published" body={card.error} /> : null}
+      {card.error ? <StatusBlock tone="danger" title={card.error.title} body={card.error.body} /> : null}
 
       {showsAction ? <CreationPublishCardAction card={card} onOpenComposer={onOpenComposer} /> : null}
 

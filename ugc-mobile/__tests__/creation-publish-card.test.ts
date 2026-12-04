@@ -10,13 +10,17 @@ import {
   startCreationDraft,
   validateDraftForPublish,
 } from '../lib/creation-publish';
+import mobileApiContract from '../../contracts/mobile-api-v1.json';
 import {
+  CREATION_CARD_PROFILE_UNREAD,
+  CREATION_CARD_UNCONFIRMED,
   creationCardAction,
   creationCardDraftIsKept,
   creationCardPostedTitle,
   creationCardRecipe,
   creationCardUnseen,
   describeCreationCardUnseen,
+  readCreationStoredPost,
   restoreCreationCardDraft,
   startCreationCardDraft,
 } from '../lib/creation-publish-card';
@@ -228,6 +232,52 @@ describe('what the card’s button does', () => {
     expect(creationCardPostedTitle('public')).toBe('Posted to the feed');
     expect(creationCardPostedTitle('unlisted')).toBe('Shared by link');
     expect(creationCardPostedTitle('private')).toBe('Saved as a private post');
+    // A post with no link to hand out (archived, held for review) is only said to be there.
+    expect(creationCardPostedTitle('public', false)).toBe('This creation already has a post');
+    expect(creationCardPostedTitle('unlisted', false)).toBe('This creation already has a post');
+    expect(creationCardPostedTitle('private', false)).toBe('Saved as a private post');
+  });
+
+  it('reads the post a creation already has as it is stored, from the server’s refusal', () => {
+    const { alreadyPosted } = mobileApiContract.endpoints.publishGeneration.sharedByLink;
+    expect(readCreationStoredPost(alreadyPosted.response)).toEqual({ postId: 'post-1', visibility: 'public', onShow: true });
+    expect(readCreationStoredPost(alreadyPosted.notOnShow)).toEqual({ postId: 'post-1', visibility: 'private', onShow: false });
+    // Public but archived or held: no link came, so none is offered.
+    expect(readCreationStoredPost({ ...alreadyPosted.response, showcasePath: null }))
+      .toEqual({ postId: 'post-1', visibility: 'public', onShow: false });
+    expect(readCreationStoredPost({ ...alreadyPosted.response, visibility: 'unlisted' }))
+      .toEqual({ postId: 'post-1', visibility: 'unlisted', onShow: true });
+    // An answer that does not say who can see the post is never read as public.
+    expect(readCreationStoredPost({ code: 'CREATION_ALREADY_POSTED', postId: 'post-1' }))
+      .toEqual({ postId: 'post-1', visibility: 'private', onShow: false });
+    expect(readCreationStoredPost({ code: 'CREATION_ALREADY_POSTED' })).toBeNull();
+    expect(readCreationStoredPost(null)).toBeNull();
+  });
+
+  it('says why a public post waits when the profile cannot be read, and reads it again', () => {
+    const creation = generation();
+    const draft = startCreationCardDraft(creation);
+    expect(creationCardAction({ draft, creation, profile: undefined, profileFailed: true, isPending: false })).toEqual({
+      kind: 'profile',
+      label: 'Try again',
+      reason: CREATION_CARD_PROFILE_UNREAD,
+    });
+    // Still being read: the button waits, as before.
+    expect(creationCardAction({ draft, creation, profile: undefined, profileFailed: false, isPending: false }))
+      .toMatchObject({ kind: 'publish', disabled: true });
+    // A private post goes out under no name, so it needs no profile.
+    expect(creationCardAction({ draft: { ...draft, visibility: 'private' }, creation, profile: undefined, profileFailed: true, isPending: false }))
+      .toMatchObject({ kind: 'publish', disabled: false });
+  });
+
+  it('turns the button into the try after a publish that got no answer', () => {
+    const creation = generation();
+    const draft = startCreationCardDraft(creation);
+    expect(creationCardAction({ draft, creation, profile: READY_PROFILE, isPending: false, unconfirmed: true }))
+      .toMatchObject({ kind: 'publish', label: 'Try again', disabled: false });
+    expect(creationCardAction({ draft, creation, profile: READY_PROFILE, isPending: true, unconfirmed: true }))
+      .toMatchObject({ kind: 'publish', label: 'Publishing', disabled: true });
+    expect(CREATION_CARD_UNCONFIRMED.title).not.toMatch(/not published|was published|posted to/i);
   });
 });
 
