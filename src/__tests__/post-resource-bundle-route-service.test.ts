@@ -54,6 +54,7 @@ describe('getPostResourceBundleForRoute', () => {
     const shared = await getPostResourceBundleForRoute({
       postId: 'post-link',
       viewerUserId: null,
+      countryCode: null,
       getDetailByPostId: vi.fn(async () => byLink),
     });
     expect(shared).toEqual({ ok: true, body: { success: true, bundle: byLink }, sharedByLink: true });
@@ -63,6 +64,7 @@ describe('getPostResourceBundleForRoute', () => {
       const result = await getPostResourceBundleForRoute({
         postId: 'post-link',
         viewerUserId: null,
+        countryCode: null,
         getDetailByPostId: vi.fn(async () => other),
       });
       expect(result).toEqual({ ok: true, body: { success: true, bundle: other } });
@@ -73,6 +75,7 @@ describe('getPostResourceBundleForRoute', () => {
     const result = await getPostResourceBundleForRoute({
       postId: 'post-link',
       viewerUserId: null,
+      countryCode: null,
       getDetailByPostId: vi.fn(async () => null),
     });
     expect(result).toEqual({ ok: false, status: 404, body: { error: 'Resource bundle not found.' } });

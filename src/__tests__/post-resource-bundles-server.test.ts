@@ -949,7 +949,7 @@ describe('post resource bundle server access', () => {
       postRow = { ...(postRow as Record<string, unknown>), visibility: 'unlisted', ...overrides };
       bundleRow = { ...(bundleRow as BundleRow), access_mode: 'paid', price_usd_cents: 900 };
       // A link-only post's creation is never public.
-      generationRow = { ...(generationRow as Record<string, unknown>), is_public: false };
+      generationRow = { ...generationRow!, is_public: false };
     };
 
     it('answers a link holder the locked recipe: the allowlisted fields and nothing it sells', async () => {
