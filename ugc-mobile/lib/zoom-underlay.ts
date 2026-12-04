@@ -89,7 +89,7 @@ export function useZoomReelClosing(): boolean {
 
 /** The events of a reel's own route that its stage follows (`useMediaZoomStage`). */
 export interface ZoomReelRoute {
-  addListener(event: 'beforeRemove' | 'focus', listener: () => void): () => void;
+  addListener(event: 'beforeRemove' | 'focus' | 'blur', listener: () => void): () => void;
 }
 
 /**
@@ -102,16 +102,29 @@ export interface ZoomReelRoute {
  *   is not closing, whatever a later reel's close left set: reel A, its
  *   creator, reel B, close B, Back drew the rail over reel A (review of #1035,
  *   finding 2).
+ * - Nor is the screen beneath it shown, if the reel had hidden it before it
+ *   was covered: B's close showed it, and in the same sequence Explore was
+ *   drawn under reel A's video and read by TalkBack (the emulator, W6). A reel
+ *   covered on its way in leaves the screen to its flight.
  */
 export function useZoomReelRoute(navigation: ZoomReelRoute) {
   useEffect(() => {
+    let hiddenWhenCovered = false;
     const offRemove = navigation.addListener('beforeRemove', () => {
       setZoomUnderlayHidden(false);
       setZoomReelClosing(true);
     });
-    const offFocus = navigation.addListener('focus', () => setZoomReelClosing(false));
+    const offBlur = navigation.addListener('blur', () => {
+      hiddenWhenCovered = zoomUnderlayHidden.get() === 1;
+    });
+    const offFocus = navigation.addListener('focus', () => {
+      setZoomReelClosing(false);
+      if (hiddenWhenCovered) setZoomUnderlayHidden(true);
+      hiddenWhenCovered = false;
+    });
     return () => {
       offRemove();
+      offBlur();
       offFocus();
     };
   }, [navigation]);

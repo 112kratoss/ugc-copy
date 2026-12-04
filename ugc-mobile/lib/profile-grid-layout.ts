@@ -23,6 +23,8 @@ export const PROFILE_GALLERY_ASPECT_RATIO = 0.74;
 const PROFILE_PHONE_PAGE_MAX_WIDTH = 430;
 /** Profile's side padding in a medium or expanded window: most phones'. */
 const PROFILE_WIDE_PADDING = 18;
+/** The widest a Profile tile is drawn in a medium or expanded window. */
+const PROFILE_TILE_MAX_WIDTH = 160;
 
 /**
  * Profile's columns: three on a phone, as always. A wider window gets as many
@@ -87,8 +89,15 @@ export function profileGridLayout(width: number, windowClass: WindowClass = wind
       slotWidth: pageWidth / columns,
     };
   }
-  const columns = adaptiveGridColumns(width, PROFILE_GRID, windowClass);
+  const fitted = adaptiveGridColumns(width, PROFILE_GRID, windowClass);
   const listPadding = PROFILE_WIDE_PADDING - PROFILE_GALLERY_GAP / 2;
+  // Rounding the fitted count to the nearer whole number left frames of 704 to
+  // 710 with four tiles of 161 and 162 (#1022's review, note 2, W6): there a
+  // column more keeps the tiles a phone's size.
+  const columns = fitted < PROFILE_GRID.max
+    && Math.floor((width - listPadding * 2) / fitted - PROFILE_GALLERY_GAP) > PROFILE_TILE_MAX_WIDTH
+    ? fitted + 1
+    : fitted;
   // FlashList's cell: the list's width inside its padding, shared between the
   // columns. A tile fills it but for half a gap on each side.
   const slotWidth = (width - listPadding * 2) / columns;
