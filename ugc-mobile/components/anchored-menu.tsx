@@ -38,6 +38,7 @@ import { AppSchemeScope } from '@/components/app-scheme-scope';
 import { Overlay } from '@/components/overlay-host';
 import { placeAnchoredMenu, type MenuRect } from '@/lib/anchored-menu-layout';
 import { haptic } from '@/lib/haptics';
+import { keyboardOverlapOfWindow } from '@/lib/keyboard';
 import { useReducedMotion } from '@/lib/motion';
 import {
   compactNativeMenu,
@@ -119,7 +120,7 @@ function MenuSurface({ anchor, model, open, accessibilityLabel, onDismiss, onExi
   const [scrollSize, setScrollSize] = useState({ content: 0, viewport: 0 });
   // The keys as they stood when the menu opened: it opens above them and does
   // not follow them.
-  const [keyboardHeight] = useState(visibleKeyboardHeight);
+  const [keyboardHeight] = useState(() => visibleKeyboardHeight(window.height));
   const [progress] = useState(() => new Animated.Value(0, NATIVE_FROM_THE_START));
   const onExitedRef = useRef(onExited);
   onExitedRef.current = onExited;
@@ -467,12 +468,19 @@ function QuickAction({ action, onPress }: { action: NativeMenuAction; onPress: (
 }
 
 /**
- * The height React Native last reported for the keyboard on screen, or zero.
- * A focused test has no `Keyboard`.
+ * How much of the window the keyboard React Native last reported on screen
+ * covers, or zero. iOS reports the keys' whole height and their top in the
+ * window's coordinates, and an iPad window that stops above the screen's bottom
+ * is covered by less of them or by none: the part over the window is taken, as
+ * the shared listener takes it (`keyboardOverlapOfWindow`). Android's height is
+ * read as reported (`coveredBottom`). A focused test has no `Keyboard`.
  */
-function visibleKeyboardHeight() {
+function visibleKeyboardHeight(windowHeight: number) {
   try {
-    return Keyboard.isVisible() ? Keyboard.metrics()?.height ?? 0 : 0;
+    if (!Keyboard.isVisible()) return 0;
+    const keys = Keyboard.metrics();
+    if (!keys) return 0;
+    return isAndroid() ? keys.height : keyboardOverlapOfWindow(keys, windowHeight);
   } catch {
     return 0;
   }
