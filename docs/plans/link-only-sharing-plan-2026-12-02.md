@@ -596,3 +596,27 @@ solutions").
 - **No live check**: nothing is pushed, merged or deployed. The migration applies before the code (its header says
   so); a recipe saved on a link-only post before the release stays a draft until its post's next save (choice 8).
 - **Review**: a max review (paywall, purchases, a migration), started by the hub session after this report.
+
+#### Merged with main (2026-12-04, merge commit `2e49c8886`)
+
+The owner said "Yes, push D5" in the hub session on 2026-12-04 (relayed; the hub pushes and opens the PR, this
+session does neither). Main had moved to `fb60e4dd4` (PR 1029, the creation publish logic lifted out of the app's
+composer; PR 1027; PR 1030, the creator's publish card), so `origin/main` was merged in first, as a merge commit.
+
+- **One conflict**, `ugc-mobile/app/post/new.tsx`: main replaced the composer's inline words for "a post was made"
+  with `describeNewPostSaved` (`ugc-mobile/lib/creation-publish.ts`), which the creator's publish card says too.
+  The composer keeps main's call, and D5's words moved into the lifted function: a post shared by link with a
+  recipe says "Anyone with the link can open it and unlock its recipe.", and a private post's recipe "stays a draft
+  until the post is public or shared by link". So the publish card says them as well. New test: "what is said once a
+  new post is made" in `ugc-mobile/__tests__/creation-publish.test.ts`. `ugc-mobile/lib/post-new-view-model.ts`
+  merged by itself (main only exported a function there).
+- **Run on `2e49c8886`**: the five app test files around the composer and the card, 722 tests passed; the local
+  gate without E2E, all green (web vitest 1,488 files and 21,351 tests passed, 80 files skipped; lint; typecheck,
+  typecheck:scripts, typecheck:tests; perf self-tests; mobile 577 files and 9,178 tests; mobile typecheck);
+  `tests/e2e/link-only-sharing.spec.ts` alone, 7 passed. The full E2E suite was not run again on the merge.
+- **Trial merge with PR 1028** (`origin/link-only-followups`, `a26afb162`, not kept and not merged here): no
+  conflict. The two branches both change `src/lib/post-update-service.ts`, `src/lib/showcase-publish-service.ts`
+  and their two test files, in different places. On the merged tree, in a throwaway checkout: those two test files
+  and `post-content-moderation.test.ts`, 319 tests passed, and `typecheck` and `typecheck:tests` exit 0. Whichever
+  merges second needs no hand resolution as the two stand today.
+- Still not verified: pgTAP and the migration replay (Docker), the app on a device, any purchase, any live check.
