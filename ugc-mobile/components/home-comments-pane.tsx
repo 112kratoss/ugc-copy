@@ -45,10 +45,11 @@ const SHEET_HOST = { position: 'absolute', width: 0, height: 0 } as const;
 export type HomeCommentsCloseReason = 'control' | 'back' | 'thread';
 
 // mobile-runtime.md: a value the native driver animates is its own from the
-// first value. A change of posture sets this one from JS (`setValue`), and
-// before its first native animation that would reach the rail and the panel
-// through setNativeProps, which Fabric applies again at every later layout,
-// over what the native driver has drawn since (as `sheet-chrome`'s values).
+// first value. Written from JS before its first native animation, it would
+// reach the rail and the panel through setNativeProps, which Fabric applies
+// again at every later layout, over what the native driver has drawn since
+// (as `sheet-chrome`'s values). Nothing here writes it from JS: a change of
+// posture too puts it at rest through the native driver.
 const NATIVE_FROM_THE_START = { useNativeDriver: true };
 
 /** The value the rail and the panel cross on: 0 with the rail in view, 1 with the panel. */
@@ -156,9 +157,15 @@ export function HomeCommentsPane({
     postureRef.current = panel;
     if (!panel) return;
     if (postureChanged) {
-      crossing.setValue(open ? 1 : 0);
+      // At rest at once, by the native driver: a write from JS (`setValue`)
+      // never reached a panel just mounted (a sheet opened upright and turned
+      // into two panes stood there drawn at nothing on the emulator). React
+      // Native runs a zero-length timing on the native driver too, so as not
+      // to mix JS and native animations (`TimingAnimation`).
+      const rest = Animated.timing(crossing, { toValue: open ? 1 : 0, duration: 0, useNativeDriver: true });
+      rest.start();
       if (!open) setHeld(null);
-      return;
+      return () => rest.stop();
     }
     if (!open && !showing) return;
     const animation = Animated.timing(crossing, {

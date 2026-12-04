@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   backListeners: new Set<() => boolean>(),
   sendAccessibilityEvent: vi.fn(),
   timings: [] as Timing[],
+  /** Values written to the crossing from JS (`setValue`), which a native driven value must never take. */
+  jsWrites: [] as number[],
   reducedMotion: false,
   mounts: 0,
   unmounts: 0,
@@ -37,7 +39,10 @@ vi.mock('react-native', () => {
     value: number;
     config: unknown;
     constructor(value: number, config?: unknown) { this.value = value; this.config = config; }
-    setValue(next: number) { this.value = next; }
+    setValue(next: number) {
+      this.value = next;
+      mocks.jsWrites.push(next);
+    }
     interpolate(config: unknown) { return { interpolates: this, config }; }
   }
   return {
@@ -163,7 +168,8 @@ function finishTimings() {
     for (const entry of mocks.timings) {
       if (entry.state !== 'running') continue;
       entry.state = 'finished';
-      (entry.value as { setValue: (next: number) => void }).setValue(entry.config.toValue);
+      // Where the native driver leaves the value: no write from JS.
+      (entry.value as { value: number }).value = entry.config.toValue;
       entry.done?.({ finished: true });
     }
   });
@@ -175,6 +181,7 @@ beforeEach(() => {
   mocks.backListeners.clear();
   mocks.sendAccessibilityEvent.mockReset();
   mocks.timings.length = 0;
+  mocks.jsWrites.length = 0;
   mocks.reducedMotion = false;
   mocks.mounts = 0;
   mocks.unmounts = 0;
@@ -404,18 +411,72 @@ describe("Home's thread beside the feed", () => {
     expect(thread(tree).props).toMatchObject({ presentation: 'panel', draft: 'Kept through the fold' });
     expect(mocks.mounts).toBe(1);
     expect(mocks.unmounts).toBe(0);
-    // A change of posture is no entrance: the panel is at rest where it stands.
-    expect(mocks.timings).toHaveLength(1);
+    // A change of posture is no entrance: the panel is put at rest where it
+    // stands, at once, by the native driver.
+    expect(mocks.timings).toHaveLength(2);
+    expect(mocks.timings[1].config).toEqual({ toValue: 1, duration: 0, useNativeDriver: true });
+    finishTimings();
     expect((crossing as unknown as { value: number }).value).toBe(1);
+    expect(mocks.jsWrites).toEqual([]);
+
+    renderer.act(() => tree.unmount());
+  });
+
+  // Found on the emulator (#1027's review, finding 2): a sheet opened upright
+  // and turned into two panes came in as a panel drawn at nothing when the turn
+  // wrote the crossing from JS (`setValue`), which a native driven value never
+  // passed on to the panel just mounted. React Native runs a zero-length timing
+  // on the native driver too, so as not to mix JS and native animations.
+  it('opened as the sheet and turned into two panes, is put in view by the native driver, never from JS', () => {
+    const { crossing, update, tree } = mountPane({ place: null });
+    expect(mocks.timings).toHaveLength(0);
+
+    update({ place: BESIDE });
+    expect(thread(tree).props.presentation).toBe('panel');
+    expect(mocks.timings).toHaveLength(1);
+    expect(mocks.timings[0].value).toBe(crossing);
+    expect(mocks.timings[0].config).toEqual({ toValue: 1, duration: 0, useNativeDriver: true });
+    finishTimings();
+    expect((crossing as unknown as { value: number }).value).toBe(1);
+
+    // Closed beside the feed: the usual exit, and the rail back.
+    update({ item: null });
+    expect(running()[0].config).toMatchObject({ toValue: 0, duration: 180, useNativeDriver: true });
+    finishTimings();
+    expect(tree.toJSON()).toBeNull();
+    expect((crossing as unknown as { value: number }).value).toBe(0);
+    expect(mocks.jsWrites).toEqual([]);
+
+    renderer.act(() => tree.unmount());
+  });
+
+  it('turned while it leaves, is let go at once and the rail put back by the native driver', () => {
+    const { crossing, update, tree } = mountPane();
+    finishTimings();
+    update({ item: null });
+    expect(running()).toHaveLength(1);
+
+    // Upright mid-exit: one pane, no thread to draw, the exit stopped where it stood.
+    update({ place: null });
+    expect(tree.toJSON()).toBeNull();
+    expect(running()).toHaveLength(0);
+
+    // Back to two panes: the rail's value put at rest, with no thread.
+    update({ place: BESIDE });
+    expect(tree.toJSON()).toBeNull();
+    expect(running().map((entry) => entry.config)).toEqual([{ toValue: 0, duration: 0, useNativeDriver: true }]);
+    finishTimings();
+    expect((crossing as unknown as { value: number }).value).toBe(0);
+    expect(mocks.jsWrites).toEqual([]);
 
     renderer.act(() => tree.unmount());
   });
 
   // mobile-runtime.md: a value a native animation drives is the native
-  // driver's from its first value. A change of posture sets the crossing from
-  // JS, and before its first native animation that reached the views through
-  // setNativeProps, which Fabric applies again at every later layout: after a
-  // fold from the sheet, a sidebar fold could draw the rail faded out again.
+  // driver's from its first value. Written from JS before its first native
+  // animation, the crossing reached the views through setNativeProps, which
+  // Fabric applies again at every later layout: after a fold from the sheet, a
+  // sidebar fold could draw the rail faded out again.
   it("makes the crossing the native driver's from its first value", () => {
     const crossing = createHomeCommentsCrossing() as unknown as { value: number; config: unknown };
     expect(crossing.value).toBe(0);
