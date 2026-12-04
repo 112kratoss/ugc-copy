@@ -126,10 +126,6 @@ describe('every bottom sheet takes the cap', () => {
       why: 'the Create menu: a panel of its own, held to 520 by its own rule',
       holds: 'Math.min(520',
     },
-    'components/comments-sheet.tsx': {
-      sheets: 1,
-      why: "draws its own panel, which the reel's large-screen work owns (2026-12-02): it takes `useSheetPanelFrame` in its sheet presentation, or a side panel",
-    },
   };
 
   it('holds every sheet with a grabber to the cap, one panel or frame per grabber', () => {

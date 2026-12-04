@@ -27,8 +27,12 @@ vi.mock('lucide-react-native', () => {
 // The shell draws only the card's row of actions here, as it would under the post.
 vi.mock('@/components/feed-card-shell', () => ({
   FeedCardShell: (props: { actions: React.ReactNode }) => React.createElement('actions', null, props.actions),
-  FeedCardAction: ({ label, accessibilityLabel }: { label?: string; accessibilityLabel: string }) =>
-    React.createElement('feed-card-action', { label, accessibilityLabel }),
+  FeedCardAction: ({ label, accessibilityLabel, selected, controlRef }: {
+    label?: string;
+    accessibilityLabel: string;
+    selected?: boolean;
+    controlRef?: unknown;
+  }) => React.createElement('feed-card-action', { label, accessibilityLabel, selected, controlRef }),
 }));
 vi.mock('@/components/native-menu', () => ({ NativeMenu: () => null }));
 vi.mock('@/components/media-zoom', () => ({
@@ -85,7 +89,7 @@ const freeRecipe = {
   allowRemix: false,
 } as unknown as NonNullable<ShowcaseFeedItem['asset']>;
 
-function renderCard(item: ShowcaseFeedItem) {
+function renderCard(item: ShowcaseFeedItem, extra: Partial<React.ComponentProps<typeof HomeFeedCardView>> = {}) {
   const noop = () => undefined;
   let tree!: renderer.ReactTestRenderer;
   renderer.act(() => {
@@ -103,6 +107,7 @@ function renderCard(item: ShowcaseFeedItem) {
         onRemix={noop}
         onShare={noop}
         onAssetPress={noop}
+        {...extra}
       />,
     );
   });
@@ -160,5 +165,25 @@ describe("a Home card's views", () => {
     expect(row(renderCard(post({ viewCount: 0, asset: freeRecipe }))).at(-1)).toEqual(['Free recipe']);
     const bare = renderCard(post({ viewCount: 0 }));
     expect(bare.root.findAll((node) => String(node.type) === 'view' && node.props.testID === 'home-feed-card-row-end')).toHaveLength(0);
+  });
+});
+
+// Foldables and tablets plan, W4: beside the feed, the comment control of the
+// post whose thread is open is drawn selected, and gives Home the control focus
+// comes back to. Where Home hands it nothing (one pane), it is the button it was.
+describe("a Home card's comment control", () => {
+  const control = (tree: renderer.ReactTestRenderer) => tree.root.find((node) => (
+    String(node.type) === 'feed-card-action' && node.props.accessibilityLabel === 'Comments on Above the clouds'
+  ));
+
+  it('is no toggle where Home hands it nothing', () => {
+    expect(control(renderCard(post())).props).toMatchObject({ selected: undefined, controlRef: undefined });
+  });
+
+  it('is selected while its thread is open beside the feed, and hands Home its control', () => {
+    const onCommentControlRef = vi.fn();
+    expect(control(renderCard(post(), { commentsOpen: true, onCommentControlRef })).props)
+      .toMatchObject({ selected: true, controlRef: onCommentControlRef });
+    expect(control(renderCard(post(), { commentsOpen: false, onCommentControlRef })).props.selected).toBe(false);
   });
 });

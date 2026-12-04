@@ -81,7 +81,7 @@ import { useHardwareBack } from '@/lib/use-hardware-back';
 import { resolvedBottomInset } from '@/lib/safe-area';
 import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
 import { Overlay } from '@/components/overlay-host';
-import { SheetGrabber, useSheetDismissDrag } from '@/components/sheet-chrome';
+import { SheetGrabber, useSheetDismissDrag, useSheetPanelFrame } from '@/components/sheet-chrome';
 import { showConfirmDialog, showErrorDialog, showMessageDialog } from '@/lib/dialog';
 import { haptic } from '@/lib/haptics';
 import { verticalHitSlop } from '@/lib/hit-target';
@@ -140,10 +140,18 @@ type PostCommentsProps = {
   /**
    * `sheet` over the page (the reel, a feed card); `inline` at the foot of a
    * page that heads its list (the text post page); `panel` filling a panel
-   * beside the reel's media on an expanded window (`ReelDetailsPanel`), its
+   * beside the reel's media on an expanded window (`ReelDetailsPanel`) or in
+   * the context rail's place beside Home's feed (`HomeCommentsPane`), its
    * header over the list as in the sheet; its host answers Android's back key.
    */
   presentation: 'sheet' | 'inline' | 'panel';
+  /**
+   * The surface the thread is drawn on: the sheet's panel colour, or the
+   * page's ground. A sheet is on its panel; the others are on the page, but
+   * for Home's thread beside the feed, which is the comments sheet docked
+   * (`HomeCommentsPane`) and so keeps the sheet's colours wherever it stands.
+   */
+  surface?: 'sheet' | 'page';
   contentHeader?: React.ReactNode;
   onClose?: () => void;
   onCommentCountChange?: (commentCount: number) => void;
@@ -171,6 +179,7 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
   visible = true,
   enabled = true,
   presentation,
+  surface = presentation === 'sheet' ? 'sheet' : 'page',
   contentHeader,
   onClose = () => undefined,
   onCommentCountChange,
@@ -186,6 +195,10 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
   const { api, user } = useAuth();
   const insets = useSafeAreaInsets();
   const bottomInset = resolvedBottomInset(insets.bottom);
+  // The sheet's width: the window's on a phone, as it always was; held to the
+  // sheets' cap and centred on a medium or wider window, its scrim still across
+  // the window (`useSheetPanelFrame`, as every `SheetPanel` is).
+  const sheetFrame = useSheetPanelFrame();
 
   // The order the reader picked, kept with the post it was picked on: every
   // thread opens on Top, as the web's does, and a sheet that moves on to
@@ -966,10 +979,8 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
 
   // The thread's line in a solid colour: `borderStrong` as it shows on the
   // surface the thread is drawn on (the sheet's panel, the post page's ground).
-  const threadLineColor = opaqueOver(
-    theme.colors.borderStrong,
-    presentation === 'sheet' ? theme.colors.panel : theme.colors.app
-  );
+  const surfaceColor = surface === 'sheet' ? theme.colors.panel : theme.colors.app;
+  const threadLineColor = opaqueOver(theme.colors.borderStrong, surfaceColor);
 
   const renderTopLevelComment = useCallback(({ item: comment }: { item: PostComment }) => (
     <CommentThread
@@ -1039,8 +1050,30 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
           {postTitle}
         </Text>
       ) : null}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: appTheme.spacing.compact }}>
-        <Text accessibilityRole="header" style={{ flex: 1, minWidth: 0, color: theme.colors.text, ...appTheme.type.cardTitle }}>
+      {/* A panel is narrow (336pt beside Home's feed): where the heading and
+          the order control do not fit on one line, as at a large text size, the
+          control goes under the heading rather than break it ("Comments ·"
+          over "2"). The heading starts at its own width and takes the line's
+          room once there: it grows but never shrinks, since Yoga gives a row's
+          one child that does both (as `flex: 1` does) a zero basis, which
+          always fits, and the row never wraps. */}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: appTheme.spacing.compact,
+          ...(presentation === 'panel' ? { flexWrap: 'wrap' as const } : null),
+        }}
+      >
+        <Text
+          accessibilityRole="header"
+          style={{
+            ...(presentation === 'panel' ? { flexGrow: 1, flexShrink: 0 } : { flex: 1 }),
+            minWidth: 0,
+            color: theme.colors.text,
+            ...appTheme.type.cardTitle,
+          }}
+        >
           {serverCommentCount > 0 ? `Comments · ${serverCommentCount}` : 'Comments'}
         </Text>
         {showSort ? <CommentSortControl value={sort} onChange={selectSort} /> : null}
@@ -1262,24 +1295,26 @@ export const PostComments = forwardRef<PostCommentsHandle, PostCommentsProps>(fu
     </View>
   ) : null;
 
+  const sheetPanel = presentation === 'sheet' ? {
+    // The slide lives on the panel rather than a wrapper: an extra view in
+    // between would become the percentage height's containing block, and an
+    // auto-sized parent leaves `78%` with nothing to resolve against.
+    transform: [{ translateY: sheetTranslateY }],
+    height: '78%' as const,
+    borderTopLeftRadius: appTheme.radii.xl,
+    borderTopRightRadius: appTheme.radii.xl,
+    borderCurve: 'continuous' as const,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: theme.colors.borderStrong,
+    backgroundColor: theme.colors.panel,
+  } : null;
+
   const panel = (
     <Animated.View
-      style={presentation === 'sheet' ? {
-        // The slide lives on the panel rather than a wrapper: an extra view in
-        // between would become the percentage height's containing block, and an
-        // auto-sized parent leaves `78%` with nothing to resolve against.
-        transform: [{ translateY: sheetTranslateY }],
-        height: '78%',
-        borderTopLeftRadius: appTheme.radii.xl,
-        borderTopRightRadius: appTheme.radii.xl,
-        borderCurve: 'continuous',
-        borderWidth: 1,
-        borderBottomWidth: 0,
-        borderColor: theme.colors.borderStrong,
-        backgroundColor: theme.colors.panel,
-      } : {
+      style={sheetPanel ? (sheetFrame ? [sheetPanel, sheetFrame] : sheetPanel) : {
         flex: 1,
-        backgroundColor: theme.colors.app,
+        backgroundColor: surfaceColor,
       }}
     >
       {presentation === 'panel' ? (
