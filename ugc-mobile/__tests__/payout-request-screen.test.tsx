@@ -16,7 +16,7 @@ const routerState = vi.hoisted(() => ({
   canGoBack: vi.fn(() => true),
 }));
 const navigationState = vi.hoisted(() => ({
-  dispatch: vi.fn(),
+  dispatchSync: vi.fn(),
   prevent: false,
   onPrevent: null as null | ((event: { data: { action: unknown } }) => void),
 }));
@@ -197,7 +197,7 @@ describe('Withdraw', () => {
       navigationState.onPrevent!({ data: { action: { type: 'POP' } } });
       for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
     });
-    expect(navigationState.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'POP' }));
+    expect(navigationState.dispatchSync).toHaveBeenCalledWith(expect.objectContaining({ type: 'POP' }));
   });
 
   it('goes to Recipe Sales after a request when it was opened by a link', async () => {
@@ -239,7 +239,7 @@ describe('Withdraw', () => {
       navigationState.onPrevent!({ data: { action: { type: 'POP' } } });
       for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
     });
-    expect(navigationState.dispatch).not.toHaveBeenCalled();
+    expect(navigationState.dispatchSync).not.toHaveBeenCalled();
     await act(async () => { settle(); });
   });
 

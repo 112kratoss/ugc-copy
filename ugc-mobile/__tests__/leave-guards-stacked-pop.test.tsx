@@ -1,6 +1,9 @@
 (global as typeof globalThis & { __DEV__: boolean }).__DEV__ = true;
 (global as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
 import React from 'react';
 import renderer from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -177,8 +180,9 @@ function EditProfile() {
  */
 const lower = { arm: null as (() => void) | null, disarm: null as (() => void) | null };
 /** The next question put to `upper`, when a case wants to hold its answer. */
-const upperAsk = { next: null as (() => Promise<Choice>) | null };
+const upperAsk = { next: null as (() => Promise<Choice>) | null, renders: 0 };
 function Upper() {
+  upperAsk.renders += 1;
   useLeaveGuard(true, () => {
     const held = upperAsk.next;
     upperAsk.next = null;
@@ -273,6 +277,7 @@ describe('stacked guarded screens, one action, on Expo Router 58', () => {
     composerStore.fail = null;
     composerPublish.publish = null;
     upperAsk.next = null;
+    upperAsk.renders = 0;
     lower.arm = null;
     lower.disarm = null;
     warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -556,6 +561,41 @@ describe('stacked guarded screens, one action, on Expo Router 58', () => {
       expect(save).toHaveBeenCalledTimes(2);
       expect(app1.routes()).toEqual(['(tabs)', 'create/[tool]']);
     });
+  });
+
+  // REVIEW-1041, N1: in the router's transition mode a queued action is reduced in a later render
+  // than the release, after the guard is back. The re-send goes to the reducer in the release's own
+  // batch (`dispatchSync`), so the mode cannot matter. The app does not set a mode today.
+  describe("in the router's transition mode", () => {
+    it('a guarded screen whose question agrees leaves, in a bounded number of renders', async () => {
+      // The router module the core above was loaded with (`fixtures/router-core.ts`).
+      const load = createRequire(path.join(__dirname, '..', 'package.json'));
+      const { router } = load('expo-router/build/global-state/router') as {
+        router: { setTransitionMode(mode: 'always' | 'preload-only'): void };
+      };
+      router.setTransitionMode('always');
+      try {
+        const app1 = mount();
+        app1.open('upper');
+        await settle();
+        expect(app1.routes()).toEqual(['(tabs)', 'upper']);
+        answer('upper', 'discard');
+        const before = upperAsk.renders;
+
+        app1.back();
+        // On a spin the twelve turns of `settle` take seconds; the race keeps the case short.
+        await Promise.race([settle(), new Promise((resolve) => setTimeout(resolve, 1500))]);
+
+        expect(asked('upper')).toBe(1);
+        expect(app1.routes()).toEqual(['(tabs)']);
+        expect(upperAsk.renders - before).toBeLessThan(20);
+      } finally {
+        // A screen that cannot leave renders without end: stop it here, so a failure stays here.
+        renderer.act(() => tree?.unmount());
+        tree = undefined;
+        router.setTransitionMode('preload-only');
+      }
+    }, 10_000);
   });
 
   // REVIEW-1041, finding 4: the cases its probes ran that no test held.

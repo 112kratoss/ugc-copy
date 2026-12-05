@@ -40,7 +40,7 @@ const mediaCreationState = vi.hoisted(() => ({
 
 // The route's `focus` listener (REVIEW-1039-DELTA, note 4) runs on the router's own core in
 // `create-tool-leave-guard.test.tsx`; here it only has to subscribe.
-const navigationState = vi.hoisted(() => ({ dispatch: vi.fn(), prevent: vi.fn(), addListener: vi.fn(() => () => undefined) }));
+const navigationState = vi.hoisted(() => ({ dispatchSync: vi.fn(), prevent: vi.fn(), addListener: vi.fn(() => () => undefined) }));
 // The community-rules gate has its own tests (content-policy-gate.test.tsx);
 // here it passes straight through to the screen under test, unless a case puts
 // the rules in front of it (a first run).
@@ -60,7 +60,7 @@ vi.mock('@/components/ai-data-consent-on-open', () => ({
 }));
 
 vi.mock('@/lib/navigation-hooks', () => ({
-  useNavigation: () => ({ dispatch: navigationState.dispatch, addListener: navigationState.addListener }),
+  useNavigation: () => ({ dispatchSync: navigationState.dispatchSync, addListener: navigationState.addListener }),
   usePreventRemove: navigationState.prevent,
   useRoute: () => ({ key: 'create-1', name: 'create/[tool]', params: routeState.params }),
 }));
@@ -111,7 +111,7 @@ describe('create tool route', () => {
     routeState.params = {};
     mediaCreationState.props = null;
     stackState.options = null;
-    navigationState.dispatch.mockClear();
+    navigationState.dispatchSync.mockClear();
     navigationState.prevent.mockClear();
     aiDataConsentState.mounted = 0;
     gateState.rulesShown = false;
@@ -376,13 +376,13 @@ describe('create tool route', () => {
     await stop();
     expect(save).toHaveBeenCalledOnce();
     await renderer.act(async () => { finish(false); });
-    expect(navigationState.dispatch).not.toHaveBeenCalled();
+    expect(navigationState.dispatchSync).not.toHaveBeenCalled();
     expect(navigationState.prevent.mock.lastCall![0]).toBe(true);
     await stop();
     const before = navigationState.prevent.mock.calls.length;
     await renderer.act(async () => { finish(true); });
-    expect(navigationState.dispatch).toHaveBeenCalledOnce();
-    expect(navigationState.dispatch).toHaveBeenCalledWith(expect.objectContaining(action));
+    expect(navigationState.dispatchSync).toHaveBeenCalledOnce();
+    expect(navigationState.dispatchSync).toHaveBeenCalledWith(expect.objectContaining(action));
     // Let go before the action goes again: Router 58 stops a repeat while a guard still says true.
     const after = navigationState.prevent.mock.calls.slice(before).map(([on]) => on);
     expect(after[0]).toBe(false);

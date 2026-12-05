@@ -15,7 +15,12 @@ type StoppedAction = Parameters<PreventRemoveCallback>[0]['data']['action'];
 
 /** The part of the screen's navigation the guard uses. */
 interface GuardNavigation {
-  dispatch(action: StoppedAction): void;
+  /**
+   * Router 58 hands every screen this beside `dispatch`: the action goes to the reducer at once,
+   * not through the routing queue, whose drainer sends it from an effect of a later commit (inside
+   * a transition when the router's transition mode says so).
+   */
+  dispatchSync(action: StoppedAction): void;
 }
 
 interface Guard {
@@ -62,7 +67,9 @@ type AgreedAction = StoppedAction & { [AGREED]?: Set<Guard> };
  * action is sent again, once.
  *
  * A screen whose answer is in and whose draft write is running does not take a newer action: the
- * one it agreed to goes when the write ends (REVIEW-1041, finding 2).
+ * one it agreed to goes when the write ends (REVIEW-1041, finding 2). So a write that never ends
+ * holds the screen, and nothing shows why (REVIEW-1041, N2, accepted: the composer's writes are
+ * AsyncStorage calls that resolve or reject).
  */
 function stopped(guard: Guard, action: StoppedAction) {
   if (guard.question?.settling && !guard.question.dropped) return;
@@ -173,11 +180,14 @@ export function useLeaveGuard(guarding: boolean, ask: () => Promise<LeaveAnswer>
       setLeaving(true);
       disablePrevention?.();
     };
-    guard.dispatch = (action) => navigation.dispatch(action);
+    // Sent straight to the reducer, so it is reduced in the same batch as the release above
+    // (REVIEW-1041, N1): through the routing queue it was reduced a commit later, and in the
+    // router's transition mode after this guard had come back, which stopped it for ever.
+    guard.dispatch = (action) => navigation.dispatchSync(action);
   });
 
-  // The action it was let go for has been reduced by now: it was let go and dispatched in one
-  // batch, and this runs after that commit. A screen still here was not taken (the action took a
+  // The action it was let go for has been reduced by now: it was let go and sent to the reducer in
+  // one batch (`dispatchSync`), and this runs after that commit. A screen still here was not taken (the action took a
   // screen opened over it, or went nowhere), so it guards again (REVIEW-1041, finding 3).
   useEffect(() => {
     if (leaving) setLeaving(false);
