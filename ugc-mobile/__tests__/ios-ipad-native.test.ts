@@ -38,9 +38,9 @@ function versionAtLeast(version: string, minimum: string) {
 describe('iPad as a native app', () => {
   it(`is native from ${FIRST_STORE_VERSION}, for good`, () => {
     // App Store Connect refuses an update that drops a device family the
-    // version before it supported. app.json says 0.1.10 until the bump to 0.1.11
-    // in the commit that ships (the plan's Track D); from then on, every
-    // version keeps the iPad.
+    // version before it supported. app.json says 0.1.11 since the plan's
+    // Track D bump, so this holds now, and every later version keeps the
+    // iPad.
     if (versionAtLeast(app.version, FIRST_STORE_VERSION)) expect(native).toBe(true);
   });
 
