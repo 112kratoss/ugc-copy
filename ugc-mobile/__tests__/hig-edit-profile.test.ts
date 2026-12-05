@@ -197,8 +197,8 @@ describe('HIG S15 — the way out and the way through', () => {
     // Modality: "if closing a modal could result in loss of user-generated
     // content, present an alert". The route is `presentation: 'modal'`, so the
     // swipe-down discards it too — one guard covers the control, the gesture
-    // and Android's hardware back.
-    expect(screen).toContain('usePreventRemove(');
+    // and Android's hardware back. It is the app's shared guard (`lib/leave-guard.ts`).
+    expect(screen).toContain('useLeaveGuard(');
     expect(screen).toContain('showConfirmDialog({');
     expect(screen).toContain("title: 'Discard your changes?'");
     expect(screen).toContain("confirmLabel: 'Discard'");
@@ -212,15 +212,16 @@ describe('HIG S15 — the way out and the way through', () => {
     // so the screen can treat "not true" as "stay" — an early build set
     // `isLeaveAllowed` before reading the answer, which closed the modal with
     // the edits gone and no confirmation at all.
+    // The answer is the dialog's own: the guard sets nothing before it, and the
+    // shared guard lets the screen go on `true` alone.
     const guard = screen.slice(
-      screen.indexOf('usePreventRemove('),
+      screen.indexOf('useLeaveGuard('),
       screen.indexOf('async function pickProfileImage')
     );
-    expect(guard).toContain('if (!discard) return;');
-    expect(guard.indexOf('if (!discard) return;')).toBeLessThan(guard.indexOf('setIsLeaveAllowed(true)'));
-    // Dispatched on the next tick so `isLeaveAllowed` lands first, or the pop
-    // is intercepted a second time by the guard that is still armed.
-    expect(guard).toContain('setTimeout(() => navigation.dispatch(data.action), 0)');
+    expect(guard).toContain('return showConfirmDialog({');
+    expect(guard).not.toContain('setIsLeaveAllowed(true)');
+    const shared = file('lib/leave-guard.ts');
+    expect(shared).toContain('if (answer === false) {');
   });
 
   it('asks the question in the same shape on both platforms', () => {
@@ -237,7 +238,7 @@ describe('HIG S15 — the way out and the way through', () => {
     // drift into different copy or a different button order.
     expect(screen).not.toContain('Alert.alert');
     const guard = screen.slice(
-      screen.indexOf('usePreventRemove('),
+      screen.indexOf('useLeaveGuard('),
       screen.indexOf('async function pickProfileImage')
     );
     expect(guard).not.toContain('Platform');

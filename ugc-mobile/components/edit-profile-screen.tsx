@@ -1,4 +1,3 @@
-import { useNavigation, usePreventRemove } from '@/lib/navigation-hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
@@ -13,6 +12,7 @@ import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
 import { AppText, AppTextInput, PrimaryButton, SecondaryButton, StatusBlock } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { showConfirmDialog } from '@/lib/dialog';
+import { useLeaveGuard } from '@/lib/leave-guard';
 import {
   EMPTY_EDIT_PROFILE_FORM,
   PROFILE_BIO_MAX_LENGTH,
@@ -70,7 +70,6 @@ export function EditProfileScreen() {
   const theme = useAppTheme();
   const { user, api, refreshProfile } = useAuth();
   const queryClient = useQueryClient();
-  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const topInset = resolvedTopInset(insets.top);
@@ -257,8 +256,12 @@ export function EditProfileScreen() {
    * the swipe-down discards the form too. One guard covers the Close control,
    * the dismiss gesture and Android's hardware back; the composer's leave sheet
    * is the same shape, minus the draft this screen has nowhere to keep.
+   *
+   * The guard is the app's shared one (`lib/leave-guard.ts`): Discard lets the
+   * screen go only once every guarded screen the same action removes agrees, so
+   * a screen kept by another's Keep editing still asks next time.
    */
-  usePreventRemove(hasProfileChanges && !isLeaveAllowed && !isSaving, ({ data }) => {
+  useLeaveGuard(hasProfileChanges && !isLeaveAllowed && !isSaving, () => {
     // A confirmation, not the app's action sheet, for two reasons that agree.
     // Alerts is what one destructive confirmation is for — `lib/action-sheet.ts`
     // says so itself, and the composer's sheet is a sheet because it has a
@@ -274,17 +277,11 @@ export function EditProfileScreen() {
     // No message under the question — the title and the two labels already say
     // the whole thing, and Alerts asks for "a brief title and, optionally, a
     // short message", not a restatement.
-    void showConfirmDialog({
+    return showConfirmDialog({
       title: 'Discard your changes?',
       cancelLabel: 'Keep editing',
       confirmLabel: 'Discard',
       destructive: true,
-    }).then((discard) => {
-      if (!discard) return;
-      setIsLeaveAllowed(true);
-      // The guard is still armed on this commit; dispatching on the next tick
-      // lets `isLeaveAllowed` land first so the pop is not intercepted again.
-      setTimeout(() => navigation.dispatch(data.action), 0);
     });
   });
 

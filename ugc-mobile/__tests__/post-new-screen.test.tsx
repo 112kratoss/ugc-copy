@@ -1673,7 +1673,11 @@ describe('mobile external post composer', () => {
 
         alertState.alert.mockClear();
         navigationState.dispatch.mockClear();
-        renderer.act(() => preventRemoveState.calls.at(-1)!.ask({ data: { action: { type: 'GO_BACK' } } }));
+        // The shared guard (`lib/leave-guard.ts`) asks once the router's events for the action are in.
+        await renderer.act(async () => {
+          preventRemoveState.calls.at(-1)!.ask({ data: { action: { type: 'GO_BACK' } } });
+          await pause(0);
+        });
         expect(alertState.alert).toHaveBeenLastCalledWith('Leave this post?', undefined, expect.any(Array));
         const buttons = alertState.alert.mock.calls.at(-1)?.[2] as Array<{ text: string; onPress?: () => void }>;
         await renderer.act(async () => {
@@ -1693,7 +1697,11 @@ describe('mobile external post composer', () => {
         renderer.act(() => title(tree).props.onChangeText('Changed in the composer'));
 
         alertState.alert.mockClear();
-        renderer.act(() => preventRemoveState.calls.at(-1)!.ask({ data: { action: { type: 'GO_BACK' } } }));
+        // The shared guard (`lib/leave-guard.ts`) asks once the router's events for the action are in.
+        await renderer.act(async () => {
+          preventRemoveState.calls.at(-1)!.ask({ data: { action: { type: 'GO_BACK' } } });
+          await pause(0);
+        });
         const buttons = alertState.alert.mock.calls.at(-1)?.[2] as Array<{ text: string; onPress?: () => void }>;
         await renderer.act(async () => {
           buttons.find((button) => button.text === 'Save draft')?.onPress?.();

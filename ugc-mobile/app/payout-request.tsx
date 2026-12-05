@@ -1,4 +1,4 @@
-import { useNavigation, usePreventRemove } from '@/lib/navigation-hooks';
+import { useLeaveGuard } from '@/lib/leave-guard';
 import { useQueryClient } from '@tanstack/react-query';
 import { router, Stack } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -48,7 +48,6 @@ function leaveWithdraw() {
  */
 export default function PayoutRequestScreen() {
   const { api, user } = useAuth();
-  const navigation = useNavigation();
   const queryClient = useQueryClient();
   const payout = useCreatorPayoutState();
   const [method, setMethod] = useState<CreatorPayoutMethod>('upi');
@@ -65,9 +64,9 @@ export default function PayoutRequestScreen() {
   // A request in flight answers on this screen; leaving now would lose a
   // refusal along with it. The guard can still be armed on the commit that
   // ends the request, so the way out after a request lets itself through.
-  usePreventRemove(submitting, ({ data }) => {
-    if (leaving.current) navigation.dispatch(data.action);
-  });
+  // The shared guard (`lib/leave-guard.ts`) asks nobody here: it keeps the
+  // screen unless the request is in.
+  useLeaveGuard(submitting, async () => leaving.current);
 
   useEffect(() => {
     if (!requested) return;
