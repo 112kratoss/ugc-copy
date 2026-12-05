@@ -197,7 +197,7 @@ describe('Withdraw', () => {
       navigationState.onPrevent!({ data: { action: { type: 'POP' } } });
       for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
     });
-    expect(navigationState.dispatch).toHaveBeenCalledWith({ type: 'POP' });
+    expect(navigationState.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'POP' }));
   });
 
   it('goes to Recipe Sales after a request when it was opened by a link', async () => {

@@ -56,7 +56,20 @@ export default function CreateToolScreen() {
   // editor, over the composer, over this creator), and the shared guard asks
   // them from the top, each once, and lets all go only when all agree
   // (`lib/leave-guard.ts`, `__tests__/leave-guards-stacked-pop.test.tsx`).
-  useLeaveGuard(dirty, () => beforeClose.current?.() ?? Promise.resolve(true));
+  // A second Back while the save runs is asked the same save: the creator refuses a second close
+  // while one runs, and that refusal would keep the screen the first answer lets go
+  // (REVIEW-1041, finding 2).
+  const closing = useRef<Promise<boolean> | null>(null);
+  useLeaveGuard(dirty, () => {
+    if (closing.current) return closing.current;
+    const save = beforeClose.current?.() ?? Promise.resolve(true);
+    closing.current = save;
+    const done = () => {
+      if (closing.current === save) closing.current = null;
+    };
+    save.then(done, done);
+    return save;
+  });
   // A Remix tap opens this route before its start is answered. The creator follows the
   // answer, but on a first run the community rules stand in front of it and it is not
   // open: a refused start then sat under its dialog, and an unlock sheet opened under

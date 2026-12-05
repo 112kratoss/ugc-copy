@@ -89,10 +89,29 @@ type Choice = 'keep' | 'discard' | 'save';
 const person = {
   answers: {} as Record<string, Choice[]>,
   asked: {} as Record<string, number>,
+  /** A question whose answer a case gives later: the next one put to that screen waits on it. */
+  held: {} as Record<string, Promise<Choice>>,
 };
 function ask(screen: string): Promise<Choice> {
   person.asked[screen] = (person.asked[screen] ?? 0) + 1;
+  const held = person.held[screen];
+  if (held) {
+    delete person.held[screen];
+    return held;
+  }
   return Promise.resolve(person.answers[screen]?.shift() ?? 'keep');
+}
+/** The next question put to `screen` waits until the case answers it. */
+function hold(screen: string) {
+  let give!: (choice: Choice) => void;
+  person.held[screen] = new Promise<Choice>((resolve) => { give = resolve; });
+  return (choice: Choice) => renderer.act(async () => give(choice));
+}
+/** A promise the case settles by hand. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
 }
 function answer(screen: string, ...choices: Choice[]) {
   person.answers[screen] = [...(person.answers[screen] ?? []), ...choices];
@@ -103,8 +122,15 @@ function forgetUnusedAnswers() {
   person.answers = {};
 }
 
-/** What the composer's sheet settles before it lets go: Discard rewrites the stored draft. */
-const composerStore = { writes: [] as string[] };
+/**
+ * What the composer's sheet settles before it lets go: Discard rewrites the stored draft. A case
+ * can hold the next write (`hold`) or make it fail (`fail`).
+ */
+const composerStore = {
+  writes: [] as string[],
+  hold: null as Promise<void> | null,
+  fail: null as Error | null,
+};
 /** The composer's publish: the post is made, so nothing is left to keep. */
 const composerPublish = { publish: null as (() => void) | null };
 
@@ -120,7 +146,17 @@ function Composer() {
   };
   const preventLeaveWithUnsavedChanges = hasUnsavedChanges && !isNavigationAllowed;
   useLeaveGuard(preventLeaveWithUnsavedChanges, () => ask('composer').then((choice): LeaveAnswer => (
-    choice === 'keep' ? false : { settle: async () => { composerStore.writes.push(choice); } }
+    choice === 'keep' ? false : {
+      settle: async () => {
+        composerStore.writes.push(choice);
+        const held = composerStore.hold;
+        composerStore.hold = null;
+        if (held) await held;
+        const failure = composerStore.fail;
+        composerStore.fail = null;
+        if (failure) throw failure;
+      },
+    }
   )));
   return null;
 }
@@ -139,7 +175,7 @@ function EditProfile() {
  * and takes some on while `upper`'s question is open, so the action `upper` agreed to is stopped
  * again, below it.
  */
-const lower = { arm: null as (() => void) | null };
+const lower = { arm: null as (() => void) | null, disarm: null as (() => void) | null };
 /** The next question put to `upper`, when a case wants to hold its answer. */
 const upperAsk = { next: null as (() => Promise<Choice>) | null };
 function Upper() {
@@ -153,6 +189,7 @@ function Upper() {
 function Lower() {
   const [guarding, setGuarding] = React.useState(false);
   lower.arm = () => setGuarding(true);
+  lower.disarm = () => setGuarding(false);
   useLeaveGuard(guarding, () => ask('lower').then((choice) => choice === 'discard'));
   return null;
 }
@@ -163,7 +200,7 @@ const SEEDED_STATE = {
   key: 'root-stack',
   index: 0,
   routeKeySeq: 1,
-  routeNames: ['(tabs)', 'create/[tool]', 'post/new', 'edit-profile', 'lower', 'upper'],
+  routeNames: ['(tabs)', 'create/[tool]', 'post/new', 'edit-profile', 'lower', 'upper', 'plain'],
   routes: [{ key: 'tabs-1', name: '(tabs)' }],
 };
 
@@ -184,6 +221,7 @@ function mount() {
               <RootStack.Screen name="edit-profile" component={EditProfile} />
               <RootStack.Screen name="lower" component={Lower} />
               <RootStack.Screen name="upper" component={Upper} />
+              <RootStack.Screen name="plain" component={Home} />
             </RootStack.Navigator>
           </BaseNavigationContainer>
         </RemovalPreventionProvider>
@@ -229,10 +267,14 @@ describe('stacked guarded screens, one action, on Expo Router 58', () => {
     creator.props = null;
     person.answers = {};
     person.asked = {};
+    person.held = {};
     composerStore.writes = [];
+    composerStore.hold = null;
+    composerStore.fail = null;
     composerPublish.publish = null;
     upperAsk.next = null;
     lower.arm = null;
+    lower.disarm = null;
     warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
   afterEach(() => {
@@ -383,6 +425,188 @@ describe('stacked guarded screens, one action, on Expo Router 58', () => {
       await settle();
       expect(asked('editor')).toBe(2);
       expect(app1.routes()).toEqual(['(tabs)', 'edit-profile']);
+    });
+  });
+
+  // REVIEW-1041, finding 1: a screen that held no work at the press takes some on while the
+  // question is open, so the action every asked screen agreed to is stopped again, by it alone.
+  describe('a guard that arms while the question is open', () => {
+    it('is asked alone; when it agrees, all go, and nobody is asked or saved twice', async () => {
+      const save = vi.fn(async () => true);
+      const app1 = mount();
+      app1.open('create/[tool]', { tool: 'image' });
+      renderer.act(() => {
+        creator.props!.registerBeforeClose(save);
+        creator.props!.onDirtyChange(true);
+      });
+      app1.open('post/new');
+      app1.open('lower');
+      const answerComposer = hold('composer');
+
+      app1.railPress();
+      await settle();
+      expect(asked('composer')).toBe(1);
+      // The top screen takes on work while the composer's sheet is up (the editor's save fails).
+      renderer.act(() => lower.arm!());
+      answer('lower', 'discard');
+      await answerComposer('discard');
+      await settle();
+
+      expect(asked('lower')).toBe(1);
+      expect(asked('composer')).toBe(1);
+      expect(save).toHaveBeenCalledOnce();
+      expect(composerStore.writes).toEqual(['discard']);
+      expect(app1.routes()).toEqual(['(tabs)']);
+    });
+  });
+
+  // REVIEW-1041, finding 2: a second action while a screen's answer is still on its way.
+  describe('a second Back before the first is answered', () => {
+    it("the creator: Back twice during its draft save leaves once the save is in, saving once", async () => {
+      // The creator's `prepareClose` (components/media-creation-screen.tsx) refuses a second
+      // close while one is running.
+      const saved = deferred<boolean>();
+      let closing = false;
+      const save = vi.fn(async () => {
+        if (closing) return false;
+        closing = true;
+        try {
+          return await saved.promise;
+        } finally {
+          closing = false;
+        }
+      });
+      const app1 = mount();
+      app1.open('create/[tool]', { tool: 'image' });
+      renderer.act(() => {
+        creator.props!.registerBeforeClose(save);
+        creator.props!.onDirtyChange(true);
+      });
+
+      app1.back();
+      await settle();
+      app1.back();
+      await settle();
+      await renderer.act(async () => saved.resolve(true));
+      await settle();
+
+      expect(save).toHaveBeenCalledOnce();
+      expect(app1.routes()).toEqual(['(tabs)']);
+    });
+
+    it("the composer: Back during its draft write leaves once the write is in, asking once", async () => {
+      const app1 = mount();
+      app1.open('post/new');
+      const written = deferred<void>();
+      composerStore.hold = written.promise;
+      answer('composer', 'discard');
+
+      app1.back();
+      await settle();
+      expect(composerStore.writes).toEqual(['discard']);
+      app1.back();
+      await settle();
+      await renderer.act(async () => written.resolve());
+      await settle();
+
+      expect(asked('composer')).toBe(1);
+      expect(composerStore.writes).toEqual(['discard']);
+      expect(app1.routes()).toEqual(['(tabs)']);
+    });
+  });
+
+  // REVIEW-1041, finding 3: the agreed action takes away some other screen, not this one.
+  describe('a screen opened over a guarded one while its question is up', () => {
+    it('the editor: Discard pops the newer screen, and the editor still asks on its next Back', async () => {
+      const app1 = mount();
+      app1.open('edit-profile');
+      const answerEditor = hold('editor');
+      app1.back();
+      await settle();
+      // A notification opens a post while "Discard your changes?" is up.
+      app1.open('plain');
+      await answerEditor('discard');
+      await settle();
+      expect(app1.routes()).toEqual(['(tabs)', 'edit-profile']);
+
+      app1.back();
+      await settle();
+      expect(asked('editor')).toBe(2);
+      expect(app1.routes()).toEqual(['(tabs)', 'edit-profile']);
+    });
+
+    it("the creator: its save lets go, a newer screen is popped instead, and the creator still asks", async () => {
+      const saved = deferred<boolean>();
+      const save = vi.fn().mockReturnValueOnce(saved.promise).mockResolvedValue(false);
+      const app1 = mount();
+      app1.open('create/[tool]', { tool: 'image' });
+      renderer.act(() => {
+        creator.props!.registerBeforeClose(save);
+        creator.props!.onDirtyChange(true);
+      });
+      app1.back();
+      await settle();
+      app1.open('plain');
+      await renderer.act(async () => saved.resolve(true));
+      await settle();
+      expect(app1.routes()).toEqual(['(tabs)', 'create/[tool]']);
+
+      app1.back();
+      await settle();
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(app1.routes()).toEqual(['(tabs)', 'create/[tool]']);
+    });
+  });
+
+  // REVIEW-1041, finding 4: the cases its probes ran that no test held.
+  describe('failures and departures while asked', () => {
+    it("a draft write that fails still lets the composer go, and the error reaches the app's reporting", async () => {
+      const seen: unknown[] = [];
+      const vitestListeners = process.listeners('unhandledRejection');
+      process.removeAllListeners('unhandledRejection');
+      process.on('unhandledRejection', (error) => { seen.push(error); });
+      try {
+        const app1 = mount();
+        app1.open('post/new');
+        const failure = new Error('disk full');
+        composerStore.fail = failure;
+        answer('composer', 'discard');
+        app1.back();
+        await settle();
+        expect(app1.routes()).toEqual(['(tabs)']);
+        expect(seen).toEqual([failure]);
+      } finally {
+        process.removeAllListeners('unhandledRejection');
+        for (const listener of vitestListeners) process.on('unhandledRejection', listener);
+      }
+    });
+
+    it('a screen that leaves by its own Back while asked is never dispatched from; the press goes on below it', async () => {
+      const save = vi.fn(async () => true);
+      const app1 = mount();
+      app1.open('create/[tool]', { tool: 'image' });
+      renderer.act(() => {
+        creator.props!.registerBeforeClose(save);
+        creator.props!.onDirtyChange(true);
+      });
+      app1.open('lower');
+      renderer.act(() => lower.arm!());
+      const answerLower = hold('lower');
+
+      app1.railPress();
+      await settle();
+      expect(asked('lower')).toBe(1);
+      expect(save).not.toHaveBeenCalled();
+      // Its work is dropped some other way, and its Back takes it away while its question is up.
+      renderer.act(() => lower.disarm!());
+      app1.back();
+      await settle();
+      expect(app1.routes()).toEqual(['(tabs)', 'create/[tool]']);
+
+      await answerLower('discard');
+      await settle();
+      expect(save).toHaveBeenCalledOnce();
+      expect(app1.routes()).toEqual(['(tabs)']);
     });
   });
 

@@ -214,7 +214,10 @@ describe('leave guards on Expo Router 58', () => {
     expect(payout).toContain('const timer = setTimeout(leaveWithdraw, 0);');
 
     const creator = source('app/create/[tool].tsx');
-    expect(creator).toContain('useLeaveGuard(dirty, () => beforeClose.current?.() ?? Promise.resolve(true));');
+    // The real route runs in `leave-guards-stacked-pop.test.tsx`; a second Back during the save is
+    // asked the same save (REVIEW-1041, finding 2).
+    expect(creator).toContain('useLeaveGuard(dirty, () => { if (closing.current) return closing.current;');
+    expect(creator).toContain('const save = beforeClose.current?.() ?? Promise.resolve(true); closing.current = save;');
   });
 
   it('knows every guard in the app, and every guard is the shared one', () => {

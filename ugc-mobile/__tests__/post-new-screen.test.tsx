@@ -1685,7 +1685,7 @@ describe('mobile external post composer', () => {
           await new Promise((resolve) => setTimeout(resolve, 10));
         });
 
-        expect(navigationState.dispatch).toHaveBeenCalledWith({ type: 'GO_BACK' });
+        expect(navigationState.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'GO_BACK' }));
         expect(kept()?.draft.title).toBe('Typed on the card');
         // Nothing the composer still had waiting writes its change back.
         await pause(700);

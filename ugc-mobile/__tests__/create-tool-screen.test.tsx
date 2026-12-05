@@ -379,11 +379,16 @@ describe('create tool route', () => {
     expect(navigationState.dispatch).not.toHaveBeenCalled();
     expect(navigationState.prevent.mock.lastCall![0]).toBe(true);
     await stop();
+    const before = navigationState.prevent.mock.calls.length;
     await renderer.act(async () => { finish(true); });
     expect(navigationState.dispatch).toHaveBeenCalledOnce();
-    expect(navigationState.dispatch).toHaveBeenCalledWith(action);
-    // Let go in the same handler: Router 58 keeps a guard that still says true after the repeat.
-    expect(navigationState.prevent.mock.lastCall![0]).toBe(false);
+    expect(navigationState.dispatch).toHaveBeenCalledWith(expect.objectContaining(action));
+    // Let go before the action goes again: Router 58 stops a repeat while a guard still says true.
+    const after = navigationState.prevent.mock.calls.slice(before).map(([on]) => on);
+    expect(after[0]).toBe(false);
+    // This mock's dispatch removes nothing, so the screen is still here and guards again
+    // (REVIEW-1041, finding 3).
+    expect(after.at(-1)).toBe(true);
   });
 
   /**

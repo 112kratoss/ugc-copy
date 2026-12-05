@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useNavigation, usePreventRemove } from '@/lib/navigation-hooks';
 
@@ -22,10 +22,11 @@ interface Guard {
   mounted: boolean;
   guarding: boolean;
   ask: () => Promise<LeaveAnswer>;
-  /** Drops the guard for the action every screen agreed to. */
+  /**
+   * Drops the guard for the action every screen agreed to. It comes back by itself a turn after
+   * the action, if its screen is still there.
+   */
   release: () => void;
-  /** Puts it back: the action it was dropped for did not take the screen away. */
-  rearm: () => void;
   dispatch: (action: StoppedAction) => void;
   question: Question | null;
 }
@@ -35,10 +36,23 @@ interface Question {
   action: StoppedAction;
   guards: Guard[];
   dropped: boolean;
+  /** Every screen asked has agreed, and the composer's draft write is running. */
+  settling: boolean;
+  /** The screens whose yes to this same action stands: they are not asked again. */
+  agreed: Set<Guard>;
 }
 
 let gathering: Question | null = null;
-const released = new Set<Guard>();
+
+/**
+ * An agreed action is sent again carrying the screens that agreed to it. If that send is stopped
+ * again, by a screen that had no work at the press and has some now, their answers stand: only the
+ * new screen is asked, and if it agrees all go together (REVIEW-1041, finding 1). A screen sends
+ * an action as `{ source, ...action }` (`useNavigationCache.js`), which copies a symbol key, so the
+ * stop the router reports carries it; a later press never does, and is asked afresh.
+ */
+const AGREED = Symbol('leave-guard-agreed');
+type AgreedAction = StoppedAction & { [AGREED]?: Set<Guard> };
 
 /**
  * Expo Router 58 stops an action that would remove any guarded route and sends `removePrevented`
@@ -47,20 +61,22 @@ const released = new Set<Guard>();
  * screen ends it and nothing goes; once every one has agreed, every guard is dropped and the
  * action is sent again, once.
  *
- * A guard dropped for an action stays dropped only until that action removes the screen. Any
- * later stop is proof it did not (the action went nowhere, so the screens it would have removed
- * are all still there), and every guard still dropped is put back first.
+ * A screen whose answer is in and whose draft write is running does not take a newer action: the
+ * one it agreed to goes when the write ends (REVIEW-1041, finding 2).
  */
 function stopped(guard: Guard, action: StoppedAction) {
-  for (const other of released) {
-    released.delete(other);
-    if (other.mounted) other.rearm();
-  }
+  if (guard.question?.settling && !guard.question.dropped) return;
   const current = gathering;
   if (current?.action === action) {
     if (!current.guards.includes(guard)) current.guards.push(guard);
   } else {
-    const question: Question = { action, guards: [guard], dropped: false };
+    const question: Question = {
+      action,
+      guards: [guard],
+      dropped: false,
+      settling: false,
+      agreed: new Set((action as AgreedAction)[AGREED]),
+    };
     gathering = question;
     // The router sends the event to each route in one synchronous loop: the question is put once
     // that loop is done and every guard it met has joined.
@@ -83,18 +99,23 @@ async function put(question: Question) {
   // route down, a nested navigator's routes before the route holding them (`getRemovedRouteKeys`
   // in `useNavigationTreeReducer.js`). `leave-guards-stacked-pop.test.tsx`, case (a), holds it.
   const guards = [...question.guards];
+  const { agreed } = question;
+  const agreeing: Guard[] = [];
   const settles: (() => Promise<unknown>)[] = [];
   for (const guard of guards) {
     if (question.dropped) return;
-    if (!guard.mounted || !guard.guarding) continue;
+    if (!guard.mounted || !guard.guarding || agreed.has(guard)) continue;
     const answer = await guard.ask();
     if (question.dropped) return;
     if (answer === false) {
+      // The screens that agreed earlier are already guarding again (`useLeaveGuard`'s effect).
       close(question);
       return;
     }
+    agreeing.push(guard);
     if (answer !== true) settles.push(answer.settle);
   }
+  question.settling = true;
   // A settle that fails still lets the screens go, as the composer's sheet always has; the error
   // is thrown once they have, so the app's error reporting still sees it.
   let failure: { error: unknown } | null = null;
@@ -107,12 +128,13 @@ async function put(question: Question) {
   }
   if (question.dropped) return;
   close(question);
-  const leaving = guards.filter((guard) => guard.mounted);
-  for (const guard of leaving) {
-    guard.release();
-    released.add(guard);
-  }
-  leaving[0]?.dispatch(question.action);
+  for (const guard of agreeing) agreed.add(guard);
+  // Every screen that agreed to this action lets go together, the ones that agreed to it before it
+  // was stopped again included (their guards came back meanwhile), so it goes in one dispatch.
+  const leaving = [...new Set([...guards, ...agreed])].filter((guard) => guard.mounted);
+  for (const guard of leaving) guard.release();
+  const sent: AgreedAction = { ...question.action, [AGREED]: new Set(leaving) };
+  leaving[0]?.dispatch(sent);
   if (failure) throw failure.error;
 }
 
@@ -140,7 +162,6 @@ export function useLeaveGuard(guarding: boolean, ask: () => Promise<LeaveAnswer>
       guarding: false,
       ask: async () => false,
       release: () => undefined,
-      rearm: () => undefined,
       dispatch: () => undefined,
       question: null,
     };
@@ -152,14 +173,19 @@ export function useLeaveGuard(guarding: boolean, ask: () => Promise<LeaveAnswer>
       setLeaving(true);
       disablePrevention?.();
     };
-    guard.rearm = () => setLeaving(false);
     guard.dispatch = (action) => navigation.dispatch(action);
   });
+
+  // The action it was let go for has been reduced by now: it was let go and dispatched in one
+  // batch, and this runs after that commit. A screen still here was not taken (the action took a
+  // screen opened over it, or went nowhere), so it guards again (REVIEW-1041, finding 3).
+  useEffect(() => {
+    if (leaving) setLeaving(false);
+  }, [leaving]);
 
   useLayoutEffect(() => () => {
     const guard = guardRef.current;
     if (!guard) return;
     guard.mounted = false;
-    released.delete(guard);
   }, []);
 }
