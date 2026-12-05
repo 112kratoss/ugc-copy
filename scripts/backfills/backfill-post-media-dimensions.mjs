@@ -1,4 +1,4 @@
-import { pathToFileURL } from 'node:url';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 import { createClient } from '@supabase/supabase-js';
 import sharp from 'sharp';
@@ -664,7 +664,7 @@ export async function main(argv = process.argv.slice(2), {
   return result.failed > 0 ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedAsProgram(import.meta.url)) {
   main().then((code) => {
     process.exitCode = code;
   }, (error) => {

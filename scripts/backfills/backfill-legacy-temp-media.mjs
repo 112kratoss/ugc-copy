@@ -2,7 +2,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
-import { pathToFileURL } from 'node:url';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 import { createClient } from '@supabase/supabase-js';
 
@@ -855,7 +855,7 @@ export async function main(argv = process.argv.slice(2)) {
     process.exitCode = result.exitCode;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedAsProgram(import.meta.url)) {
     main().catch((error) => {
         console.error('Backfill failed:', error);
         process.exitCode = 1;

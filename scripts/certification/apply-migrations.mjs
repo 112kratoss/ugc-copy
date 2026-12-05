@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 export const PRODUCTION_PROJECT_REF = 'ildfmhozpibwiopeavfg';
 
@@ -96,6 +97,6 @@ export async function runExistingMigrator(environment = process.env) {
   });
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsProgram(import.meta.url)) {
   await runExistingMigrator();
 }

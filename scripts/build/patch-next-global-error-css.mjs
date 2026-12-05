@@ -23,7 +23,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 export const PATCH_MARKER = '/*magicbooklet:global-error-css*/';
 
@@ -146,6 +146,6 @@ function main() {
   );
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsProgram(import.meta.url)) {
   main();
 }

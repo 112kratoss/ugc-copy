@@ -1,4 +1,4 @@
-import { pathToFileURL } from 'node:url';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 import { createClient } from '@supabase/supabase-js';
 
@@ -193,9 +193,7 @@ export async function runSearchCoverage(
   print(formatSearchCoverage(rows, { catalog, catalogSupported }));
 }
 
-const isMain = process.argv[1]
-  ? import.meta.url === pathToFileURL(process.argv[1]).href
-  : false;
+const isMain = startedAsProgram(import.meta.url);
 
 if (isMain) {
   runSearchCoverage(process.argv.slice(2)).catch((error: unknown) => {

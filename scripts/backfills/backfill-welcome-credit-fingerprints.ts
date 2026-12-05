@@ -6,6 +6,7 @@ import {
   recordClaimedIdentityFingerprints,
 } from '../../src/lib/account-identity-fingerprint';
 import { parseBackfillExecutionMode, logBackfillExecutionMode } from './backfill-execution-mode.mjs';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 /**
  * Records identity fingerprints for credit grants that predate the durable
@@ -94,9 +95,7 @@ export async function runWelcomeCreditFingerprintBackfill(
   console.log(`\nRecorded fingerprints for ${result.usersWithGrants} user(s); ${result.fingerprintRows} row(s) written (duplicates ignored).`);
 }
 
-const isMain = process.argv[1]
-  ? import.meta.url === new URL(`file://${process.argv[1]}`).href
-  : false;
+const isMain = startedAsProgram(import.meta.url);
 
 if (isMain) {
   runWelcomeCreditFingerprintBackfill().catch((error) => {
