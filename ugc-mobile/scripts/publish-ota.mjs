@@ -43,7 +43,7 @@
 // fingerprint input in its entirety.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -503,7 +503,22 @@ async function main() {
   for (const row of summary) process.stdout.write(`${row.platform}: ${row.result}\n  artifact and source map: ${row.artifact}\n`);
 }
 
-const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === SCRIPT_PATH;
+/**
+ * Whether Node runs this file as its program. Node gives a module its real path, and the path it
+ * was started by can pass through a link (a checkout under a linked folder, as macOS's /tmp is), so
+ * the two are compared as real paths. Compared as given, a start through a link ran nothing and
+ * ended 0.
+ */
+function startedAsProgram() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+const invokedDirectly = startedAsProgram();
 if (invokedDirectly) {
   const entry = process.argv[2] === 'check-bundle'
     ? () => checkBundleCommand(process.argv.slice(3))

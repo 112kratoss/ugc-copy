@@ -4,7 +4,7 @@ import { constants as fsConstants } from 'node:fs';
 import { access, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 import ffmpegStaticPath from 'ffmpeg-static';
 
@@ -300,7 +300,7 @@ async function main() {
   );
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsProgram(import.meta.url)) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

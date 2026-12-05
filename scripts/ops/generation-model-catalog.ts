@@ -5,7 +5,7 @@ import { presetReleaseCheck } from './generation-preset-release-catalog';
 import { referenceMediaSlotMinSeconds, referenceMediaSlotNoun } from '../../src/lib/provider-input-limits';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
@@ -1948,9 +1948,7 @@ export async function runGenerationModelCatalogCli(
   });
 }
 
-const isMain = process.argv[1]
-  ? import.meta.url === pathToFileURL(process.argv[1]).href
-  : false;
+const isMain = startedAsProgram(import.meta.url);
 
 if (isMain) {
   runGenerationModelCatalogCli(process.argv.slice(2)).catch((error: unknown) => {

@@ -7,6 +7,7 @@ import {
   existsSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   statSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -746,7 +747,22 @@ async function profile(argv) {
   });
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+/**
+ * Whether Node runs this file as its program. Node gives a module its real path, and the path it
+ * was started by can pass through a link (a checkout under a linked folder, as macOS's /tmp is), so
+ * the two are compared as real paths. Compared as given, a start through a link ran nothing and
+ * ended 0.
+ */
+function startedAsProgram() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+const isMain = startedAsProgram();
 if (isMain) {
   profile(process.argv.slice(2)).catch((error) => {
     emit({

@@ -17,7 +17,7 @@
  *
  * Runbook: docs/feed-algorithm-operations.md, "Training a version from data".
  */
-import { pathToFileURL } from 'node:url';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
@@ -1716,9 +1716,7 @@ export async function runFeedRankerCli(
   }
 }
 
-const isMain = process.argv[1]
-  ? import.meta.url === pathToFileURL(process.argv[1]).href
-  : false;
+const isMain = startedAsProgram(import.meta.url);
 
 if (isMain) {
   runFeedRankerCli(process.argv.slice(2))

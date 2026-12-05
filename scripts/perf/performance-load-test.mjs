@@ -15,6 +15,7 @@ import {
   inflate,
 } from 'node:zlib';
 import path from 'node:path';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DEFAULT_BUDGETS_PATH = path.join(PROJECT_ROOT, 'config', 'performance-budgets.json');
@@ -1292,7 +1293,7 @@ async function main() {
   await runLoadTest(options);
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = startedAsProgram(import.meta.url);
 if (isMain) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : error);

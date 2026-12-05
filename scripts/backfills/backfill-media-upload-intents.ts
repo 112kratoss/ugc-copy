@@ -7,6 +7,7 @@ import {
   type BacklogCategory,
 } from '../../src/lib/media-upload-backlog-seed';
 import { parseBackfillExecutionMode, logBackfillExecutionMode } from './backfill-execution-mode.mjs';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 /**
  * Seeds `media_upload_intents` rows for staged uploads that predate the tracking
@@ -90,9 +91,7 @@ export async function runMediaUploadIntentBackfill(
   console.log('The daily media-upload-reclaim job collects them once they pass the reclaim window.');
 }
 
-const isMain = process.argv[1]
-  ? import.meta.url === new URL(`file://${process.argv[1]}`).href
-  : false;
+const isMain = startedAsProgram(import.meta.url);
 
 if (isMain) {
   runMediaUploadIntentBackfill().catch((error: unknown) => {
