@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -231,14 +232,9 @@ describe('a PNG or JPEG carrying content credentials is read', () => {
     expect(upload).toHaveBeenCalled();
   });
 
-  it('rests on libvips never taking a PNG or JPEG for SVG', async () => {
-    // libvips takes a file for SVG only when its first 24 bytes are plain text
-    // and `<svg` follows near the start. A PNG opens on 0x89 and a JPEG on
-    // 0xff, so markup anywhere in either is data to its own decoder: this
-    // holds the bundled libvips to that, polyglots included, so an update
-    // that loosened its SVG sniff fails here before it reaches the server.
+  async function polyglots() {
     const png = await sample().png().toBuffer();
-    const polyglots = [
+    return [
       await pngWithContentCredentials(),
       await jpegWithContentCredentials(),
       Buffer.concat([png.subarray(0, 8), SVG]),
@@ -246,13 +242,65 @@ describe('a PNG or JPEG carrying content credentials is read', () => {
       Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), SVG]),
       Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), SVG]),
     ];
-    for (const bytes of polyglots) {
-      const format = await rawSharp(bytes).metadata().then((metadata) => metadata.format, () => 'refused');
-      expect(['png', 'jpeg', 'refused']).toContain(format);
+  }
+
+  it('hands a PNG or JPEG carrying markup to its own decoder', async () => {
+    for (const bytes of await polyglots()) {
+      const outcome = await rawSharp(bytes).metadata().then(
+        (metadata) => metadata.format,
+        (error: Error) => error.message,
+      );
+      // A picture, or its own decoder's refusal; never librsvg's XML errors.
+      expect(outcome).not.toMatch(/svg|xml|rsvg/i);
+      expect(['png', 'jpeg'].includes(outcome ?? '') || /corrupt header|jpeg/i.test(outcome ?? '')).toBe(true);
     }
-    // The same probe does see SVG where libvips would render it.
-    expect((await rawSharp(SVG).metadata()).format).toBe('svg');
-    expect((await rawSharp(Buffer.concat([Buffer.from('  \n'), SVG])).metadata()).format).toBe('svg');
+  });
+
+  it('rests on libvips\' SVG loader refusing what opens like a PNG or JPEG, whatever loads first', () => {
+    // libvips takes a file for SVG only when its first 24 bytes are plain text
+    // and `<svg` follows near the start. A PNG opens on 0x89 and a JPEG on
+    // 0xff. The test above passes whichever loader libvips tries first, and
+    // librsvg's own parse failure would read as a refusal there (review of
+    // #1040). So this one switches the PNG and JPEG loaders off, which
+    // `sharp.block` does for the whole process, hence a child process: with
+    // nothing else to claim them, each file must find no loader at all. Were
+    // the SVG loader to claim one, the answer would be `svg` or librsvg's
+    // XML error, and an update of libvips that loosened its SVG sniff fails
+    // here before it reaches the server.
+    const probe = `
+      const sharp = require('sharp');
+      sharp.block({ operation: ['VipsForeignLoadPng', 'VipsForeignLoadJpeg'] });
+      const inputs = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+      (async () => {
+        const answers = {};
+        for (const [name, base64] of Object.entries(inputs)) {
+          answers[name] = await sharp(Buffer.from(base64, 'base64')).metadata()
+            .then((metadata) => 'format ' + metadata.format, (error) => 'error ' + error.message.split('\\n')[0]);
+        }
+        process.stdout.write(JSON.stringify(answers));
+      })();
+    `;
+    return (async () => {
+      const inputs: Record<string, string> = {
+        // Controls: the block holds, and the SVG loader is still on.
+        cleanPng: (await sample().png().toBuffer()).toString('base64'),
+        svg: SVG.toString('base64'),
+      };
+      (await polyglots()).forEach((bytes, index) => {
+        inputs[`polyglot${index}`] = bytes.toString('base64');
+      });
+      const answers = JSON.parse(execFileSync(process.execPath, ['-e', probe], {
+        cwd: process.cwd(),
+        input: JSON.stringify(inputs),
+        encoding: 'utf8',
+      })) as Record<string, string>;
+      expect(answers.cleanPng).toMatch(/^error .*unsupported image format/i);
+      expect(answers.svg).toBe('format svg');
+      for (const [name, answer] of Object.entries(answers)) {
+        if (!name.startsWith('polyglot')) continue;
+        expect({ name, answer }).toEqual({ name, answer: expect.stringMatching(/^error .*unsupported image format/i) });
+      }
+    })();
   });
 });
 
