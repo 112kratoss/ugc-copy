@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { useNavigation, usePreventRemove, useRoute } from '@/lib/navigation-hooks';
+import { useLeaveGuard } from '@/lib/leave-guard';
+import { useRoute } from '@/lib/navigation-hooks';
 import { router, Stack } from 'expo-router';
 
 import { AiDataConsentOnOpen } from '@/components/ai-data-consent-on-open';
@@ -30,7 +31,6 @@ export default function CreateToolScreen() {
   // once. expo-router's `useLocalSearchParams` decodes them again, which turned each valid %XX in
   // a prompt, a source title or a poster URL into another character ("50%50" read "50P").
   const route = useRoute();
-  const navigation = useNavigation();
   const params = (route.params ?? {}) as {
     tool?: string | string[];
     prompt?: string | string[];
@@ -48,29 +48,28 @@ export default function CreateToolScreen() {
   };
   const beforeClose = useRef<(() => Promise<boolean>) | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [leaving, setLeaving] = useState(false);
   const registerBeforeClose = useCallback((guard: (() => Promise<boolean>) | null) => { beforeClose.current = guard; }, []);
   // Only an edited session is worth stopping. Guarding a clean one would make
-  // every exit wait on a promise for nothing. Once the save lets it go, the
-  // route leaves through `repeat()`: Expo Router 58 stops every action that
-  // would remove a guarded route, a re-dispatch of the same one included, so
-  // `navigation.dispatch(data.action)` was stopped again and saved again
-  // without end. The guard is dropped in the same handler, as the router asks
-  // (`__tests__/create-tool-leave-guard.test.tsx`).
-  usePreventRemove(dirty && !leaving, ({ repeat }) => {
-    void (beforeClose.current?.() ?? Promise.resolve(true)).then((leave) => {
-      if (!leave) return;
-      setLeaving(true);
-      repeat();
-    });
+  // every exit wait on a promise for nothing. The save is the question: it
+  // answers whether the route may go. One action can remove this route with
+  // guarded screens over it (on a wide window a rail press beside the profile
+  // editor, over the composer, over this creator), and the shared guard asks
+  // them from the top, each once, and lets all go only when all agree
+  // (`lib/leave-guard.ts`, `__tests__/leave-guards-stacked-pop.test.tsx`).
+  // A second Back while the save runs is asked the same save: the creator refuses a second close
+  // while one runs, and that refusal would keep the screen the first answer lets go
+  // (REVIEW-1041, finding 2).
+  const closing = useRef<Promise<boolean> | null>(null);
+  useLeaveGuard(dirty, () => {
+    if (closing.current) return closing.current;
+    const save = beforeClose.current?.() ?? Promise.resolve(true);
+    closing.current = save;
+    const done = () => {
+      if (closing.current === save) closing.current = null;
+    };
+    save.then(done, done);
+    return save;
   });
-  // The action a save let go can still be stopped by another screen's guard when it removes that
-  // screen too: on a wide Android window a rail press beside the profile editor, over the composer
-  // over this creator, pops all three at once, and the router asks every guard it meets. Kept
-  // editing there, this route stays with its guard off. It guards again once it is in front, so
-  // its next Back saves what was typed since; while that screen still stands over it, its Discard
-  // sends the action again and this route goes with it, saved once (REVIEW-1039-DELTA, note 4).
-  useEffect(() => navigation.addListener('focus', () => setLeaving(false)), [navigation]);
   // A Remix tap opens this route before its start is answered. The creator follows the
   // answer, but on a first run the community rules stand in front of it and it is not
   // open: a refused start then sat under its dialog, and an unlock sheet opened under

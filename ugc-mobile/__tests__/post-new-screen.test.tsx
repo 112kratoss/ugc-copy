@@ -21,7 +21,7 @@ function resolvePressableStyle(style: unknown) {
 }
 
 const routerState = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), canGoBack: vi.fn(() => false) }));
-const navigationState = vi.hoisted(() => ({ dispatch: vi.fn(), setOptions: vi.fn() }));
+const navigationState = vi.hoisted(() => ({ dispatchSync: vi.fn(), setOptions: vi.fn() }));
 // What the screen last told the navigator about leaving: whether Back is stopped, and its question.
 const preventRemoveState = vi.hoisted(() => ({
   calls: [] as Array<{ prevent: boolean; ask: (event: { data: { action: unknown } }) => void }>,
@@ -496,7 +496,7 @@ describe('mobile external post composer', () => {
     mutationState.options = null;
     mutationState.isPending = false;
     queryOptionsState.options = [];
-    navigationState.dispatch.mockClear();
+    navigationState.dispatchSync.mockClear();
     alertState.alert.mockClear();
     storageState.values.clear();
     postEditState.post = null;
@@ -1672,8 +1672,12 @@ describe('mobile external post composer', () => {
         expect(kept()?.draft.title).toBe('Changed in the composer');
 
         alertState.alert.mockClear();
-        navigationState.dispatch.mockClear();
-        renderer.act(() => preventRemoveState.calls.at(-1)!.ask({ data: { action: { type: 'GO_BACK' } } }));
+        navigationState.dispatchSync.mockClear();
+        // The shared guard (`lib/leave-guard.ts`) asks once the router's events for the action are in.
+        await renderer.act(async () => {
+          preventRemoveState.calls.at(-1)!.ask({ data: { action: { type: 'GO_BACK' } } });
+          await pause(0);
+        });
         expect(alertState.alert).toHaveBeenLastCalledWith('Leave this post?', undefined, expect.any(Array));
         const buttons = alertState.alert.mock.calls.at(-1)?.[2] as Array<{ text: string; onPress?: () => void }>;
         await renderer.act(async () => {
@@ -1681,7 +1685,7 @@ describe('mobile external post composer', () => {
           await new Promise((resolve) => setTimeout(resolve, 10));
         });
 
-        expect(navigationState.dispatch).toHaveBeenCalledWith({ type: 'GO_BACK' });
+        expect(navigationState.dispatchSync).toHaveBeenCalledWith(expect.objectContaining({ type: 'GO_BACK' }));
         expect(kept()?.draft.title).toBe('Typed on the card');
         // Nothing the composer still had waiting writes its change back.
         await pause(700);
@@ -1693,7 +1697,11 @@ describe('mobile external post composer', () => {
         renderer.act(() => title(tree).props.onChangeText('Changed in the composer'));
 
         alertState.alert.mockClear();
-        renderer.act(() => preventRemoveState.calls.at(-1)!.ask({ data: { action: { type: 'GO_BACK' } } }));
+        // The shared guard (`lib/leave-guard.ts`) asks once the router's events for the action are in.
+        await renderer.act(async () => {
+          preventRemoveState.calls.at(-1)!.ask({ data: { action: { type: 'GO_BACK' } } });
+          await pause(0);
+        });
         const buttons = alertState.alert.mock.calls.at(-1)?.[2] as Array<{ text: string; onPress?: () => void }>;
         await renderer.act(async () => {
           buttons.find((button) => button.text === 'Save draft')?.onPress?.();
@@ -2357,7 +2365,7 @@ describe('mobile external post composer', () => {
       // comes back to the post as it was left.
       expect(routerState.push).toHaveBeenCalledWith('/edit-profile');
       expect(routerState.replace).not.toHaveBeenCalled();
-      expect(navigationState.dispatch).not.toHaveBeenCalled();
+      expect(navigationState.dispatchSync).not.toHaveBeenCalled();
     });
 
     it('offers it when an edit is refused for the same reason', async () => {

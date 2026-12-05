@@ -16,7 +16,7 @@ const routerState = vi.hoisted(() => ({
   canGoBack: vi.fn(() => true),
 }));
 const navigationState = vi.hoisted(() => ({
-  dispatch: vi.fn(),
+  dispatchSync: vi.fn(),
   prevent: false,
   onPrevent: null as null | ((event: { data: { action: unknown } }) => void),
 }));
@@ -191,9 +191,13 @@ describe('Withdraw', () => {
     act(() => { vi.runAllTimers(); });
     expect(routerState.back).toHaveBeenCalledTimes(1);
 
-    // A pop the guard still caught on the request's own commit goes through.
-    navigationState.onPrevent!({ data: { action: { type: 'POP' } } });
-    expect(navigationState.dispatch).toHaveBeenCalledWith({ type: 'POP' });
+    // A pop the guard still caught on the request's own commit goes through
+    // (`lib/leave-guard.ts` answers it a few promise turns later).
+    await act(async () => {
+      navigationState.onPrevent!({ data: { action: { type: 'POP' } } });
+      for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    });
+    expect(navigationState.dispatchSync).toHaveBeenCalledWith(expect.objectContaining({ type: 'POP' }));
   });
 
   it('goes to Recipe Sales after a request when it was opened by a link', async () => {
@@ -231,8 +235,11 @@ describe('Withdraw', () => {
 
     expect(navigationState.prevent).toBe(true);
     expect(ofType(tree, 'stack-screen')[0].props.options).toEqual({ gestureEnabled: false });
-    navigationState.onPrevent!({ data: { action: { type: 'POP' } } });
-    expect(navigationState.dispatch).not.toHaveBeenCalled();
+    await act(async () => {
+      navigationState.onPrevent!({ data: { action: { type: 'POP' } } });
+      for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    });
+    expect(navigationState.dispatchSync).not.toHaveBeenCalled();
     await act(async () => { settle(); });
   });
 
