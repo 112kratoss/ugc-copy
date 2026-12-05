@@ -24,6 +24,12 @@ function start(file: string, cwd: string) {
   return spawnSync(process.execPath, [file], { cwd, encoding: 'utf8' });
 }
 
+/** Nothing of the shell's environment but PATH: no token, secret or address a gate could act on. */
+function bareEnv(extra: Record<string, string> = {}) {
+  const env: Record<string, string | undefined> = { PATH: process.env.PATH ?? '', ...extra };
+  return env as NodeJS.ProcessEnv;
+}
+
 const tsx = path.join(repoRoot, 'node_modules', '.bin', 'tsx');
 
 /**
@@ -36,7 +42,7 @@ function startGate(file: string, cwd: string, fetchBody: string, env: Record<str
   return spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, file], {
     cwd,
     encoding: 'utf8',
-    env: { PATH: process.env.PATH ?? '', ...env },
+    env: bareEnv(env),
   });
 }
 
@@ -159,7 +165,7 @@ describe('scripts: started as the program', () => {
     const fromRoot = spawnSync(process.execPath, ['.github/scripts/apply-supabase-migrations.mjs'], {
       cwd: repoRoot,
       encoding: 'utf8',
-      env: { PATH: process.env.PATH ?? '' },
+      env: bareEnv(),
     });
     expect(fromRoot.status).toBe(1);
     expect(fromRoot.stderr).toContain('SUPABASE_ACCESS_TOKEN and SUPABASE_PROJECT_REF are required.');
@@ -188,7 +194,7 @@ describe('scripts: started as the program', () => {
     const fromRoot = spawnSync(process.execPath, ['.github/scripts/verify-production-health.mjs'], {
       cwd: repoRoot,
       encoding: 'utf8',
-      env: { PATH: process.env.PATH ?? '' },
+      env: bareEnv(),
     });
     expect(fromRoot.status).toBe(1);
     expect(fromRoot.stderr).toContain('An exact release SHA is required');
