@@ -57,7 +57,9 @@ export function getCanonicalPostShowcaseAssetPath(
  * copy, and the preview, display, rendition and teaser the sweeps built from
  * it. The delete cascades to the rows, so they are read before it. A failed
  * read leaves them to the revocation queue, which the posts trigger fills in
- * the delete's own statement.
+ * the delete's own statement. Of the creation's private folder (a creation
+ * marked NSFW) only what the sweeps built: a failed read leaves those in the
+ * private bucket, named by nothing, where no read is authorized.
  */
 async function loadCreationMediaPaths(
   adminSupabase: SupabaseClient,
@@ -81,6 +83,17 @@ async function loadCreationMediaPaths(
         ? parseCanonicalStorageObjectPath(row[column], { minimumSegments: 3 })
         : null;
       if (canonicalPath?.startsWith(`showcase/${creationId}/`)) paths.push(canonicalPath);
+      // A creation marked NSFW has its copy in the private bucket, and the
+      // sweeps build its preview, display, rendition and teaser beside it
+      // there. This row alone names those, and neither queue takes them
+      // (`posts_queue_deleted_post_media` reads `showcase/` paths,
+      // `post_media_private_cleanup` the post's own folder), so they go here.
+      // The copy itself is not taken: the posts trigger queues the one the
+      // post's `showcase_asset_path` names, and that job keeps a copy a
+      // republish of the creation names again.
+      else if (column !== 'storage_path' && canonicalPath?.startsWith(`private-posts/${creationId}/`)) {
+        paths.push(canonicalPath);
+      }
     }
   }
   return paths;
