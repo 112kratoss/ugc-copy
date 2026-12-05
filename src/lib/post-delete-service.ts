@@ -568,12 +568,30 @@ export async function deleteOwnerPostForRoute({
   invalidateShowcaseFeedCache();
   await removePublicCopiesAfterDelete(adminSupabase, postId, removeQueuedPublicCopies);
 
-  const removablePaths = [
+  // Two calls, because `removePostMediaObjects` stops at the first bucket
+  // that fails. A public path that stays is in the revocation queue, which
+  // the posts trigger filled and whose job retries. A private one has no
+  // queue: nothing names it once the rows are gone, so a failure there is
+  // logged with its paths, which is the only record of them.
+  const privateCreationPaths = creationMediaPaths.filter((path) => path.startsWith('private-posts/'));
+  const publicPaths = [
     ...(removableShowcasePath ? [removableShowcasePath] : []),
-    ...creationMediaPaths,
+    ...creationMediaPaths.filter((path) => !path.startsWith('private-posts/')),
   ];
-  if (removablePaths.length > 0) {
-    await removePostMediaObjects(adminSupabase, removablePaths);
+  if (publicPaths.length > 0) {
+    await removePostMediaObjects(adminSupabase, publicPaths);
+  }
+  if (privateCreationPaths.length > 0) {
+    try {
+      const { error } = await removePostMediaObjects(adminSupabase, privateCreationPaths);
+      if (error) throw error;
+    } catch (error) {
+      logBackendError('failed_to_remove_private_creation_media_after_post_delete', {
+        error,
+        postId: post.id,
+        paths: privateCreationPaths,
+      });
+    }
   }
   await removeDeletedCreationOriginal(adminSupabase, post, ownerUserId);
 

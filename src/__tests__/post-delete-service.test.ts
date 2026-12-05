@@ -7,6 +7,8 @@ const cacheMocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/showcase-feed-cache', () => cacheMocks);
 
+import { setBackendLogSink, type BackendLogRecord } from '@/lib/backend-logger';
+
 import {
   deleteOwnerPostForRoute,
   getCanonicalPostShowcaseAssetPath,
@@ -897,6 +899,42 @@ describe('deleteOwnerPostForRoute', () => {
 
         expect(calls.removals).toEqual([]);
         expect(calls.tables).not.toContain('post_media');
+      });
+
+      // No queue holds these, so a failed removal is logged with its paths:
+      // once the rows are gone that record is the only one that names them.
+      it('are named in the log when Storage refuses the removal, and the post is deleted all the same', async () => {
+        const records: BackendLogRecord[] = [];
+        const restore = setBackendLogSink((record) => { records.push(record); });
+        try {
+          const calls = await deleteCreationPost({
+            post: { ...creationPost, showcase_asset_path: privateCopy },
+            generation: { id: 'generation-1', user_id: 'user-1', showcase_asset_path: privateCopy },
+            postMedia: [privateRow],
+            removeError: { message: 'storage unavailable' },
+          });
+
+          expect(calls.removals).toEqual([{ bucket: 'post_media', paths: built }]);
+        } finally {
+          restore();
+        }
+        expect(records).toContainEqual(expect.objectContaining({
+          level: 'error',
+          msg: 'failed_to_remove_private_creation_media_after_post_delete',
+          postId: 'post-1',
+          paths: built,
+        }));
+      });
+
+      // `removePostMediaObjects` stops at the first bucket that fails.
+      it('are still removed when the public bucket’s removal fails first', async () => {
+        const calls = await deleteCreationPost({
+          postMedia: [coverRow, { ...privateRow, storage_path: null }],
+          removeError: { message: 'storage unavailable' },
+        });
+
+        expect(calls.removals.map(({ bucket }) => bucket)).toEqual(['showcase_media', 'post_media']);
+        expect(calls.removals[1].paths).toEqual(built);
       });
     });
   });

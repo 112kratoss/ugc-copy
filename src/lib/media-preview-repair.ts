@@ -359,6 +359,17 @@ const nonEmptyString = (value: unknown): string | null => (
 );
 
 /**
+ * A read the scope depends on failed. That is not the boundary's refusal, and
+ * three of them exhaust a row as three refusals do, so the row's error says
+ * which read it was. (A PostgREST error is not an `Error`: thrown as it is, it
+ * is recorded as the generic "Preview generation failed.")
+ */
+function repairScopeReadError(what: string, error: unknown): Error {
+  const detail = nonEmptyString((error as { message?: unknown } | null)?.message);
+  return new Error(`Post media repair could not read ${what}${detail ? `: ${detail}` : '.'}`);
+}
+
+/**
  * The creation whose *private* folder (`private-posts/<creation>/`) is this
  * post's, or null. The folder holds an NSFW creation's full-size copy, and the
  * repair reads it with the service role, so the post row naming a creation is
@@ -370,8 +381,9 @@ const nonEmptyString = (value: unknown): string | null => (
  * - a deleted creation has no row left to ask. The database wrote its id on
  *   the post in the delete's own statement (`deleted_generation_id`), and that
  *   record is what `can_read_private_post_media` reads the folder by.
- * Anything unread or unmatched answers null: the row fails its attempt and the
- * next run asks again.
+ * Anything unmatched answers null, which refuses the row. A read that fails
+ * throws instead, before Storage as a refusal is: the attempt is spent either
+ * way, and the row's error then names the read, not a foreign path.
  */
 async function resolvePrivateCreationFolderId(
   supabase: SupabaseClient,
@@ -388,7 +400,8 @@ async function resolvePrivateCreationFolderId(
     .select('id, user_id')
     .eq('id', liveCreationId)
     .maybeSingle();
-  const creationOwnerId = error ? null : nonEmptyString((data as { user_id?: unknown } | null)?.user_id);
+  if (error) throw repairScopeReadError('the post’s creation', error);
+  const creationOwnerId = nonEmptyString((data as { user_id?: unknown } | null)?.user_id);
   if (!creationOwnerId) return null;
   if (creationOwnerId === ownerId) return liveCreationId;
 
@@ -398,7 +411,8 @@ async function resolvePrivateCreationFolderId(
     .eq('id', creationOwnerId)
     .eq('merged_into_user_id', ownerId)
     .maybeSingle();
-  return !linkError && linkedGuest ? liveCreationId : null;
+  if (linkError) throw repairScopeReadError('the creation owner’s account link', linkError);
+  return linkedGuest ? liveCreationId : null;
 }
 
 async function resolvePostMediaRepairPath(
@@ -447,7 +461,8 @@ async function resolvePostMediaRepairPath(
       .select('user_id, generation_id, deleted_generation_id')
       .eq('id', postId)
       .maybeSingle();
-    const post = linkedPostError ? null : linkedPost as PostCreationLink | null;
+    if (linkedPostError) throw repairScopeReadError('the post', linkedPostError);
+    const post = linkedPost as PostCreationLink | null;
     if (inPublicCreationFolder) {
       generationId = nonEmptyString(post?.generation_id ?? post?.deleted_generation_id);
     } else {

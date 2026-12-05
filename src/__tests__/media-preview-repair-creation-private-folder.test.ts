@@ -47,7 +47,7 @@ type Row = Record<string, unknown>;
 type Tables = Partial<Record<'post_media' | 'posts' | 'generations' | 'profiles' | 'templates', Row[]>>;
 
 /** A select as PostgREST answers it: `.eq()` and `.is()` filter on the columns a fixture models. */
-function selectChain(rows: Row[], error: Error | null) {
+function selectChain(rows: Row[], error: Error | { code: string; message: string } | null) {
   const filters: Array<[string, unknown]> = [];
   const resolve = () => (error
     ? { data: null, error }
@@ -96,7 +96,10 @@ function updateQuery() {
  * claim RPCs answer, as production's do; every other RPC is a function this
  * database does not have, which each sweep treats as no work of that kind.
  */
-function createClient(tables: Tables, options: { claims?: Record<string, Row[]>; failing?: Array<keyof Tables> } = {}) {
+function createClient(
+  tables: Tables,
+  options: { claims?: Record<string, Row[]>; failing?: Array<keyof Tables>; failWith?: { code: string; message: string } } = {},
+) {
   const updates: Array<{ table: string; payload: Row }> = [];
   const reads: string[] = [];
   const download = vi.fn(async () => ({ data: new Blob(['media'], { type: 'image/png' }), error: null }));
@@ -107,7 +110,7 @@ function createClient(tables: Tables, options: { claims?: Record<string, Row[]>;
         reads.push(table);
         return selectChain(
           tables[table] ?? [],
-          options.failing?.includes(table) ? new Error(`${table} could not be read`) : null,
+          options.failing?.includes(table) ? options.failWith ?? new Error(`${table} could not be read`) : null,
         );
       },
       update: (payload: Row) => {
@@ -329,19 +332,43 @@ describe('preview repair of a post whose media is its creation’s private copy'
       });
     });
 
-    it('a path that leaves the creation’s folder by an encoded segment', async () => {
+    // The one row the owner guard alone decides: a deleted creation has no
+    // row whose owner could be compared, so without the guard this is accepted.
+    it('the folder of a deleted creation when the post has no owner on record', async () => {
       await refused({
-        post_media: [coverRow({ storage_path: `private-posts/${CREATION_ID}%252f..%252f${OTHER_CREATION_ID}/private.png` })],
-        posts: [creationPost()],
-        generations: [ownCreation],
+        post_media: [coverRow()],
+        posts: [creationPost({ user_id: null, generation_id: null, deleted_generation_id: CREATION_ID })],
+        generations: [],
       });
     });
 
+    // Each of the first three starts in the creation's own folder, so a
+    // parser that split on `/` alone would accept it and read another folder.
     it.each([
-      ['the post', 'posts'],
-      ['the creation', 'generations'],
-      ['the owner’s linked guests', 'profiles'],
-    ] as const)('when %s cannot be read', async (_what, table) => {
+      ['a parent segment', `private-posts/${CREATION_ID}/../${OTHER_CREATION_ID}/private.png`],
+      ['an encoded parent segment', `private-posts/${CREATION_ID}/%2e%2e/${OTHER_CREATION_ID}/private.png`],
+      ['an encoded separator', `private-posts/${CREATION_ID}/..%2f${OTHER_CREATION_ID}%2fprivate.png`],
+      ['a twice-encoded separator', `private-posts/${CREATION_ID}%252f..%252f${OTHER_CREATION_ID}/private.png`],
+    ])('a path that leaves the creation’s folder by %s', async (_how, storagePath) => {
+      await refused({
+        post_media: [coverRow({ storage_path: storagePath })],
+        posts: [creationPost()],
+        generations: [ownCreation, { id: OTHER_CREATION_ID, user_id: OWNER_ID }],
+      });
+    });
+
+  });
+
+  // A read that fails is not the boundary's refusal. The row still fails
+  // before Storage, and its error names the read: three such failures exhaust
+  // the row, and "outside the owning post prefix" would send an operator
+  // after a foreign path that is not there.
+  describe('a read the scope depends on fails', () => {
+    it.each([
+      ['the post', 'posts', 'Post media repair could not read the post: posts could not be read'],
+      ['the creation', 'generations', 'Post media repair could not read the post’s creation: generations could not be read'],
+      ['the owner’s linked guests', 'profiles', 'Post media repair could not read the creation owner’s account link: profiles could not be read'],
+    ] as const)('%s: the row fails with that read’s error, before Storage', async (_what, table, message) => {
       const { repairMediaPreviews } = await import('@/lib/media-preview-repair');
       const tables: Tables = {
         post_media: [coverRow()],
@@ -358,7 +385,29 @@ describe('preview repair of a post whose media is its creation’s private copy'
       });
 
       expect(summary).toEqual({ attempted: 1, completed: 0, failed: 1 });
-      expect(client.previewErrors()).toEqual([REFUSAL]);
+      expect(client.previewErrors()).toEqual([message]);
+      expect(client.storageFrom).not.toHaveBeenCalled();
+      expect(previewMocks.createPostMediaPreview).not.toHaveBeenCalled();
+    });
+
+    // PostgREST answers an error as a plain object, which is what production throws.
+    it('names the read when the error is PostgREST’s object, not an Error', async () => {
+      const { repairMediaPreviews } = await import('@/lib/media-preview-repair');
+      const tables: Tables = { post_media: [coverRow()], posts: [creationPost()], generations: [ownCreation] };
+      const client = createClient(tables, {
+        claims: sweepClaims(tables),
+        failing: ['generations'],
+        failWith: { code: '57014', message: 'canceling statement due to statement timeout' },
+      });
+
+      await repairMediaPreviews(client.supabase as never, {
+        batchSize: 10,
+        invalidateShowcaseFeedAndRefreshEveryPage: vi.fn(),
+      });
+
+      expect(client.previewErrors()).toEqual([
+        'Post media repair could not read the post’s creation: canceling statement due to statement timeout',
+      ]);
       expect(client.storageFrom).not.toHaveBeenCalled();
     });
   });
