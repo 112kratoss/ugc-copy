@@ -7,6 +7,8 @@ const cacheMocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/showcase-feed-cache', () => cacheMocks);
 
+import { setBackendLogSink, type BackendLogRecord } from '@/lib/backend-logger';
+
 import {
   deleteOwnerPostForRoute,
   getCanonicalPostShowcaseAssetPath,
@@ -830,6 +832,110 @@ describe('deleteOwnerPostForRoute', () => {
 
       expect(calls.removals).toEqual([]);
       expect(calls.tables).not.toContain('post_media');
+    });
+
+    // A creation marked NSFW is published from a copy in the private bucket,
+    // filed under the creation, and the sweeps build beside it there. The copy
+    // is the revocation queue's (the posts trigger names it, and the job keeps
+    // one a republish names again); what was built from it is this row's alone.
+    describe('of a creation marked NSFW, in its private folder', () => {
+      const privateCopy = 'private-posts/generation-1/private.abc.mp4';
+      const privateRow = {
+        post_id: 'post-1',
+        storage_path: privateCopy,
+        preview_storage_path: 'private-posts/generation-1/private.abc.preview.p1.webp',
+        display_storage_path: 'private-posts/generation-1/private.abc.display.d1.webp',
+        rendition_storage_path: 'private-posts/generation-1/private.abc.feed.r1.mp4',
+        teaser_storage_path: 'private-posts/generation-1/private.abc.teaser.t1.mp4',
+      };
+      const built = [
+        'private-posts/generation-1/private.abc.preview.p1.webp',
+        'private-posts/generation-1/private.abc.display.d1.webp',
+        'private-posts/generation-1/private.abc.feed.r1.mp4',
+        'private-posts/generation-1/private.abc.teaser.t1.mp4',
+      ];
+
+      it('go from the private bucket, and the copy is left to the queue', async () => {
+        const calls = await deleteCreationPost({
+          post: { ...creationPost, showcase_asset_path: privateCopy },
+          generation: { id: 'generation-1', user_id: 'user-1', showcase_asset_path: privateCopy },
+          postMedia: [privateRow],
+        });
+
+        expect(calls.removals).toEqual([{ bucket: 'post_media', paths: built }]);
+      });
+
+      it('go under the deleted creation the post recorded', async () => {
+        const calls = await deleteCreationPost({
+          post: { ...creationPost, showcase_asset_path: privateCopy, generation_id: null, deleted_generation_id: 'generation-1' },
+          generation: null,
+          postMedia: [privateRow],
+        });
+
+        expect(calls.removals).toEqual([{ bucket: 'post_media', paths: built }]);
+      });
+
+      it('leave another creation’s private folder, and another post’s', async () => {
+        const calls = await deleteCreationPost({
+          post: { ...creationPost, showcase_asset_path: privateCopy },
+          generation: { id: 'generation-1', user_id: 'user-1', showcase_asset_path: privateCopy },
+          postMedia: [{
+            post_id: 'post-1',
+            storage_path: privateCopy,
+            preview_storage_path: 'private-posts/generation-2/private.abc.preview.p1.webp',
+            display_storage_path: 'private-posts/post-2/0/upload.display.d1.webp',
+          }],
+        });
+
+        expect(calls.removals).toEqual([]);
+      });
+
+      it('are not read for another account’s creation', async () => {
+        const calls = await deleteCreationPost({
+          post: { ...creationPost, showcase_asset_path: privateCopy },
+          generation: { id: 'generation-1', user_id: 'user-2', showcase_asset_path: privateCopy },
+          postMedia: [privateRow],
+        });
+
+        expect(calls.removals).toEqual([]);
+        expect(calls.tables).not.toContain('post_media');
+      });
+
+      // No queue holds these, so a failed removal is logged with its paths:
+      // once the rows are gone that record is the only one that names them.
+      it('are named in the log when Storage refuses the removal, and the post is deleted all the same', async () => {
+        const records: BackendLogRecord[] = [];
+        const restore = setBackendLogSink((record) => { records.push(record); });
+        try {
+          const calls = await deleteCreationPost({
+            post: { ...creationPost, showcase_asset_path: privateCopy },
+            generation: { id: 'generation-1', user_id: 'user-1', showcase_asset_path: privateCopy },
+            postMedia: [privateRow],
+            removeError: { message: 'storage unavailable' },
+          });
+
+          expect(calls.removals).toEqual([{ bucket: 'post_media', paths: built }]);
+        } finally {
+          restore();
+        }
+        expect(records).toContainEqual(expect.objectContaining({
+          level: 'error',
+          msg: 'failed_to_remove_private_creation_media_after_post_delete',
+          postId: 'post-1',
+          paths: built,
+        }));
+      });
+
+      // `removePostMediaObjects` stops at the first bucket that fails.
+      it('are still removed when the public bucket’s removal fails first', async () => {
+        const calls = await deleteCreationPost({
+          postMedia: [coverRow, { ...privateRow, storage_path: null }],
+          removeError: { message: 'storage unavailable' },
+        });
+
+        expect(calls.removals.map(({ bucket }) => bucket)).toEqual(['showcase_media', 'post_media']);
+        expect(calls.removals[1].paths).toEqual(built);
+      });
     });
   });
 

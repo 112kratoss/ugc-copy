@@ -307,17 +307,38 @@ async function resolveGenerationRepairSource(
   return { outputUrl: current.output_url, ownerUserId: current.user_id };
 }
 
+type PostMediaRepairScope = {
+  postId: string;
+  /** The creation the post row records, for a path in its public folder (`showcase/`). */
+  generationId: string | null;
+  /**
+   * The same creation, for a path in its private folder (`private-posts/`):
+   * set only once `resolvePrivateCreationFolderId` has held it to the post's
+   * owner, so a null here refuses every private path outside the post's own.
+   */
+  privateCreationId: string | null;
+};
+
 function getCanonicalPostMediaPath(
   storagePath: string,
-  scope: { postId: string; generationId: string | null },
+  scope: PostMediaRepairScope,
 ): string | null {
   if (!scope.postId) return null;
   const canonicalPath = parseCanonicalStorageObjectPath(storagePath, { minimumSegments: 3 });
   if (!canonicalPath) return null;
   const [namespace, scopedId] = canonicalPath.split('/');
   // Media uploaded to a post lives under the post's own prefix.
-  if (namespace === 'posts' || namespace === 'private-posts') {
+  if (namespace === 'posts') {
     return scopedId === scope.postId ? canonicalPath : null;
+  }
+  if (namespace === 'private-posts') {
+    if (scopedId === scope.postId) return canonicalPath;
+    // A creation marked NSFW is published from a copy in the private bucket,
+    // filed under the creation as its public copy is (`privateMedia` in
+    // `createGenerationShowcaseDerivative`), and the post's cover row names
+    // it. Refusing it spent all three attempts of every such row and left it
+    // `failed` for good. The id comes from the post row, never from the path.
+    return scope.privateCreationId && scopedId === scope.privateCreationId ? canonicalPath : null;
   }
   // A generation-backed post serves the public copy of its creation, which the
   // publish and post-update routes write under the *generation's* prefix, not
@@ -329,6 +350,69 @@ function getCanonicalPostMediaPath(
     return scope.generationId && scopedId === scope.generationId ? canonicalPath : null;
   }
   return null;
+}
+
+type PostCreationLink = { user_id?: unknown; generation_id?: unknown; deleted_generation_id?: unknown };
+
+const nonEmptyString = (value: unknown): string | null => (
+  typeof value === 'string' && value.length > 0 ? value : null
+);
+
+/**
+ * A read the scope depends on failed. That is not the boundary's refusal, and
+ * three of them exhaust a row as three refusals do, so the row's error says
+ * which read it was. (A PostgREST error is not an `Error`: thrown as it is, it
+ * is recorded as the generic "Preview generation failed.")
+ */
+function repairScopeReadError(what: string, error: unknown): Error {
+  const detail = nonEmptyString((error as { message?: unknown } | null)?.message);
+  return new Error(`Post media repair could not read ${what}${detail ? `: ${detail}` : '.'}`);
+}
+
+/**
+ * The creation whose *private* folder (`private-posts/<creation>/`) is this
+ * post's, or null. The folder holds an NSFW creation's full-size copy, and the
+ * repair reads it with the service role, so the post row naming a creation is
+ * not enough on its own, as it is for the public folder:
+ * - a live creation must be the post owner's, or made by a guest identity
+ *   linked to them (publish files a linked guest's creation under the account).
+ *   That is the rule the database's own triggers hold a post's creation to
+ *   (`sync_generation_exposure_with_post`, `queue_deleted_post_media_revocations`);
+ * - a deleted creation has no row left to ask. The database wrote its id on
+ *   the post in the delete's own statement (`deleted_generation_id`), and that
+ *   record is what `can_read_private_post_media` reads the folder by.
+ * Anything unmatched answers null, which refuses the row. A read that fails
+ * throws instead, before Storage as a refusal is: the attempt is spent either
+ * way, and the row's error then names the read, not a foreign path.
+ */
+async function resolvePrivateCreationFolderId(
+  supabase: SupabaseClient,
+  post: PostCreationLink | null,
+): Promise<string | null> {
+  const ownerId = nonEmptyString(post?.user_id);
+  if (!ownerId) return null;
+
+  const liveCreationId = nonEmptyString(post?.generation_id);
+  if (!liveCreationId) return nonEmptyString(post?.deleted_generation_id);
+
+  const { data, error } = await supabase
+    .from('generations')
+    .select('id, user_id')
+    .eq('id', liveCreationId)
+    .maybeSingle();
+  if (error) throw repairScopeReadError('the post’s creation', error);
+  const creationOwnerId = nonEmptyString((data as { user_id?: unknown } | null)?.user_id);
+  if (!creationOwnerId) return null;
+  if (creationOwnerId === ownerId) return liveCreationId;
+
+  const { data: linkedGuest, error: linkError } = await supabase
+    .from('profiles')
+    .select('id')
+    .eq('id', creationOwnerId)
+    .eq('merged_into_user_id', ownerId)
+    .maybeSingle();
+  if (linkError) throw repairScopeReadError('the creation owner’s account link', linkError);
+  return linkedGuest ? liveCreationId : null;
 }
 
 async function resolvePostMediaRepairPath(
@@ -360,25 +444,33 @@ async function resolvePostMediaRepairPath(
     storagePath = current.storage_path;
   }
 
-  // Only a path under the showcase namespace can legitimately sit outside the
-  // post's own prefix, so this lookup is paid by generation-backed rows alone.
-  // A post whose creation was deleted keeps the creation's copy under its
-  // prefix, and the database recorded that creation on the post.
+  // Only a path in a creation's folder can legitimately sit outside the post's
+  // own prefix: `showcase/<creation>/`, or `private-posts/<creation>/` for one
+  // marked NSFW. So this lookup is paid by generation-backed rows alone, and a
+  // row in the post's own folder asks nothing. A post whose creation was
+  // deleted keeps the creation's copy under its prefix, and the database
+  // recorded that creation on the post.
   let generationId: string | null = null;
-  if (parseCanonicalStorageObjectPath(storagePath, { minimumSegments: 3 })?.startsWith('showcase/')) {
-    const { data: linkedPost } = await supabase
+  let privateCreationId: string | null = null;
+  const [namespace, scopedId] = parseCanonicalStorageObjectPath(storagePath, { minimumSegments: 3 })?.split('/') ?? [];
+  const inPublicCreationFolder = namespace === 'showcase';
+  const inPrivateCreationFolder = namespace === 'private-posts' && scopedId !== postId;
+  if (inPublicCreationFolder || inPrivateCreationFolder) {
+    const { data: linkedPost, error: linkedPostError } = await supabase
       .from('posts')
-      .select('generation_id, deleted_generation_id')
+      .select('user_id, generation_id, deleted_generation_id')
       .eq('id', postId)
       .maybeSingle();
-    const post = linkedPost as { generation_id?: unknown; deleted_generation_id?: unknown } | null;
-    const linkedGenerationId = post?.generation_id ?? post?.deleted_generation_id;
-    generationId = typeof linkedGenerationId === 'string' && linkedGenerationId.length > 0
-      ? linkedGenerationId
-      : null;
+    if (linkedPostError) throw repairScopeReadError('the post', linkedPostError);
+    const post = linkedPost as PostCreationLink | null;
+    if (inPublicCreationFolder) {
+      generationId = nonEmptyString(post?.generation_id ?? post?.deleted_generation_id);
+    } else {
+      privateCreationId = await resolvePrivateCreationFolderId(supabase, post);
+    }
   }
 
-  const canonicalPath = getCanonicalPostMediaPath(storagePath, { postId, generationId });
+  const canonicalPath = getCanonicalPostMediaPath(storagePath, { postId, generationId, privateCreationId });
   if (!canonicalPath) throw new Error('Post media repair source is outside the owning post prefix.');
   return canonicalPath;
 }
