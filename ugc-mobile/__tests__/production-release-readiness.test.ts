@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
@@ -18,6 +19,19 @@ const repoRoot = path.resolve(mobileRoot, '..');
 
 function read(relativePath: string) {
   return fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
+}
+
+/**
+ * The paths a script of `ugc-mobile/scripts` is started by in the cases below: its own, as the
+ * workflow starts it (relative to `ugc-mobile`, the cases' working directory), then a link to the
+ * file and a link to its folder, both made in `work`.
+ */
+function startsOf(name: string, work: string) {
+  const links = path.join(work, 'links');
+  fs.mkdirSync(links);
+  fs.symlinkSync(path.join(mobileRoot, 'scripts', name), path.join(links, name));
+  fs.symlinkSync(path.join(mobileRoot, 'scripts'), path.join(links, 'scripts'), 'dir');
+  return [`./scripts/${name}`, path.join(links, name), path.join(links, 'scripts', name)];
 }
 
 describe('mobile production release contracts', () => {
@@ -107,6 +121,137 @@ describe('mobile production release contracts', () => {
     } finally {
       fs.rmSync(tree, { recursive: true, force: true });
     }
+  });
+
+  // The same guard stood in the two checks below (main, since 762b3a641). Each is started here by
+  // its own path, through a linked file and through a linked folder, on input it must refuse: what
+  // it is given, never this tree, so a version bump cannot turn a refusal into a pass. A skip ends
+  // 0 with nothing said, which is what the old guard did for both linked starts.
+  it('verifies the EAS build when the check is started through a link', () => {
+    const work = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'eas-store-build-'));
+    try {
+      const sha = 'a'.repeat(40);
+      const finished = {
+        id: 'build-id',
+        status: 'FINISHED',
+        platform: 'IOS',
+        gitCommitHash: sha,
+        appVersion: '0.0.5',
+        appBuildVersion: '27',
+        buildProfile: 'production',
+        distribution: 'STORE',
+        isForIosSimulator: false,
+        completedAt: '2026-08-04T12:00:00.000Z',
+        artifacts: { buildUrl: 'https://expo.dev/artifacts/eas/example.ipa' },
+      };
+      const view = (name: string, build: object) => {
+        const file = path.join(work, name);
+        fs.writeFileSync(file, JSON.stringify(build));
+        return file;
+      };
+      const otherCommit = view('other-commit.json', { ...finished, gitCommitHash: 'b'.repeat(40) });
+      const exact = view('exact.json', finished);
+      const noSubmission = path.join(work, 'submission.log');
+      fs.writeFileSync(noSubmission, 'submission did not start\n');
+      const output = path.join(work, 'github-output');
+      const run = (started: string, args: string[], env: Record<string, string>) => {
+        fs.writeFileSync(output, '');
+        return spawnSync(process.execPath, [started, ...args], {
+          cwd: mobileRoot,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            EXPECTED_BUILD_ID: 'build-id',
+            EXPECTED_SHA: sha,
+            EXPECTED_APP_VERSION: '0.0.5',
+            EXPECTED_PLATFORM: 'ios',
+            GITHUB_OUTPUT: output,
+            ...env,
+          },
+        });
+      };
+
+      for (const started of startsOf('verify-eas-store-build.mjs', work)) {
+        const refused = run(started, [], { VIEW_PATH: otherCommit });
+        expect(refused.status, started).toBe(1);
+        expect(refused.stderr, started).toContain('EAS build SHA mismatch');
+        expect(fs.readFileSync(output, 'utf8'), started).toBe('');
+
+        const noId = run(started, ['--submission'], { SUBMISSION_LOG_PATH: noSubmission });
+        expect(noId.status, started).toBe(1);
+        expect(noId.stderr, started).toContain('did not contain a submission ID');
+        expect(fs.readFileSync(output, 'utf8'), started).toBe('');
+
+        // And a build it accepts is written out, so a pass is told from a skip as well.
+        const accepted = run(started, [], { VIEW_PATH: exact });
+        expect(accepted.status, started).toBe(0);
+        expect(fs.readFileSync(output, 'utf8'), started).toContain(`commit_sha=${sha}\n`);
+      }
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  it('checks the artifact when the bundle check is started through a link', () => {
+    const work = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bundled-client-env-'));
+    try {
+      // An archive that is none: `unzip` cannot list it, and the check must not pass it.
+      const notAnArchive = path.join(work, 'app.aab');
+      fs.writeFileSync(notAnArchive, 'not an archive');
+
+      for (const started of startsOf('verify-bundled-client-env.mjs', work)) {
+        const noArtifact = spawnSync(process.execPath, [started], { cwd: mobileRoot, encoding: 'utf8' });
+        expect(noArtifact.status, started).toBe(1);
+        expect(noArtifact.stderr, started).toBe('Usage: verify-bundled-client-env.mjs <artifact.aab|.apk|.ipa>\n');
+
+        const unreadable = spawnSync(process.execPath, [started, notAnArchive], { cwd: mobileRoot, encoding: 'utf8' });
+        expect(unreadable.status, started).not.toBe(0);
+        expect(unreadable.stdout, started).not.toContain('carries all required client configuration');
+      }
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  // The other half of the guard: a program that imports either check (as this file does) runs
+  // neither. Their inputs are unset here, so a check that ran would end the program non-zero.
+  it('runs neither check when a program imports them', () => {
+    const work = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'release-check-import-'));
+    try {
+      const program = path.join(work, 'program.mjs');
+      fs.writeFileSync(program, ['verify-eas-store-build.mjs', 'verify-bundled-client-env.mjs']
+        .map((name) => `await import(${JSON.stringify(pathToFileURL(path.join(mobileRoot, 'scripts', name)).href)});\n`)
+        .join(''));
+      const linked = path.join(work, 'linked-program.mjs');
+      fs.symlinkSync(program, linked);
+      const env = { ...process.env };
+      for (const name of ['VIEW_PATH', 'SUBMISSION_LOG_PATH', 'GITHUB_OUTPUT', 'EXPECTED_BUILD_ID', 'EXPECTED_SHA']) delete env[name];
+
+      for (const started of [program, linked]) {
+        const run = spawnSync(process.execPath, [started], { cwd: work, encoding: 'utf8', env });
+        expect(run.stderr, started).toBe('');
+        expect(run.stdout, started).toBe('');
+        expect(run.status, started).toBe(0);
+      }
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  // Six scripts of this folder told it by the path as given until 2026-12-05 (the two above, the R8
+  // inspector, the CMake install, the phone profiler and the OTA publisher). Each carries the
+  // check itself, since they are run from copies of one or two files. The path Node was started by
+  // is read in one shape only: resolved to its real path, or tested for being there at all.
+  it('leaves no script comparing the path it was started by as given', () => {
+    const scripts = fs.readdirSync(path.join(mobileRoot, 'scripts')).filter((name) => /\.(mjs|cjs|js|ts)$/.test(name));
+    expect(scripts.length).toBeGreaterThan(10);
+    const allowed = /realpathSync\(process\.argv\[1\]\)|^\s*if \(!process\.argv\[1\]\) return false;$/;
+    const offenders = scripts.flatMap((name) =>
+      fs.readFileSync(path.join(mobileRoot, 'scripts', name), 'utf8').split('\n')
+        .map((line, index) => ({ line, at: `${name}:${index + 1}` }))
+        .filter(({ line }) => line.includes('argv[1]') && !allowed.test(line))
+        .map(({ at }) => at));
+    expect(offenders).toEqual([]);
   });
 
   it('uses store-native crash reporting without requiring Sentry configuration', () => {

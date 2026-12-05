@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
@@ -297,9 +297,7 @@ export async function runOAuthClientsOps(
   });
 }
 
-const isMain = process.argv[1]
-  ? import.meta.url === pathToFileURL(process.argv[1]).href
-  : false;
+const isMain = startedAsProgram(import.meta.url);
 
 if (isMain) {
   runOAuthClientsOps(process.argv.slice(2)).catch((error: unknown) => {

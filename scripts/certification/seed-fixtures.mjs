@@ -26,7 +26,7 @@
 
 import { createClient } from '@supabase/supabase-js';
 import pg from 'pg';
-import { pathToFileURL } from 'node:url';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 const { Client: PgClient } = pg;
 
@@ -632,7 +632,7 @@ async function main() {
   console.log(`Seeded in ${Math.round((Date.now() - startedAt) / 1000)}s`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedAsProgram(import.meta.url)) {
   main().catch((error) => {
     console.error(error.message);
     process.exitCode = 1;

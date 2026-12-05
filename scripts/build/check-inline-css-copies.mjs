@@ -9,7 +9,7 @@
 
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 export const MAX_INLINED_COPIES = 2;
 
@@ -106,7 +106,7 @@ async function main() {
   );
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsProgram(import.meta.url)) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

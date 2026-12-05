@@ -12,7 +12,7 @@
 
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { startedAsProgram } from '../lib/started-as-program.mjs';
 
 /** Where Next writes the prerendered `/`, from the `.next` directory. */
 export const HOME_PRERENDER_FILE = path.join('server', 'app', 'index.html');
@@ -57,7 +57,7 @@ async function main() {
   console.log('Prerendered Home: its shell reads Home, and Sign in returns to /.');
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsProgram(import.meta.url)) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
