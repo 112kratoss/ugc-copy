@@ -7,11 +7,13 @@ import { tabRootTopScrim } from '@/lib/top-scrim';
 import { viewerTopScrim } from '@/lib/viewer-chrome';
 
 /**
- * Covers the status-bar strip with the app background on screens whose list
+ * Fades the status-bar strip back to the app background on screens whose list
  * scrolls underneath it. Without this the system clock sits directly on artwork
  * or, worse, on a card heading — which reads as clipping rather than as design.
- * The strip is solid and the fade runs out just below it (`tabRootTopScrim`):
- * a fade across the strip itself left the clock over content at half strength.
+ * The fade runs from the ground at the top of the strip to clear at its foot
+ * (`tabRootTopScrim`), so content scrolling up stays in view behind the clock:
+ * a solid strip, tried from 2026-11-27, read on the phones as a black bar, and
+ * the owner asked for the fade back on 2026-12-05.
  *
  * Render it as a sibling *immediately after the scroller and before any sheet*:
  * appended last it would paint a dark band across the top of an open sheet.

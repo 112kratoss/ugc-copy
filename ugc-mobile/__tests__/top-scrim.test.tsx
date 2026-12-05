@@ -15,6 +15,7 @@ vi.mock('expo-linear-gradient', () => ({
 import { TopScrim } from '../components/top-scrim';
 import { themes } from '../lib/theme';
 import { ThemeScope } from '../lib/theme-context';
+import { tabRootTopScrim } from '../lib/top-scrim';
 import { viewerTopScrim } from '../lib/viewer-chrome';
 
 describe('the reel\'s top shade', () => {
@@ -49,10 +50,12 @@ describe('the reel\'s top shade', () => {
 });
 
 // The tab roots' shade (Home, Explore, Alerts, Profile), whose lists scroll
-// under the status bar. A straight fade from the top of the inset to its foot
-// left the clock and icons, in the middle of the inset, over content still
-// drawn at about half strength: the profile's @handle on the S24 and its
-// credits card on the iPhone (feel audit 2026-11-27).
+// under the status bar. One straight fade over the inset: the screen's ground
+// at the very top, clear at the inset's foot, so content scrolling up stays in
+// view behind the clock. PR 947 (feel audit 2026-11-27) held the whole inset
+// solid with a 10pt tail below it; the owner saw a black bar in its place
+// ("previously we could have seen contents at the top . right now its black",
+// 2026-12-05), and the fade came back.
 describe('the tab roots\' top shade', () => {
   type Gradient = { colors: string[]; locations?: number[]; style: { height: number } };
   const alphaOf = (color: string) => (color.length === 9 ? Number.parseInt(color.slice(7), 16) / 255 : 1);
@@ -82,18 +85,27 @@ describe('the tab roots\' top shade', () => {
     renderer.act(() => tree.unmount());
     return gradient;
   }
+  // Android's 24pt bar, iPhones from the 16e (47) to the 17 Pro (72), both schemes.
+  const cases = [24, 47, 59, 62, 72].flatMap((inset) => (['dark', 'light'] as const).map((scheme) => [inset, scheme] as const));
 
-  it.each([24, 39, 47, 59, 62])('hides the content under the whole status bar, at inset %i', (inset) => {
-    const gradient = drawn(inset);
-    for (let y = 0; y <= inset; y += 1) expect(alphaAt(gradient, y), `${y}pt down`).toBeGreaterThan(0.999);
+  it.each(cases)('is the inset\'s height and no taller, with no tail below it, at inset %i (%s)', (inset, scheme) => {
+    expect(drawn(inset, scheme).style.height).toBe(inset);
   });
 
-  it.each([24, 39, 59])('fades out within 10pt below it, clear of every tab root\'s first row at rest, at inset %i', (inset) => {
-    const gradient = drawn(inset);
-    // Home's top bar starts 10pt under the inset, Explore's and Profile's 12, Alerts' 18.
-    expect(gradient.style.height - inset).toBeGreaterThan(0);
-    expect(gradient.style.height - inset).toBeLessThanOrEqual(10);
-    expect(alphaAt(gradient, gradient.style.height)).toBe(0);
+  it.each(cases)('is the ground at the very top and clear at the inset\'s foot, at inset %i (%s)', (inset, scheme) => {
+    const gradient = drawn(inset, scheme);
+    expect(alphaAt(gradient, 0)).toBe(1);
+    expect(alphaAt(gradient, inset)).toBe(0);
+  });
+
+  it.each(cases)('holds nothing solid across the inset: it falls in a straight line, at inset %i (%s)', (inset, scheme) => {
+    const gradient = drawn(inset, scheme);
+    // Content behind the clock, in the middle of the inset, shows at about half strength.
+    for (let y = 0; y <= inset; y += 1) expect(alphaAt(gradient, y), `${y}pt down`).toBeCloseTo(1 - y / inset, 2);
+  });
+
+  it.each([24, 72])('is one rule: the ground at the top of the inset, nothing at its foot, at inset %i', (inset) => {
+    expect(tabRootTopScrim(inset)).toEqual({ height: inset, stops: [{ offset: 0, alpha: 1 }, { offset: inset, alpha: 0 }] });
   });
 
   it.each(['dark', 'light'] as const)('is drawn in the screen\'s own ground, in the %s scheme', (scheme) => {
