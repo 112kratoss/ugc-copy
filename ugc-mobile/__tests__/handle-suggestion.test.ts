@@ -104,6 +104,21 @@ describe('keeping a suggestion through a visit (review of #735)', () => {
     expect(followNameWithHandleSuggestion(suggestion, 'Kiran', () => true, at(0.5))!.current).toBe('kiran-551');
   });
 
+  // Review of #1042: a key in the name that makes the same handle ("Sarath" →
+  // "Sarath ") re-numbered an available handle and spent a swap, and one roll in
+  // 900 spent it on the very handle in the field, with no check asked.
+  it('keeps a numbered handle when the name still makes the handle it numbers', () => {
+    const suggestion = { current: 'sarath-550', swaps: 1, taken: ['sarath'] };
+    for (const roll of [0.2, 0.5]) {
+      expect(followNameWithHandleSuggestion(suggestion, 'Sarath ', () => true, at(roll))).toBeNull();
+      expect(followNameWithHandleSuggestion(suggestion, 'Sarath.', () => true, at(roll))).toBeNull();
+    }
+    // Also where the number cut the handle short to stay within 24 characters.
+    const long = swapHandleSuggestion(startHandleSuggestion('abcdefghijklmnopqrstuvwx'), at(0.5));
+    expect(long.current).toBe('abcdefghijklmnopqrst-550');
+    expect(followNameWithHandleSuggestion(long, 'Abcdefghijklmnopqrstuvwx ', () => true, at(0.2))).toBeNull();
+  });
+
   it('does not bring back a taken handle when the name is edited back', () => {
     const swapped = swapHandleSuggestion(startHandleSuggestion('kiran'), at(0.5));
     const renamed = followNameWithHandleSuggestion(swapped, 'Kiran D', () => true, at(0.2))!;

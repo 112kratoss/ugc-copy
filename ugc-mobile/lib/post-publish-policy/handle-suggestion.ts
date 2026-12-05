@@ -124,11 +124,19 @@ export function swapHandleSuggestion(suggestion: HandleSuggestion, random: () =>
   };
 }
 
+/** Whether `handle` is `base` with three digits, as `handleWithNumber` makes it. */
+function isNumberedFormOf(handle: string, base: string): boolean {
+  const digits = /-(\d{3})$/.exec(handle)?.[1];
+  return digits !== undefined && handleWithNumber(base, Number(digits)) === handle;
+}
+
 /**
  * The suggestion after the display name changed to `displayName`, or null to
- * keep it as it is: a name that makes no handle, or the same handle. A handle
- * already found taken comes back numbered straight away while swaps remain,
- * and is passed over once they are spent.
+ * keep it as it is: a name that makes no handle, the same handle, or a taken
+ * handle the field already holds a numbered form of (a key such as a space or
+ * a full stop that leaves the handle as it was spends nothing, review of
+ * #1042). Any other handle already found taken comes back numbered straight
+ * away while swaps remain, and is passed over once they are spent.
  */
 export function followNameWithHandleSuggestion(
   suggestion: HandleSuggestion,
@@ -139,6 +147,7 @@ export function followNameWithHandleSuggestion(
   const handle = handleForTypedName(displayName, isUsable);
   if (!handle || handle === suggestion.current) return null;
   if (!suggestion.taken.includes(handle)) return { ...suggestion, current: handle };
+  if (isNumberedFormOf(suggestion.current, handle)) return null;
   if (suggestion.swaps >= MAX_HANDLE_SUGGESTION_SWAPS) return null;
   return { ...suggestion, current: freshNumberedHandle(handle, suggestion.taken, random), swaps: suggestion.swaps + 1 };
 }
