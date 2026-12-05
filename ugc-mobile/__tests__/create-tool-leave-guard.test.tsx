@@ -64,6 +64,7 @@ vi.mock('@/components/ui', () => ({
 }));
 
 import CreateToolScreen from '../app/create/[tool]';
+import { useLeaveGuard } from '../lib/leave-guard';
 import { buildImmersiveShowcaseItems } from '../lib/immersive-preview-view-model';
 import { launchShowcaseRemix } from '../lib/remix-start';
 import type { ShowcaseFeedItem } from '../lib/types';
@@ -76,9 +77,7 @@ const {
   RoutingQueueProvider,
   StackActions,
   StackRouter,
-  useNavigation,
   useNavigationBuilder,
-  usePreventRemove,
 } = routerCore();
 
 // A stack that keeps every screen mounted, as the app's native stack keeps the ones under the top.
@@ -95,22 +94,16 @@ const Home = () => null;
 const Elsewhere = () => null;
 
 /**
- * A screen over the creator with a draft of its own, as the composer the creator pushes has: its
- * guard stops every action that would remove it and asks, and waits for the test's answer. Discard
- * drops the guard and sends the stopped action again on the next turn, as `app/post/new.tsx` does.
+ * A screen over the creator with a draft of its own, as the composer the creator pushes has, on the
+ * app's one guard (`lib/leave-guard.ts`): asked, it waits for the test's answer.
  */
-const above = { stopped: [] as object[], keepEditing: null as (() => void) | null, discard: null as (() => void) | null };
+const above = { asked: 0, keepEditing: null as (() => void) | null, discard: null as (() => void) | null };
 function GuardedAbove() {
-  const navigation = useNavigation();
-  const [guarding, setGuarding] = React.useState(true);
-  usePreventRemove(guarding, ({ data }) => {
-    above.stopped.push(data.action);
-  });
-  above.keepEditing = () => setGuarding(false);
-  above.discard = () => {
-    setGuarding(false);
-    setTimeout(() => navigation.dispatch(above.stopped[0] as Parameters<typeof navigation.dispatch>[0]), 0);
-  };
+  useLeaveGuard(true, () => new Promise<boolean>((answer) => {
+    above.asked += 1;
+    above.keepEditing = () => answer(false);
+    above.discard = () => answer(true);
+  }));
   return null;
 }
 
@@ -190,7 +183,7 @@ describe('the creator route leaves after one save, on Expo Router 58', () => {
   beforeEach(() => {
     creator.props = null;
     app.replacedWith = [];
-    above.stopped = [];
+    above.asked = 0;
     above.keepEditing = null;
     above.discard = null;
     warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -289,9 +282,9 @@ describe('the creator route leaves after one save, on Expo Router 58', () => {
   // One action can remove the creator and a guarded screen over it: on a wide Android window the
   // rail stands beside the profile editor the composer pushes, and a tab press pops the editor, the
   // composer and the creator at once (`goToTab` in `components/pushed-screen-shell.tsx`, a pop to
-  // the tabs). Router 58 asks every guard that action meets. The creator saves and lets go; the
-  // composer stops the same action again (REVIEW-1039-DELTA, note 4).
-  it('guards again once it is in front, after another guard stopped the action its save let go', async () => {
+  // the tabs). Router 58 stops it at every guard it meets; the shared guard asks them from the
+  // top, each once (REVIEW-1039-DELTA, note 4; `leave-guards-stacked-pop.test.tsx`).
+  it('is not asked when the screen over it keeps the press, and saves on its own Back later', async () => {
     const creatorRoute = openCreator({ tool: 'image' });
     const save = vi.fn(async () => true);
     edit(save);
@@ -299,26 +292,30 @@ describe('the creator route leaves after one save, on Expo Router 58', () => {
 
     renderer.act(() => creatorRoute.dispatch(StackActions.popTo('home')));
     await settle();
-    expect(save).toHaveBeenCalledOnce();
-    expect(above.stopped.length).toBeGreaterThan(0);
+    expect(above.asked).toBe(1);
+    expect(save).not.toHaveBeenCalled();
+
+    // Keep editing there: nothing goes, nothing is saved.
+    renderer.act(() => above.keepEditing!());
+    await settle();
+    expect(save).not.toHaveBeenCalled();
     expect(creatorRoute.routes()).toEqual(['home', 'create/[tool]', 'above']);
 
-    // Keep editing there; later its own Back once its draft is gone: the creator is in front again.
-    renderer.act(() => above.keepEditing!());
+    // Later that screen's own Back, Discard: the creator is in front again.
     renderer.act(() => creatorRoute.back());
+    await settle();
+    renderer.act(() => above.discard!());
     await settle();
     expect(creatorRoute.routes()).toEqual(['home', 'create/[tool]']);
 
-    // What was typed since is saved on the next Back too, before the creator leaves.
+    // Its own Back saves, once, before it leaves.
     renderer.act(() => creatorRoute.back());
     await settle();
-    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenCalledOnce();
     expect(creatorRoute.routes()).toEqual(['home']);
   });
 
-  // The other answer to the same press: Discard there sends the stopped action again, and the creator
-  // goes with it after its one save. A guard back on before the creator is in front would stop it
-  // and save a second time.
+  // The other answer to the same press: Discard there, then the creator saves, and both go together.
   it("leaves with the other screen's Discard, after one save", async () => {
     const creatorRoute = openCreator({ tool: 'image' });
     const save = vi.fn(async () => true);
@@ -327,11 +324,35 @@ describe('the creator route leaves after one save, on Expo Router 58', () => {
 
     renderer.act(() => creatorRoute.dispatch(StackActions.popTo('home')));
     await settle();
+    renderer.act(() => above.discard!());
+    await settle();
+    expect(above.asked).toBe(1);
     expect(save).toHaveBeenCalledOnce();
+    expect(creatorRoute.routes()).toEqual(['home']);
+  });
 
+  // The creator's save fails with the other screen agreed: neither goes, and both still guard.
+  it('keeps both when its save is refused after the other screen agreed', async () => {
+    const creatorRoute = openCreator({ tool: 'image' });
+    const answers = [false, true];
+    const save = vi.fn(async () => answers.shift() ?? false);
+    edit(save);
+    renderer.act(() => creatorRoute.open('above'));
+
+    renderer.act(() => creatorRoute.dispatch(StackActions.popTo('home')));
+    await settle();
     renderer.act(() => above.discard!());
     await settle();
     expect(save).toHaveBeenCalledOnce();
+    expect(creatorRoute.routes()).toEqual(['home', 'create/[tool]', 'above']);
+
+    // The same press again: asked once more each, and this time all go.
+    renderer.act(() => creatorRoute.dispatch(StackActions.popTo('home')));
+    await settle();
+    renderer.act(() => above.discard!());
+    await settle();
+    expect(above.asked).toBe(2);
+    expect(save).toHaveBeenCalledTimes(2);
     expect(creatorRoute.routes()).toEqual(['home']);
   });
 });

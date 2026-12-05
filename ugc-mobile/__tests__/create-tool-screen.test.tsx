@@ -365,19 +365,25 @@ describe('create tool route', () => {
     let finish!: (leave: boolean) => void;
     const save = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
     (mediaCreationState.props!.registerBeforeClose as (guard: typeof save) => void)(save);
-    const repeat = vi.fn();
     const action = { type: 'GO_BACK' };
-    navigationState.prevent.mock.lastCall![1]({ data: { action }, repeat });
-    expect(repeat).not.toHaveBeenCalled();
+    // The shared guard (`lib/leave-guard.ts`) asks once the router's events for the action are in.
+    const stop = async () => {
+      await renderer.act(async () => {
+        navigationState.prevent.mock.lastCall![1]({ data: { action }, repeat: vi.fn() });
+        for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+      });
+    };
+    await stop();
+    expect(save).toHaveBeenCalledOnce();
     await renderer.act(async () => { finish(false); });
-    expect(repeat).not.toHaveBeenCalled();
-    expect(navigationState.prevent.mock.lastCall![0]).toBe(true);
-    navigationState.prevent.mock.lastCall![1]({ data: { action }, repeat });
-    await renderer.act(async () => { finish(true); });
-    expect(repeat).toHaveBeenCalledOnce();
-    // Let go in the same handler: Router 58 keeps a guard that still says true after `repeat()`.
-    expect(navigationState.prevent.mock.lastCall![0]).toBe(false);
     expect(navigationState.dispatch).not.toHaveBeenCalled();
+    expect(navigationState.prevent.mock.lastCall![0]).toBe(true);
+    await stop();
+    await renderer.act(async () => { finish(true); });
+    expect(navigationState.dispatch).toHaveBeenCalledOnce();
+    expect(navigationState.dispatch).toHaveBeenCalledWith(action);
+    // Let go in the same handler: Router 58 keeps a guard that still says true after the repeat.
+    expect(navigationState.prevent.mock.lastCall![0]).toBe(false);
   });
 
   /**

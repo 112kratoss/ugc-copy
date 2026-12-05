@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { useNavigation, usePreventRemove } from '@/lib/navigation-hooks';
+import { useLeaveGuard, type LeaveAnswer } from '@/lib/leave-guard';
 import { Redirect, router, Stack, useLocalSearchParams } from 'expo-router';
 import type { ImagePickerAsset } from 'expo-image-picker';
 import { BookOpen, Check, ChevronDown, ChevronRight, CircleMinus, Ellipsis, ExternalLink, FileText, FolderOpen, Globe2, ImageIcon, Images, Lock, Package, Pencil, Play, Plus, Repeat2, ScrollText, Shapes, SlidersHorizontal, Sparkles, Trash2, Upload, Workflow, X } from 'lucide-react-native';
@@ -2085,7 +2085,6 @@ function NewPostComposer() {
   const { user, isLoading: authLoading, api } = useAuth();
   const queryClient = useQueryClient();
   const claimIdentity = useClaimPublicIdentity();
-  const navigation = useNavigation();
   const params = useLocalSearchParams<{
     generationId?: string;
     postId?: string;
@@ -2883,41 +2882,43 @@ function NewPostComposer() {
   // Alerts chapter reserves for problems — and its message existed only to
   // explain the three buttons, which the same chapter tells you not to do.
   const preventLeaveWithUnsavedChanges = hasUnsavedChanges && !isNavigationAllowed;
-  usePreventRemove(preventLeaveWithUnsavedChanges, ({ data }) => {
-    const leave = (settle: () => Promise<unknown>) => {
-      void settle().finally(() => {
-        setIsNavigationAllowed(true);
-        setTimeout(() => navigation.dispatch(data.action), 0);
-      });
-    };
-
+  // The guard is the app's shared one (`lib/leave-guard.ts`): the sheet's
+  // choice settles the stored draft only once every guarded screen the same
+  // action removes has agreed to go, and a composer kept by another screen's
+  // Keep editing still asks next time.
+  useLeaveGuard(preventLeaveWithUnsavedChanges, () => new Promise<LeaveAnswer>((answer) => {
     showActionSheet({
       title: 'Leave this post?',
       actions: [
         {
           label: 'Discard changes',
           destructive: true,
-          onPress: () => leave(() => {
-            if (!draftStorageId) return Promise.resolve();
-            // What was changed here goes; what the card handed over is the card's again.
-            const handed = handedOverDraftRef.current;
-            return handed
-              ? persistPostComposerDraft(draftStorageId, { draft: handed, step: 'details' })
-              : clearPersistedPostComposerDraft(draftStorageId);
+          onPress: () => answer({
+            settle: () => {
+              if (!draftStorageId) return Promise.resolve();
+              // What was changed here goes; what the card handed over is the card's again.
+              const handed = handedOverDraftRef.current;
+              return handed
+                ? persistPostComposerDraft(draftStorageId, { draft: handed, step: 'details' })
+                : clearPersistedPostComposerDraft(draftStorageId);
+            },
           }),
         },
         {
           label: 'Save draft',
           detail: 'Kept on this device.',
-          onPress: () => leave(() => (
-            draftStorageId
-              ? persistPostComposerDraft(draftStorageId, { draft, step: composerStep })
-              : Promise.resolve()
-          )),
+          onPress: () => answer({
+            settle: () => (
+              draftStorageId
+                ? persistPostComposerDraft(draftStorageId, { draft, step: composerStep })
+                : Promise.resolve()
+            ),
+          }),
         },
       ],
+      onCancel: () => answer(false),
     });
-  });
+  }));
 
   if (authLoading) {
     return (

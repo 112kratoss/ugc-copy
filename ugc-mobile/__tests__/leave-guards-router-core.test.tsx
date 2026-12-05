@@ -10,16 +10,24 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routerCore } from './fixtures/router-core';
 
 /**
- * Every screen guard against leaving (`usePreventRemove`) on Expo Router 58's own core. Its reducer
- * stops every action that would remove a guarded route, a re-dispatch of the same one included;
- * React Navigation 7 let a re-dispatch through, and the creator's guard, written for that, could
- * never leave (REVIEW-1039, finding 1; `create-tool-leave-guard.test.tsx` renders that route).
+ * Every screen guard against leaving on Expo Router 58's own core. Its reducer stops every action
+ * that would remove a guarded route, a re-dispatch of the same one included; React Navigation 7
+ * let a re-dispatch through (REVIEW-1039, finding 1). The app has one guard, `useLeaveGuard`
+ * (`lib/leave-guard.ts`), the one `usePreventRemove` of the app: it asks every screen an action
+ * would remove, each once, and lets them go together (`leave-guards-stacked-pop.test.tsx`).
  *
- * The other three drop their guard with a flag and dispatch the stopped action again. Each runs
- * here in its screen's own shape, and the screen is pinned to that shape below, so a change to
- * either the screen or the router fails here. A new guard joins the census at the end with a case
- * of its own.
+ * Each screen's question runs here in its own shape, and the screen is pinned to that shape below,
+ * so a change to the screen, the guard or the router fails here. A new guarded screen joins the
+ * census at the end with a case of its own.
  */
+vi.mock('@/lib/navigation-hooks', async () => {
+  const { routerCore: core } = await import('./fixtures/router-core');
+  const { useNavigation, usePreventRemove, useRoute } = core();
+  return { useNavigation, usePreventRemove, useRoute };
+});
+
+import { useLeaveGuard, type LeaveAnswer } from '../lib/leave-guard';
+
 const {
   BaseNavigationContainer,
   createNavigationContainerRef,
@@ -29,7 +37,6 @@ const {
   StackRouter,
   useNavigation,
   useNavigationBuilder,
-  usePreventRemove,
 } = routerCore();
 
 function StackNavigator(props: { children: React.ReactNode }) {
@@ -97,19 +104,12 @@ function answers(...replies: boolean[]) {
 const source = (file: string) => readFileSync(path.join(__dirname, '..', file), 'utf8').replace(/\s+/g, ' ');
 
 describe('leave guards on Expo Router 58', () => {
-  it("edit profile's: Discard drops the guard, and the stopped action goes on the next tick", async () => {
+  it("edit profile's: Keep editing stays, and Discard on the next Back leaves", async () => {
     const discard = answers(false, true);
     function EditProfile() {
-      const navigation = useNavigation();
-      const [isLeaveAllowed, setIsLeaveAllowed] = useState(false);
-      // components/edit-profile-screen.tsx, the guard, with its dialog's answer from `discard`.
-      usePreventRemove(!isLeaveAllowed, ({ data }) => {
-        void discard().then((yes) => {
-          if (!yes) return;
-          setIsLeaveAllowed(true);
-          setTimeout(() => navigation.dispatch(data.action), 0);
-        });
-      });
+      const [isLeaveAllowed] = useState(false);
+      // components/edit-profile-screen.tsx: the dialog's answer, from `discard`.
+      useLeaveGuard(!isLeaveAllowed, () => discard());
       return null;
     }
     const screen = open(EditProfile);
@@ -123,22 +123,12 @@ describe('leave guards on Expo Router 58', () => {
     expect(screen.routes()).toEqual(['home']);
   });
 
-  it("the post composer's: a choice on the sheet settles, drops the guard, and the action goes on", async () => {
-    const asked = vi.fn();
+  it("the post composer's: a choice on the sheet settles, and the screen goes once", async () => {
+    const settled = vi.fn(async () => undefined);
+    const asked = vi.fn(async (): Promise<LeaveAnswer> => ({ settle: settled }));
     function Composer() {
-      const navigation = useNavigation();
-      const [isNavigationAllowed, setIsNavigationAllowed] = useState(false);
-      // app/post/new.tsx, the guard; the sheet's Save draft is taken at once.
-      usePreventRemove(!isNavigationAllowed, ({ data }) => {
-        asked();
-        const leave = (settleChoice: () => Promise<unknown>) => {
-          void settleChoice().finally(() => {
-            setIsNavigationAllowed(true);
-            setTimeout(() => navigation.dispatch(data.action), 0);
-          });
-        };
-        leave(() => Promise.resolve());
-      });
+      // app/post/new.tsx: the sheet's Save draft is taken at once.
+      useLeaveGuard(true, asked);
       return null;
     }
     const screen = open(Composer);
@@ -146,6 +136,28 @@ describe('leave guards on Expo Router 58', () => {
     screen.back();
     await settle();
     expect(asked).toHaveBeenCalledOnce();
+    expect(settled).toHaveBeenCalledOnce();
+    expect(screen.routes()).toEqual(['home']);
+  });
+
+  it("the post composer's: Cancel on the sheet keeps it and writes nothing", async () => {
+    const settled = vi.fn(async () => undefined);
+    const replies: LeaveAnswer[] = [false, { settle: settled }];
+    const asked = vi.fn(async () => replies.shift() ?? false);
+    function Composer() {
+      useLeaveGuard(true, asked);
+      return null;
+    }
+    const screen = open(Composer);
+
+    screen.back();
+    await settle();
+    expect(settled).not.toHaveBeenCalled();
+    expect(screen.routes()).toEqual(['home', 'guarded']);
+    screen.back();
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(2);
+    expect(settled).toHaveBeenCalledOnce();
     expect(screen.routes()).toEqual(['home']);
   });
 
@@ -157,9 +169,7 @@ describe('leave guards on Expo Router 58', () => {
       const [requested, setRequested] = useState(false);
       const leaving = useRef(false);
       // app/payout-request.tsx: the guard, and the way out once the request is in.
-      usePreventRemove(submitting, ({ data }) => {
-        if (leaving.current) navigation.dispatch(data.action);
-      });
+      useLeaveGuard(submitting, async () => leaving.current);
       useEffect(() => {
         finishRequest = () => {
           setSubmitting(false);
@@ -187,27 +197,27 @@ describe('leave guards on Expo Router 58', () => {
 
   it('pins each screen to the shape run above', () => {
     const editProfile = source('components/edit-profile-screen.tsx');
-    expect(editProfile).toContain('usePreventRemove(hasProfileChanges && !isLeaveAllowed && !isSaving, ({ data }) => {');
-    expect(editProfile).toContain('if (!discard) return; setIsLeaveAllowed(true);');
-    expect(editProfile).toContain('setTimeout(() => navigation.dispatch(data.action), 0); }); });');
+    expect(editProfile).toContain('useLeaveGuard(hasProfileChanges && !isLeaveAllowed && !isSaving, () => {');
+    expect(editProfile).toContain("return showConfirmDialog({ title: 'Discard your changes?', cancelLabel: 'Keep editing', confirmLabel: 'Discard', destructive: true, }); });");
 
     const composer = source('app/post/new.tsx');
     expect(composer).toContain('const preventLeaveWithUnsavedChanges = hasUnsavedChanges && !isNavigationAllowed;');
-    expect(composer).toContain('usePreventRemove(preventLeaveWithUnsavedChanges, ({ data }) => {');
-    expect(composer).toContain('void settle().finally(() => { setIsNavigationAllowed(true); setTimeout(() => navigation.dispatch(data.action), 0); });');
+    expect(composer).toContain('useLeaveGuard(preventLeaveWithUnsavedChanges, () => new Promise<LeaveAnswer>((answer) => { showActionSheet({');
+    expect(composer).toContain("label: 'Discard changes', destructive: true, onPress: () => answer({ settle: () => {");
+    expect(composer).toContain("label: 'Save draft', detail: 'Kept on this device.', onPress: () => answer({ settle: () => (");
+    expect(composer).toContain('onCancel: () => answer(false), }); }));');
 
     const payout = source('app/payout-request.tsx');
-    expect(payout).toContain('usePreventRemove(submitting, ({ data }) => { if (leaving.current) navigation.dispatch(data.action); });');
+    expect(payout).toContain('useLeaveGuard(submitting, async () => leaving.current);');
     expect(payout).toContain('setSubmitting(false); setRequested(true);');
     expect(payout).toContain('leaving.current = true;');
     expect(payout).toContain('const timer = setTimeout(leaveWithdraw, 0);');
 
     const creator = source('app/create/[tool].tsx');
-    expect(creator).toContain('usePreventRemove(dirty && !leaving, ({ repeat }) => {');
-    expect(creator).toContain('if (!leave) return; setLeaving(true); repeat();');
+    expect(creator).toContain('useLeaveGuard(dirty, () => beforeClose.current?.() ?? Promise.resolve(true));');
   });
 
-  it('knows every guard in the app', () => {
+  it('knows every guard in the app, and every guard is the shared one', () => {
     const root = path.join(__dirname, '..');
     const files: string[] = [];
     const walk = (dir: string) => {
@@ -218,12 +228,14 @@ describe('leave guards on Expo Router 58', () => {
       }
     };
     for (const dir of ['app', 'components', 'lib']) walk(path.join(root, dir));
-    const guarded = files.filter((file) => /\busePreventRemove\(/.test(readFileSync(path.join(root, file), 'utf8'))).sort();
-    expect(guarded).toEqual([
+    const calling = (pattern: RegExp) => files.filter((file) => pattern.test(readFileSync(path.join(root, file), 'utf8'))).sort();
+    expect(calling(/\busePreventRemove\(/)).toEqual(['lib/leave-guard.ts']);
+    expect(calling(/\buseLeaveGuard\(/)).toEqual([
       'app/create/[tool].tsx',
       'app/payout-request.tsx',
       'app/post/new.tsx',
       'components/edit-profile-screen.tsx',
+      'lib/leave-guard.ts',
     ]);
   });
 });
