@@ -33,10 +33,35 @@ export function firstHandleSuggestion(
  * 24 characters a handle may have. No base gives "creator482".
  */
 export function numberedHandleSuggestion(base: string, random: () => number = Math.random): string {
-  const digits = String(100 + Math.floor(random() * 900));
+  return handleWithNumber(base, rollHandleNumber(random));
+}
+
+/** Three digits, 100 to 999. */
+function rollHandleNumber(random: () => number): number {
+  return 100 + Math.floor(random() * 900);
+}
+
+function handleWithNumber(base: string, number: number): string {
+  const digits = String(number);
   if (!base) return `creator${digits}`;
   const stem = base.slice(0, HANDLE_MAX_LENGTH - digits.length - 1).replace(/-+$/, '');
   return `${stem}-${digits}`;
+}
+
+/**
+ * A numbered handle that is none of `avoid`: the rolled number, else the next
+ * numbers up from it (999 wraps to 100). Stepping rather than rolling again,
+ * so a caller that hands over one roll per action, as the web's reducer does,
+ * still gets a new handle. One roll in 900 repeats the handle it replaces,
+ * which spent a swap with no check (store run 47508434739, 2026-12-05).
+ */
+function freshNumberedHandle(base: string, avoid: readonly string[], random: () => number): string {
+  const rolled = rollHandleNumber(random);
+  for (let step = 0; step < 900; step += 1) {
+    const handle = handleWithNumber(base, 100 + ((rolled - 100 + step) % 900));
+    if (!avoid.includes(handle)) return handle;
+  }
+  return handleWithNumber(base, rolled);
 }
 
 /**
@@ -85,13 +110,17 @@ export function shouldSwapHandleSuggestion(
     && suggestion!.swaps < MAX_HANDLE_SUGGESTION_SWAPS;
 }
 
-/** The suggestion after its current handle was found taken. */
+/**
+ * The suggestion after its current handle was found taken: numbered, and never
+ * that handle again or one found taken before it.
+ */
 export function swapHandleSuggestion(suggestion: HandleSuggestion, random: () => number = Math.random): HandleSuggestion {
   const base = suggestion.current.replace(/-\d{3}$/, '');
+  const taken = [...suggestion.taken, suggestion.current];
   return {
-    current: numberedHandleSuggestion(base, random),
+    current: freshNumberedHandle(base, taken, random),
     swaps: suggestion.swaps + 1,
-    taken: [...suggestion.taken, suggestion.current],
+    taken,
   };
 }
 
@@ -111,5 +140,5 @@ export function followNameWithHandleSuggestion(
   if (!handle || handle === suggestion.current) return null;
   if (!suggestion.taken.includes(handle)) return { ...suggestion, current: handle };
   if (suggestion.swaps >= MAX_HANDLE_SUGGESTION_SWAPS) return null;
-  return { ...suggestion, current: numberedHandleSuggestion(handle, random), swaps: suggestion.swaps + 1 };
+  return { ...suggestion, current: freshNumberedHandle(handle, suggestion.taken, random), swaps: suggestion.swaps + 1 };
 }
