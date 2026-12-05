@@ -12,6 +12,9 @@ import { routeIdentityPolicyForPathname, routeIdentityPolicyForRequest } from '@
 const SUBJECT = '11111111-1111-4111-8111-111111111111';
 const SESSION = '22222222-2222-4222-8222-222222222222';
 const CREATED_AT = '2026-08-22T00:00:00+00:00';
+// One expiry for every token this file mints, read from the clock once: a case that compares two
+// answers must never see two tokens minted either side of a second.
+const TOKEN_EXPIRES_AT = Math.floor(Date.now() / 1000) + 3_600;
 
 function identityClient(options: {
   anonymous?: boolean;
@@ -33,7 +36,7 @@ function identityClient(options: {
         is_anonymous: options.anonymous ?? false,
         app_metadata: { provider: 'email' },
         user_metadata: { full_name: 'Identity One', secret_note: 'never forwarded' },
-        exp: Math.floor(Date.now() / 1000) + 3_600,
+        exp: TOKEN_EXPIRES_AT,
       }
     : options.claims;
   const admission = options.admission !== undefined
@@ -79,6 +82,7 @@ describe('central route identity admission', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.useRealTimers();
   });
 
   it('resolves concrete dynamic API paths through the identity registry', () => {
@@ -188,7 +192,7 @@ describe('central route identity admission', () => {
       role: 'authenticated',
       is_anonymous: false,
       client_id: 'client-claude',
-      exp: Math.floor(Date.now() / 1000) + 3_600,
+      exp: TOKEN_EXPIRES_AT,
     };
     for (const [method, pathname] of [
       ['GET', '/api/generations'],
@@ -573,7 +577,7 @@ describe('central route identity admission', () => {
       role: 'authenticated',
       is_anonymous: false,
       client_id: 'client-claude',
-      exp: Math.floor(Date.now() / 1000) + 3_600,
+      exp: TOKEN_EXPIRES_AT,
     };
     const neverTold: Array<[string, NextRequest, ReturnType<typeof identityClient>]> = [
       ['no token', new NextRequest('https://magicbooklet.test/api/generations'), identityClient()],
@@ -601,11 +605,15 @@ describe('central route identity admission', () => {
   });
 
   it('answers exactly as without onTokenVerified when the hook throws', async () => {
+    // The two answers are compared whole, so the second is asked for a second after the first:
+    // nothing in either may come from the moment it was asked at.
+    vi.useFakeTimers({ toFake: ['Date'] });
     for (const options of [{}, { sessionValid: false }, { state: 'merged' }, { admission: null }]) {
       const alone = await evaluateUserFacingRouteIdentity(authenticatedRequest('/api/generations'), {
         createUserClient: () => identityClient(options),
         signIdentityAdmission: async () => 'signed-assertion',
       });
+      vi.setSystemTime(Date.now() + 1_000);
       const throwing = await evaluateUserFacingRouteIdentity(authenticatedRequest('/api/generations'), {
         createUserClient: () => identityClient(options),
         signIdentityAdmission: async () => 'signed-assertion',
