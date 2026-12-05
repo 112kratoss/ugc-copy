@@ -1,4 +1,4 @@
-import { pathToFileURL } from 'node:url';
+import { startedAsProgram } from '../../scripts/lib/started-as-program.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -80,7 +80,7 @@ export async function verifyProductionHealth({
   throw Error('Protected production health did not serve the released commit within its verification window');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedAsProgram(import.meta.url)) {
   verifyProductionHealth({
     origin: process.env.PRODUCTION_BASE_URL,
     releaseSha: process.env.RELEASE_SHA,

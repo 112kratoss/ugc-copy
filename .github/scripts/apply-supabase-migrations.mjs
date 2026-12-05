@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { startedAsProgram } from '../../scripts/lib/started-as-program.mjs';
 
 const migrationFilePattern = /^(\d{14})_(.+)\.sql$/;
 
@@ -252,6 +252,6 @@ async function main() {
   console.log('Supabase migration history verified.');
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsProgram(import.meta.url)) {
   await main();
 }

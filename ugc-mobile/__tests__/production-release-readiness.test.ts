@@ -241,10 +241,13 @@ describe('mobile production release contracts', () => {
   // Six scripts of this folder told it by the path as given until 2026-12-05 (the two above, the R8
   // inspector, the CMake install, the phone profiler and the OTA publisher). Each carries the
   // check itself, since they are run from copies of one or two files. The path Node was started by
-  // is read in one shape only: resolved to its real path, or tested for being there at all.
+  // is read in one shape only: resolved to its real path, or tested for being there at all. The
+  // folders under `scripts/` are read too, so a script added in one is held to the same.
   it('leaves no script comparing the path it was started by as given', () => {
-    const scripts = fs.readdirSync(path.join(mobileRoot, 'scripts')).filter((name) => /\.(mjs|cjs|js|ts)$/.test(name));
+    const scripts = (fs.readdirSync(path.join(mobileRoot, 'scripts'), { recursive: true }) as string[])
+      .filter((name) => /\.(mjs|cjs|js|ts)$/.test(name) && !name.split(path.sep).includes('node_modules'));
     expect(scripts.length).toBeGreaterThan(10);
+    expect(scripts).toContain('verify-eas-store-build.mjs');
     const allowed = /realpathSync\(process\.argv\[1\]\)|^\s*if \(!process\.argv\[1\]\) return false;$/;
     const offenders = scripts.flatMap((name) =>
       fs.readFileSync(path.join(mobileRoot, 'scripts', name), 'utf8').split('\n')
