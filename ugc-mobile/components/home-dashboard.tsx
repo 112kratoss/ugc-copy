@@ -937,8 +937,8 @@ export function HomeDashboard() {
       offset: feedRef.current?.getAbsoluteLastScrollOffset?.() ?? 0,
       // The row's own `y` inside the header, which is also the offset that
       // brings it to rest just under the top scrim. Adding `topInset` would
-      // be the offset that takes it to the very top of the window, where the
-      // scrim is solid and would cover the row the reader is using.
+      // be the offset that takes it to the very top of the window, under the
+      // scrim where it is at its strongest, over the row the reader is using.
       chipsTop: chipsTopRef.current,
     });
     feedRef.current?.scrollToOffset({ offset: target, animated: false });

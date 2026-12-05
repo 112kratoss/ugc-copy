@@ -32,7 +32,7 @@ export interface LaneSwapOffsetInput {
    * header, which is the offset that brings it to rest just below the top
    * scrim. The header is the top of the content, so that `y` is a content
    * offset already — adding the content's top padding would instead be the
-   * offset that takes the row under the scrim, which is solid there.
+   * offset that takes the row under the scrim, where it is at its strongest.
    */
   chipsTop: number;
 }
