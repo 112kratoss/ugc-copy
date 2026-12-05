@@ -103,6 +103,25 @@ describe('the suggested handle while the step is open', () => {
       .toEqual({ tone: 'error', text: 'That username is already taken.' });
   });
 
+  // Store run 47508434739 and the review of #1042: a roll that repeats the number
+  // of the handle it replaces still gives a new handle, and the notice names both.
+  it('swaps to a different handle when the same roll comes twice', () => {
+    const once = run(stepFor('Kiran Das'), { type: 'checked', handle: 'kiran-das', check: taken, roll: 0.5 });
+    const twice = run(once, { type: 'checked', handle: 'kiran-das-550', check: taken, roll: 0.5 });
+    expect(once.username).toBe('kiran-das-550');
+    expect(twice.username).toBe('kiran-das-551');
+    expect(twice.suggestion).toEqual({ current: 'kiran-das-551', swaps: 2, taken: ['kiran-das', 'kiran-das-550'] });
+    expect(twice.swapNotice).toBe('kiran-das-550 is taken. Suggested handle: kiran-das-551.');
+  });
+
+  it('keeps a numbered handle when a key in the name makes the same handle', () => {
+    const swapped = run(stepFor('Kiran Das'), { type: 'checked', handle: 'kiran-das', check: taken, roll: 0.5 });
+    for (const roll of [0.2, 0.5]) {
+      const typed = run(swapped, { type: 'name-typed', value: 'Kiran Das ', roll });
+      expect(typed).toEqual({ ...swapped, displayName: 'Kiran Das ' });
+    }
+  });
+
   it('ignores an answer about a handle the field no longer holds', () => {
     const state = run(
       stepFor('Kiran Das'),

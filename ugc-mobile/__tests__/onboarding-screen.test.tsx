@@ -172,13 +172,35 @@ import { clearCreatorSetupAnswers, handOffCreatorSetupAnswers, peekCreatorSetupA
 import { welcomeCreditsQueryKey } from '../lib/use-onboarding-destination';
 import { resetWelcomePopupThisRun, welcomeReturnPath } from '../lib/welcome-popup';
 
+/** Every tree a case drew, so the `afterEach` below can take down one a failed case left mounted. */
+const mountedTrees = new Set<renderer.ReactTestRenderer>();
+
 function renderScreen(queryClient: QueryClient) {
-  return renderer.create(
+  const tree = renderer.create(
     <QueryClientProvider client={queryClient}>
       <OnboardingScreen />
     </QueryClientProvider>,
   );
+  mountedTrees.add(tree);
+  return tree;
 }
+
+const signedInUser = { ...harness.user, user_metadata: { ...harness.user.user_metadata } };
+
+// Nothing a case leaves behind reaches the next one, even when it fails before
+// its own clean-up. Store run 47508434739 (2026-12-05): one case failed before
+// its `unmount()`, its screen kept Android's back-key listener in
+// `harness.backListeners`, and three back-key cases after it failed on the count.
+afterEach(() => {
+  for (const tree of mountedTrees) act(() => tree.unmount());
+  mountedTrees.clear();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  harness.backListeners.length = 0;
+  harness.focused = true;
+  harness.routeParams = {};
+  harness.user = { ...signedInUser, user_metadata: { ...signedInUser.user_metadata } };
+});
 
 async function settle() {
   // Enough microtasks for the profile + welcome fetch, the destination
@@ -487,6 +509,20 @@ describe('checking the handle as it is typed', () => {
     });
   }
 
+  /**
+   * Lets checks answer, one after another, until `done` holds: a case waits for
+   * what it asserts, never a count of rounds. Fails, saying what it waited for,
+   * if that has not come after `rounds` checks.
+   */
+  async function letChecksAnswerUntil(what: string, done: () => boolean, rounds = 12) {
+    for (let round = 0; round < rounds && !done(); round += 1) await letTheCheckAnswer();
+    if (!done()) throw new Error(`After ${rounds} handle checks, still waiting for ${what}.`);
+  }
+
+  function handlesAsked() {
+    return harness.api.validateProfile.mock.calls.map(([body]) => (body as { username: string }).username);
+  }
+
   function handleLine(tree: renderer.ReactTestRenderer) {
     const line = tree.root.find((node) => String(node.type) === 'app-text' && node.props.accessibilityLiveRegion === 'polite');
     return { text: line.props.children as string, color: line.props.color as string };
@@ -515,9 +551,9 @@ describe('checking the handle as it is typed', () => {
       // from "Sarath" goes in its place.
       expect(handleField().props.value).toBe('sarath');
 
-      await letTheCheckAnswer();
+      await letChecksAnswerUntil('the taken handle to be swapped', () => handleField().props.value !== 'sarath');
       expect(handleField().props.value).toBe('sarath-550');
-      await letTheCheckAnswer();
+      await letChecksAnswerUntil('a verdict on the new handle', () => handleLine(tree).text !== 'Checking availability…');
       expect(handleLine(tree)).toEqual({ text: 'This creator name is available.', color: 'success' });
       expect(findButton(tree, 'primary-button', 'Save creator name').props.disabled).toBe(false);
       act(() => tree.unmount());
@@ -644,11 +680,41 @@ describe('checking the handle as it is typed', () => {
       fieldErrors: { username: 'That username is already taken.' },
     }));
     const tree = await openIdentityStep();
-    for (let i = 0; i < 8; i += 1) await letTheCheckAnswer();
+    // A taken suggestion about to be swapped reads as still being checked, so
+    // the line turns red only once the swaps are spent.
+    await letChecksAnswerUntil('the swaps to run out', () => handleLine(tree).color === 'danger');
+    const asked = handlesAsked();
+    await letTheCheckAnswer();
+    await letTheCheckAnswer();
 
-    // The first suggestion and three numbered ones; then the field is left to the creator.
-    expect(harness.api.validateProfile).toHaveBeenCalledTimes(4);
-    expect(handleLine(tree).color).toBe('danger');
+    // The first suggestion and three numbered ones, each asked about once; then
+    // nothing more is asked and the field is left to the creator.
+    expect(handlesAsked()).toEqual(asked);
+    expect(asked).toHaveLength(4);
+    expect(new Set(asked).size).toBe(4);
+    expect(tree.root.find((node) => String(node.type) === 'app-text-input' && node.props.label === 'Unique handle').props.value)
+      .toBe(asked[3]);
+    act(() => tree.unmount());
+  });
+
+  // Store run 47508434739 (2026-12-05): the third suggestion rolled the second's
+  // digits, so it was "swapped" to itself with no check, one numbered handle
+  // was never offered, and the screen reader heard "sarath-550 is taken.
+  // Suggested handle: sarath-550." (one roll in 900).
+  it('asks about each suggestion even when a roll repeats the one before', async () => {
+    const { AccessibilityInfo } = await import('react-native');
+    vi.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    vi.spyOn(Math, 'random').mockReturnValueOnce(0.5).mockReturnValueOnce(0.5).mockReturnValue(0.1);
+    harness.api.validateProfile.mockReset().mockRejectedValue(taken);
+    const tree = await openIdentityStep();
+    await letChecksAnswerUntil('the swaps to run out', () => handleLine(tree).color === 'danger');
+
+    expect(handlesAsked()).toEqual(['sarath', 'sarath-550', 'sarath-551', 'sarath-190']);
+    expect(vi.mocked(AccessibilityInfo.announceForAccessibility).mock.calls.map(([line]) => line)).toEqual([
+      'sarath is taken. Suggested handle: sarath-550.',
+      'sarath-550 is taken. Suggested handle: sarath-551.',
+      'sarath-551 is taken. Suggested handle: sarath-190.',
+    ]);
     act(() => tree.unmount());
   });
 
