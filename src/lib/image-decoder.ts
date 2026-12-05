@@ -55,16 +55,26 @@ function ascii(head: Uint8Array, start: number, length: number): string {
 /**
  * The raster format a file's first bytes say it is, or null.
  *
- * GIF and WebP signatures are printable text, and libvips takes a file for SVG
- * when it finds `<svg` near the start. Its loaders are tried in a fixed order
- * that puts GIF and WebP first, but nothing here should rest on that order: a
- * head that carries `<svg` is no picture, whatever it begins with.
+ * libvips takes a file for SVG only when its first 24 bytes are plain text and
+ * `<svg` follows near the start. A JPEG opens on 0xff and a PNG on 0x89, so
+ * markup anywhere inside either is data to its own decoder: the SVG logo in the
+ * C2PA content credentials every ChatGPT picture carries sits at byte 305
+ * (2026-12-05, a creation that never got its preview). "rests on libvips' SVG
+ * loader refusing what opens like a PNG or JPEG" in
+ * `image-decoder-allowlist.test.ts` holds the bundled libvips to that with the
+ * PNG and JPEG loaders switched off, so it holds whatever order the loaders are
+ * tried in.
+ *
+ * GIF's, WebP's and HEIF's opening bytes can all be printable text. libvips'
+ * loaders are tried in a fixed order that puts GIF and WebP first, but nothing
+ * here should rest on that order: for those three, a head that carries `<svg`
+ * is no picture, whatever it begins with.
  */
 export function sniffRasterFormat(head: Uint8Array): ImageDecoderFormat | null {
   if (head.length < 12) return null;
-  if (ascii(head, 0, Math.min(head.length, HEAD_BYTES)).toLowerCase().includes('<svg')) return null;
   if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return 'jpeg';
   if (PNG_SIGNATURE.every((byte, index) => head[index] === byte)) return 'png';
+  if (ascii(head, 0, Math.min(head.length, HEAD_BYTES)).toLowerCase().includes('<svg')) return null;
   const start = ascii(head, 0, 6);
   if (start === 'GIF87a' || start === 'GIF89a') return 'gif';
   if (ascii(head, 0, 4) === 'RIFF' && ascii(head, 8, 4) === 'WEBP') return 'webp';
