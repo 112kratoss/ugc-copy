@@ -25,7 +25,7 @@ vi.mock('react-native', () => ({
     ...props,
     style: resolvePressableStyle(style),
   }, children),
-  StyleSheet: { hairlineWidth: 0.5, absoluteFillObject: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } },
+  StyleSheet: { hairlineWidth: 0.5, absoluteFill: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } },
   Text: ({ children, ...props }: MockProps) => React.createElement('text', props, children),
   View: ({ children, ...props }: MockProps) => React.createElement('view', props, children),
 }));

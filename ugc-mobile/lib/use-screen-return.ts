@@ -1,4 +1,4 @@
-import { useRoute } from '@react-navigation/native';
+import { useRoute } from '@/lib/navigation-hooks';
 import { useEffect } from 'react';
 
 import { publishScreenReturn } from './auth-navigation';

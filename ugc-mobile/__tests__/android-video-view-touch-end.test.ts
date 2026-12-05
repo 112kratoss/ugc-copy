@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const projectRoot = join(__dirname, '..');
-const patchFile = 'expo-video+55.0.21+005+android-video-view-touch-end.patch';
+const patchFile = 'expo-video+58.0.14+005+android-video-view-touch-end.patch';
 const parkedAt = join('experiments/android-video-view-touch-end/patches', patchFile);
 const shippedAt = join('patches', patchFile);
-const lightPlayerPatch = 'patches/expo-video+55.0.21+002+android-light-player-view.patch';
+const lightPlayerPatch = 'patches/expo-video+58.0.14+002+android-light-player-view.patch';
 const viewFile = 'node_modules/expo-video/android/src/main/java/expo/modules/video/VideoView.kt';
 
 /**
@@ -59,8 +59,8 @@ describe('Android video view touch end', () => {
 
     // patch-package matches a patch to a package by the version in its file
     // name. A bump needs the patch cut again, or dropped if upstream has it.
-    expect(packageJson.dependencies['expo-video']).toBe('~55.0.21');
-    expect(packageLock.packages['node_modules/expo-video'].version).toBe('55.0.21');
+    expect(packageJson.dependencies['expo-video']).toBe('~58.0.14');
+    expect(packageLock.packages['node_modules/expo-video'].version).toBe('58.0.14');
     expect(packageJson.scripts.postinstall).toBe('patch-package');
   });
 
@@ -78,7 +78,7 @@ describe('Android video view touch end', () => {
     const number = (name: string) => Number(name.split('+')[2]);
     const header = `diff --git a/${viewFile} b/${viewFile}`;
     const others = readdirSync(join(projectRoot, 'patches'))
-      .filter((name) => name.startsWith('expo-video+55.0.21+') && name !== patchFile)
+      .filter((name) => name.startsWith('expo-video+58.0.14+') && name !== patchFile)
       .filter((name) => read(join('patches', name)).split('\n').includes(header))
       .sort((one, other) => number(one) - number(other));
     const last = others[others.length - 1];

@@ -24,7 +24,7 @@ const projectRoot = join(__dirname, '..');
 describe('expo-video iOS cache patch', () => {
   // The first of expo-video's sequenced patch-package files; the second
   // (+002+android-light-player-view) touches only Android and the JS wrapper.
-  const patch = readFileSync(join(projectRoot, 'patches/expo-video+55.0.21+001+ios-range-cache.patch'), 'utf8');
+  const patch = readFileSync(join(projectRoot, 'patches/expo-video+58.0.14+001+ios-range-cache.patch'), 'utf8');
   const added = patch
     .split('\n')
     .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
@@ -34,7 +34,7 @@ describe('expo-video iOS cache patch', () => {
     const packageJson = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'));
 
     expect(packageJson.scripts.postinstall).toBe('patch-package');
-    expect(packageJson.dependencies['expo-video']).toBe('~55.0.21');
+    expect(packageJson.dependencies['expo-video']).toBe('~58.0.14');
   });
 
   it('bounds the content information request to two bytes', () => {
@@ -62,13 +62,24 @@ describe('expo-video iOS cache patch', () => {
   });
 });
 
-it('ships synchronized ownership and avoids double releases on native cache teardown', () => {
-  const patch = readFileSync(join(projectRoot, 'patches/expo-video+55.0.21+003+ios-cache-ownership.patch'), 'utf8');
+it('ships counted ownership and avoids double releases on native cache teardown', () => {
+  const patch = readFileSync(join(projectRoot, 'patches/expo-video+58.0.14+003+ios-cache-ownership.patch'), 'utf8');
   const added = patch.split('\n').filter(line => line.startsWith('+')).join('\n');
-  expect(added).toContain('private let openFilesLock = NSLock()');
+  // expo-video 58 locks the open-file registry itself (expo/expo#49286); the patch keeps that lock
+  // and counts owners, since a feed and a viewer player can hold the same cache file.
+  const manager = readFileSync(join(projectRoot, 'node_modules/expo-video/ios/Cache/VideoCacheManager.swift'), 'utf8');
+  expect(manager).toContain('private let openFilesLock = NSLock()');
+  // Every function that reads or writes the registry holds that lock, the patch's own included
+  // (the SDK 55 patch counted its own four lock() and unlock() pairs; REVIEW-1039, finding 9).
+  const registryUsers = manager.split(/\n(?=\s*(?:private |internal |public )?func )/).filter((body) => /openFiles(?:\[|\.)/.test(body));
+  expect(registryUsers.map((body) => body.match(/func (\w+)/)?.[1]).sort()).toEqual(['fileIsOpen', 'registerOpenFile', 'unregisterOpenFile']);
+  for (const body of registryUsers) {
+    expect(body).toContain('openFilesLock.lock()\n    defer { openFilesLock.unlock() }');
+  }
   expect(added).toContain('private var openFiles: [String: Int] = [:]');
-  expect(added.match(/openFilesLock.lock\(\)/g)).toHaveLength(4);
-  expect(added.match(/defer \{ openFilesLock.unlock\(\) \}/g)).toHaveLength(4);
+  expect(added).toContain('openFiles[url.relativePath, default: 0] += 1');
+  // A candidate opened since the eviction snapshot is skipped.
+  expect(added).toContain('if fileIsOpen(url: fileInfo.url) {');
   expect(added).toContain('if registeredOpenFile, let url');
-  expect(patch).toContain('-      VideoCacheManager.shared.unregisterOpenFile(at: cachedFileUrl)');
+  expect(patch).toContain('-          VideoCacheManager.shared.unregisterOpenFile(at: cachedFileUrl)');
 });

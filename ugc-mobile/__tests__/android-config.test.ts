@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -87,6 +88,21 @@ describe('Android native network config', () => {
       type: 'property',
       key: 'android.enableR8.fullMode',
       value: 'true',
+    });
+    // AGP 9.0 made R8 stricter in two ways at once (its release notes, "Gradle
+    // properties' defaults"): `-keep class A` no longer keeps A's default
+    // constructor, and a library's -dontoptimize or -dontobfuscate is dropped.
+    // Neither has been launched on a device, so both stay at AGP 8's value,
+    // each to be widened by a build of its own.
+    expect(properties).toContainEqual({
+      type: 'property',
+      key: 'android.r8.strictFullModeForKeepRules',
+      value: 'false',
+    });
+    expect(properties).toContainEqual({
+      type: 'property',
+      key: 'android.r8.globalOptionsInConsumerRules.disallowed',
+      value: 'false',
     });
     expect(properties).toContainEqual({
       type: 'property',
@@ -271,8 +287,11 @@ include ':app'`;
   it('excludes RevenueCat Amazon billing code from the Google Play-only binary', () => {
     const appJson = JSON.parse(readFileSync(join(projectRoot, 'app.json'), 'utf8'));
     const inAppPurchaseSource = readFileSync(join(projectRoot, 'lib/iap.ts'), 'utf8');
+    // The patch is cut for the exact version installed, so a bump without a re-cut fails here.
+    const packageJson = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'));
+    const purchasesVersion = packageJson.dependencies['react-native-purchases'];
     const purchasesPatch = readFileSync(
-      join(projectRoot, 'patches/react-native-purchases+10.1.0.patch'),
+      join(projectRoot, `patches/react-native-purchases+${purchasesVersion}.patch`),
       'utf8'
     );
 
@@ -298,9 +317,9 @@ end
     const productionPodfile = setIosBuildProfileAutolinking(podfile);
 
     expect(packageJson.dependencies['expo-dev-client']).toBeUndefined();
-    expect(packageJson.devDependencies['expo-dev-client']).toBe('~55.0.41');
+    expect(packageJson.devDependencies['expo-dev-client']).toBe('~58.0.22');
     expect(packageJson.scripts.postinstall).toBe('patch-package');
-    expect(packageJson.dependencies.expo).toMatch(/^[~^]55\./);
+    expect(packageJson.dependencies.expo).toMatch(/^[~^]58\./);
     expect(appJson.expo.plugins).toContain('./plugins/withBuildProfileAutolinking');
     expect(easJson.build.development.env.MAGICBOOKLET_INCLUDE_DEV_CLIENT).toBe('true');
     expect(easJson.build.preview.env.MAGICBOOKLET_INCLUDE_DEV_CLIENT).toBe('false');
@@ -345,13 +364,15 @@ end
   });
 
   it('keeps Expo Constants builds safe when the workspace path contains spaces', () => {
-    const constantsPatch = readFileSync(
-      join(projectRoot, 'patches/expo-constants+55.0.17.patch'),
-      'utf8'
-    );
+    // Our expo-constants 55 patch quoted these; expo-constants 58 quotes them itself, so the patch
+    // is gone and this reads the package.
+    const podspec = readFileSync(join(projectRoot, 'node_modules/expo-constants/ios/EXConstants.podspec'), 'utf8');
+    const script = readFileSync(join(projectRoot, 'node_modules/expo-constants/scripts/get-app-config-ios.sh'), 'utf8');
 
-    expect(constantsPatch).toContain('basename \"$PROJECT_DIR\"');
-    expect(constantsPatch).toContain('bash -l \\\"$PODS_TARGET_SRCROOT/../scripts/get-app-config-ios.sh\\\"');
+    expect(script).toContain('basename "$PROJECT_DIR"');
+    // Quoted, with escaped quotes that survive `bash -l -c` parsing the command a second time.
+    expect(podspec).toMatch(/PROJECT_ROOT=\\+"#\{ENV\['PROJECT_ROOT'\]\}\\+"/);
+    expect(podspec).toMatch(/\\+"\$PODS_TARGET_SRCROOT\/\.\.\/scripts\/get-app-config-ios\.sh\\+"/);
   });
 
   it('quotes the resolved React Native iOS bundle script path', () => {
@@ -380,7 +401,39 @@ end
     expect(script).toContain('REACT_NATIVE_XCODE_SCRIPT=');
     expect(script).toContain('\"$REACT_NATIVE_XCODE_SCRIPT\"');
     expect(script).not.toContain(unsafeInvocation);
+    expect(spawnSync('sh', ['-n'], { input: script }).status).toBe(0);
     expect(() => setPathSafeIosBundleScript(project)).not.toThrow();
+  });
+
+  it("leaves Expo SDK 58's bundle script as it is, since it quotes the path itself", () => {
+    // The last line of the phase in expo-template-bare-minimum 58.0.37. Swapping the backticks
+    // inside its quotes left `"REACT_NATIVE_XCODE_SCRIPT=…` and a dangling quote, so every iOS
+    // build stopped in this phase (C5, 2026-12-04).
+    const quotedInvocation =
+      '"`\"$NODE_BINARY\" --print \"require(\'path\').dirname(require.resolve(\'react-native/package.json\')) + \'/scripts/react-native-xcode.sh\'\"`"';
+    const original = `before\n${quotedInvocation}\nafter\n`;
+    const project = {
+      hash: {
+        project: {
+          objects: {
+            PBXShellScriptBuildPhase: {
+              phase: {
+                name: JSON.stringify('Bundle React Native code and images'),
+                shellScript: JSON.stringify(original),
+              },
+            },
+          },
+        },
+      },
+    };
+
+    setPathSafeIosBundleScript(project);
+    const script = JSON.parse(
+      project.hash.project.objects.PBXShellScriptBuildPhase.phase.shellScript
+    );
+
+    expect(script).toBe(original);
+    expect(spawnSync('sh', ['-n'], { input: script }).status).toBe(0);
   });
 
   it('registers verified app links on iOS and Android', () => {

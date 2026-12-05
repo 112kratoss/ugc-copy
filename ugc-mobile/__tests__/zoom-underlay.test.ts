@@ -81,11 +81,12 @@ describe('the screen under an open reel', () => {
     const leave = zoom.slice(zoom.indexOf('const leave = useCallback'), zoom.indexOf('const returnableVideo = useCallback'));
     expect(leave).toContain('setZoomUnderlayHidden(false)');
     expect(leave).toContain('useEffect(() => () => setZoomUnderlayHidden(false), [])');
-    // A reel replaced or popped by any other navigation brings the screen back
-    // before it goes, through its route's events (rendered below).
+    // A reel replaced or popped by any other navigation brings the screen back,
+    // through its route's events (rendered below). Since Expo Router 58 that is
+    // heard once the removal is committed (`lib/route-removal.ts`), not before it.
     expect(leave).toContain('useZoomReelRoute(navigation);');
     expect(source('lib/zoom-underlay.ts').replace(/\s+/g, ' ')).toContain(
-      "navigation.addListener('beforeRemove', () => { setZoomUnderlayHidden(false); setZoomReelClosing(true); });",
+      'listenForRouteRemoval(navigation, () => { setZoomUnderlayHidden(false); setZoomReelClosing(true); });',
     );
     // With the flight's own values, so the screen beneath is drawn in the close's first moving frame.
     const flight = zoom.slice(zoom.indexOf('function startZoomFlight('), zoom.indexOf('function takeOffZoomFlight('));
@@ -154,7 +155,7 @@ describe('the screen under an open reel', () => {
             listeners.get(event)!.delete(listener);
           };
         },
-        emit(event: 'focus' | 'blur' | 'beforeRemove') {
+        emit(event: 'focus' | 'blur' | 'removed') {
           renderer.act(() => listeners.get(event)?.forEach((listener) => listener()));
         },
       };
@@ -203,7 +204,7 @@ describe('the screen under an open reel', () => {
     expect(closing).toBe(false);
     // Close B: from the close's first frame (`dismiss`), and as its route goes.
     renderer.act(() => underlay.setZoomReelClosing(true));
-    reelB.emit('beforeRemove');
+    reelB.emit('removed');
     renderer.act(() => stageB.unmount());
     // B's close showed the tab screen again, the one flag being every reel's.
     expect(underlay.zoomUnderlayHidden.get()).toBe(0);
@@ -216,13 +217,15 @@ describe('the screen under an open reel', () => {
     // under reel A's video and read by TalkBack (the emulator at 701×841, W6).
     expect(underlay.zoomUnderlayHidden.get()).toBe(1);
     // Reel A closes as any reel does.
-    reelA.emit('beforeRemove');
+    reelA.emit('removed');
     expect(closing).toBe(true);
     expect(underlay.zoomUnderlayHidden.get()).toBe(0);
     renderer.act(() => stageA.unmount());
-    // Unmounted, a stage hears nothing more.
+    // Unmounted, a stage hears nothing more, once the microtask that ends its
+    // removal listener has run (`lib/route-removal.ts`).
+    await Promise.resolve();
     renderer.act(() => underlay.setZoomReelClosing(false));
-    reelA.emit('beforeRemove');
+    reelA.emit('removed');
     expect(closing).toBe(false);
     renderer.act(() => rail.unmount());
   });

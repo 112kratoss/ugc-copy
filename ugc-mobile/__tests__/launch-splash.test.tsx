@@ -108,29 +108,31 @@ import {
   subscribeLaunchSplash,
 } from '../lib/launch-splash';
 import { themes } from '../lib/theme';
+import { nativeSplash } from './fixtures/native-splash';
 
 const mobileRoot = path.resolve(__dirname, '..');
 const read = (file: string) => readFileSync(path.join(mobileRoot, file), 'utf8');
-const appJson = JSON.parse(read('app.json')).expo;
 
 describe('launch splash rules', () => {
   beforeEach(() => resetLaunchSplashForTests());
 
   it('draws on the ground each native splash is drawn on', () => {
     for (const os of ['ios', 'android'] as const) {
-      expect(launchSplashGround('light')).toBe(appJson[os].splash.backgroundColor);
-      expect(launchSplashGround('dark')).toBe(appJson[os].splash.dark.backgroundColor);
+      expect(launchSplashGround('light')).toBe(nativeSplash(os).backgroundColor);
+      expect(launchSplashGround('dark')).toBe(nativeSplash(os).dark.backgroundColor);
     }
   });
 
   it('puts the clip in the square each platform draws the splash image in', () => {
-    // iOS lays the image out `contain` over the whole screen.
+    // iOS lays the image out `contain` over the whole screen: the legacy
+    // full-screen image, which SDK 55 drew from the old ios.splash key.
+    expect(nativeSplash('ios')).toMatchObject({ enableFullScreenImage_legacy: true, resizeMode: 'contain' });
     expect(launchSplashIconSize('ios', { width: 402, height: 874 })).toBe(402);
     expect(launchSplashIconSize('ios', { width: 375, height: 667 })).toBe(375);
-    // Android draws it at expo-splash-screen's default image width, which holds
-    // only while app.json names none.
+    // Android draws it at the image width the plugin is given (its own
+    // default is 100 dp; SDK 55 drew the old android.splash key at 200).
+    expect(nativeSplash('android').imageWidth).toBe(ANDROID_SPLASH_ICON_DP);
     expect(launchSplashIconSize('android', { width: 411, height: 923 })).toBe(ANDROID_SPLASH_ICON_DP);
-    expect(JSON.stringify(appJson)).not.toContain('imageWidth');
   });
 
   it('ships a light and a dark clip, each small enough to add little to an update', () => {

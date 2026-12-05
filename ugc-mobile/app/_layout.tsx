@@ -2,11 +2,11 @@
 // bundle requires ships inside the app binary.
 import { BricolageGrotesque_700Bold } from '@expo-google-fonts/bricolage-grotesque/700Bold';
 import { BricolageGrotesque_800ExtraBold } from '@expo-google-fonts/bricolage-grotesque/800ExtraBold';
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, ThemeProvider } from '@/lib/navigation-hooks';
 import { QueryClient, QueryClientProvider, focusManager, useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { useFonts } from 'expo-font';
-import { AppMetricsRoot } from 'expo-observe';
+import { ObserveRoot } from 'expo-observe';
 import { Stack, router, usePathname, type ErrorBoundaryProps } from 'expo-router';
 import { LucideProvider } from 'lucide-react-native';
 import * as SplashScreen from 'expo-splash-screen';
@@ -34,6 +34,7 @@ import { RecipeUnlockedNotice } from '@/components/recipe-unlocked-notice';
 import { menuArrivalAnimation, noteRootScreenShown } from '@/lib/menu-screen-arrival';
 import { nativeMenuTouchGuardProps } from '@/lib/native-menu-shield';
 import { SideInsetsProvider } from '@/lib/side-insets-provider';
+import { WindowControlsSafeArea } from '@/lib/window-controls-provider';
 import { createSideMenuStore, SideMenuHostContext } from '@/lib/side-menu-host';
 import { SignOutOverlay } from '@/components/sign-out-overlay';
 import { RootSideMenu } from '@/components/workspace-side-menu';
@@ -280,7 +281,7 @@ function RootLayout() {
   return <RootLayoutNav />;
 }
 
-export default AppMetricsRoot.wrap(RootLayout);
+export default ObserveRoot.wrap(RootLayout);
 
 function RootLayoutNav() {
   const reducedMotion = useReducedMotion();
@@ -350,8 +351,11 @@ function RootLayoutNav() {
           <MediaDiagnosticsCoordinator />
           <SaverNoticeSync />
           <SafeAreaProvider>
+            <WindowControlsSafeArea>
             {/* The window's side insets for every screen, sheet and overlay
-                below (W8, lib/side-insets-context.ts). */}
+                below (W8, lib/side-insets-context.ts). The top above them is
+                clear of iPadOS 26's window controls while they show
+                (lib/window-controls-safe-area.ts). */}
             <SideInsetsProvider>
             <ThemeProvider value={navigationThemeFor(theme)}>
               <GestureHandlerRootView
@@ -479,8 +483,12 @@ function RootLayoutNav() {
                        the composer's media reorder runs on — one pan frame in,
                        the drag was terminated and the screen popped. Off here so
                        a card can be dragged right; the edge swipe stays live, so
-                       the screen keeps the way out Modality asks for. Any other
-                       screen that grows a horizontal drag needs the same line. */
+                       the screen keeps the way out Modality asks for. Another
+                       screen that keeps the window and grows a horizontal drag
+                       needs the same line; one that stands beside the rail is
+                       listed in `ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS` instead
+                       (`lib/app-shell-layout.ts`), since beside it the edge
+                       swipe begins under the rail and the navigator moves it. */
                     fullScreenGestureEnabled: false,
                     presentation: 'card',
                     animation: reducedMotion ? 'none' : 'simple_push',
@@ -552,9 +560,11 @@ function RootLayoutNav() {
                 <Stack.Screen name="delete-account" options={{ title: 'Delete Account' }} />
                 {/* A message is pulled right to reply to it, as in a chat
                     app: the full-screen back pan would take that drag (see
-                    post/new above), so only the edge swipe goes back here.
-                    Help & Support holds the chat, Updates and Roadmap. */}
-                <Stack.Screen name="support" options={{ title: 'Help & Support', fullScreenGestureEnabled: false }} />
+                    post/new above), so only the edge swipe goes back here:
+                    the navigator holds it to that, beside the rail too, from
+                    `ROOT_ROUTES_WITH_OWN_HORIZONTAL_DRAGS`. Help & Support
+                    holds the chat, Updates and Roadmap. */}
+                <Stack.Screen name="support" options={{ title: 'Help & Support' }} />
                 <Stack.Screen name="ai-data-sharing" options={{ title: 'AI Data Sharing' }} />
                 <Stack.Screen name="blocked-users" options={{ title: 'Blocked Users' }} />
                 </ShellStack>
@@ -598,6 +608,7 @@ function RootLayoutNav() {
               </GestureHandlerRootView>
             </ThemeProvider>
             </SideInsetsProvider>
+            </WindowControlsSafeArea>
           </SafeAreaProvider>
           {/* Last, and a sibling of the app rather than inside it, so it is
               drawn above everything, StartupCoordinator's cover included: the

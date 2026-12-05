@@ -178,7 +178,7 @@ export function FeedCardShell({
         accessibilityLabel={openAccessibilityLabel}
         disabled={!onOpen}
         onPress={open}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       />
       <View
         style={{

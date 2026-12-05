@@ -7,7 +7,7 @@ import { type VideoPlayer, type VideoPlayerStatus } from 'expo-video';
 import { useViewerVideoPlayer } from '@/lib/use-viewer-video-player';
 import { useReelBackdrop } from '@/lib/reel-backdrop';
 import { AudioLines, ImageOff, Play, Volume2, VolumeX } from 'lucide-react-native';
-import { useIsFocused, useRoute } from '@react-navigation/native';
+import { useIsFocused, useRoute } from '@/lib/navigation-hooks';
 import { createContext, memo, useContext, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import { AccessibilityInfo, ActivityIndicator, Animated, AppState, Easing, FlatList, Linking, Platform, Pressable, Share, Text, useWindowDimensions, View, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
@@ -91,7 +91,7 @@ import {
   type ImmersivePreviewItem,
 } from '@/lib/immersive-preview-view-model';
 import { itemsWithoutBlockedRemixCredits } from '@/lib/remix-credit/remix-credit';
-import { createLeavesMediaReport, leavesMediaPage, viewerNativeBackOptions, viewerNativeBarSoundOptions } from '@/lib/viewer-native-back';
+import { createLeavesMediaReport, leavesMediaPage, reelUsesNativeBar, viewerNativeBackOptions, viewerNativeBarSoundOptions } from '@/lib/viewer-native-back';
 import { createReelHandoffPage, useReelChromePage, type ReelHandoffPage } from '@/lib/reel-chrome-page';
 import { compactReelChromeLayout, reelChromeLayoutFor, type ReelChromeLayout } from '@/lib/reel-chrome-layout';
 import { reelPanelLayout, reelStageSides } from '@/lib/reel-panel-layout';
@@ -934,7 +934,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
     reducedMotion,
     fromTile: true,
   });
-  const barBack = nativeBack && !flownBack;
+  const barBack = reelUsesNativeBar({ nativeBack, flownBack, besidePanel: Boolean(detailsPanel) });
   const leaveReel = useLeaveReel();
   const zoom = useMediaZoomStage({
     screen: reelScreen,
@@ -2029,9 +2029,11 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           gestureEnabled: !detailsOpenForActive,
           fullScreenGestureEnabled: false,
           // iOS: Back and Mute are the navigation bar's own items, so Back pops
-          // at once (lib/viewer-native-back.ts). With `IOS_BACK_FLIES_PICTURE`
-          // on, a picture out of a tile has the reel's own Back instead (`flownBack`).
-          ...(nativeBack && flownBack ? { headerShown: false } : null),
+          // at once (lib/viewer-native-back.ts). Beside the Details panel, and
+          // with `IOS_BACK_FLIES_PICTURE` on for a picture out of a tile
+          // (`flownBack`), the reel has its own instead: said outright, since a
+          // bar set up before the window widened would otherwise stay.
+          ...(nativeBack && !barBack ? { headerShown: false } : null),
           ...(barBack ? viewerNativeBackOptions({
             // Gone as a close begins: UIKit drew the bar black over the top of
             // the shrinking reel.

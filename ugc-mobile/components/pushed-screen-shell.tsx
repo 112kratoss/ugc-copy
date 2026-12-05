@@ -1,7 +1,6 @@
-import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
-import { getHeaderTitle, Header, HeaderBackButton } from '@react-navigation/elements';
-import type { NativeStackHeaderProps } from '@react-navigation/native-stack';
-import { router, Stack, useNavigationContainerRef } from 'expo-router';
+import { router, Stack, useNavigationContainerRef, type NativeStackHeaderProps } from 'expo-router';
+import type { BottomTabBarProps } from 'expo-router/js-tabs';
+import { getHeaderTitle, Header, HeaderBackButton } from 'expo-router/react-navigation';
 import { useContext, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,6 +9,7 @@ import { MagicTabBar } from '@/components/magic-tab-bar';
 import { AppShellContext } from '@/lib/app-shell-context';
 import {
   rootRailState,
+  rootRouteBackSwipe,
   rootRouteStandsBeside,
   tabRouteCoversNavigation,
   tabRouteHref,
@@ -49,24 +49,34 @@ const POP_HOLD_FALLBACK_MS = 700;
 type StackProps = ComponentProps<typeof Stack>;
 type ScreenLayout = NonNullable<StackProps['screenLayout']>;
 
+/** The iOS version's major number, or null off iOS (`rootRouteBackSwipe`). */
+function iosMajorVersion(): number | null {
+  if (Platform.OS !== 'ios') return null;
+  const major = parseInt(String(Platform.Version), 10);
+  return Number.isFinite(major) ? major : null;
+}
+
 /**
  * The root navigator: expo-router's `Stack`, with each pushed screen laid out
- * beside the rail or the sidebar where the window has one. Drawn inside
- * `WindowShellProvider`, whose shell it reads.
+ * beside the rail or the sidebar where the window has one, and its back swipe
+ * begun in the room there rather than under the rail (`rootRouteBackSwipe`).
+ * Drawn inside `WindowShellProvider`, whose shell it reads.
  */
 export function ShellStack({ screenOptions, screenLayout, ...props }: StackProps) {
   const shell = useContext(WindowShellContext);
+  const iosMajor = iosMajorVersion();
   const layout: ScreenLayout = (args) => (
     <BesideScreenFrame route={args.route.name}>{screenLayout ? screenLayout(args) : args.children}</BesideScreenFrame>
   );
   const options: StackProps['screenOptions'] = (args) => {
     const base = typeof screenOptions === 'function' ? screenOptions(args) : (screenOptions ?? {});
+    const swipe = rootRouteBackSwipe(shell, args.route.name, iosMajor);
     // The native header spans the window, under the rail: beside it the
     // screen gets a header drawn in the room. A screen without a header keeps
     // none (`headerShown: false` outranks `header`).
     return shell && rootRouteStandsBeside(shell, args.route.name, presentsSheets())
-      ? { ...base, header: renderBesideHeader }
-      : base;
+      ? { ...base, ...swipe, header: renderBesideHeader }
+      : { ...base, ...swipe };
   };
   return <Stack {...props} screenLayout={layout} screenOptions={options} />;
 }
@@ -98,10 +108,10 @@ function renderBesideHeader(props: NativeStackHeaderProps) {
 
 /**
  * A pushed screen's header beside the rail or the sidebar: the navigator's
- * own JS header (`@react-navigation/elements`, which native-stack draws on the
- * web), with the screen's title, tint, title style and buttons, laid out in
- * the room. Its back button goes back as the native one does, through the
- * screen's leave guards.
+ * own JS header (Expo Router's React Navigation elements, which native-stack
+ * draws on the web), with the screen's title, tint, title style and buttons,
+ * laid out in the room. Its back button goes back as the native one does,
+ * through the screen's leave guards.
  *
  * Only those options are forwarded: `headerBackground`, `headerTransparent`,
  * `headerLargeTitle`, `headerSearchBarOptions` and `headerBackVisible` are
@@ -251,17 +261,6 @@ function goToTab(name: string) {
 }
 
 /**
- * What the tab bar asks of its navigator, for the rail drawn over a pushed
- * screen: a tab is pressed by leaving the pushed screens for it. Nothing
- * listens for its presses there.
- */
-const pushedScreenTabs = {
-  emit: () => ({ defaultPrevented: false }),
-  navigate: goToTab,
-  jumpTo: goToTab,
-} as unknown as BottomTabBarProps['navigation'];
-
-/**
  * The rail or the sidebar over the root navigator, beside a pushed screen
  * (`rootRailState`). It is the tab bar itself (`MagicTabBar`), with the tabs'
  * own state, so it draws what the tabs' own rail draws under it, in the same
@@ -276,7 +275,6 @@ const pushedScreenTabs = {
  */
 export function PushedScreenRail() {
   const shell = useContext(WindowShellContext);
-  const insets = useSafeAreaInsets();
   const stack = useRootStack();
   const computed: RootRailState = shell ? rootRailState(shell, stack.routes, stack.index, presentsSheets()) : 'hidden';
   const focused = stack.routes[stack.index];
@@ -326,13 +324,7 @@ export function PushedScreenRail() {
       style={[StyleSheet.absoluteFill, !seen && styles.unseen]}
     >
       <AppShellContext.Provider value={shell}>
-        <MagicTabBar
-          state={tabsState}
-          navigation={pushedScreenTabs}
-          descriptors={{}}
-          insets={insets}
-          hidden={state === 'hidden'}
-        />
+        <MagicTabBar state={tabsState} leaveForTab={goToTab} hidden={state === 'hidden'} />
       </AppShellContext.Provider>
     </View>
   );

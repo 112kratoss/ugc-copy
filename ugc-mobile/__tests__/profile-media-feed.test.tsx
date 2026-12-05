@@ -132,7 +132,7 @@ vi.mock('expo-router', () => ({
   useLocalSearchParams: () => routerState.params,
 }));
 
-vi.mock('@react-navigation/native', () => ({ useIsFocused: () => navigationState.focused }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => navigationState.focused }));
 
 vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: undefined }),

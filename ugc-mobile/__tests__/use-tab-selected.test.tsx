@@ -1,26 +1,36 @@
 (global as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-import {
-  BaseNavigationContainer,
-  createNavigationContainerRef,
-  createNavigatorFactory,
-  useIsFocused,
-  useNavigationBuilder,
-  type ParamListBase,
-} from '@react-navigation/core';
-import { StackRouter, TabRouter } from '@react-navigation/routers';
 import React from 'react';
 import renderer from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-// `@react-navigation/native` hands on these hooks from the core, which imports
-// nothing of React Native, so the hook is read here against real routers.
-vi.mock('@react-navigation/native', async () => {
-  const core = await vi.importActual<typeof import('@react-navigation/core')>('@react-navigation/core');
-  return { useRoute: core.useRoute, useNavigationState: core.useNavigationState };
+import { routerCore } from './fixtures/router-core';
+
+// The hook reads Expo Router 58's React Navigation core, whose contexts its
+// navigators provide: here the installed router's own core and routers, loaded
+// in Node (`fixtures/router-core.ts`).
+vi.mock('@/lib/navigation-hooks', async () => {
+  const { routerCore: core } = await import('./fixtures/router-core');
+  return { useRoute: core().useRoute };
+});
+vi.mock('expo-router/react-navigation', async () => {
+  const { routerCore: core } = await import('./fixtures/router-core');
+  return { useNavigationState: core().useNavigationState };
 });
 
 import { useTabSelected } from '../lib/use-tab-selected';
+
+const {
+  BaseNavigationContainer,
+  createNavigationContainerRef,
+  createNavigatorFactory,
+  RemovalPreventionProvider,
+  RoutingQueueProvider,
+  StackRouter,
+  TabRouter,
+  useIsFocused,
+  useNavigationBuilder,
+} = routerCore();
 
 type NavigatorProps = { children: React.ReactNode; initialRouteName?: string };
 
@@ -67,23 +77,55 @@ function TabsScreen() {
   );
 }
 
+const SEEDED_STATE = {
+  stale: false as const,
+  type: 'stack',
+  key: 'root-stack',
+  index: 0,
+  routeKeySeq: 1,
+  routeNames: ['(tabs)', 'post'],
+  routes: [{
+    key: '(tabs)-1',
+    name: '(tabs)',
+    state: {
+      stale: false as const,
+      type: 'tab',
+      key: 'tabs',
+      index: 0,
+      routeKeySeq: 2,
+      routeNames: ['index', 'showcase'],
+      routes: [{ key: 'index-1', name: 'index' }, { key: 'showcase-2', name: 'showcase' }],
+      history: [{ type: 'route' as const, key: 'index-1' }],
+    },
+  }],
+};
+
 describe('useTabSelected', () => {
   it("tells another tab chosen from a screen pushed over the tabs, which focus cannot", () => {
     // The app's shape: a root stack whose first screen holds the tabs, a post's
     // page pushed on that stack over them.
-    const navigation = createNavigationContainerRef<ParamListBase>();
+    const navigation = createNavigationContainerRef<Record<string, object | undefined>>();
     let tree: renderer.ReactTestRenderer | undefined;
     renderer.act(() => {
       tree = renderer.create(
-        <BaseNavigationContainer ref={navigation}>
-          <Stack.Navigator>
-            <Stack.Screen name="(tabs)" component={TabsScreen} />
-            <Stack.Screen name="post" component={PostPage} />
-          </Stack.Navigator>
-        </BaseNavigationContainer>,
+        <RoutingQueueProvider>
+          <RemovalPreventionProvider>
+            {/* Expo Router 58 seeds every mounted navigator's state before it draws them. */}
+            <BaseNavigationContainer ref={navigation} initialState={SEEDED_STATE}>
+              <Stack.Navigator>
+                <Stack.Screen name="(tabs)" component={TabsScreen} />
+                <Stack.Screen name="post" component={PostPage} />
+              </Stack.Navigator>
+            </BaseNavigationContainer>
+          </RemovalPreventionProvider>
+        </RoutingQueueProvider>,
       );
     });
     const now = () => ({ selected: home.selected.at(-1), focused: home.focused.at(-1) });
+    // A tab chosen, as the tab bar's press does: Expo Router 58's core no longer
+    // reads a nested screen from params (`navigate('(tabs)', { screen })`), its
+    // global state does, so the action goes to the tabs themselves.
+    const chooseTab = (name: string) => navigation.dispatch({ type: 'NAVIGATE', payload: { name }, target: 'tabs' });
     expect(now()).toEqual({ selected: true, focused: true });
 
     // A post's page opened from Home's feed: Home is out of focus, its tab still chosen.
@@ -93,7 +135,7 @@ describe('useTabSelected', () => {
     expect(now()).toEqual({ selected: true, focused: true });
 
     // Another tab chosen: out of focus, and its tab no longer chosen.
-    renderer.act(() => navigation.navigate('(tabs)', { screen: 'showcase' }));
+    renderer.act(() => chooseTab('showcase'));
     expect(now()).toEqual({ selected: false, focused: false });
     // A post's page pushed over that tab changes nothing for Home.
     renderer.act(() => navigation.navigate('post'));
@@ -101,7 +143,7 @@ describe('useTabSelected', () => {
     renderer.act(() => navigation.goBack());
 
     // Home's tab chosen again.
-    renderer.act(() => navigation.navigate('(tabs)', { screen: 'index' }));
+    renderer.act(() => chooseTab('index'));
     expect(now()).toEqual({ selected: true, focused: true });
 
     renderer.act(() => tree!.unmount());

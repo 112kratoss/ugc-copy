@@ -24,8 +24,8 @@ export function launchSplashGround(scheme: ColorScheme): string {
  * draws splash-icon.png's canvas — so the clip lands on the same pixels. iOS
  * lays the image out `contain` over the whole screen: as wide as the screen
  * (an iPhone 17 Pro measured 402 × 402 pt at y 236). Android 12's splash draws
- * it at expo-splash-screen's default image width, 200 dp (a Pixel 9a measured
- * 525 px at 420 dpi, centred at 540, 1212 of 1080 × 2424).
+ * it at the image width app.json gives expo-splash-screen's plugin, 200 dp (a
+ * Pixel 9a measured 525 px at 420 dpi, centred at 540, 1212 of 1080 × 2424).
  */
 export const ANDROID_SPLASH_ICON_DP = 200;
 

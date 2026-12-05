@@ -1,10 +1,10 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
 /**
- * `@react-navigation/native`'s entry does not resolve under vitest (its module build imports
- * files without extensions). Suites that care about leaving a screen mock it themselves; this
- * stands in for the rest: a screen that is in focus from its first render, and stays there until
- * a case takes it out with `screenFocus` (another screen pushed over it, then Back).
+ * A screen's focus, for a suite that mocks `@/lib/navigation-hooks` with these hooks (Expo
+ * Router's entry, which that module re-exports, does not load under vitest): a screen that is in
+ * focus from its first render, and stays there until a case takes it out with `screenFocus`
+ * (another screen pushed over it, then Back).
  */
 let focused = true;
 const listeners = new Set<() => void>();

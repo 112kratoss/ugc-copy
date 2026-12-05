@@ -20,6 +20,10 @@ const mocks = vi.hoisted(() => {
     focus: vi.fn(),
     reducedMotion: false,
     keyboardHeight: 0,
+    // Where the keys' top stands in the window, as iOS reports it (`screenY`); Android's tests leave it out.
+    keyboardTop: undefined as number | undefined,
+    os: 'android',
+    window: { width: 411, height: 923 },
   };
 });
 
@@ -53,9 +57,15 @@ vi.mock('react-native', () => {
     Easing: { out: (curve: unknown) => curve, cubic: 'cubic' },
     Keyboard: {
       isVisible: () => mocks.keyboardHeight > 0,
-      metrics: () => (mocks.keyboardHeight > 0 ? { height: mocks.keyboardHeight } : undefined),
+      metrics: () => (mocks.keyboardHeight > 0
+        ? { height: mocks.keyboardHeight, ...(mocks.keyboardTop === undefined ? {} : { screenY: mocks.keyboardTop }) }
+        : undefined),
     },
-    Platform: { OS: 'android' },
+    Platform: {
+      get OS() {
+        return mocks.os;
+      },
+    },
     Pressable: ({ children, style, ...props }: MockProps) => React.createElement('pressable', {
       ...props,
       style: typeof style === 'function' ? (style as (state: { pressed: boolean }) => unknown)({ pressed: false }) : style,
@@ -64,7 +74,7 @@ vi.mock('react-native', () => {
     StyleSheet: { absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } },
     Text: host('text'),
     View: host('view'),
-    useWindowDimensions: () => ({ width: 411, height: 923, scale: 2.625, fontScale: 1 }),
+    useWindowDimensions: () => ({ ...mocks.window, scale: 2.625, fontScale: 1 }),
   };
 });
 
@@ -117,7 +127,7 @@ const anchor = { x: 355, y: 300, width: 48, height: 48 };
 /** What a device answers when a view is measured: the layer fills the window, the panel is 248 x 260. */
 const measurable = {
   createNodeMock: () => ({
-    measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 0, 411, 923),
+    measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 0, mocks.window.width, mocks.window.height),
     measure: (callback: (x: number, y: number, width: number, height: number) => void) => callback(0, 0, 248, 260),
   }),
 };
@@ -167,6 +177,9 @@ beforeEach(() => {
   mocks.focus.mockClear();
   mocks.reducedMotion = false;
   mocks.keyboardHeight = 0;
+  mocks.keyboardTop = undefined;
+  mocks.os = 'android';
+  mocks.window = { width: 411, height: 923 };
 });
 
 describe("Android's menu", () => {
@@ -320,5 +333,31 @@ describe("Android's menu", () => {
     // Android reports the keys' height from the top of the navigation bar.
     mocks.keyboardHeight = 300;
     expect(panelStyle(render(menu(), measurable)).maxHeight).toBe(923 - (24 + 300) - margin - (55 + margin));
+  });
+});
+
+describe("the menu over iOS's keys", () => {
+  // iOS reports the keys' whole height, and their top in the window's coordinates. An iPad window
+  // that stops above the screen's bottom (Stage Manager, iPadOS 26's windows) is covered by less of
+  // them or by none, and the menu keeps clear of the part over the window, as the shared listener
+  // does (`keyboardOverlapOfWindow`, `lib/keyboard.ts`; REVIEW-1039-DELTA, note 6). It took the whole
+  // height, and shrank to fit above keys that covered nothing.
+  it('stays out from under the part of the keys that covers the window', () => {
+    mocks.os = 'ios';
+    const margin = appTheme.spacing.compact;
+    // An iPhone: the window is the screen, and the keys' whole height covers it, from its edge.
+    mocks.keyboardHeight = 336;
+    mocks.keyboardTop = 923 - 336;
+    expect(panelStyle(render(menu(), measurable)).maxHeight).toBe(923 - 336 - margin - (55 + margin));
+
+    // An iPad window 642 pt tall whose foot the keys reach 42 pt into.
+    mocks.window = { width: 780, height: 642 };
+    mocks.keyboardHeight = 379;
+    mocks.keyboardTop = 600;
+    expect(panelStyle(render(menu(), measurable)).maxHeight).toBe(642 - 42 - margin - (55 + margin));
+
+    // One that ends above the keys: only the safe area's foot is kept clear.
+    mocks.keyboardTop = 700;
+    expect(panelStyle(render(menu(), measurable)).maxHeight).toBe(642 - 24 - margin - (55 + margin));
   });
 });

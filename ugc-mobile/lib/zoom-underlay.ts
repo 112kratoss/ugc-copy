@@ -2,6 +2,8 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import { makeMutable } from 'react-native-reanimated';
 
+import { listenForRouteRemoval } from './route-removal';
+
 /**
  * Whether the tab screen under an open reel is hidden: 1 from the moment the
  * reel has been uncovered and settled until a close begins.
@@ -95,17 +97,23 @@ export function useZoomReelClosing(): boolean {
   return useSyncExternalStore(subscribeReelClosing, () => reelClosing);
 }
 
-/** The events of a reel's own route that its stage follows (`useMediaZoomStage`). */
+/**
+ * The events of a reel's own route that its stage follows (`useMediaZoomStage`).
+ * Its removal is heard as `removed` (`lib/route-removal.ts`): Expo Router 58 has
+ * no `beforeRemove`.
+ */
 export interface ZoomReelRoute {
-  addListener(event: 'beforeRemove' | 'focus' | 'blur', listener: () => void): () => void;
+  addListener(event: 'removed' | 'focus' | 'blur', listener: () => void): () => void;
 }
 
 /**
  * The reel's route, for the screen beneath it and the rail beside it:
  * - A reel that goes without closing (replaced after its post is deleted, a
  *   deep link, a reset of the stack) must not leave the screen beneath it
- *   hidden: that screen is drawn again before the reel starts to come off it,
- *   and the reel's close has begun.
+ *   hidden: that screen is drawn again, and the reel's close has begun, in the
+ *   commit that removes the reel. Expo Router 58 says so only then
+ *   (`lib/route-removal.ts`); a reel that replaces it clears the flag again in
+ *   its own mount effect, which runs after that (`media-zoom.tsx`).
  * - A reel that comes back into view, the creator's page pushed over it popped,
  *   is not closing, whatever a later reel's close left set: reel A, its
  *   creator, reel B, close B, Back drew the rail over reel A (review of #1035,
@@ -118,7 +126,7 @@ export interface ZoomReelRoute {
 export function useZoomReelRoute(navigation: ZoomReelRoute) {
   useEffect(() => {
     let hiddenWhenCovered = false;
-    const offRemove = navigation.addListener('beforeRemove', () => {
+    const offRemove = listenForRouteRemoval(navigation, () => {
       setZoomUnderlayHidden(false);
       setZoomReelClosing(true);
     });

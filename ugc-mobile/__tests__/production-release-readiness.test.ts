@@ -1,4 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -8,6 +10,7 @@ import {
   verifyEasStoreBuild,
 } from '../scripts/verify-eas-store-build.mjs';
 import { findBundledEnvProblems } from '../scripts/verify-bundled-client-env.mjs';
+import { nativeChangesUnderShippedVersion } from '../scripts/verify-store-version.mjs';
 import { getMissingProductionClientEnv } from '../app.config';
 
 const mobileRoot = path.resolve(__dirname, '..');
@@ -18,15 +21,92 @@ function read(relativePath: string) {
 }
 
 describe('mobile production release contracts', () => {
-  it('keeps every mobile release manifest aligned to version 0.1.10', () => {
+  it('keeps every mobile release manifest aligned to version 0.1.11', () => {
     const appJson = JSON.parse(read('ugc-mobile/app.json'));
     const packageJson = JSON.parse(read('ugc-mobile/package.json'));
     const packageLock = JSON.parse(read('ugc-mobile/package-lock.json'));
 
-    expect(appJson.expo.version).toBe('0.1.10');
+    expect(appJson.expo.version).toBe('0.1.11');
     expect(packageJson.version).toBe(appJson.expo.version);
     expect(packageLock.version).toBe(appJson.expo.version);
     expect(packageLock.packages[''].version).toBe(appJson.expo.version);
+  });
+
+  // REVIEW-1039, finding 3: the workflow builds whatever version app.json names, and the pins in
+  // `ios-ipad-native.test.ts` and `android-large-screen-activity.test.ts` hold from 0.1.11 only.
+  it('refuses a store build that carries a native change under a version already in users\' hands', () => {
+    const workflow = read('.github/workflows/mobile-store-release.yml');
+    const authorize = workflow.slice(workflow.indexOf('  authorize:'), workflow.indexOf('  validate:'));
+    const versionRead = authorize.indexOf('test "$app_version" = ');
+    const check = authorize.indexOf('node ugc-mobile/scripts/verify-store-version.mjs');
+    expect(versionRead).toBeGreaterThan(-1);
+    expect(check).toBeGreaterThan(versionRead);
+    expect(check).toBeLessThan(authorize.indexOf('successful_runs='));
+
+    const shippedAt = (version: string) => ({
+      ios: { appVersion: version, buildNumber: 63 },
+      android: { appVersion: version, buildNumber: 82 },
+    });
+    const large = { ios: { supportsTablet: true }, plugins: ['./plugins/withAndroidLargeScreenActivity'] };
+    // Main's tree, the iPhone app without the activity: what 0.1.10 was built from.
+    expect(nativeChangesUnderShippedVersion({ version: '0.1.10', ios: { supportsTablet: false }, plugins: [] }, shippedAt('0.1.10'))).toEqual([]);
+    // Both changes under 0.1.10, which phones run without them.
+    expect(nativeChangesUnderShippedVersion({ version: '0.1.10', ...large }, shippedAt('0.1.10'))).toEqual([
+      expect.stringMatching(/^ios: app\.json carries the native iPad app .* at 0\.1\.10, .* build 63\b/),
+      expect.stringMatching(/^android: app\.json carries Android's large-screen activity .* at 0\.1\.10, .* build 82\b/),
+    ]);
+    // Bumped to 0.1.11, and once 0.1.11 is the version in users' hands, built with both.
+    expect(nativeChangesUnderShippedVersion({ version: '0.1.11', ...large }, shippedAt('0.1.10'))).toEqual([]);
+    expect(nativeChangesUnderShippedVersion({ version: '0.1.11', ...large }, shippedAt('0.1.11'))).toEqual([]);
+
+    // This tree, started as the workflow starts it: both changes, at 0.1.11 (pinned in the first case,
+    // since the plan's Track D bump) while ota-targets.json still records 0.1.10, so there is nothing
+    // to refuse: `status` 0 and `stderr` ''. A pass and a skip read the same here, and the next case
+    // keeps the script's start covered on a refused tree of its own.
+    const run = spawnSync(process.execPath, ['ugc-mobile/scripts/verify-store-version.mjs'], { cwd: repoRoot, encoding: 'utf8' });
+    expect(run.status).toBe(0);
+    expect(run.stderr).toBe('');
+  });
+
+  // REVIEW-1039-DELTA, note 5: the script checks only when it is the program Node runs, which it
+  // told by comparing the path it was started by with its own URL. Node gives a module its real
+  // path, so started through a link (a checkout under a linked folder, as macOS's /tmp is) the two
+  // differed, nothing was checked, and it ended 0: a pass.
+  //
+  // Only a refusal tells a run from a skip, so the script runs here in a tree of its own that it
+  // refuses, whatever version this tree has. It reads the tree it stands in: a copy of it, in a
+  // folder with an app.json carrying both native changes at the version the targets record. Its
+  // targets' build numbers (901, 902) are none of the repository's, so the refusal names which tree
+  // was read (the check of the fixes, left over 2: on the repository's own tree, from the bump on, a
+  // run and a skip both end 0 with nothing said).
+  it('checks the tree when it is started through a link', () => {
+    const tree = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'store-version-'));
+    try {
+      const script = path.join(tree, 'scripts', 'verify-store-version.mjs');
+      fs.mkdirSync(path.dirname(script));
+      fs.copyFileSync(path.join(mobileRoot, 'scripts', 'verify-store-version.mjs'), script);
+      fs.writeFileSync(path.join(tree, 'app.json'), JSON.stringify({
+        expo: { version: '0.1.10', ios: { supportsTablet: true }, plugins: ['./plugins/withAndroidLargeScreenActivity'] },
+      }));
+      fs.writeFileSync(path.join(tree, 'ota-targets.json'), JSON.stringify({
+        targets: { ios: { appVersion: '0.1.10', buildNumber: 901 }, android: { appVersion: '0.1.10', buildNumber: 902 } },
+      }));
+      const links = path.join(tree, 'links');
+      fs.mkdirSync(links);
+      fs.symlinkSync(script, path.join(links, 'verify-store-version.mjs'));
+      fs.symlinkSync(path.dirname(script), path.join(links, 'scripts'), 'dir');
+      for (const started of [
+        script, // its own path, as the workflow starts it
+        path.join(links, 'verify-store-version.mjs'), // a linked file
+        path.join(links, 'scripts', 'verify-store-version.mjs'), // a linked folder
+      ]) {
+        const run = spawnSync(process.execPath, [started], { cwd: links, encoding: 'utf8' });
+        expect(run.status, started).toBe(1);
+        expect(run.stderr, started).toMatch(/^ios: .* at 0\.1\.10, .* build 901\b.*\nandroid: .* at 0\.1\.10, .* build 902\b.*\n$/);
+      }
+    } finally {
+      fs.rmSync(tree, { recursive: true, force: true });
+    }
   });
 
   it('uses store-native crash reporting without requiring Sentry configuration', () => {
@@ -61,6 +141,12 @@ describe('mobile production release contracts', () => {
     );
     expect(easJson.cli.version).toBe('21.2.0');
     expect(easJson.cli.requireCommit).toBe(true);
+    // Every iOS build runs on an image chosen here, Xcode 27.2 as on the dev
+    // Mac, not the one the SDK's alias points at (Xcode 27.1 for sdk-58).
+    // eas-cli 21.2.0's eas.json schema takes any image name; EAS checks it.
+    for (const profile of ['development', 'preview', 'production']) {
+      expect(easJson.build[profile].ios?.image, profile).toBe('macos-tahoe-26.6-xcode-27.2');
+    }
     expect(easJson.build.production.env.MAGICBOOKLET_INCLUDE_DEV_CLIENT).toBe('false');
     // The source build of ReactAndroid for four ABIs overran the EAS free plan's
     // 45-minute limit (build 68 was cancelled in the last native step on
@@ -145,7 +231,7 @@ describe('mobile production release contracts', () => {
     expect(workflow).toContain('actions/workflows/production-release.yml/runs?head_sha=');
     expect(workflow).toContain('/api/app-version?release=${EXPECTED_SHA}');
     expect(workflow.match(/body\.buildId !== process\.env\.EXPECTED_SHA/g)).toHaveLength(2);
-    expect(workflow).toContain('test "$app_version" = "0.1.10"');
+    expect(workflow).toContain('test "$app_version" = "0.1.11"');
     expect(workflow).toContain('verify-eas-store-build.mjs');
     expect(workflow).toContain('EXPECTED_APP_VERSION');
     expect(workflow).toContain('TESTFLIGHT_INTERNAL_GROUP: ${{ vars.TESTFLIGHT_INTERNAL_GROUP }}');

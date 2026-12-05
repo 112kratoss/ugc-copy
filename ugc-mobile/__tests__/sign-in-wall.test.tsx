@@ -22,18 +22,23 @@ const linking = vi.hoisted(() => ({
   openURL: vi.fn(async (_url: string) => undefined),
 }));
 
-/** The screen's exits (Close, a swipe down, Android's back) arrive as beforeRemove. */
+/**
+ * The screen's exits (Close, a swipe down, Android's back) arrive as `removed` (lib/route-removal.ts).
+ * Listeners are kept by event name, so a screen that listened for another one (`beforeRemove`,
+ * which Expo Router 58 never sends) hears no exit here either (REVIEW-1039, finding 9).
+ */
 const navigationState = vi.hoisted(() => {
-  const state = {
-    listeners: [] as Array<() => void>,
-    addListener: (_event: string, listener: () => void) => {
-      state.listeners.push(listener);
+  const listeners = new Map<string, Array<() => void>>();
+  return {
+    listeners,
+    addListener: (event: string, listener: () => void) => {
+      listeners.set(event, [...(listeners.get(event) ?? []), listener]);
       return () => {
-        state.listeners = state.listeners.filter((entry) => entry !== listener);
+        listeners.set(event, (listeners.get(event) ?? []).filter((entry) => entry !== listener));
       };
     },
+    emit: (event: string) => (listeners.get(event) ?? []).forEach((listener) => listener()),
   };
-  return state;
 });
 
 const paramsState = vi.hoisted(() => ({ params: {} as Record<string, string> }));
@@ -73,7 +78,7 @@ vi.mock('expo-router', () => ({
 }));
 
 // The screen reads its params from the route itself (auth-screen-return-to.test.tsx says why).
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   useIsFocused: () => true,
   useRoute: () => ({ key: 'auth-1', name: 'auth', params: paramsState.params }),
 }));
@@ -307,7 +312,7 @@ describe('which sign-in the route opens on (owner, 2026-11-08: one full-screen p
     authState.signInWithGoogle.mockReset();
     authState.signInWithGoogle.mockResolvedValue(undefined);
     analytics.trackOnboardingEvent.mockClear();
-    navigationState.listeners = [];
+    navigationState.listeners.clear();
   });
 
   it('draws the wall, the headline and the three ways in for a plain "Sign in"', () => {
@@ -344,7 +349,7 @@ describe('which sign-in the route opens on (owner, 2026-11-08: one full-screen p
     return layer.props.pointerEvents === 'auto';
   };
   const leave = () => renderer.act(() => {
-    navigationState.listeners.forEach((listener) => listener());
+    navigationState.emit('removed');
   });
   const events = () => analytics.trackOnboardingEvent.mock.calls.map((call) => call[1]);
   async function typeAndSignIn(tree: renderer.ReactTestRenderer) {
@@ -696,7 +701,7 @@ describe('the creator setup, asked before the page moves on (owner video, 2026-1
     paramsState.params = { returnTo: '/post/post-1' };
     authState.signInWithGoogle.mockReset();
     authState.signInWithGoogle.mockResolvedValue(undefined);
-    navigationState.listeners = [];
+    navigationState.listeners.clear();
     queryCache.setQueryData.mockClear();
     clearCreatorSetupAnswers();
     markWelcomeReturn(null);
@@ -881,7 +886,7 @@ describe('the creator setup, asked before the page moves on (owner video, 2026-1
     await pressGoogle(tree);
     // A forced update, say, replaced the page meanwhile.
     renderer.act(() => {
-      navigationState.listeners.forEach((listener) => listener());
+      navigationState.emit('removed');
     });
     await renderer.act(async () => answer(welcome()));
     expect(router.dismissTo).not.toHaveBeenCalled();

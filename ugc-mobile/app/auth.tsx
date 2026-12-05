@@ -1,4 +1,4 @@
-import { useRoute } from '@react-navigation/native';
+import { useRoute } from '@/lib/navigation-hooks';
 import { useEffect, useState } from 'react';
 
 import { SignInWall } from '@/components/sign-in-wall';

@@ -149,6 +149,13 @@ vi.mock('expo-router', () => ({
   router: routerState,
 }));
 
+// The publish card beside a result runs while the screen is in focus (`useFocusEffect`); cases
+// move the focus with `screenFocus`.
+vi.mock('@/lib/navigation-hooks', async () => {
+  const focus = await import('./mocks/screen-focus');
+  return { useFocusEffect: focus.useFocusEffect, useIsFocused: focus.useIsFocused };
+});
+
 vi.mock('expo-haptics', () => ({
   notificationAsync: vi.fn(() => Promise.resolve()),
   NotificationFeedbackType: {
@@ -355,7 +362,7 @@ import { KeyboardAvoidingArea } from '../components/keyboard-aware';
 import { createResultMediaHeight, createResultMediaHeightOverCard } from '../lib/create-pane-layout';
 import { startCreationCardDraft } from '../lib/creation-publish-card';
 import { PostVisibilitySheet } from '../components/post-visibility-sheet';
-import { screenFocus } from './mocks/react-navigation-native';
+import { screenFocus } from './mocks/screen-focus';
 import { buildPublishGenerationPostPayload } from '../lib/post-new-view-model';
 import type { GenerationListItem } from '../lib/types';
 import { readableColumnInset } from '../lib/readable-column';

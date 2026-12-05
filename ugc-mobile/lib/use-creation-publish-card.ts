@@ -1,4 +1,3 @@
-import { useFocusEffect } from '@react-navigation/native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -26,6 +25,7 @@ import {
   type CreationCardRecipe,
 } from '@/lib/creation-publish-card';
 import { describeUncopiedCreationInputs } from '@/lib/creation-recipe/creation-recipe';
+import { useFocusEffect } from '@/lib/navigation-hooks';
 import {
   clearPersistedPostComposerDraft,
   getPostComposerDraftStorageId,

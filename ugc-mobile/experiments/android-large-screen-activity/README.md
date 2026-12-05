@@ -1,6 +1,12 @@
+> **Graduated on 2026-12-03** on `mobile/expo-sdk-58` (Track C3 of `archive/foldables-and-tablets-2026-12-01/production-plan-2026-12-02.md` in the parent folder), for store build 0.1.11 on both platforms. The plugin is `plugins/withAndroidLargeScreenActivity.js`, named in `app.json`; the text patch is `patches/react-native+0.88.1+001+density-change-text.patch`, applied by `postinstall` after `react-native+0.88.1.patch`. The copies that lived here are gone, so "Apply and reverse" and "How to apply" below are history, and "How to check before shipping" is C4's list.
+>
+> - **The patch was re-cut for React Native 0.88.1.** #57084 (both text caches keyed by density) is in React Native since 0.87, so `TextMeasureCache.h` and Android's `TextLayoutManager.cpp` are no longer patched. What remains is #59049's three source hunks (`ParagraphShadowNode.cpp`, `TextLayoutManagerExtended.h`, `FabricMountingManager.cpp`), the same as upstream's with `fixTextLayoutOnPixelDensityChange` taken as on. 0.88.1 has no such flag.
+> - **The plugin needed no change.** SDK 58's prebuilt `MainActivity.kt` is byte for byte SDK 55's; its manifest's `configChanges` gained `assetsPaths`, which the plugin keeps.
+> - **Compiled and run in C4 (2026-12-03), for arm64 only.** C4's dev client at `bfcac5209` was the re-cut's first compile, and its release build at `af8aa27bf` launches clean, the lock holding folded and letting go unfolded (`archive/foldables-and-tablets-2026-12-01/c4-sdk58/` in the parent folder). `armeabi-v7a` compiles first in the store build. iOS still links React Native prebuilt in SDK 58 (`RCT_USE_PREBUILT_RNCORE` defaults to 1 in the generated Podfile).
+
 # Android large-screen activity
 
-Status: **built into a dev client and checked on the Pixel_9a emulator (Android 16) on 2026-12-02. The portrait lock passed. `density` drew some text at the old density, a React Native bug. The patch in `patches/` here fixed the cases that check found, and leaves two known gaps (below). What ran on the emulator, the same day, was the patch's changes behind an on/off switch. The exact patch was only applied and syntax-checked by the compiler, for arm64: no app was built from it, and nothing was compiled for `armeabi-v7a`, which the store build also makes. Waiting for the next Android store build, and `density` ships only together with that patch.** This is Phase 2 of the foldables and tablets plan (`archive/foldables-and-tablets-2026-12-01/` in the parent folder). The owner gave full permission for the plan on 2026-12-02.
+Status (before graduating): **built into a dev client and checked on the Pixel_9a emulator (Android 16) on 2026-12-02. The portrait lock passed. `density` drew some text at the old density, a React Native bug. The patch in `patches/` here fixed the cases that check found, and leaves two known gaps (below). What ran on the emulator, the same day, was the patch's changes behind an on/off switch. The exact patch was only applied and syntax-checked by the compiler, for arm64: no app was built from it, and nothing was compiled for `armeabi-v7a`, which the store build also makes. Waiting for the next Android store build, and `density` ships only together with that patch.** This is Phase 2 of the foldables and tablets plan (`archive/foldables-and-tablets-2026-12-01/` in the parent folder). The owner gave full permission for the plan on 2026-12-02.
 
 The plugin sits here, outside `plugins/` and outside `app.json`'s plugin list, so no build uses it yet. Its React Native patch sits in `patches/` here, outside the app's `patches/`, so `postinstall` does not apply it. In place, either would move the Android runtime fingerprint, and both would move the iOS one too. JavaScript-only updates would then stop reaching the binaries already out.
 
@@ -108,9 +114,9 @@ The test was on the Pixel_9a emulator, Android 16, with a debug dev client of ma
 
 ### When to drop it
 
-- At React Native 0.87 the caches' half is upstream.
+- At React Native 0.87 the caches' half is upstream; the 0.88.1 patch carries only #59049's half.
 - At 0.89 or later, drop the patch and turn on `fixTextLayoutOnPixelDensityChange` until it is on by default.
-- The guard test pins 0.83.10, so a React Native bump fails it until this is decided.
+- The guard test pins 0.88.1, so a React Native bump fails it until this is decided.
 - Dropping it closes neither known gap: both are still open upstream.
 
 ### Apply and reverse (for a test build)

@@ -37,16 +37,18 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
-vi.mock('expo-router', () => {
+vi.mock('expo-router', () => ({
+  useNavigation: () => ({ isFocused: () => true, addListener: () => () => {} }),
+}));
+
+// Expo Router 58 keeps the JavaScript tabs the layout uses at `expo-router/js-tabs`.
+vi.mock('expo-router/js-tabs', () => {
   function Tabs(props: MockProps) {
     captured.tabs = props;
     return React.createElement('tabs', null, props.children);
   }
   Tabs.Screen = ({ name }: { name: string }) => React.createElement('tab-screen', { name });
-  return {
-    Tabs,
-    useNavigation: () => ({ isFocused: () => true, addListener: () => () => {} }),
-  };
+  return { Tabs };
 });
 
 vi.mock('@/components/app-error-boundary', () => ({ screenErrorLayout: () => null }));

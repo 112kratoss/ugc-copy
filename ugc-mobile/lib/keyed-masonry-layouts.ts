@@ -63,8 +63,24 @@ import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/Recyc
  *    commit, so it stops at the old end while the tiles are drawn at the post;
  *    the hook lands it there as the content reports its new size.
  *
- * 5. A plain grid (not a masonry: Profile's, a creator page's) keeps its place
- *    through a change of width too, by FlashList's own correction
+ *    Rules 3 and 4 hold for a plain grid too when its data is named with
+ *    `keyedGridData` and its list turns FlashList's correction off: a creator
+ *    page's. Its cells are placed by index, so rule 3 is the reader's post kept
+ *    where it is on screen when posts above it go or arrive, as FlashList's
+ *    correction kept it (`followGridPosts`), and rule 4 grows each cell one
+ *    column wide to the height the page says it has at the new width, and
+ *    leaves the cells across the grid (a header, tabs) as they were. Why the
+ *    creator page left the correction: it scrolls the native list through a
+ *    view FlashList keeps a million points down the content (`ScrollAnchor`)
+ *    and the scroll view's own `maintainVisibleContentPosition`, which on
+ *    Android measures that view in pixels. A change of density (Display size,
+ *    handled in place since SDK 58) moves it by a million points' worth of
+ *    the difference, and the list went with it: to the top at 420 → 360 dpi,
+ *    past the end at 360 → 420 (C4 on the Pixel_9a, 2026-12-03). An offset in
+ *    points, which the hook scrolls to, means the same at any density.
+ *
+ * 5. A plain grid (not a masonry: Profile's) keeps its place through a change
+ *    of width too, by FlashList's own correction
  *    (`maintainVisibleContentPosition`, left on for those lists). That
  *    correction follows the first cell that was on screen by its key, but finds
  *    it only among the cells drawn after the change, which are drawn around the
@@ -84,9 +100,9 @@ import { RecyclerViewManager } from '@shopify/flash-list/dist/recyclerview/Recyc
  *
  * This reaches into FlashList's list manager and masonry layout by replacing
  * two methods of the first and three of the second. It is JavaScript only, so it ships in an OTA; the
- * tests (`flash-list-keyed-layouts.test.ts`, `flash-list-grid-resize.test.ts`)
- * fail when the installed FlashList is not the version this was read against,
- * or no longer has the fault.
+ * tests (`flash-list-keyed-layouts.test.ts`, `flash-list-grid-resize.test.ts`,
+ * `flash-list-keyed-grid.test.ts`) fail when the installed FlashList is not the
+ * version this was read against, or no longer has the fault.
  */
 
 const KEPT_COLUMN = Symbol('keptColumn');
@@ -202,6 +218,62 @@ export function keyedMasonryData<T extends readonly unknown[]>(data: T, scope: s
   return data;
 }
 
+/** A grid's shape: how wide its columns stand together (FlashList's bounded size), and how many there are. */
+export type GridShape = { width: number; columns: number };
+
+/** How tall a cell one column wide, measured `height` tall in a grid shaped `from`, stands in a grid shaped `to`. */
+export type GridCellHeightAtWidth = (height: number, from: GridShape, to: GridShape) => number;
+
+/** A cell whose height grows with its width, as a picture's does. */
+const growsWithWidth: GridCellHeightAtWidth = (height, from, to) =>
+  height * ((to.width / to.columns) / (from.width / from.columns));
+
+const gridHeightByData = new WeakMap<object, GridCellHeightAtWidth>();
+
+/**
+ * Names `data` as the posts of one feed drawn as a plain grid that keeps the
+ * reader's place itself (a creator page's), and returns it: rules 3 and 4 hold
+ * for it as for a named masonry, applied to the native list by
+ * `useKeyedMasonryPlace`, once its list turns FlashList's correction off
+ * (`maintainVisibleContentPosition={{ disabled: true }}`; left on, rule 5 keeps
+ * the place instead). `heightAtWidth` says how tall a cell one column wide
+ * stands in the grid's new shape (its width and columns), for the cells
+ * measured before a change of width and not drawn since; without it a cell's
+ * height grows with its width. An estimate off by a few points moves what is
+ * on screen by as much when the reader scrolls back up to that cell, which
+ * FlashList's correction hid and nothing does now.
+ */
+export function keyedGridData<T extends readonly unknown[]>(
+  data: T,
+  scope: string,
+  heightAtWidth: GridCellHeightAtWidth = growsWithWidth,
+): T {
+  scopeByData.set(data, scope);
+  gridHeightByData.set(data, heightAtWidth);
+  return data;
+}
+
+/** Whether a list is a named grid that keeps its own place: `keyedGridData`, and FlashList's correction off. */
+function ownsGridPlace(manager: ManagerInternals) {
+  const { data, masonry, maintainVisibleContentPosition } = manager.propsRef;
+  return Boolean(data && !masonry && gridHeightByData.has(data) && maintainVisibleContentPosition?.disabled);
+}
+
+/** A list's grid layout, or undefined for any other layout or none yet. */
+function gridLayoutOf(manager: ManagerInternals): GridInternals | undefined {
+  const layoutManager = manager.layoutManager as unknown;
+  return layoutManager instanceof RVGridLayoutManagerImpl ? (layoutManager as unknown as GridInternals) : undefined;
+}
+
+/** How tall a grid's cells stand, top to bottom. */
+function gridContentHeight(grid: GridInternals) {
+  let height = 0;
+  for (const layout of grid.layouts) {
+    if (layout) height = Math.max(height, layout.y + layout.height);
+  }
+  return height;
+}
+
 /**
  * How far the list given `data` moved its own offset to keep the reader's
  * place, once: the native list has to be scrolled to the list's offset.
@@ -313,7 +385,8 @@ function followPosts(manager: ManagerInternals) {
   const { data, keyExtractor, masonry } = manager.propsRef;
   const scope = data ? scopeByData.get(data) : undefined;
   const layoutManager = isMasonry(manager.layoutManager) ? manager.layoutManager : undefined;
-  if (!data || scope === undefined || !masonry || !keyExtractor) {
+  const ownPlace = ownsGridPlace(manager);
+  if (!data || scope === undefined || (!masonry && !ownPlace) || !keyExtractor) {
     stateByManager.delete(manager);
     setKeepsColumns(manager, false);
     return;
@@ -331,6 +404,10 @@ function followPosts(manager: ManagerInternals) {
     resizeAnchor: sameFeed ? previous.resizeAnchor : undefined,
   };
   stateByManager.set(manager, state);
+  if (ownPlace) {
+    followGridPosts(manager, previous, state);
+    return;
+  }
   if (!layoutManager) return;
   setKeepsColumns(manager, true);
   if (!previous || layoutManager.layouts.length !== previous.keys.length) return;
@@ -460,6 +537,43 @@ function followPosts(manager: ManagerInternals) {
   tracker.scrollOffset = offset;
 }
 
+/**
+ * Rule 3 for a named grid that keeps its own place: when posts arrive or leave,
+ * the list's offset follows the reader's post (the highest on screen among the
+ * posts that stay) to where it will be drawn, as FlashList's correction did
+ * with the correction on. A grid places its cells by index and FlashList keeps
+ * their heights by index, so the post goes where the cell of its new index is
+ * now. At the top the list stays at the top, with what arrived at the head of
+ * the grid in view.
+ */
+function followGridPosts(manager: ManagerInternals, previous: ListState | undefined, state: ListState) {
+  const grid = gridLayoutOf(manager);
+  const data = manager.propsRef.data;
+  if (!grid || !data || previous?.scope !== state.scope) return;
+  const layouts = grid.layouts;
+  if (layouts.length !== previous.keys.length) return;
+  const move = planKeyedLayoutMove(previous.keys, state.keys);
+  if (!move) return;
+
+  const tracker = manager.engagedIndicesTracker;
+  const offsetBefore = tracker.scrollOffset;
+  const start = -manager.firstItemOffset;
+  if (offsetBefore <= start + 0.5) return;
+  const nextIndex = new Map<number, number>();
+  move.from.forEach((index, next) => {
+    if (index >= 0) nextIndex.set(index, next);
+  });
+  const windowHeight = grid.windowSize?.height ?? 0;
+  const reader = topOfScreenPost(layouts, offsetBefore, offsetBefore + windowHeight, (index) => nextIndex.has(index));
+  const slot = reader >= 0 ? layouts[nextIndex.get(reader)!] : undefined;
+  // A post that moves past the grid's old end has no place yet: the list stays.
+  if (!slot) return;
+  const offset = Math.max(start, offsetBefore + slot.y - layouts[reader].y);
+  if (Math.abs(offset - offsetBefore) < 0.5) return;
+  shiftByData.set(data, offset - offsetBefore);
+  tracker.scrollOffset = offset;
+}
+
 type ResizeStart = { anchorIndex: number; anchorTop: number; offsetBefore: number; startBefore: number };
 
 /**
@@ -476,12 +590,15 @@ function stillKeptPost(state: ListState | undefined, layouts: Layout[], top: num
   return index;
 }
 
-/** The highest tile that starts on the screen; else the highest not wholly above it, a tile taller than the screen. */
-function topOfScreenPost(layouts: Layout[], top: number, bottom: number) {
+/**
+ * The highest tile that starts on the screen; else the highest not wholly above
+ * it, a tile taller than the screen. Only among the tiles `among` allows.
+ */
+function topOfScreenPost(layouts: Layout[], top: number, bottom: number, among: (index: number) => boolean = () => true) {
   let anchorIndex = -1;
   let overlapping = -1;
   layouts.forEach((layout, index) => {
-    if (!layout || layout.y + layout.height <= top) return;
+    if (!layout || layout.y + layout.height <= top || !among(index)) return;
     if (overlapping < 0 || layout.y < layouts[overlapping].y) overlapping = index;
     if (layout.y >= top && layout.y < bottom && (anchorIndex < 0 || layout.y < layouts[anchorIndex].y)) {
       anchorIndex = index;
@@ -492,33 +609,67 @@ function topOfScreenPost(layouts: Layout[], top: number, bottom: number) {
 }
 
 /**
+ * A grid's measured cells at their width in the grid's new shape, `to`: each
+ * cell one column wide at the height the page says it has there
+ * (`keyedGridData`), a wider one grown with its width. A cell across the whole
+ * grid (a header, the tabs) is left as it was: no rule of width tells its
+ * height. Cells not measured are estimated afresh by FlashList.
+ */
+function resizeGridHeights(grid: GridInternals, heightAtWidth: GridCellHeightAtWidth, to: GridShape) {
+  const from: GridShape = { width: grid.boundedSize, columns: grid.maxColumns };
+  if (!(from.width > 0) || !(to.width > 0) || from.columns < 1 || to.columns < 1) return;
+  grid.layouts.forEach((layout, index) => {
+    if (!layout?.isHeightMeasured) return;
+    const span = grid.spanTracker?.[index] ?? 1;
+    if (span >= from.columns) return;
+    const height = span === 1 ? heightAtWidth(layout.height, from, to) : growsWithWidth(layout.height, from, to);
+    layout.height = Math.max(0, height);
+  });
+}
+
+/**
  * Before FlashList takes a new window size (rule 4): when a named feed's tiles
  * are about to change width, notes the reader's post (the one the last change
  * kept, while it is still where that change put it; else the post at the top of
  * the screen) and scales every remembered height by the tiles' new width over
- * their old. Null when the width and the columns stay.
+ * their old (a named grid's: to the height its page gives). Null when the width
+ * and the columns stay.
  */
 function startResize(manager: ManagerInternals, windowSize: unknown): ResizeStart | null {
-  const layoutManager = manager.layoutManager;
   const data = manager.propsRef.data;
   const width = (windowSize as { width?: unknown } | null)?.width;
-  if (!data || !stateByManager.has(manager) || !isMasonry(layoutManager) || typeof width !== 'number') return null;
+  if (!data || !stateByManager.has(manager) || typeof width !== 'number') return null;
+  const masonry = isMasonry(manager.layoutManager) ? manager.layoutManager : undefined;
+  const grid = !masonry && ownsGridPlace(manager) ? gridLayoutOf(manager) : undefined;
+  const layoutManager = masonry ?? grid;
+  if (!layoutManager) return null;
   const columns = manager.numColumns ?? layoutManager.maxColumns;
   const layouts = layoutManager.layouts;
   if (layouts.length === 0 || columns < 1 || layoutManager.maxColumns < 1) return null;
   if (Math.abs(layoutManager.boundedSize - width) < 0.5 && layoutManager.maxColumns === columns) return null;
 
+  const state = stateByManager.get(manager);
   const top = manager.engagedIndicesTracker.scrollOffset;
-  const bottom = top + layoutManager.windowSize.height;
-  const kept = stillKeptPost(stateByManager.get(manager), layouts, top);
-  const anchorIndex = kept >= 0 ? kept : topOfScreenPost(layouts, top, bottom);
+  const windowHeight = layoutManager.windowSize?.height ?? 0;
+  if (grid && state) {
+    // How far the list ends below its last cell (a footer, padding), as a
+    // reader at the very end shows: kept for the new end, as `followPosts` keeps it.
+    const pastCells = top - Math.max(-manager.firstItemOffset, gridContentHeight(grid) - windowHeight);
+    if (pastCells > 0) state.tail = Math.min(pastCells, windowHeight);
+  }
+  const kept = stillKeptPost(state, layouts, top);
+  const anchorIndex = kept >= 0 ? kept : topOfScreenPost(layouts, top, top + windowHeight);
 
-  const from = layoutManager.boundedSize / layoutManager.maxColumns;
-  const to = width / columns;
-  if (from > 0 && to > 0 && Math.abs(to - from) > 0.5) {
-    layouts.forEach((layout) => {
-      if (layout) layout.height *= to / from;
-    });
+  if (grid) {
+    resizeGridHeights(grid, gridHeightByData.get(data) ?? growsWithWidth, { width, columns });
+  } else {
+    const from = layoutManager.boundedSize / layoutManager.maxColumns;
+    const to = width / columns;
+    if (from > 0 && to > 0 && Math.abs(to - from) > 0.5) {
+      layouts.forEach((layout) => {
+        if (layout) layout.height *= to / from;
+      });
+    }
   }
   if (anchorIndex < 0) return null;
   return {
@@ -535,9 +686,11 @@ function startResize(manager: ManagerInternals, windowSize: unknown): ResizeStar
  * the grid as `followPosts` keeps it, before the tiles around it are drawn.
  */
 function finishResize(manager: ManagerInternals, resize: ResizeStart) {
-  const layoutManager = manager.layoutManager;
   const data = manager.propsRef.data;
-  if (!data || !isMasonry(layoutManager)) return;
+  const masonry = isMasonry(manager.layoutManager) ? manager.layoutManager : undefined;
+  const grid = masonry ? undefined : gridLayoutOf(manager);
+  const layoutManager = masonry ?? grid;
+  if (!data || !layoutManager) return;
   const layout = layoutManager.layouts[resize.anchorIndex];
   if (!layout) return;
   const state = stateByManager.get(manager);
@@ -551,10 +704,8 @@ function finishResize(manager: ManagerInternals, resize: ResizeStart) {
     if (state) state.resizeAnchor = undefined;
     return;
   }
-  const end = Math.max(
-    start,
-    Math.max(0, ...layoutManager.columnHeights) - layoutManager.windowSize.height + (state?.tail ?? 0),
-  );
+  const contentHeight = masonry ? Math.max(0, ...masonry.columnHeights) : gridContentHeight(grid!);
+  const end = Math.max(start, contentHeight - (layoutManager.windowSize?.height ?? 0) + (state?.tail ?? 0));
   const offset = Math.min(Math.max(start, layout.y - resize.anchorTop), Math.max(end, start));
   resizeByData.set(data, {
     shift: offset - resize.offsetBefore,
@@ -578,6 +729,9 @@ type GridInternals = {
   layouts: Layout[];
   boundedSize: number;
   maxColumns: number;
+  windowSize?: { width: number; height: number };
+  /** Each cell's span, as FlashList last read it. */
+  spanTracker?: (number | undefined)[];
 };
 
 /** The data length each list had at its last layout pass, to tell a pass that changed it. */

@@ -69,8 +69,8 @@ type AndroidPick =
  * ignored.
  *
  * Constants arrive with the OS (Confirm and Reject on Android 11, API 30;
- * Segment_Tick on Android 14, API 34) and expo-haptics resolves them by
- * reflection, rejecting on a phone that lacks one. `fire` swallows that
+ * Segment_Tick on Android 14, API 34) and expo-haptics names the level each
+ * arrived with, rejecting one asked for on an older phone. `fire` swallows that
  * rejection, so an ungated pick would fail *silently* on older phones: every
  * gated entry names a fallback the module resolves on every API level, and
  * haptics.test.ts holds it to the module's own always-available list.

@@ -10,7 +10,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock('expo-router', () => ({ router: { push: vi.fn() } }));
-vi.mock('@react-navigation/native', () => ({ useIsFocused: () => harness.focused }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => harness.focused }));
 vi.mock('@/lib/use-onboarding-destination', () => ({ useOnboardingDestination: () => harness.destination }));
 
 import { router } from 'expo-router';

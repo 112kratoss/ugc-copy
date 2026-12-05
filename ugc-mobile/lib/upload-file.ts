@@ -133,11 +133,13 @@ export async function uploadUriToSignedUrl(
       await uploadResumable({
         target, size: sizeBytes, contentType: mimeType, signal, onProgress,
         fetchImpl: nativeFetch as typeof fetch,
-        readChunk: (start, end) => {
+        readChunk: async (start, end) => {
           // File.slice() in SDK 55 reads the ENTIRE file synchronously before
           // slicing. The native handle limits JS memory to a single 6MB chunk.
+          // Since SDK 58 readBytes is asynchronous, so the read no longer holds
+          // the JS thread; chunks are read one at a time, so the offset holds.
           handle.offset = start;
-          const bytes = handle.readBytes(end - start);
+          const bytes = await handle.readBytes(end - start);
           if (bytes.byteLength !== end - start) throw new Error('Selected file changed during upload. Choose it again.');
           return bytes;
         },

@@ -15,7 +15,7 @@ const focus = vi.hoisted(() => ({ focused: true }));
 
 vi.mock('@/lib/ai-data-consent', () => consent);
 
-vi.mock('@react-navigation/native', async () => {
+vi.mock('@/lib/navigation-hooks', async () => {
   const react = await import('react');
   return {
     useFocusEffect: (effect: () => void | (() => void)) => {

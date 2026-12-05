@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const projectRoot = join(__dirname, '..');
-const patchFile = 'expo-video+55.0.21+006+android-fullscreen-waiting-clip.patch';
+const patchFile = 'expo-video+58.0.14+006+android-fullscreen-waiting-clip.patch';
 const parkedAt = join('experiments/android-fullscreen-waiting-clip/patches', patchFile);
 const shippedAt = join('patches', patchFile);
-const lightPlayerPatch = 'patches/expo-video+55.0.21+002+android-light-player-view.patch';
+const lightPlayerPatch = 'patches/expo-video+58.0.14+002+android-light-player-view.patch';
 const activityFile = 'node_modules/expo-video/android/src/main/java/expo/modules/video/FullscreenPlayerActivity.kt';
 const previewHook = 'lib/use-native-preview-playback.ts';
 // The fingerprints of shipped Android builds that were cut with this patch in
@@ -47,7 +47,7 @@ describe('Android fullscreen waiting clip', () => {
   const added = lines.filter((line) => line.startsWith('+') && !line.startsWith('+++')).map((line) => line.slice(1));
   const removed = lines.filter((line) => line.startsWith('-') && !line.startsWith('---')).map((line) => line.slice(1));
   const kept = lines.filter((line) => line.startsWith(' ')).map((line) => line.slice(1));
-  const sequenceNumber = (name: string) => Number(/^expo-video\+55\.0\.21\+(\d+)\+/.exec(name)?.[1] ?? Number.NaN);
+  const sequenceNumber = (name: string) => Number(/^expo-video\+58\.0\.14\+(\d+)\+/.exec(name)?.[1] ?? Number.NaN);
 
   it('lives in one place: parked in experiments/, or shipped from patches/', () => {
     expect([shipped, parked].filter(Boolean)).toHaveLength(1);
@@ -68,8 +68,8 @@ describe('Android fullscreen waiting clip', () => {
 
     // patch-package matches a patch to a package by the version in its file
     // name. A bump needs the patch cut again, or dropped if upstream has it.
-    expect(packageJson.dependencies['expo-video']).toBe('~55.0.21');
-    expect(packageLock.packages['node_modules/expo-video'].version).toBe('55.0.21');
+    expect(packageJson.dependencies['expo-video']).toBe('~58.0.14');
+    expect(packageLock.packages['node_modules/expo-video'].version).toBe('58.0.14');
     expect(packageJson.scripts.postinstall).toBe('patch-package');
   });
 
@@ -106,7 +106,7 @@ describe('Android fullscreen waiting clip', () => {
     // This patch is cut against the file as expo-video ships it. A shipped
     // patch that changes the same file means this one has to be cut again, on
     // top of it.
-    const shippedForExpoVideo = shippedNames.filter((name) => name.startsWith('expo-video+55.0.21'));
+    const shippedForExpoVideo = shippedNames.filter((name) => name.startsWith('expo-video+58.0.14'));
     expect(shippedForExpoVideo.length).toBeGreaterThan(0);
     expect(shippedForExpoVideo.filter((name) => read(join('patches', name)).includes(`a/${activityFile} `))).toEqual([]);
   });

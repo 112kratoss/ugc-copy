@@ -41,7 +41,7 @@ vi.mock('expo-router', () => ({
   useLocalSearchParams: () => harness.params.current,
 }));
 
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   useFocusEffect: (callback: () => void | (() => void)) => {
     harness.focus.callback = callback;
     React.useEffect(() => {

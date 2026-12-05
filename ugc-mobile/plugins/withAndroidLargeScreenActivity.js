@@ -7,8 +7,10 @@ const {
 
 /**
  * Two native changes for foldables and tablets (Phase 2 of the plan in
- * `archive/foldables-and-tablets-2026-12-01/` in the parent folder), parked
- * here until a store build carries them: see this folder's README.
+ * `archive/foldables-and-tablets-2026-12-01/` in the parent folder), first in
+ * store build 0.1.11. Their record, the device checks and the known gaps are
+ * `experiments/android-large-screen-activity/README.md`. The `density` half
+ * ships only with `patches/react-native+0.88.1+001+density-change-text.patch`.
  *
  * 1. `density` joins MainActivity's `configChanges`. A display whose density
  *    changes (a foldable whose two screens differ, a display-size setting)

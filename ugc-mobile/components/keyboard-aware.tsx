@@ -52,6 +52,7 @@ function optionalNativeExport<T>(read: () => T) {
 
 const keyboardApi = optionalNativeExport(() => ReactNative.Keyboard);
 const platformApi = optionalNativeExport(() => ReactNative.Platform);
+const dimensionsApi = optionalNativeExport(() => ReactNative.Dimensions);
 
 /**
  * What React Native's keyboard events say: a height, and whether the keyboard
@@ -98,6 +99,7 @@ function useReportedKeyboard() {
     return listenToReportedKeyboard({
       keyboard: keyboardApi,
       ios: platformApi?.OS === 'ios',
+      windowHeight: () => dimensionsApi?.get?.('window')?.height,
       onShow: (event) => {
         hidden.value = false;
         height.value = withTiming(event.endCoordinates.height, {

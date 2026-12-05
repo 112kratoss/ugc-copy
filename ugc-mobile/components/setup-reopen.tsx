@@ -1,4 +1,4 @@
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused } from '@/lib/navigation-hooks';
 import { router } from 'expo-router';
 import { useEffect } from 'react';
 

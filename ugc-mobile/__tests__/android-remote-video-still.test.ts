@@ -4,15 +4,15 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const projectRoot = join(__dirname, '..');
-const patchFile = 'expo-video+55.0.21+007+android-remote-video-still.patch';
+const patchFile = 'expo-video+58.0.14+007+android-remote-video-still.patch';
 const parkedAt = join('experiments/android-remote-video-still/patches', patchFile);
 const shippedAt = join('patches', patchFile);
-const lightPlayerPatch = 'patches/expo-video+55.0.21+002+android-light-player-view.patch';
+const lightPlayerPatch = 'patches/expo-video+58.0.14+002+android-light-player-view.patch';
 const moduleFile = 'node_modules/expo-video/android/src/main/java/expo/modules/video/VideoModule.kt';
 const stillReader = 'lib/video-frame.ts';
 
 /**
- * On Android, stock expo-video 55 reads a still (`generateThumbnailsAsync`)
+ * On Android, stock expo-video (55 and 58) reads a still (`generateThumbnailsAsync`)
  * by opening the player's clip with a MediaMetadataRetriever in the body of an
  * async function. Every Expo module's async calls start on one thread,
  * `expo.modules.AsyncFunctionQueue`, and the open blocks it until the clip's
@@ -37,7 +37,7 @@ describe('Android remote video still', () => {
   const added = lines.filter((line) => line.startsWith('+') && !line.startsWith('+++')).map((line) => line.slice(1));
   const removed = lines.filter((line) => line.startsWith('-') && !line.startsWith('---')).map((line) => line.slice(1));
   const code = added.filter((line) => !isComment(line)).map((line) => line.trim());
-  const sequenceNumber = (name: string) => Number(/^expo-video\+55\.0\.21\+(\d+)\+/.exec(name)?.[1] ?? Number.NaN);
+  const sequenceNumber = (name: string) => Number(/^expo-video\+58\.0\.14\+(\d+)\+/.exec(name)?.[1] ?? Number.NaN);
   const header = `diff --git a/${moduleFile} b/${moduleFile}`;
 
   it('lives in one place: parked in experiments/, or shipped from patches/', () => {
@@ -59,8 +59,8 @@ describe('Android remote video still', () => {
 
     // patch-package matches a patch to a package by the version in its file
     // name. A bump needs the patch cut again, or dropped if upstream has it.
-    expect(packageJson.dependencies['expo-video']).toBe('~55.0.21');
-    expect(packageLock.packages['node_modules/expo-video'].version).toBe('55.0.21');
+    expect(packageJson.dependencies['expo-video']).toBe('~58.0.14');
+    expect(packageLock.packages['node_modules/expo-video'].version).toBe('58.0.14');
     expect(packageJson.scripts.postinstall).toBe('patch-package');
   });
 
@@ -73,7 +73,7 @@ describe('Android remote video still', () => {
     // their names, and this one is cut against what the others leave of this
     // file. Patches for other files of the package may carry any number.
     const others = readdirSync(join(projectRoot, 'patches'))
-      .filter((name) => name.startsWith('expo-video+55.0.21+') && name !== patchFile)
+      .filter((name) => name.startsWith('expo-video+58.0.14+') && name !== patchFile)
       .filter((name) => read(join('patches', name)).split('\n').includes(header))
       .sort((one, other) => sequenceNumber(one) - sequenceNumber(other));
     const last = others[others.length - 1];
@@ -102,7 +102,7 @@ describe('Android remote video still', () => {
         const folder = join(projectRoot, 'experiments', experiment, 'patches');
         return existsSync(folder) ? readdirSync(folder) : [];
       })
-      .filter((name) => name !== patchFile && name.startsWith('expo-video+55.0.21+'));
+      .filter((name) => name !== patchFile && name.startsWith('expo-video+58.0.14+'));
     expect(own).toBeGreaterThan(0);
     expect([...shippedNames, ...parkedNames].map(sequenceNumber)).not.toContain(own);
     if (shipped) {

@@ -1,16 +1,21 @@
 export const DEFAULT_OUTPUT_DIR: string;
 export const SENTINEL_TYPES: string[];
+export const V2_SENTINEL_TYPES: string[];
 
 export type MappingEntry = { original: string; renamed: string };
 export type Share = { total: number; renamed: number; share: number };
 export type SurvivorStatus = 'kept-by-name' | 'renamed' | 'removed' | 'missing';
-export type ReflectedType = { name: string; kind: 'record' | 'enumerable'; package: string; file: string };
+export type ReflectedType = { name: string; kind: 'record' | 'enumerable' | 'v2-module'; package: string; file: string };
 export type KotlinType = { name: string; kind: 'class' | 'enum' | 'object'; supertypes: string };
 export type ConfigurationChecks = {
   recordsKept: boolean;
   enumerablesKept: boolean;
   kotlinMetadataKept: boolean;
   blanketExpoKeep: boolean;
+  v2ModuleListKept: boolean;
+  v2ModulesKept: boolean;
+  v2RuntimeKept: boolean;
+  v2KolibriKept: boolean;
   dontoptimize: boolean;
   dontobfuscate: boolean;
   dontshrink: boolean;
@@ -34,7 +39,7 @@ export type ResourceSummary = {
 };
 export type Survivor = {
   name: string;
-  kind: 'record' | 'enumerable' | 'sentinel';
+  kind: 'record' | 'enumerable' | 'v2-module' | 'sentinel';
   lookedUp: string;
   status: SurvivorStatus;
   renamed?: string;

@@ -19,7 +19,7 @@ const linking = vi.hoisted(() => ({
   openURL: vi.fn(async (_url: string) => undefined),
 }));
 
-/** The screen's exits (Close, a swipe down, Android's back) arrive as beforeRemove. */
+/** The screen's exits (Close, a swipe down, Android's back) arrive as `removed` (lib/route-removal.ts). */
 const navigationState = vi.hoisted(() => {
   const state = {
     listeners: [] as Array<() => void>,
@@ -71,7 +71,7 @@ vi.mock('expo-router', () => ({
 }));
 
 // The screen reads its params from the route itself (auth-screen-return-to.test.tsx says why).
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   useIsFocused: () => true,
   // The email form: "Sign in with email" on the sign-in page (sign-in-wall.test.tsx covers the page).
   useRoute: () => ({ key: 'auth-1', name: 'auth', params: { email: '1', ...paramsState.params } }),

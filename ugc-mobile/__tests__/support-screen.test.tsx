@@ -70,7 +70,7 @@ const route = vi.hoisted(() => ({ params: {} as Record<string, string | undefine
 const unseen = vi.hoisted(() => ({ value: false, asked: [] as Array<{ enabled: boolean }> }));
 const keyboard = vi.hoisted(() => ({ dismiss: vi.fn() }));
 
-vi.mock('@react-navigation/native', () => ({ useFocusEffect: () => undefined, useIsFocused: () => true }));
+vi.mock('@/lib/navigation-hooks', () => ({ useFocusEffect: () => undefined, useIsFocused: () => true }));
 vi.mock('@tanstack/react-query', () => ({
   useQuery: (options: { queryKey: readonly unknown[]; refetchInterval?: unknown }) => {
     queryOptions.push(options);

@@ -14,8 +14,8 @@ describe('mobile startup performance contracts', () => {
     const layoutSource = readProjectFile('app/_layout.tsx');
     const packageJson = JSON.parse(readProjectFile('package.json'));
 
-    expect(packageJson.dependencies['expo-observe']).toBe('~0.2.6');
-    expect(layoutSource).toContain('AppMetricsRoot.wrap(RootLayout)');
+    expect(packageJson.dependencies['expo-observe']).toBe('~58.1.0');
+    expect(layoutSource).toContain('ObserveRoot.wrap(RootLayout)');
     expect(layoutSource).toContain('STARTUP_VERSION_CHECK_FALLBACK_MS');
     expect(layoutSource).not.toContain('AppMetrics.markInteractive');
   });
@@ -39,7 +39,8 @@ describe('mobile startup performance contracts', () => {
     expect(layoutSource).toContain('useIapLaunchConfiguration(identityUserId, shellReady)');
     expect(hookSource).toContain('if (!shellReady || due) return;');
     expect(hookSource).toContain('IAP_LAUNCH_CONFIGURE_DELAY_MS');
-    expect(hookSource).toContain('InteractionManager.runAfterInteractions');
+    expect(hookSource).toContain('globalThis.requestIdleCallback');
+    expect(hookSource).not.toContain('InteractionManager');
   });
 
   it('unblocks navigation from the persisted session before profile credits finish refreshing', () => {

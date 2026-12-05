@@ -31,6 +31,10 @@ const IOS_PATH_SAFE_BUNDLE_SCRIPT = [
   'REACT_NATIVE_XCODE_SCRIPT="$("$NODE_BINARY" --print "require(\'path\').dirname(require.resolve(\'react-native/package.json\')) + \'/scripts/react-native-xcode.sh\'")"',
   '"$REACT_NATIVE_XCODE_SCRIPT"',
 ].join('\n');
+// Expo SDK 58's template quotes the call itself, which already keeps a path with a space in one
+// word. It contains the unsafe form, so it is recognised first and left alone: swapping the
+// backticks inside its quotes would leave a dangling quote and break the phase.
+const IOS_QUOTED_BUNDLE_SCRIPT = `"${IOS_UNSAFE_BUNDLE_SCRIPT}"`;
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -147,7 +151,7 @@ function setPathSafeIosBundleScript(project) {
     throw new Error(`${PLUGIN_NAME} could not read the iOS JavaScript bundle script`);
   }
 
-  if (script.includes(IOS_PATH_SAFE_BUNDLE_SCRIPT)) {
+  if (script.includes(IOS_PATH_SAFE_BUNDLE_SCRIPT) || script.includes(IOS_QUOTED_BUNDLE_SCRIPT)) {
     return project;
   }
 

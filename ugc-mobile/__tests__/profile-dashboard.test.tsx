@@ -21,7 +21,7 @@ vi.mock('expo-router', () => ({
 // Profile is out of focus while a screen it opened (the reel) is in front.
 const navigationState = vi.hoisted(() => ({ focused: true }));
 
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   useIsFocused: () => navigationState.focused,
   useScrollToTop: vi.fn(),
 }));

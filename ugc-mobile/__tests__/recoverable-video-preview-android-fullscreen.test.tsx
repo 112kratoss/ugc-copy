@@ -22,7 +22,7 @@ import { afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest';
 //                           fullscreen (VideoManager.onAppBackgrounded).
 //   Home in fullscreen      FullscreenPlayerActivity.onPause stops a clip that
 //                           means to play, playing or waiting for data
-//                           (`playWhenReady`, patches/expo-video+55.0.21+006,
+//                           (`playWhenReady`, patches/expo-video+58.0.14+006,
 //                           in every build from 0.1.9). The app's activity was
 //                           paused already, so AppState says nothing.
 //   BACK in fullscreen      the app's activity resumes (`active`), and only
@@ -53,7 +53,7 @@ const state = vi.hoisted(() => ({
   players: [] as unknown[],
 }));
 
-vi.mock('@react-navigation/native', () => ({ useIsFocused: () => state.focused }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => state.focused }));
 vi.mock('@/lib/use-media-source', () => ({ useMediaSource: (url: string) => ({ source: { uri: url }, requestKey: '' }) }));
 vi.mock('@/components/ui', () => ({ SecondaryButton: (props: MockProps) => React.createElement('retry-button', props) }));
 vi.mock('react-native', () => ({

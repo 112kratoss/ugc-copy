@@ -8,7 +8,7 @@ Magicbooklet — an AI UGC creation platform: image/video/motion generation (pro
 
 - **Web + API**: Next.js 16 App Router (React 19, Tailwind v4) on Vercel, region `bom1`, production domain `magicbooklet.com`, branch `main`.
 - **Backend of record**: Supabase (Postgres 17, Auth, Storage, RLS, atomic RPCs). Two Deno edge functions: `kie-webhook` and `embed-post` (`supabase/functions/`).
-- **Mobile**: Expo SDK 55 + expo-router app in `ugc-mobile/` — a fully separate npm workspace (own lockfile, node_modules, vitest, tsconfig). Excluded from the web app's lint/typecheck/build.
+- **Mobile**: Expo SDK 58 (React Native 0.88) + expo-router app in `ugc-mobile/` — a fully separate npm workspace (own lockfile, node_modules, vitest, tsconfig). Excluded from the web app's lint/typecheck/build.
 
 Node 24 (`.nvmrc`). Payments: Razorpay (web, INR-first) and RevenueCat (mobile IAP).
 

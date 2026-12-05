@@ -113,7 +113,7 @@ vi.mock('@/lib/action-sheet', () => ({ showActionSheet: actionSheet.show }));
 vi.mock('@/lib/haptics', () => ({ haptic: haptics }));
 vi.mock('@/lib/join-navigation', () => ({ openSignUpSheet: signUp.open }));
 vi.mock('@/lib/support-updates-seen', () => ({ markSupportUpdatesSeen: seen.mark }));
-vi.mock('@react-navigation/native', () => ({ useIsFocused: () => looking.focused }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => looking.focused }));
 vi.mock('@/lib/app-foreground', () => ({ useAppForeground: () => looking.foreground }));
 vi.mock('@/lib/theme-context', () => ({
   useAppTheme: () => ({ colors: new Proxy({}, { get: (_target, name) => `colour:${String(name)}` }) }),

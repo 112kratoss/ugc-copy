@@ -2,7 +2,6 @@ import React from 'react';
 import renderer from 'react-test-renderer';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { StackRouter, type ParamListBase, type StackNavigationState } from '@react-navigation/routers';
 // expo-router's own code for both ends of a push: `resolveHref` writes the caller's
 // `{ pathname, params }` as a path, and `parseQueryParams` is how `getStateFromPath`
 // reads that path's query into the params React Navigation gives the route.
@@ -10,6 +9,7 @@ import { resolveHref } from 'expo-router/build/link/href';
 import { parseQueryParams } from 'expo-router/build/fork/getStateFromPath-forks';
 
 import { pushedRoute } from './fixtures/navigation-state';
+import { rootStackAfter, rootStackOf, type RootStackState } from './fixtures/root-stack-router';
 
 type MockProps = { children?: React.ReactNode; style?: unknown } & Record<string, unknown>;
 
@@ -47,7 +47,7 @@ const authState = vi.hoisted(() => ({
 
 vi.mock('expo-status-bar', () => ({ StatusBar: () => null }));
 vi.mock('@/components/media-wall', () => ({ MediaWall: () => null }));
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   useIsFocused: () => true,
   // The email form, behind the sign-in page's "Sign in with email".
   useRoute: () => ({ key: 'auth-1', name: 'auth', params: { email: '1', ...routeState.params } }),
@@ -197,9 +197,8 @@ describe('the sign-in return', () => {
   // (`create-tool-screen.test.tsx` too). Should a later expo-router stop making it, update both
   // stand-ins; `useLocalSearchParams` is then safe for either screen's text again.
   it('is read past the decode expo-router’s useLocalSearchParams still adds', () => {
-    const hooks = readFileSync('node_modules/expo-router/build/hooks.js', 'utf8');
-    const start = hooks.indexOf('function useLocalSearchParams(');
-    const body = hooks.slice(start, hooks.indexOf('\nfunction ', start + 1));
+    const hooks = readFileSync('node_modules/expo-router/build/hooks/useLocalSearchParams.js', 'utf8');
+    const body = hooks.slice(hooks.indexOf('function useLocalSearchParams('));
     expect(body).toContain('LocalRouteParamsContext');
     expect(body).toContain('decodeURIComponent(value)');
   });
@@ -244,48 +243,29 @@ describe("the sign-in screen's other params", () => {
   });
 });
 
-type RootStack = StackNavigationState<ParamListBase>;
+type RootStack = RootStackState;
 type StackRoute = RootStack['routes'][number];
 
-const ROOT_ROUTER_OPTIONS = {
-  routeNames: ['(tabs)', 'viewer', 'creators/[username]', 'auth', '+not-found'],
-  routeParamList: {},
-  routeGetIdList: {},
-};
-const stackRouter = StackRouter({});
+const ROOT_ROUTE_NAMES = ['(tabs)', 'viewer', 'creators/[username]', 'auth', '+not-found'];
 let rootStack: RootStack;
 
-function rootStackOf(...routes: StackRoute[]): RootStack {
-  return {
-    stale: false,
-    type: 'stack',
-    key: 'root-stack',
-    index: routes.length - 1,
-    routeNames: ROOT_ROUTER_OPTIONS.routeNames,
-    routes,
-    preloadedRoutes: [],
-  };
-}
+const rootStackWith = (...routes: StackRoute[]): RootStack => rootStackOf('root-stack', ROOT_ROUTE_NAMES, routes);
 
 /** The app's navigation state with this root stack, under expo-router's `__root` slot. */
 const rootStateOf = (stack: RootStack) => ({ routes: [{ name: '__root', state: stack }] });
 
 /**
- * The root stack as React Navigation runs it for expo-router's `router`: `dismissTo` sends it a
+ * The root stack as its router runs it for expo-router's `router`: `dismissTo` sends it a
  * POP_TO and `replace` a REPLACE, naming the route a path names (one static segment here) with the
- * params a push of the path gives it. An action the stack refuses fails the test.
+ * params a push of the path gives it. An action the stack leaves unhandled fails the test.
  */
 function dispatchToRootStack(type: 'POP_TO' | 'REPLACE') {
   return (href: unknown) => {
     const path = typeof href === 'string' ? href : resolveHref(href as never);
     const name = new URL(path, 'file:').pathname.slice(1);
-    const next = stackRouter.getStateForAction(
-      rootStack,
-      { type, payload: { name, params: parseQueryParams(path, { name }) } },
-      ROOT_ROUTER_OPTIONS,
-    );
+    const next = rootStackAfter(rootStack, { type, payload: { name, params: parseQueryParams(path, { name }) } });
     if (!next) throw new Error(`The root stack refused ${type} ${path}`);
-    rootStack = next as RootStack;
+    rootStack = next;
   };
 }
 
@@ -330,7 +310,7 @@ describe('the sign-in screen, signed in, on the root stack', () => {
 
   // Reel A, then reel B over it, and B's session ended elsewhere.
   it('puts the screen a forced sign-in took the place of back there, not on an earlier one of its name', async () => {
-    rootStack = rootStackOf(TABS, REEL_A, REEL_B);
+    rootStack = rootStackWith(TABS, REEL_A, REEL_B);
     forceSignIn(focusedRouteReturnPath(rootStateOf(rootStack)), { inPlace: true });
 
     await completeOnTop();
@@ -342,9 +322,9 @@ describe('the sign-in screen, signed in, on the root stack', () => {
   // Reel B's session ended while the person opened a creator page from it: sign-in took the
   // page's place, and B, its return, is still below.
   it('takes a forced sign-in back to its return when another screen took sign-in to its place', async () => {
-    rootStack = rootStackOf(TABS, REEL_A, REEL_B);
+    rootStack = rootStackWith(TABS, REEL_A, REEL_B);
     const returnTo = focusedRouteReturnPath(rootStateOf(rootStack));
-    rootStack = rootStackOf(TABS, REEL_A, REEL_B, { key: 'creator', name: 'creators/[username]', params: { username: 'luna' } });
+    rootStack = rootStackWith(TABS, REEL_A, REEL_B, { key: 'creator', name: 'creators/[username]', params: { username: 'luna' } });
     forceSignIn(returnTo, { inPlace: false });
 
     await completeOnTop();
@@ -354,7 +334,7 @@ describe('the sign-in screen, signed in, on the root stack', () => {
 
   // The reel's own prompt is pushed over it, and the reel waits below to be gone back to.
   it('takes an in-app prompt back to the screen that asked, still on the stack', async () => {
-    rootStack = rootStackOf(TABS, REEL_A, REEL_B, { key: 'sign-in', name: 'auth', params: authRoute({ returnTo: REEL_B_RETURN }) });
+    rootStack = rootStackWith(TABS, REEL_A, REEL_B, { key: 'sign-in', name: 'auth', params: authRoute({ returnTo: REEL_B_RETURN }) });
 
     await completeOnTop();
 
@@ -363,7 +343,7 @@ describe('the sign-in screen, signed in, on the root stack', () => {
 
   // A page the app does not have was in front: no return (`signInNoticeRoute`).
   it('takes a forced sign-in with no return down to Home\'s tabs below it, not a second Home over them', async () => {
-    rootStack = rootStackOf(TABS, { key: 'page', name: '+not-found' });
+    rootStack = rootStackWith(TABS, { key: 'page', name: '+not-found' });
     forceSignIn(focusedRouteReturnPath(rootStateOf(rootStack)), { inPlace: true });
 
     await completeOnTop();
@@ -373,20 +353,25 @@ describe('the sign-in screen, signed in, on the root stack', () => {
 
   // The stand-in above, against the expo-router it stands in for.
   it('dispatches as expo-router does', () => {
-    const routing = readFileSync('node_modules/expo-router/build/global-state/routing.js', 'utf8');
+    const read = (file: string) => readFileSync(`node_modules/expo-router/build/global-state/${file}`, 'utf8');
+    const routerSource = read('router.js');
     const body = (name: string) => {
-      const start = routing.indexOf(`function ${name}(`);
-      return routing.slice(start, routing.indexOf('\nfunction ', start + 1));
+      const start = routerSource.indexOf(`function ${name}(`);
+      return routerSource.slice(start, routerSource.indexOf('\nfunction ', start + 1));
     };
-    expect(body('dismissTo')).toContain("event: 'POP_TO'");
-    expect(body('replace')).toContain("event: 'REPLACE'");
-    // The default, then the three changes: a push into another navigator, anything sent to tabs,
-    // a replace in a drawer. To a stack, POP_TO and REPLACE go as they are.
-    expect(body('getNavigateAction').match(/\btype = '[A-Z_]+'/g))
-      .toEqual(["type = 'NAVIGATE'", "type = 'NAVIGATE'", "type = 'JUMP_TO'", "type = 'JUMP_TO'"]);
-    // Its stack takes over PUSH, NAVIGATE and PRELOAD and hands the rest to React Navigation's.
+    expect(body('dismissToImpl')).toContain("event: 'POP_TO'");
+    expect(body('replaceImpl')).toContain("event: 'REPLACE'");
+    // The event is the action's type, and the action keeps it all the way to the navigator it is
+    // resolved to: since expo-router 58 nothing turns a POP_TO or a REPLACE into another action.
+    // That navigator is the deepest whose route in front the path's own route matches: the root
+    // stack in every case here, another screen being in front.
+    expect(read('useNavigationTreeReducer.js')).toContain('getNavigateAction)(href, options, config, options.event,');
+    expect(read('getNavigationAction.js')).toContain("type: type ?? 'NAVIGATE'");
+    const destination = read('resolveNavigationDestination.js');
+    expect(destination).toMatch(/const resolvedAction = \{\s*\.\.\.action,\s*target: current\.key\s*\};/);
+    expect(destination).toMatch(/const baseAction = \{\s*\.\.\.action,\s*payload\s*\};/);
+    // The root stack is built with the router the cases above run (`fixtures/root-stack-router.ts`).
     const stack = readFileSync('node_modules/expo-router/build/layouts/StackClient.js', 'utf8');
-    expect(stack).not.toMatch(/case '(POP_TO|REPLACE)'/);
-    expect(stack).toMatch(/default: \{\s*return original\.getStateForAction\(state, action, options\);/);
+    expect(stack).toContain('(0, _standardnavigation.integrateWithRouterInternal)(_createNativeStackNavigator.createStandardNativeStackNavigator, _stackrouter.StackRouter,');
   });
 });

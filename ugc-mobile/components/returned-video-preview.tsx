@@ -1,4 +1,4 @@
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused } from '@/lib/navigation-hooks';
 import { VideoView, type VideoPlayer } from 'expo-video';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { StyleSheet } from 'react-native';

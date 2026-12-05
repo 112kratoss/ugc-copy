@@ -1,8 +1,8 @@
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/FullscreenPlayerActivity.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/FullscreenPlayerActivity.kt
-index 721a944..dc91a43 100644
+index d37251b..f7478ad 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/FullscreenPlayerActivity.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/FullscreenPlayerActivity.kt
-@@ -144,7 +144,10 @@ class FullscreenPlayerActivity : Activity(), VideoManagerListener {
+@@ -151,7 +151,10 @@ class FullscreenPlayerActivity : Activity(), VideoManagerListener {
  
    override fun onPause() {
      if (videoPlayer?.staysActiveInBackground != true && !didFinish) {

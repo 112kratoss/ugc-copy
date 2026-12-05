@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { FEED_VIDEO_VIEW_PROPS } from '../lib/feed-video-view-props';
 
 const projectRoot = join(__dirname, '..');
-const shippedPatch = 'patches/expo-video+55.0.21+004+ios-light-video-view.patch';
+const shippedPatch = 'patches/expo-video+58.0.14+004+ios-light-video-view.patch';
 
 /**
  * The iOS light video host (docs/archive/home-scroll-hitches-2026-09-22.md,
@@ -30,11 +30,11 @@ describe('iOS light video host', () => {
     // graduated for 0.1.9 (005-007) come after it and change Kotlin only, so the
     // iOS files stay as this patch leaves them.
     const shipped = readdirSync(join(projectRoot, 'patches')).filter((name) => name.startsWith('expo-video+')).sort();
-    const own = shipped.indexOf('expo-video+55.0.21+004+ios-light-video-view.patch');
+    const own = shipped.indexOf('expo-video+58.0.14+004+ios-light-video-view.patch');
     expect(shipped.slice(0, own)).toEqual([
-      'expo-video+55.0.21+001+ios-range-cache.patch',
-      'expo-video+55.0.21+002+android-light-player-view.patch',
-      'expo-video+55.0.21+003+ios-cache-ownership.patch',
+      'expo-video+58.0.14+001+ios-range-cache.patch',
+      'expo-video+58.0.14+002+android-light-player-view.patch',
+      'expo-video+58.0.14+003+ios-cache-ownership.patch',
     ]);
     for (const later of shipped.slice(own + 1)) {
       const changed = readFileSync(join(projectRoot, 'patches', later), 'utf8')
@@ -46,7 +46,7 @@ describe('iOS light video host', () => {
       }
     }
     expect(shipped.filter((name) => readFileSync(join(projectRoot, 'patches', name), 'utf8').includes('LightVideoView'))).toEqual([
-      'expo-video+55.0.21+004+ios-light-video-view.patch',
+      'expo-video+58.0.14+004+ios-light-video-view.patch',
     ]);
   });
 
@@ -68,7 +68,7 @@ describe('iOS light video host', () => {
   });
 
   it('is chosen only for controls-off views on binaries that advertise it', () => {
-    expect(added).toContain('Platform.OS === "ios" && NativeVideoModule.supportsLightweightViews');
+    expect(added).toContain("Platform.OS === 'ios' && NativeVideoModule.supportsLightweightViews");
     expect(added).toContain("const LightView = NativeLightVideoViewIOS ?? (this.props.surfaceType === 'textureView'");
     expect(FEED_VIDEO_VIEW_PROPS.nativeControls).toBe(false);
   });

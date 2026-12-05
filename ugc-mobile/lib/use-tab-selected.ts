@@ -1,4 +1,8 @@
-import { useNavigationState, useRoute } from '@react-navigation/native';
+// `useNavigationState` is not on Expo Router's main entry, which `lib/navigation-hooks.ts`
+// re-exports: it is its React Navigation fork's own, the same core its navigators provide.
+import { useNavigationState } from 'expo-router/react-navigation';
+
+import { useRoute } from '@/lib/navigation-hooks';
 
 /**
  * Whether this tab screen is the tab its navigator has chosen. False once

@@ -1,4 +1,4 @@
-import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
@@ -142,11 +142,23 @@ function useTabBarSurfaceMode(): TabBarSurfaceMode {
   return available ? 'glass' : 'adaptive';
 }
 
-export function MagicTabBar({
-  state,
-  navigation,
-  hidden = false,
-}: BottomTabBarProps & { hidden?: boolean }) {
+type MagicTabBarProps = Pick<BottomTabBarProps, 'state'> & { hidden?: boolean } & (
+  /** The tabs' own bar: a press is announced to the tabs and moves them. */
+  | Pick<BottomTabBarProps, 'emitter' | 'descriptors'>
+  | {
+    /**
+     * The bar beside a pushed screen (`PushedScreenRail`,
+     * `components/pushed-screen-shell.tsx`), which has no tabs of its own: no
+     * tab is in front there and nothing listens for a press, so every press
+     * leaves the pushed screens for its tab, the chosen one included, by name
+     * (a link opened with no tabs under it has no tab routes to find).
+     */
+    leaveForTab: (routeName: string) => void;
+  }
+);
+
+export function MagicTabBar(props: MagicTabBarProps) {
+  const { state, hidden = false } = props;
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -219,36 +231,34 @@ export function MagicTabBar({
       ? (theme.scheme === 'light' ? ADAPTIVE_INACTIVE_LIGHT_COLOR : ADAPTIVE_INACTIVE_COLOR)
       : theme.colors.muted;
 
-  const navigateTo = (routeName: string) => {
-    const event = navigation.emit({
-      type: 'tabPress',
-      target: state.routes.find((route) => route.name === routeName)?.key,
-      canPreventDefault: true,
-    });
-
-    if (!event.defaultPrevented) {
-      navigation.navigate(routeName);
+  // Since SDK 58 Expo Router's tabs hand the bar an event emitter and the tabs' descriptors instead
+  // of a navigation object. A press is announced as `tabPress` first, as React Navigation's own bar
+  // does, so a focused tab's listeners (scroll to top) still hear it. A press on the tab already in
+  // front does nothing more; any other tab is opened with no params, as `navigate(name)` and
+  // `jumpTo` opened it before. The tabs' own `navigateToTab` sends the params the tab already has,
+  // which Router 58's TabRouter keeps: a creator onboarding opened guided stayed guided at every
+  // later Generate, and Profile kept a publish's `postId` (`magic-tab-bar.test.tsx`, "a press on
+  // Expo Router 58's tabs"). So the bar navigates through the tab's own descriptor, with none.
+  const pressTab = (routeName: string) => {
+    if ('leaveForTab' in props) {
+      props.leaveForTab(routeName);
+      return true;
     }
+    const { emitter, descriptors } = props;
+    const route = state.routes.find((candidate) => candidate.name === routeName);
+    if (!route) return false;
+    const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+    if (event.defaultPrevented) return false;
+    if (state.routes[state.index]?.key !== route.key) descriptors[route.key].navigation.navigate(route.name);
+    return true;
+  };
+
+  const navigateTo = (routeName: string) => {
+    pressTab(routeName);
   };
 
   /** False when a listener prevented the press and nothing moved. */
-  const navigateToCreateTab = () => {
-    const createRoute = state.routes.find((route) => route.name === 'creator');
-    const event = navigation.emit({
-      type: 'tabPress',
-      target: createRoute?.key,
-      canPreventDefault: true,
-    });
-
-    if (event.defaultPrevented) return false;
-    const tabNavigation = navigation as typeof navigation & { jumpTo?: (name: string) => void };
-    if (typeof tabNavigation.jumpTo === 'function') {
-      tabNavigation.jumpTo('creator');
-    } else {
-      navigation.navigate('creator');
-    }
-    return true;
-  };
+  const navigateToCreateTab = () => pressTab('creator');
 
   // Generate jumps to the creator tab, which changes the route at the tap: the
   // menu leaves in the render that draws the creator. Post pushes the composer,

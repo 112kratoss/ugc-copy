@@ -31,7 +31,7 @@ const payout = vi.hoisted(() => ({
 const dialog = vi.hoisted(() => ({ showConfirmDialog: vi.fn() }));
 const announce = vi.hoisted(() => ({ announceQueued: vi.fn() }));
 
-vi.mock('@react-navigation/native', () => ({
+vi.mock('@/lib/navigation-hooks', () => ({
   useNavigation: () => navigationState,
   usePreventRemove: (prevent: boolean, callback: (event: { data: { action: unknown } }) => void) => {
     navigationState.prevent = prevent;

@@ -188,7 +188,7 @@ There are 13 files, each named for the version it patches. `patch-package` runs 
 | `expo-notifications+55.0.27` | iOS | a lock on `NotificationCenterManager`'s lists | upstream fixed the delegate-list race (#49554); probably drop, after reading 58's source |
 | `expo-constants+55.0.17` | iOS | its build script on a path with a space | check again; local builds under "UGC copy" may still need it |
 | `react-native+0.83.10` (393 lines) | both | see the list below | re-cut every hunk on 0.88.1 |
-| `react-native-purchases+10.1.0` | Android | keeps RevenueCat's Amazon store out of R8 | keep while RevenueCat stays on 10.x |
+| `react-native-purchases+10.1.0` | Android | keeps RevenueCat's Amazon store out of R8 | keep while RevenueCat stays on 10.x (re-cut as `+10.3.0` on 2026-12-04: 10.1.0's RevenueCat 5.70.0 does not compile on Xcode 27.2) |
 | `lucide-react-native+1.14.0`, `brace-expansion+5.0.9` | JavaScript | — | unaffected unless those packages move |
 
 **What the React Native patch holds:**

@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -123,6 +124,7 @@ import { crossesIntoPanel, reelScreenFor } from '@/lib/reel-panel-layout';
 import { useSideInsets } from '@/lib/side-insets-context';
 import { TopScrim } from '@/components/top-scrim';
 import { resolvedTopInset } from '@/lib/safe-area';
+import { listenForRouteRemoval } from '@/lib/route-removal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 /**
@@ -906,7 +908,12 @@ const MediaZoomSurfaceContext = createContext<string | null>(null);
 export function useMediaZoomSurfaceId() {
   return useContext(MediaZoomSurfaceContext);
 }
-const MediaZoomChromeContext = createContext<StyleProp<ViewStyle>>(null);
+/**
+ * A style an Animated view takes. Since Reanimated 4.7 `useAnimatedStyle` answers a handle that
+ * only Animated components accept, which `StyleProp<ViewStyle>` no longer describes.
+ */
+export type AnimatedViewStyle = ComponentProps<typeof Animated.View>['style'];
+const MediaZoomChromeContext = createContext<AnimatedViewStyle>(null);
 const MediaZoomPaintContext = createContext<(() => void) | null>(null);
 const MediaZoomOpenedContext = createContext(true);
 const MediaZoomLandedContext = createContext(true);
@@ -999,7 +1006,7 @@ export interface MediaZoomCarried {
   itemId: string;
   preview: ZoomPreview;
   /** Its fade as the slide's own picture takes over (`CARRIED_FADE_MS`). */
-  style: StyleProp<ViewStyle>;
+  style: AnimatedViewStyle;
   /** It has been drawn: the reel's window is on screen. */
   reportDrawn: () => void;
   /**
@@ -1090,7 +1097,7 @@ function TileOpenTouchShield({ surfaceId }: { surfaceId: string }) {
 
 export interface MediaZoomSource {
   ref: RefObject<View | null>;
-  hiddenStyle: StyleProp<ViewStyle>;
+  hiddenStyle: AnimatedViewStyle;
   /** For the finger going down: gets the picture the flight will carry drawn. */
   prepare: () => void;
   /**
@@ -1538,11 +1545,11 @@ export interface MediaZoomStageValue {
    */
   stageProps: Partial<{ pointerEvents: 'box-none' | 'auto' }>;
   clipProps: Partial<{ pointerEvents: 'box-none' | 'none' }>;
-  stageStyle: StyleProp<ViewStyle>;
-  groundStyle: StyleProp<ViewStyle>;
-  clipStyle: StyleProp<ViewStyle>;
-  pageStyle: StyleProp<ViewStyle>;
-  chromeStyle: StyleProp<ViewStyle>;
+  stageStyle: AnimatedViewStyle;
+  groundStyle: AnimatedViewStyle;
+  clipStyle: AnimatedViewStyle;
+  pageStyle: AnimatedViewStyle;
+  chromeStyle: AnimatedViewStyle;
   /**
    * The tile's picture, for the slide of the post the reel opened on to draw
    * over its own media until that has painted (`MediaZoomCarriedPicture`).
@@ -1781,12 +1788,16 @@ export function useMediaZoomStage({
     onCloseStartRef.current?.();
   }, []);
 
+  // Under UIKit's zoom: what the pop asked for below hands to the tile first
+  // (`handBackForNativeClose`, set further down).
+  const handBackOnLeaveRef = useRef<(() => void) | null>(null);
   const leave = useCallback(() => {
     if (leftRef.current) return;
     leftRef.current = true;
     closeSetsOff();
     clearHiddenZoomSources();
     setZoomUnderlayHidden(false);
+    handBackOnLeaveRef.current?.();
     setZoomReelClosing(true);
     onExitRef.current();
   }, [closeSetsOff]);
@@ -1845,8 +1856,9 @@ export function useMediaZoomStage({
     if (closeBackstopRef.current) clearTimeout(closeBackstopRef.current);
   }, []);
 
-  // A reel that goes without closing brings the screen beneath it back, and one
-  // that comes back into view is not closing (`useZoomReelRoute`).
+  // A reel that goes without closing brings the screen beneath it back, in the
+  // commit that removes it (`lib/route-removal.ts`), and one that comes back
+  // into view is not closing (`useZoomReelRoute`).
   useZoomReelRoute(navigation);
   useEffect(() => () => setZoomUnderlayHidden(false), []);
   // The rail beside a pushed screen, drawn over this reel, stays hidden until
@@ -1923,15 +1935,26 @@ export function useMediaZoomStage({
     const video = returnableVideo();
     if (video && handBackVideoPlayer(video.player, video.tileKey, video.url, still)) handedBackRef.current = video.player;
   }, [returnableVideo]);
+  // Back: the pop the reel asks for (`leave`) takes it out of React before the
+  // pop runs, and react-native-screens pops a picture of it in its place. The
+  // reel is one frame from then on, so the player goes to the tile as the pop
+  // is asked for, standing still, and the tile holds that frame until UIKit
+  // has crossfaded to it (`VIDEO_RETURN_STILL_MS`). React Navigation said a
+  // removal was coming (`beforeRemove`); Expo Router 58 says so only once it
+  // is committed (`lib/route-removal.ts`), and runs `router.back()` from a
+  // queue, a render later. Handed over here, the player is the tile's before
+  // the reel's removal is rendered; the reel no longer answers to it
+  // (`isVideoPlayerHandedBack` in app/viewer.tsx), so it draws nothing new.
+  handBackOnLeaveRef.current = nativeZoom ? () => handBackForNativeClose(true) : null;
+  // The reel taken away some other way (a replace, a reset, a deep link) hands
+  // the player over as that removal is reported. On React Native that is before
+  // the slides let their players go (their `useEffect` cleanups); were it after
+  // them, nothing would be handed over, and the tile would start from its
+  // poster as it did before hand-backs. A Back or a gesture has handed it over
+  // already, and this hands nothing.
   useEffect(() => {
     if (!nativeZoom) return;
-    return navigation.addListener('beforeRemove', () => {
-      // Back: the reel is one frame from here on, a picture of it that
-      // react-native-screens pops in its place, so the tile holds that frame
-      // until UIKit has crossfaded to it (`VIDEO_RETURN_STILL_MS`). A gesture
-      // handed the player over as it began, playing, and this hands nothing.
-      handBackForNativeClose(true);
-    });
+    return listenForRouteRemoval(navigation, () => handBackForNativeClose(true));
   }, [handBackForNativeClose, nativeZoom, navigation]);
   // A dismissal the reader begins with a gesture — the edge swipe, a drag, a
   // pinch — removes the reel only once its transition is over, which UIKit
@@ -1944,8 +1967,8 @@ export function useMediaZoomStage({
   // UIKit crossfades to it. It comes back to the reel should the gesture be let
   // go of. The same `transitionStart` announces a screen pushed on top, when
   // this reel is no longer the focused route; that one keeps its player. Back
-  // hands the player over before its transition starts (`beforeRemove`), and
-  // is left alone here.
+  // hands the player over as it asks for its pop (`leave`), and is left alone
+  // here.
   const [reclaimed, setReclaimed] = useState(0);
   useEffect(() => {
     if (!nativeZoom) return;

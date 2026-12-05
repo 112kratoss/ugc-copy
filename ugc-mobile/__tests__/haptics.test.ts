@@ -98,26 +98,33 @@ describe('haptic vocabulary on Android', () => {
   });
 
   it('gates nothing without a fallback the module resolves on every API level', () => {
-    // expo-haptics resolves constants by reflection and, when the OS lacks
-    // one, falls through to a `when` listing the constants every API level
-    // has. Anything ungated, and every fallback, must be on that list: a miss
-    // is a silent no-op on exactly the phones that need the fallback.
+    // expo-haptics (58) names the API level each constant arrived with
+    // (`addedInSdk`) and rejects one asked for below it. Anything ungated, and
+    // every fallback, must be on every API level: a miss is a silent no-op on
+    // exactly the phones that need the fallback. A gated effect is asked for
+    // only from the level the module accepts it at.
     const kotlin = readFileSync(
-      path.join(packageRoot, 'android/src/main/java/expo/modules/haptics/HapticsRecord.kt'),
+      path.join(packageRoot, 'android/src/main/java/expo/modules/haptics/arguments/HapticsTypes.kt'),
       'utf8'
     );
-    const alwaysAvailable = Array.from(
-      kotlin.matchAll(/(\w+) -> HapticFeedbackConstants\.\1\b/g),
-      (match) => match[1]
+    const table = kotlin.slice(kotlin.indexOf('private val addedInSdk'));
+    const levels: Record<string, number> = { BASE: 1, O_MR1: 27, R: 30, UPSIDE_DOWN_CAKE: 34 };
+    const addedIn = new Map<string, number>();
+    for (const [, names, code] of table.matchAll(/([A-Z_, ]+?) ->\s+Build\.VERSION_CODES\.(\w+)/g)) {
+      expect(levels, `an API level the test does not know: ${code}`).toHaveProperty(code);
+      for (const name of names.split(',')) addedIn.set(name.trim(), levels[code]);
+    }
+    expect([...addedIn].filter(([, level]) => level === 1).map(([name]) => name)).toEqual(
+      ['CLOCK_TICK', 'CONTEXT_CLICK', 'KEYBOARD_TAP', 'LONG_PRESS', 'VIRTUAL_KEY']
     );
-    expect(alwaysAvailable.length).toBeGreaterThan(0);
 
     for (const kind of KINDS) {
       const pick = ANDROID_EFFECTS[kind];
       const mustResolveEverywhere = 'since' in pick ? pick.fallback : pick.effect;
-      expect(alwaysAvailable, `${kind} → ${mustResolveEverywhere}`).toContain(
-        mustResolveEverywhere.toUpperCase()
-      );
+      expect(addedIn.get(mustResolveEverywhere.toUpperCase()), `${kind} → ${mustResolveEverywhere}`).toBe(1);
+      if ('since' in pick) {
+        expect(addedIn.get(pick.effect.toUpperCase()), `${kind} → ${pick.effect}`).toBeLessThanOrEqual(pick.since);
+      }
     }
   });
 

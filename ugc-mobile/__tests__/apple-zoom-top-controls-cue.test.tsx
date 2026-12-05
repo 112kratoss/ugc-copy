@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  * for good from Back. A screen pushed over the reel leaves them alone.
  */
 
-type TransitionEvent = { data?: { closing?: boolean } };
+type TransitionEvent = { data?: { closing?: boolean; action?: { type: string } } };
 
 // The navigator, as the reel sees it: its events fired from the test.
 const navigation = vi.hoisted(() => {
@@ -126,10 +126,13 @@ describe('the reel\'s top controls under UIKit\'s zoom', () => {
     expect(cue.seen).toHaveLength(told);
   });
 
-  it('go as Back begins, and stay gone', () => {
+  // Expo Router 58 reports Back's removal once it is committed (`removed`,
+  // lib/route-removal.ts), when the reel, and the cue with it, has left React.
+  // Heard by a cue still there, it holds the controls back for good.
+  it('go once the reel is removed, and stay gone', () => {
     const cue = mountCue();
     progress(1);
-    fire('beforeRemove');
+    fire('removed', { action: { type: 'GO_BACK' } });
     expect(cue.shown()).toBe(false);
     // Nothing the closing reel still hears brings them back.
     fire('transitionStart', { closing: false });
@@ -172,11 +175,11 @@ describe('the reel\'s top controls under UIKit\'s zoom', () => {
   // the close's progress passed 0.9, and the controls faded in over the
   // shrinking reel.
   describe('through a close begun before they came in', () => {
-    it('stay gone from Back, whatever the deadline or the close\'s progress says', () => {
+    it('stay gone once the reel is removed, whatever the deadline or the close\'s progress says', () => {
       vi.useFakeTimers();
       const cue = mountCue();
       wait(100);
-      fire('beforeRemove');
+      fire('removed', { action: { type: 'GO_BACK' } });
       wait(DEADLINE_MS);
       progress(0.95);
       expect(cue.seen).not.toContain(true);

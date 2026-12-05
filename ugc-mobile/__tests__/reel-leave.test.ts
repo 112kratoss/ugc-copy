@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { reelLeaveFor } from '@/lib/reel-leave';
 
-import { rootStackRouter, type StackRouterAction, type StackState } from './mocks/expo-stack-router';
+import { rootStackAfter, rootStackOf, type RootStackState } from './fixtures/root-stack-router';
 
 // Review of #947: an Android close keeps the reel's route until the picture
 // has landed, up to half a second after Back, and went back from whatever was
@@ -44,31 +44,26 @@ describe('reelLeaveFor', () => {
 
 const mobileRoot = path.resolve(__dirname, '..');
 
-// The reel's leave run through the router the app's root stack is built with:
-// React Navigation's StackRouter with Expo Router's override laid over it, as
-// `useNavigationBuilder` lays the root `Stack`'s `UNSTABLE_router` (review of
-// #947). The action objects alone could pass while the router did something
-// else with them.
+// The reel's leave run through the router the app's root stack is built with
+// (review of #947). The action objects alone could pass while the router did
+// something else with them.
 describe("the reel's leave, through the root stack's router", () => {
-  const { source, router } = rootStackRouter();
   const ROOT_ROUTES = ['(tabs)', 'viewer', 'auth', 'creators/[username]'];
 
-  function rootStack(routes: { key: string; name: string }[], routeNames = ROOT_ROUTES): StackState {
-    return { stale: false, type: 'stack', key: 'root-stack', index: routes.length - 1, routeNames, routes, preloadedRoutes: [] };
-  }
+  const rootStack = (routes: { key: string; name: string }[], routeNames = ROOT_ROUTES) =>
+    rootStackOf('root-stack', routeNames, routes);
 
-  function apply(state: StackState) {
+  /** The stack after the leave, or null where the router leaves the action unhandled. */
+  function apply(state: RootStackState) {
     const leave = reelLeaveFor(state, 'reel');
     if (leave.kind !== 'dispatch') throw new Error(`expected an action, got ${leave.kind}`);
-    return router.getStateForAction(state, leave.action as StackRouterAction, {
-      routeNames: state.routeNames,
-      routeParamList: {},
-      routeGetIdList: {},
-    }) as StackState | null;
+    return rootStackAfter(state, leave.action);
   }
 
   it('is the router the root stack is given', () => {
-    expect(source).toContain('UNSTABLE_router={exports.stackRouterOverride}');
+    const stackClient = readFileSync(path.join(mobileRoot, 'node_modules/expo-router/build/layouts/StackClient.js'), 'utf8');
+    expect(stackClient).toContain('const _stackrouter = require("./stack-router");');
+    expect(stackClient).toContain('(0, _standardnavigation.integrateWithRouterInternal)(_createNativeStackNavigator.createStandardNativeStackNavigator, _stackrouter.StackRouter,');
   });
 
   it('takes out only the reel from under a screen pushed while it closed, and keeps that screen in front', () => {
@@ -94,9 +89,11 @@ describe("the reel's leave, through the root stack's router", () => {
     expect(next?.index).toBe(1);
   });
 
-  // The refusal is silent: React Navigation takes a router's null for an
-  // action addressed to its own stack as handled (`useOnAction`), and the
-  // reel would stay in front, out of sight and taking every touch. Only a
+  // The refusal is silent: Expo Router takes an action its router leaves
+  // unhandled, when it is addressed to that router's own stack, as handled
+  // and changes nothing (`findActionHandler` in
+  // `expo-router/build/global-state/reduceNavigationTree.js`), and the reel
+  // would stay in front, out of sight and taking every touch. Only a
   // stack with no `(tabs)` route refuses it, and the app's root stack has one,
   // pinned below; a POP cannot be refused, the reel being in the stack and
   // above its first place whenever `reelLeaveFor` sends one.

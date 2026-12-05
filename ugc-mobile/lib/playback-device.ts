@@ -30,7 +30,7 @@ export function readPlaybackDevice(): { platform: 'ios' | 'android'; os: string;
 /**
  * The app window's width as React Native reports it, the one
  * `useWindowDimensions` and the grids read. An iPad running the iPhone app
- * (`supportsTablet: false`) has an iPhone's window.
+ * (`supportsTablet: false`, every binary before 0.1.11) has an iPhone's window.
  */
 export function readPlaybackWindowWidth(): number {
   return Dimensions.get('window').width;

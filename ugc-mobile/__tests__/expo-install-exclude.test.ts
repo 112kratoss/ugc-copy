@@ -16,11 +16,12 @@ const read = (relativePath: string) => readFileSync(join(projectRoot, relativePa
  * patch release turned every tree red with nothing changed here: on
  * 2026-08-26, then expo-updates 55.0.31 on 2026-09-19 (#180), then expo
  * 55.0.32, expo-auth-session 55.0.19 and expo-dev-client 55.0.41 on
- * 2026-10-21 (#517). Offline, only @shopify/flash-list differs from that list
- * today (2.3.2 against 2.0.2); it and react-native, both pinned on purpose,
- * are the whole of `expo.install.exclude`. Run locally without the variable,
- * the check and Doctor name the held packages below (so does EAS Build's own
- * Doctor phase, as warnings). Offline also skips what only the live list
+ * 2026-10-21 (#517). react-native, pinned on purpose because its patches are
+ * cut for one version, is the whole of `expo.install.exclude`;
+ * @shopify/flash-list left it at SDK 58, whose list accepts the 2.3.2 it had
+ * been held at (`~2.3.2`, against SDK 55's 2.0.2). Run locally without the
+ * variable, the check and Doctor name the held packages below (so does EAS
+ * Build's own Doctor phase, as warnings). Offline also skips what only the live list
  * names: `expo` itself, typescript, @types/react and babel-preset-expo, so an
  * SDK upgrade runs the check online. Doctor still reads Expo's config schema
  * and React Native Directory live.
@@ -54,7 +55,7 @@ const read = (relativePath: string) => readFileSync(join(projectRoot, relativePa
  * HELD_FOR set to the version in users' hands, when Expo next ships a patch
  * release main should not take until a store build.
  */
-const DURABLE = ['react-native', '@shopify/flash-list'];
+const DURABLE = ['react-native'];
 const HELD_FOR = '0.1.10';
 const HELD: Record<string, string> = {};
 

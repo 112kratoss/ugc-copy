@@ -65,9 +65,9 @@ vi.mock('@/lib/motion', () => ({
 // What the row's auto-advance reads about the screen around it
 // (`lib/home-shelf-auto-advance.ts` holds the rule and has its own suite). The
 // react-native mock above carries neither AppState nor AccessibilityInfo, and
-// @react-navigation/native's own entry pulls in the navigation container,
+// Expo Router's navigation entry pulls in the navigation container,
 // which does not resolve here — as `home-dashboard.test.tsx` mocks it too.
-vi.mock('@react-navigation/native', () => ({ useIsFocused: () => autoAdvanceEnv.focused }));
+vi.mock('@/lib/navigation-hooks', () => ({ useIsFocused: () => autoAdvanceEnv.focused }));
 vi.mock('@/lib/app-foreground', () => ({ useAppForeground: () => autoAdvanceEnv.foreground }));
 // VoiceOver or TalkBack, as `useScreenReaderRunning` reads it (its own module
 // reads AccessibilityInfo, which the react-native mock above leaves out).

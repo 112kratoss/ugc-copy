@@ -143,7 +143,40 @@ describe('a tile opening under the native zoom', () => {
     expect(isVideoPlayerOnLoan(player)).toBe(true);
   });
 
-  it('hands the player back to the tile the moment the pop begins', () => {
+  // Expo Router 58 reports a removal only once it is committed (`removed`,
+  // lib/route-removal.ts), so Back hands the player over as it asks for the pop.
+  it('hands the player back to the tile as Back asks for the pop', () => {
+    const player = fakePlayer();
+    const { source } = mountTile(player);
+    const tileKey = source.tileKey!;
+    renderer.act(() => source.capture(() => {}));
+
+    const pendingAtPop: boolean[] = [];
+    const onExit = vi.fn(() => {
+      pendingAtPop.push(isVideoReturnPending(tileKey, STREAM));
+    });
+    let stage!: ReturnType<typeof useMediaZoomStage>;
+    renderer.act(() => {
+      renderer.create(<Reel onExit={onExit} playerFor={() => player} report={(value) => { stage = value; }} />);
+    });
+    // The tile would take the player back: it still shows this stream.
+    const stopAccepting = acceptVideoReturn(tileKey, STREAM);
+
+    renderer.act(() => stage.dismiss());
+
+    // Handed over before the pop was asked for.
+    expect(pendingAtPop).toEqual([true]);
+    // Standing still: Back pops a picture of the reel, one frame, and the tile
+    // holds that frame while UIKit crossfades to it (lib/video-player-loans.ts).
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    // The removal, reported once it is committed, hands nothing more over.
+    renderer.act(() => { fire('removed', { data: { action: { type: 'GO_BACK' } } }); });
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    expect(isVideoReturnPending(tileKey, STREAM)).toBe(true);
+    stopAccepting();
+  });
+
+  it('hands the player back to the tile when the reel is taken away some other way', () => {
     const player = fakePlayer();
     const { source } = mountTile(player);
     const tileKey = source.tileKey!;
@@ -153,14 +186,14 @@ describe('a tile opening under the native zoom', () => {
     renderer.act(() => {
       renderer.create(<Reel onExit={onExit} playerFor={() => player} />);
     });
-    // The tile would take the player back: it still shows this stream.
     const stopAccepting = acceptVideoReturn(tileKey, STREAM);
 
-    renderer.act(() => { fire('beforeRemove'); });
+    // A replace or a reset: heard once committed, before the reel's slides let
+    // go of their players on React Native (route-removal-order.test.tsx).
+    renderer.act(() => { fire('removed', { data: { action: { type: 'REPLACE' } } }); });
 
+    expect(onExit).not.toHaveBeenCalled();
     expect(isVideoReturnPending(tileKey, STREAM)).toBe(true);
-    // Standing still: Back pops a picture of the reel, one frame, and the tile
-    // holds that frame while UIKit crossfades to it (lib/video-player-loans.ts).
     expect(player.pause).toHaveBeenCalledTimes(1);
     stopAccepting();
   });
@@ -200,7 +233,7 @@ describe('a tile opening under the native zoom', () => {
     renderer.act(() => { fire('transitionStart', { data: { closing: true } }); });
     expect(isVideoReturnPending(tileKey, STREAM)).toBe(true);
     renderer.act(() => { fire('transitionEnd', { data: { closing: true } }); });
-    renderer.act(() => { fire('beforeRemove'); });
+    renderer.act(() => { fire('removed', { data: { action: { type: 'POP' } } }); });
     expect(isVideoReturnPending(tileKey, STREAM)).toBe(true);
     expect(stage.lentVideo?.reclaimed).toBe(2);
     // The removal that ends a gesture close hands nothing over, and stops nothing.
