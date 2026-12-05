@@ -59,8 +59,10 @@ describe('mobile production release contracts', () => {
     expect(nativeChangesUnderShippedVersion({ version: '0.1.11', ...large }, shippedAt('0.1.10'))).toEqual([]);
     expect(nativeChangesUnderShippedVersion({ version: '0.1.11', ...large }, shippedAt('0.1.11'))).toEqual([]);
 
-    // This tree: both changes, at 0.1.10 (pinned in the first case) until the bump to 0.1.11 in the
-    // commit that ships (the plan's Track D), which turns this to a pass with the other 0.1.10 pins.
+    // This tree, started as the workflow starts it: both changes, at 0.1.10 (pinned in the first case)
+    // until the bump to 0.1.11 in the commit that ships (the plan's Track D). The bump turns this run
+    // to a pass: `status` 0 and `stderr` ''. A pass and a skip read the same here then, and the next
+    // case keeps the script's start covered on a refused tree of its own.
     const run = spawnSync(process.execPath, ['ugc-mobile/scripts/verify-store-version.mjs'], { cwd: repoRoot, encoding: 'utf8' });
     expect(run.status).toBe(1);
     expect(run.stderr).toMatch(/^ios: .*\nandroid: .*\n$/);
@@ -70,19 +72,40 @@ describe('mobile production release contracts', () => {
   // told by comparing the path it was started by with its own URL. Node gives a module its real
   // path, so started through a link (a checkout under a linked folder, as macOS's /tmp is) the two
   // differed, nothing was checked, and it ended 0: a pass.
+  //
+  // Only a refusal tells a run from a skip, so the script runs here in a tree of its own that it
+  // refuses, whatever version this tree has. It reads the tree it stands in: a copy of it, in a
+  // folder with an app.json carrying both native changes at the version the targets record. Its
+  // targets' build numbers (901, 902) are none of the repository's, so the refusal names which tree
+  // was read (the check of the fixes, left over 2: on the repository's own tree, from the bump on, a
+  // run and a skip both end 0 with nothing said).
   it('checks the tree when it is started through a link', () => {
-    const script = path.join(mobileRoot, 'scripts', 'verify-store-version.mjs');
-    const links = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'store-version-'));
+    const tree = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'store-version-'));
     try {
+      const script = path.join(tree, 'scripts', 'verify-store-version.mjs');
+      fs.mkdirSync(path.dirname(script));
+      fs.copyFileSync(path.join(mobileRoot, 'scripts', 'verify-store-version.mjs'), script);
+      fs.writeFileSync(path.join(tree, 'app.json'), JSON.stringify({
+        expo: { version: '0.1.10', ios: { supportsTablet: true }, plugins: ['./plugins/withAndroidLargeScreenActivity'] },
+      }));
+      fs.writeFileSync(path.join(tree, 'ota-targets.json'), JSON.stringify({
+        targets: { ios: { appVersion: '0.1.10', buildNumber: 901 }, android: { appVersion: '0.1.10', buildNumber: 902 } },
+      }));
+      const links = path.join(tree, 'links');
+      fs.mkdirSync(links);
       fs.symlinkSync(script, path.join(links, 'verify-store-version.mjs'));
       fs.symlinkSync(path.dirname(script), path.join(links, 'scripts'), 'dir');
-      for (const started of [path.join(links, 'verify-store-version.mjs'), path.join(links, 'scripts', 'verify-store-version.mjs')]) {
+      for (const started of [
+        script, // its own path, as the workflow starts it
+        path.join(links, 'verify-store-version.mjs'), // a linked file
+        path.join(links, 'scripts', 'verify-store-version.mjs'), // a linked folder
+      ]) {
         const run = spawnSync(process.execPath, [started], { cwd: links, encoding: 'utf8' });
         expect(run.status, started).toBe(1);
-        expect(run.stderr, started).toMatch(/^ios: .*\nandroid: .*\n$/);
+        expect(run.stderr, started).toMatch(/^ios: .* at 0\.1\.10, .* build 901\b.*\nandroid: .* at 0\.1\.10, .* build 902\b.*\n$/);
       }
     } finally {
-      fs.rmSync(links, { recursive: true, force: true });
+      fs.rmSync(tree, { recursive: true, force: true });
     }
   });
 
