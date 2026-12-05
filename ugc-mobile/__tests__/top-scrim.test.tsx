@@ -85,8 +85,25 @@ describe('the tab roots\' top shade', () => {
     renderer.act(() => tree.unmount());
     return gradient;
   }
-  // Android's 24pt bar, iPhones from the 16e (47) to the 17 Pro (72), both schemes.
-  const cases = [24, 47, 59, 62, 72].flatMap((inset) => (['dark', 'light'] as const).map((scheme) => [inset, scheme] as const));
+  // Android's 24pt bar, iPhones from the 16e (47) to the 17 Pro (62), and 64,
+  // the most `resolvedTopInset` hands any of the four screens; both schemes.
+  const cases = [24, 47, 59, 62, 64].flatMap((inset) => (['dark', 'light'] as const).map((scheme) => [inset, scheme] as const));
+
+  // A window with no top inset, such as the iPhone Duo's, whose status bar sits
+  // beside the content: there is no strip to shade, and a gradient of no height
+  // would be handed its stops at 0/0.
+  it.each(['dark', 'light'] as const)('draws nothing where there is no top inset (%s)', (scheme) => {
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(
+        <ThemeScope scheme={scheme}>
+          <TopScrim topInset={0} />
+        </ThemeScope>,
+      );
+    });
+    expect(tree.toJSON()).toBeNull();
+    renderer.act(() => tree.unmount());
+  });
 
   it.each(cases)('is the inset\'s height and no taller, with no tail below it, at inset %i (%s)', (inset, scheme) => {
     expect(drawn(inset, scheme).style.height).toBe(inset);
@@ -104,7 +121,7 @@ describe('the tab roots\' top shade', () => {
     for (let y = 0; y <= inset; y += 1) expect(alphaAt(gradient, y), `${y}pt down`).toBeCloseTo(1 - y / inset, 2);
   });
 
-  it.each([24, 72])('is one rule: the ground at the top of the inset, nothing at its foot, at inset %i', (inset) => {
+  it.each([24, 62])('is one rule: the ground at the top of the inset, nothing at its foot, at inset %i', (inset) => {
     expect(tabRootTopScrim(inset)).toEqual({ height: inset, stops: [{ offset: 0, alpha: 1 }, { offset: inset, alpha: 0 }] });
   });
 

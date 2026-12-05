@@ -44,6 +44,9 @@ export function TopScrim({ topInset, over = 'app' }: { topInset: number; over?: 
       />
     );
   }
+  // No top inset (the iPhone Duo's status bar sits beside the content): no
+  // strip to shade, and stops placed at offset / 0 would be NaN.
+  if (topInset <= 0) return null;
   const { height, stops } = tabRootTopScrim(topInset);
   const [first, second, ...rest] = stops;
   return (

@@ -14,8 +14,8 @@ export interface TopScrimStop {
  *
  * From 2026-11-27 (PR 947, the device feel audit) to 2026-12-05 the shade was
  * solid over the whole inset with a 10pt eased tail below it. The audit had
- * objected that the clock and icons, in the middle of the inset (27–40pt of a
- * 72pt inset on an iPhone 17 Pro, centred in Android's bar), stood over content
+ * objected that the clock and icons, in the middle of the inset (centred in
+ * the iPhone 17 Pro's 62pt inset and in Android's bar), stood over content
  * drawn at 40 to 60 per cent, the profile's @handle on the S24 and its credits
  * card on the iPhone, which it read as clipping. On the phones the solid inset
  * read as a black bar instead, and the owner asked for the old look back on
