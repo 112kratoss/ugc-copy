@@ -21,8 +21,13 @@
 //     by reflection is still present, and under which name. Build 62 died in that
 //     converter ("cannot be cast to type SecureStoreOptions");
 //   - whether the merged configuration still carries the rules the app leans on;
-//   - what changed for expo.modules.* between two builds (--diff), so a keep-rule
-//     edit is reviewed from evidence rather than from a green build.
+//   - since SDK 58, the same for Expo Modules v2 (io.github.expo.*: the v2 runtime,
+//     kolibri and Pika): whether the generated module list is still under the name
+//     ExpoModulesV2Host looks up, and whether any v2 module was removed. A v2 install
+//     that fails is caught and logged, and a missing list is not even logged;
+//   - what changed for expo.modules.* and io.github.expo.* between two builds
+//     (--diff), so a keep-rule edit is reviewed from evidence rather than from a
+//     green build.
 //
 // A clean report is not a pass. The device smoke in the plan is the gate; this is
 // what has to be clean before spending the time on it.
@@ -52,8 +57,20 @@ export const SENTINEL_TYPES = [
   'kotlin.Metadata',
 ];
 
+// Expo Modules v2 (SDK 58: expo-crypto, expo-haptics, expo-application). ExpoModulesV2Host
+// finds the generated list with Class.forName under this name and, when the name is not
+// there, installs no v2 module and logs nothing. Required only of a program that carries
+// the v2 runtime, so a build from before SDK 58 is not failed for lacking it.
+export const V2_SENTINEL_TYPES = ['expo.modules.ExpoModulesV2ModuleList'];
+
 const RECORD_IMPORT = 'expo.modules.kotlin.records.Record';
 const ENUMERABLE_IMPORT = 'expo.modules.kotlin.types.Enumerable';
+const V2_MODULE_IMPORT = /^\s*import\s+io\.github\.expo\.modules\.v2\.(?:Module|\*)\s*$/m;
+const V2_RUNTIME_PREFIX = 'io.github.expo.modules.v2.';
+// The v2 runtime, kolibri (its JS engine bindings) and Pika (the introspection
+// expo-modules-core 58 converts records with), counted beside expo.modules.*.
+const V2_PACKAGE_PREFIX = 'io.github.expo.';
+const TRACKED_PREFIXES = ['expo.modules.', V2_PACKAGE_PREFIX];
 
 /** Class lines of mapping.txt: `original -> renamed:`. Members are indented and skipped. */
 export function parseMapping(text) {
@@ -130,6 +147,11 @@ export function checkConfiguration(text) {
     enumerablesKept: has(/^-keep\s+enum\s+\*\s+implements\s+expo\.modules\.kotlin\.types\.Enumerable\b/m),
     kotlinMetadataKept: has(/^-keep\s+class\s+kotlin\.Metadata\b/m),
     blanketExpoKeep: has(/^-keep\s+class\s+expo\.modules\.\*\*\s*\{/m),
+    // expo-modules-core 58's consumer rules for Expo Modules v2.
+    v2ModuleListKept: has(/^-keep\s+class\s+expo\.modules\.ExpoModulesV2ModuleList\b/m),
+    v2ModulesKept: has(/^-keep\s+class\s+\*\s+extends\s+io\.github\.expo\.modules\.v2\.Module\b/m),
+    v2RuntimeKept: has(/^-keep\s+class\s+io\.github\.expo\.modules\.v2\.\*\*/m),
+    v2KolibriKept: has(/^-keep\s+class\s+io\.github\.expo\.kolibri\.\*\*/m),
     dontoptimize: has(/^-dontoptimize\b/m),
     dontobfuscate: has(/^-dontobfuscate\b/m),
     dontshrink: has(/^-dontshrink\b/m),
@@ -251,7 +273,9 @@ function expoPackageDirs(modulesDir, depth = 0) {
 /**
  * Every record and enumerable declared by an installed Expo module, as fully
  * qualified class names. These are the classes expo-modules-core builds through
- * kotlin-reflect at runtime, so they must survive R8 with their members.
+ * kotlin-reflect at runtime, so they must survive R8 with their members. Also
+ * every Expo Modules v2 module (`: Module()` under `io.github.expo.modules.v2`'s
+ * import, a class or an object), which ExpoModulesV2Host makes by reflection.
  */
 export function collectExpoReflectedTypes(root = projectRoot) {
   const modulesDir = path.join(root, 'node_modules');
@@ -263,15 +287,20 @@ export function collectExpoReflectedTypes(root = projectRoot) {
       const source = readFileSync(file, 'utf8');
       const importsRecord = source.includes(RECORD_IMPORT) || source.includes('package expo.modules.kotlin.records');
       const importsEnumerable = source.includes(ENUMERABLE_IMPORT) || source.includes('package expo.modules.kotlin.types');
-      if (!importsRecord && !importsEnumerable) continue;
+      // A v1 module's `Module` is expo.modules.kotlin.modules.Module: only the v2 import counts.
+      const importsV2Module = V2_MODULE_IMPORT.test(source);
+      if (!importsRecord && !importsEnumerable && !importsV2Module) continue;
       const packageMatch = /^\s*package\s+([\w.]+)/m.exec(source);
       if (!packageMatch) continue;
       for (const type of findKotlinTypes(source)) {
-        if (type.kind === 'object') continue;
         const supertypes = ` ${type.supertypes} `;
         let kind = null;
-        if (importsRecord && /[\s,:(]Record[\s,<({]/.test(supertypes)) kind = 'record';
-        else if (importsEnumerable && /[\s,:(]Enumerable[\s,<({]/.test(supertypes)) kind = 'enumerable';
+        // ExpoModulesV2Host takes an object module's INSTANCE, so objects count here.
+        if (importsV2Module && /[\s,:(]Module[\s,<({]/.test(supertypes)) kind = 'v2-module';
+        else if (type.kind !== 'object') {
+          if (importsRecord && /[\s,:(]Record[\s,<({]/.test(supertypes)) kind = 'record';
+          else if (importsEnumerable && /[\s,:(]Enumerable[\s,<({]/.test(supertypes)) kind = 'enumerable';
+        }
         if (!kind) continue;
         const name = `${packageMatch[1]}.${type.name}`;
         found.set(name, { name, kind, package: packageName, file: path.relative(root, file) });
@@ -357,9 +386,18 @@ function resolveNested(name, outputs) {
   return candidates.length === 1 ? candidates[0] : null;
 }
 
+/** Whether the program carries the Expo Modules v2 runtime, even if R8 removed all of it. */
+function carriesV2Runtime(outputs) {
+  return (
+    outputs.mapping.classes.some((entry) => entry.original.startsWith(V2_RUNTIME_PREFIX))
+    || [...(outputs.usage?.removedClasses ?? [])].some((name) => name.startsWith(V2_RUNTIME_PREFIX))
+  );
+}
+
 export function buildReport(outputs, reflected = collectExpoReflectedTypes()) {
   const wanted = new Map();
   for (const name of SENTINEL_TYPES) wanted.set(name, { name, kind: 'sentinel' });
+  if (carriesV2Runtime(outputs)) for (const name of V2_SENTINEL_TYPES) wanted.set(name, { name, kind: 'sentinel' });
   for (const type of reflected) if (!wanted.has(type.name)) wanted.set(type.name, type);
 
   const survivors = [];
@@ -379,15 +417,17 @@ export function buildReport(outputs, reflected = collectExpoReflectedTypes()) {
   const summary = { 'kept-by-name': 0, renamed: 0, removed: 0, missing: 0 };
   for (const survivor of survivors) summary[survivor.status] += 1;
 
+  // expo.modules.* and io.github.expo.* (the v2 runtime, kolibri, Pika), by original name.
+  const tracked = (name) => TRACKED_PREFIXES.some((prefix) => name.startsWith(prefix));
   const expoClasses = {};
   for (const entry of outputs.mapping.classes) {
-    if (entry.original.startsWith('expo.modules.')) {
+    if (tracked(entry.original)) {
       expoClasses[entry.original] = entry.original === entry.renamed ? 'kept-by-name' : 'renamed';
     }
   }
   if (outputs.usage) {
     for (const removed of outputs.usage.removedClasses) {
-      if (removed.startsWith('expo.modules.')) expoClasses[removed] = 'removed';
+      if (tracked(removed)) expoClasses[removed] = 'removed';
     }
   }
 
@@ -457,6 +497,9 @@ export function formatReport(report) {
     lines.push(`  enumerables kept: ${config.enumerablesKept}`);
     lines.push(`  kotlin.Metadata kept: ${config.kotlinMetadataKept}`);
     lines.push(`  blanket -keep class expo.modules.**: ${config.blanketExpoKeep}`);
+    lines.push(
+      `  Expo Modules v2: module list kept ${config.v2ModuleListKept}, modules kept ${config.v2ModulesKept}, runtime kept ${config.v2RuntimeKept}, kolibri kept ${config.v2KolibriKept}`
+    );
     lines.push(`  -dontoptimize: ${config.dontoptimize}   -dontobfuscate: ${config.dontobfuscate}   -dontshrink: ${config.dontshrink}`);
     lines.push(`  -allowaccessmodification: ${config.allowaccessmodification}   -repackageclasses: ${config.repackageclasses}`);
     lines.push(`  -keepattributes: ${config.keepattributes.join(', ') || '(none)'}`);
@@ -468,16 +511,17 @@ export function formatReport(report) {
       `Resource shrinking: ${report.resources.reachableCount} resources marked reachable, ${report.resources.removedCount} listed as removed (AGP 8.12 lists reachability only; count res/ entries in the APK for removals)`
     );
   }
-  const expoTotal = Object.keys(report.expoClasses).length;
-  const expoCounts = Object.values(report.expoClasses).reduce((acc, status) => {
-    acc[status] = (acc[status] ?? 0) + 1;
-    return acc;
-  }, {});
+  const classCounts = (label, prefix) => {
+    const statuses = Object.entries(report.expoClasses)
+      .filter(([name]) => name.startsWith(prefix))
+      .map(([, status]) => status);
+    const count = (status) => statuses.filter((entry) => entry === status).length;
+    return `${label}: ${statuses.length} (kept-by-name ${count('kept-by-name')}, renamed ${count('renamed')}, removed ${count('removed')})`;
+  };
+  lines.push(classCounts('expo.modules.* classes', 'expo.modules.'));
+  lines.push(classCounts('io.github.expo.* classes (Expo Modules v2 runtime, Pika)', V2_PACKAGE_PREFIX));
   lines.push(
-    `expo.modules.* classes: ${expoTotal} (kept-by-name ${expoCounts['kept-by-name'] ?? 0}, renamed ${expoCounts.renamed ?? 0}, removed ${expoCounts.removed ?? 0})`
-  );
-  lines.push(
-    `Reflected types (records, enumerables, sentinels): ${report.survivors.length} — kept-by-name ${report.summary['kept-by-name']}, renamed ${report.summary.renamed}, removed ${report.summary.removed}, missing ${report.summary.missing}`
+    `Reflected types (records, enumerables, v2 modules, sentinels): ${report.survivors.length} — kept-by-name ${report.summary['kept-by-name']}, renamed ${report.summary.renamed}, removed ${report.summary.removed}, missing ${report.summary.missing}`
   );
   for (const survivor of report.survivors) {
     if (survivor.status === 'kept-by-name') continue;
@@ -502,7 +546,7 @@ export function formatDiff(diff) {
   for (const change of diff.configurationChanges) {
     lines.push(`configuration ${change.key}: ${JSON.stringify(change.from)} -> ${JSON.stringify(change.to)}`);
   }
-  lines.push(`expo.modules.* status changes: ${diff.changed.length}`);
+  lines.push(`expo.modules.* and io.github.expo.* status changes: ${diff.changed.length}`);
   for (const change of diff.changed.slice(0, 200)) lines.push(`  ${change.from.padEnd(12)} -> ${change.to.padEnd(12)} ${change.name}`);
   if (diff.changed.length > 200) lines.push(`  … ${diff.changed.length - 200} more`);
   lines.push(`Reflected type status changes: ${diff.survivorChanges.length}`);
