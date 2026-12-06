@@ -8,16 +8,19 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  *
  * - An installation is the events route's key: the app's installation id, or the website's id
  *   derived from the account (`src/lib/web-app-open.ts`). It is new when its first event in
- *   `onboarding_events` falls in the window and it has none before.
+ *   `onboarding_events` falls in the window, it has none before, and no account its events carried
+ *   (a guest's included) was made before the window: `app_opened` is the first event an existing
+ *   installation or web account ever sends, so the first event alone would count it as new.
  * - Signed in: an `auth_succeeded` that carried an account.
  * - Started a creation / posted publicly: any account the installation's events carried (a guest's
- *   included) has a generation / a public post. A link-only post is a share outside the community's
+ *   included) made a generation / a public post on or after the window's first day. A link-only post is a share outside the community's
  *   lists and is not counted (`link-only-posts-stay-out-of-lists.test.ts` keeps unlisted reads to
  *   the reads of one named post).
  * - Came back: any event of the installation on that day (UTC). Clients send `app_opened` once a
- *   day (migration 20261206164031); before an app has that update only onboarding steps exist, so
- *   the report says how many new installations ever sent one, and retention is not read without.
- *   A cohort member counts toward a day only once that day has ended.
+ *   day (migration 20261206164031). Retention is read only from installations that sent one on
+ *   their first day, so a client without the update (a store build from before it, until its OTA
+ *   lands) is never read as "did not come back"; the report says how many qualify. A cohort member
+ *   counts toward a day only once that day has ended.
  */
 
 export type LaunchFunnelPlatform = 'ios' | 'android' | 'web';
@@ -36,7 +39,8 @@ export type LaunchFunnelRate = { count: number; of: number };
 export type LaunchFunnelRow = {
   platform: LaunchFunnelPlatform | 'all';
   newInstallations: number;
-  sentAppOpened: number;
+  /** Sent `app_opened` on its first day: the installations retention is read from. */
+  retentionMeasured: number;
   signedIn: number;
   startedCreation: number;
   postedPublicly: number;
@@ -50,6 +54,8 @@ export type LaunchFunnelReport = {
   until: string;
   today: string;
   excludedInstallations: number;
+  /** First seen in the window, but an account they carried was made before it. */
+  existingAccountInstallations: number;
   rows: LaunchFunnelRow[];
 };
 
@@ -74,14 +80,14 @@ type Installation = {
   days: Set<string>;
   userIds: Set<string>;
   signedIn: boolean;
-  sentAppOpened: boolean;
+  appOpenedDays: Set<string>;
 };
 
 function emptyRow(platform: LaunchFunnelRow['platform']): LaunchFunnelRow {
   return {
     platform,
     newInstallations: 0,
-    sentAppOpened: 0,
+    retentionMeasured: 0,
     signedIn: 0,
     startedCreation: 0,
     postedPublicly: 0,
@@ -94,11 +100,13 @@ function emptyRow(platform: LaunchFunnelRow['platform']): LaunchFunnelRow {
 /**
  * Pure: the report from the window's events and what the accounts did. `events` hold every event
  * from `since` on (later days are read for retention); `seenBefore` names installations with an
- * event before `since`, which are not new.
+ * event before `since`, and `accountCreatedDay` the UTC day each account was made: neither kind is
+ * new. `usersWithGeneration` and `usersWithPublicPost` name accounts that made one from `since` on.
  */
 export function computeLaunchFunnel({
   events,
   seenBefore,
+  accountCreatedDay,
   usersWithGeneration,
   usersWithPublicPost,
   excludedUserIds,
@@ -108,6 +116,7 @@ export function computeLaunchFunnel({
 }: {
   events: readonly LaunchFunnelEventRow[];
   seenBefore: ReadonlySet<string>;
+  accountCreatedDay: ReadonlyMap<string, string>;
   usersWithGeneration: ReadonlySet<string>;
   usersWithPublicPost: ReadonlySet<string>;
   excludedUserIds: ReadonlySet<string>;
@@ -128,20 +137,21 @@ export function computeLaunchFunnel({
         days: new Set(),
         userIds: new Set(),
         signedIn: false,
-        sentAppOpened: false,
+        appOpenedDays: new Set(),
       };
       installations.set(event.installation_id, installation);
     }
     installation.days.add(day);
     if (event.user_id) installation.userIds.add(event.user_id);
     if (event.event_name === 'auth_succeeded' && event.user_id) installation.signedIn = true;
-    if (event.event_name === 'app_opened') installation.sentAppOpened = true;
+    if (event.event_name === 'app_opened') installation.appOpenedDays.add(day);
   }
 
   const rows = new Map<LaunchFunnelRow['platform'], LaunchFunnelRow>(
     [...LAUNCH_FUNNEL_PLATFORMS, 'all' as const].map((platform) => [platform, emptyRow(platform)]),
   );
   let excludedInstallations = 0;
+  let existingAccountInstallations = 0;
 
   for (const installation of installations.values()) {
     if (installation.firstDay > until) continue;
@@ -150,6 +160,14 @@ export function computeLaunchFunnel({
       excludedInstallations += 1;
       continue;
     }
+    if (userIds.some((userId) => {
+      const created = accountCreatedDay.get(userId);
+      return created !== undefined && created < since;
+    })) {
+      existingAccountInstallations += 1;
+      continue;
+    }
+    const retentionMeasured = installation.appOpenedDays.has(installation.firstDay);
     const startedCreation = userIds.some((userId) => usersWithGeneration.has(userId));
     const postedPublicly = userIds.some((userId) => usersWithPublicPost.has(userId));
     const day1 = addDays(installation.firstDay, 1);
@@ -158,12 +176,13 @@ export function computeLaunchFunnel({
 
     for (const row of [rows.get(installation.platform)!, rows.get('all')!]) {
       row.newInstallations += 1;
-      if (installation.sentAppOpened) row.sentAppOpened += 1;
+      if (retentionMeasured) row.retentionMeasured += 1;
       if (installation.signedIn) row.signedIn += 1;
       if (startedCreation) row.startedCreation += 1;
       if (postedPublicly) row.postedPublicly += 1;
-      // Retention only from installations that send app_opened, once the day has ended.
-      if (!installation.sentAppOpened) continue;
+      // Retention only from installations that sent app_opened on their first day, once the day
+      // has ended.
+      if (!retentionMeasured) continue;
       if (day1 < today) {
         row.day1.of += 1;
         if (installation.days.has(day1)) row.day1.count += 1;
@@ -182,6 +201,7 @@ export function computeLaunchFunnel({
     until,
     today,
     excludedInstallations,
+    existingAccountInstallations,
     rows: [...LAUNCH_FUNNEL_PLATFORMS, 'all' as const].map((platform) => rows.get(platform)!),
   };
 }
@@ -196,11 +216,11 @@ function rate({ count, of }: LaunchFunnelRate): string {
 }
 
 export function formatLaunchFunnelReport(report: LaunchFunnelReport): string {
-  const header = ['platform', 'new', 'sent app_opened', 'signed in', 'started creation', 'posted publicly', 'day 1', 'day 7', 'week 1'];
+  const header = ['platform', 'new', 'retention measured', 'signed in', 'started creation', 'posted publicly', 'day 1', 'day 7', 'week 1'];
   const lines = report.rows.map((row) => [
     row.platform,
     String(row.newInstallations),
-    `${row.sentAppOpened} (${percent(row.sentAppOpened, row.newInstallations)})`,
+    `${row.retentionMeasured} (${percent(row.retentionMeasured, row.newInstallations)})`,
     `${row.signedIn} (${percent(row.signedIn, row.newInstallations)})`,
     `${row.startedCreation} (${percent(row.startedCreation, row.newInstallations)})`,
     `${row.postedPublicly} (${percent(row.postedPublicly, row.newInstallations)})`,
@@ -212,19 +232,22 @@ export function formatLaunchFunnelReport(report: LaunchFunnelReport): string {
   const render = (cells: string[]) => cells.map((cell, column) => cell.padEnd(widths[column])).join('  ').trimEnd();
   return [
     `Launch funnel: installations first seen ${report.since} to ${report.until} (UTC), read ${report.today}`,
-    `Excluded (accounts named with --exclude-handles): ${report.excludedInstallations}`,
+    `Left out: ${report.excludedInstallations} of accounts named with --exclude-handles, ${report.existingAccountInstallations} of accounts made before ${report.since}`,
     '',
     render(header),
     render(widths.map((width) => '-'.repeat(width))),
     ...lines.map(render),
     '',
     'Percentages are of new installations. Day 1, day 7 and week 1 count only installations that',
-    'sent app_opened and whose day has ended; "—" means none qualify yet.',
+    'sent app_opened on their first day ("retention measured") and whose day has ended;',
+    '"—" means none qualify yet.',
   ].join('\n');
 }
 
 const PAGE = 1000;
-const CHUNK = 200;
+// Ids travel in the request URL: 40 installation ids (68 characters each) or account ids stay far
+// under the gateway's URL limit.
+const CHUNK = 40;
 
 function chunks<T>(values: readonly T[], size = CHUNK): T[][] {
   const result: T[][] = [];
@@ -271,13 +294,23 @@ export async function fetchLaunchFunnel(
   }
 
   const userIds = [...new Set(events.flatMap((event) => (event.user_id ? [event.user_id] : [])))];
+  const accountCreatedDay = new Map<string, string>();
   const usersWithGeneration = new Set<string>();
   const usersWithPublicPost = new Set<string>();
   for (const ids of chunks(userIds)) {
+    const { data: profiles, error: profilesError } = await supabase
+      .from('profiles')
+      .select('id,created_at')
+      .in('id', ids);
+    if (profilesError) throw new Error(profilesError.message);
+    for (const row of (profiles ?? []) as { id: string; created_at: string | null }[]) {
+      if (row.created_at) accountCreatedDay.set(row.id, utcDay(row.created_at));
+    }
     const generations = await readAll<{ user_id: string }>((from, to) => supabase
       .from('generations')
       .select('user_id')
       .in('user_id', ids)
+      .gte('created_at', `${since}T00:00:00Z`)
       .order('id', { ascending: true })
       .range(from, to));
     for (const row of generations) usersWithGeneration.add(row.user_id);
@@ -286,6 +319,7 @@ export async function fetchLaunchFunnel(
       .select('user_id')
       .in('user_id', ids)
       .eq('visibility', 'public')
+      .gte('created_at', `${since}T00:00:00Z`)
       .order('id', { ascending: true })
       .range(from, to));
     for (const row of posts) usersWithPublicPost.add(row.user_id);
@@ -301,6 +335,7 @@ export async function fetchLaunchFunnel(
   return computeLaunchFunnel({
     events,
     seenBefore,
+    accountCreatedDay,
     usersWithGeneration,
     usersWithPublicPost,
     excludedUserIds,

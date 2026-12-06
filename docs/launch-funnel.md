@@ -14,10 +14,10 @@ Service role, read only, counts only (never an id). `--until` ends the cohort (d
 
 The code is `src/lib/launch-funnel.ts`; the definitions:
 
-- **Installation**: the key of `public.onboarding_events`. In the app it is the installation id (`ugc-mobile/lib/feed-installation-id.ts`); on the website it is derived from the account (`src/lib/web-app-open.ts`, the same id the web sign-in's `auth_succeeded` uses), so a website "installation" is one account. It is **new** when its first event falls in the window and it has none before.
+- **Installation**: the key of `public.onboarding_events`. In the app it is the installation id (`ugc-mobile/lib/feed-installation-id.ts`); on the website it is derived from the account (`src/lib/web-app-open.ts`, the same id the web sign-in's `auth_succeeded` uses), so a website "installation" is one account. It is **new** when its first event falls in the window, it has none before, and no account its events carried (a guest's included) was made before the window (`profiles.created_at`). That last rule matters: `app_opened` is the first event an existing installation or a web account signed in since before October ever sends. The report says how many it left out that way.
 - **Signed in**: an `auth_succeeded` that carried an account.
-- **Started a creation / posted publicly**: any account the installation's events carried, a guest's included, has a row in `generations` / a public post. A link-only post ("Anyone with the link") is a share outside the community's lists and is not counted.
-- **Day 1, day 7, week 1**: any event of the installation on the day after its first, on the seventh day after, or on any of days 1 to 7 (UTC). A cohort member counts toward a day only once that day has ended.
+- **Started a creation / posted publicly**: any account the installation's events carried, a guest's included, made a generation / a public post on or after the window's first day. A link-only post ("Anyone with the link") is a share outside the community's lists and is not counted.
+- **Day 1, day 7, week 1**: any event of the installation on the day after its first, on the seventh day after, or on any of days 1 to 7 (UTC). Read only from installations that sent `app_opened` on their first day ("retention measured"), and a cohort member counts toward a day only once that day has ended.
 
 ## Where the return visits come from
 
@@ -26,7 +26,7 @@ The code is `src/lib/launch-funnel.ts`; the definitions:
 - **App**: on launch and on each return to the foreground, once the session is back (a guest's included) — `AppOpenCoordinator` in `ugc-mobile/app/_layout.tsx`, `ugc-mobile/lib/app-open-tracker.ts`. Never in development. The day is marked only once the server kept the event. It reaches phones with the first OTA or store build after the change.
 - **Website**: in idle time after a page opens, for a browser holding a session (an account's or a guest's) — `AuthProvider`, `src/lib/web-app-open.ts`. Production builds only. A visitor with no session is not counted, since the events route takes one; Google Analytics counts visits.
 
-Until a platform's clients send `app_opened`, its installations show onboarding steps only. The report's "sent app_opened" column says how many new installations ever sent one, and retention is read only from those, so a zero there means "not measured yet", not "nobody came back".
+Until a platform's clients send `app_opened`, its installations show onboarding steps only. An installation from a store build without the event that takes the OTA later sends its first `app_opened` after its first day; it is left out of retention rather than read as gone. The "retention measured" column says how many qualify, so "—" or a small count there means "not measured yet", not "nobody came back".
 
 ## Limits
 

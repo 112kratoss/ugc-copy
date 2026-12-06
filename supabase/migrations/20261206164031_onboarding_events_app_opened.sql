@@ -12,7 +12,13 @@
 --
 -- The event name check was written inline in 20260713142640, so its name is Postgres's; it is found
 -- by its definition rather than assumed, then replaced by a named check that also allows
--- `app_opened`. NOT VALID and a separate VALIDATE keep the lock on the table brief.
+-- `app_opened`. The migration runs in one transaction, so the table is locked from the drop until
+-- the commit, through the check's scan of every row and the index build below: event inserts (and
+-- the web sign-in's event, recorded after its redirect) wait for it. The table is small (onboarding
+-- steps since July 2026), so that is a moment.
+--
+-- The report looks installations up by id to tell a new one from one seen before the window; the
+-- table had no index on the id.
 
 do $$
 declare
@@ -48,6 +54,7 @@ alter table public.onboarding_events
     'first_generation_started',
     'first_generation_succeeded',
     'app_opened'
-  )) not valid;
+  ));
 
-alter table public.onboarding_events validate constraint onboarding_events_event_name_check;
+create index if not exists onboarding_events_installation_created_idx
+  on public.onboarding_events (installation_id, created_at);

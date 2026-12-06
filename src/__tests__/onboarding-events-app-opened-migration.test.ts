@@ -7,7 +7,7 @@ import { onboardingEventNames } from '@/lib/onboarding';
 const sql = readFileSync('supabase/migrations/20261206164031_onboarding_events_app_opened.sql', 'utf8');
 
 function namesInCheck(source: string) {
-  const check = /add constraint onboarding_events_event_name_check check \(event_name in \(([\s\S]*?)\)\) not valid;/u.exec(source);
+  const check = /add constraint onboarding_events_event_name_check check \(event_name in \(([\s\S]*?)\)\);/u.exec(source);
   if (!check) throw new Error('event name check not found');
   return [...check[1].matchAll(/'([a-z_]+)'/gu)].map((match) => match[1]);
 }
@@ -36,9 +36,13 @@ describe('onboarding_events app_opened migration', () => {
     for (const name of previous) expect(namesInCheck(sql)).toContain(name);
   });
 
-  it('adds the check without a long lock and validates it after', () => {
-    expect(sql).toContain(')) not valid;');
-    expect(sql).toContain('alter table public.onboarding_events validate constraint onboarding_events_event_name_check;');
+  it('adds the check validated, and says the table is locked until the commit', () => {
+    expect(sql).not.toMatch(/not valid/iu);
+    expect(sql).toContain('the table is locked from the drop until\n-- the commit');
+  });
+
+  it('indexes installations by id for the report', () => {
+    expect(sql).toContain('create index if not exists onboarding_events_installation_created_idx\n  on public.onboarding_events (installation_id, created_at);');
   });
 
   it('changes no grant, policy or column', () => {

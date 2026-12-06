@@ -33,6 +33,7 @@ function compute(events: LaunchFunnelEventRow[], overrides: Partial<Parameters<t
   return computeLaunchFunnel({
     events,
     seenBefore: new Set(),
+    accountCreatedDay: new Map(),
     usersWithGeneration: new Set(),
     usersWithPublicPost: new Set(),
     excludedUserIds: new Set(),
@@ -61,7 +62,7 @@ describe('launch funnel', () => {
     expect(row(report, 'android')).toEqual({
       platform: 'android',
       newInstallations: 1,
-      sentAppOpened: 1,
+      retentionMeasured: 1,
       signedIn: 1,
       startedCreation: 1,
       postedPublicly: 1,
@@ -110,11 +111,44 @@ describe('launch funnel', () => {
     ], { today: '2026-12-15' });
     const all = row(report, 'all');
     expect(all.newInstallations).toBe(3);
-    expect(all.sentAppOpened).toBe(2);
+    expect(all.retentionMeasured).toBe(2);
     expect(all.day1).toEqual({ count: 0, of: 1 });
     expect(all.day7).toEqual({ count: 0, of: 1 });
     expect(all.week1).toEqual({ count: 1, of: 1 });
     expect(row(report, 'web').week1).toEqual({ count: 1, of: 1 });
+  });
+
+  it('leaves out an installation that carried an account made before the window', () => {
+    const report = compute([
+      // An existing web account still signed in: its first event ever is today's app_opened.
+      event('web-old', 'app_opened', '2026-12-02T09:00:00Z', { userId: 'old-account', platform: 'web' }),
+      // A new phone whose guest was made in the window, then signed in to an old account.
+      event('phone', 'app_opened', '2026-12-03T09:00:00Z', { userId: 'new-guest' }),
+      event('phone', 'auth_succeeded', '2026-12-03T09:05:00Z', { userId: 'old-account' }),
+      event('fresh', 'app_opened', '2026-12-04T09:00:00Z', { userId: 'fresh-guest', platform: 'ios' }),
+    ], {
+      accountCreatedDay: new Map([
+        ['old-account', '2026-10-01'],
+        ['new-guest', '2026-12-03'],
+        ['fresh-guest', '2026-12-04'],
+      ]),
+    });
+    expect(row(report, 'all').newInstallations).toBe(1);
+    expect(row(report, 'ios').newInstallations).toBe(1);
+    expect(report.existingAccountInstallations).toBe(2);
+  });
+
+  it('reads no retention from an installation whose first app_opened came after its first day', () => {
+    const report = compute([
+      // Installed from a store build without the event; the OTA that sends it landed on day 3.
+      event('late-ota', 'started', '2026-12-02T09:00:00Z'),
+      event('late-ota', 'app_opened', '2026-12-05T09:00:00Z'),
+    ]);
+    const all = row(report, 'all');
+    expect(all.newInstallations).toBe(1);
+    expect(all.retentionMeasured).toBe(0);
+    expect(all.day1).toEqual({ count: 0, of: 0 });
+    expect(all.week1).toEqual({ count: 0, of: 0 });
   });
 
   it('reads days in UTC', () => {
