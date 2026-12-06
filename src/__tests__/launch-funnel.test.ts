@@ -34,7 +34,7 @@ function compute(events: LaunchFunnelEventRow[], overrides: Partial<Parameters<t
     events,
     seenBefore: new Set(),
     usersWithGeneration: new Set(),
-    usersWithSharedPost: new Set(),
+    usersWithPublicPost: new Set(),
     excludedUserIds: new Set(),
     since: SINCE,
     until: UNTIL,
@@ -56,7 +56,7 @@ describe('launch funnel', () => {
       event('a', 'app_opened', '2026-12-09T20:00:00Z', { userId: 'user-a' }),
     ], {
       usersWithGeneration: new Set(['user-a']),
-      usersWithSharedPost: new Set(['user-a']),
+      usersWithPublicPost: new Set(['user-a']),
     });
     expect(row(report, 'android')).toEqual({
       platform: 'android',
@@ -64,7 +64,7 @@ describe('launch funnel', () => {
       sentAppOpened: 1,
       signedIn: 1,
       startedCreation: 1,
-      sharedPost: 1,
+      postedPublicly: 1,
       day1: { count: 1, of: 1 },
       day7: { count: 1, of: 1 },
       week1: { count: 1, of: 1 },
@@ -147,9 +147,10 @@ describe('launch funnel', () => {
 
 describe('launch funnel CLI', () => {
   const now = new Date('2026-12-20T10:00:00Z');
+  const env = (values: Record<string, string> = {}) => values as NodeJS.ProcessEnv;
 
   it('defaults to the last 14 days and reads excluded handles from the environment', () => {
-    expect(parseLaunchFunnelArguments([], { now, environment: { LAUNCH_FUNNEL_EXCLUDE_HANDLES: '@One, two' } })).toEqual({
+    expect(parseLaunchFunnelArguments([], { now, environment: env({ LAUNCH_FUNNEL_EXCLUDE_HANDLES: '@One, two' }) })).toEqual({
       since: '2026-12-06',
       until: '2026-12-20',
       today: '2026-12-20',
@@ -160,22 +161,22 @@ describe('launch funnel CLI', () => {
   });
 
   it('takes a window and handles, and refuses what it cannot read', () => {
-    expect(parseLaunchFunnelArguments(['--since', '2026-12-07', '--until', '2026-12-10', '--exclude-handles', 'a', '--json'], { now, environment: {} }))
+    expect(parseLaunchFunnelArguments(['--since', '2026-12-07', '--until', '2026-12-10', '--exclude-handles', 'a', '--json'], { now, environment: env() }))
       .toMatchObject({ since: '2026-12-07', until: '2026-12-10', excludeHandles: ['a'], json: true });
-    expect(() => parseLaunchFunnelArguments(['--since', '12/07'], { now, environment: {} })).toThrow('YYYY-MM-DD');
-    expect(() => parseLaunchFunnelArguments(['--since', '2026-12-11', '--until', '2026-12-10'], { now, environment: {} })).toThrow('after');
-    expect(() => parseLaunchFunnelArguments(['--until', '2026-12-21'], { now, environment: {} })).toThrow('future');
-    expect(() => parseLaunchFunnelArguments(['--days', '7'], { now, environment: {} })).toThrow('Unexpected argument');
+    expect(() => parseLaunchFunnelArguments(['--since', '12/07'], { now, environment: env() })).toThrow('YYYY-MM-DD');
+    expect(() => parseLaunchFunnelArguments(['--since', '2026-12-11', '--until', '2026-12-10'], { now, environment: env() })).toThrow('after');
+    expect(() => parseLaunchFunnelArguments(['--until', '2026-12-21'], { now, environment: env() })).toThrow('future');
+    expect(() => parseLaunchFunnelArguments(['--days', '7'], { now, environment: env() })).toThrow('Unexpected argument');
   });
 
   it('prints its usage without touching the database', async () => {
     const print = vi.fn();
-    await runLaunchFunnel(['--help'], {}, print);
+    await runLaunchFunnel(['--help'], env(), print);
     expect(print.mock.calls[0][0]).toContain('npm run ops:launch-funnel');
   });
 
   it('refuses to run without the service role', async () => {
-    await expect(runLaunchFunnel([], {}, vi.fn())).rejects.toThrow('SUPABASE_SERVICE_ROLE_KEY');
+    await expect(runLaunchFunnel([], env(), vi.fn())).rejects.toThrow('SUPABASE_SERVICE_ROLE_KEY');
   });
 
   it('is an npm script run under tsx with the checkout’s env file', () => {

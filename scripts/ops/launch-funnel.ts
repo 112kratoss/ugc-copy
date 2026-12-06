@@ -12,8 +12,8 @@ Usage:
                                [--exclude-handles a,b] [--json]
 
 Per platform (iOS, Android, web) and in all: the installations first seen in the
-window, how many sent app_opened, signed in, started a creation and shared a
-post (public or link-only), and how many came back on day 1, on day 7 and in
+window, how many sent app_opened, signed in, started a creation and posted
+publicly (a link-only post is not counted), and how many came back on day 1, on day 7 and in
 the first week. Read from public.onboarding_events, generations, posts and
 profiles; prints counts only, never an id. Definitions: src/lib/launch-funnel.ts
 and docs/launch-funnel.md.

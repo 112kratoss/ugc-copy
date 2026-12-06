@@ -57,7 +57,7 @@ Ops CLIs (service-role; read-only unless `--apply`/`--confirm` given):
 npm run ops:moderation -- list
 npm run ops:generation-model-catalog -- validate|diff|stage|publish|rollback ...
 npm run admin:credentials              # mint the /admin master credential (prints the password once)
-npm run ops:launch-funnel -- --since <YYYY-MM-DD>   # new installations → sign-in → creation → post, day-1/day-7 return (docs/launch-funnel.md)
+npm run ops:launch-funnel -- --since <YYYY-MM-DD>   # new installations → sign-in → creation → public post, day-1/day-7 return (docs/launch-funnel.md)
 npm run ops:external-gates             # verify prod external config (Supabase auth lints, RevenueCat webhook; --probe-* for Google/Apple sign-in and the custom auth domain's callback)
 ```
 

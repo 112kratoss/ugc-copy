@@ -1,6 +1,6 @@
 # Launch funnel
 
-How to read whether new people stay: per platform, the installations first seen in a window, how many sign in, start a creation and share a post, and how many come back on day 1, on day 7 and in the first week. Added 2026-12-06 for the public launch.
+How to read whether new people stay: per platform, the installations first seen in a window, how many sign in, start a creation and post publicly, and how many come back on day 1, on day 7 and in the first week. Added 2026-12-06 for the public launch.
 
 ## Run it
 
@@ -16,7 +16,7 @@ The code is `src/lib/launch-funnel.ts`; the definitions:
 
 - **Installation**: the key of `public.onboarding_events`. In the app it is the installation id (`ugc-mobile/lib/feed-installation-id.ts`); on the website it is derived from the account (`src/lib/web-app-open.ts`, the same id the web sign-in's `auth_succeeded` uses), so a website "installation" is one account. It is **new** when its first event falls in the window and it has none before.
 - **Signed in**: an `auth_succeeded` that carried an account.
-- **Started a creation / shared a post**: any account the installation's events carried, a guest's included, has a row in `generations` / a public or link-only post.
+- **Started a creation / posted publicly**: any account the installation's events carried, a guest's included, has a row in `generations` / a public post. A link-only post ("Anyone with the link") is a share outside the community's lists and is not counted.
 - **Day 1, day 7, week 1**: any event of the installation on the day after its first, on the seventh day after, or on any of days 1 to 7 (UTC). A cohort member counts toward a day only once that day has ended.
 
 ## Where the return visits come from

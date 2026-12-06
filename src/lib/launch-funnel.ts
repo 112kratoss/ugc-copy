@@ -2,16 +2,18 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 /**
  * The launch funnel (owner, 2026-12-06), read from what the product already stores: per platform,
- * the installations first seen in a window, how many signed in, started a creation and shared a
- * post, and how many came back on day 1, on day 7 and in the first week. `npm run ops:launch-funnel`
+ * the installations first seen in a window, how many signed in, started a creation and posted
+ * publicly, and how many came back on day 1, on day 7 and in the first week. `npm run ops:launch-funnel`
  * prints it (scripts/ops/launch-funnel.ts, docs/launch-funnel.md). Service role, read only.
  *
  * - An installation is the events route's key: the app's installation id, or the website's id
  *   derived from the account (`src/lib/web-app-open.ts`). It is new when its first event in
  *   `onboarding_events` falls in the window and it has none before.
  * - Signed in: an `auth_succeeded` that carried an account.
- * - Started a creation / shared a post: any account the installation's events carried (a guest's
- *   included) has a generation / a public or link-only post.
+ * - Started a creation / posted publicly: any account the installation's events carried (a guest's
+ *   included) has a generation / a public post. A link-only post is a share outside the community's
+ *   lists and is not counted (`link-only-posts-stay-out-of-lists.test.ts` keeps unlisted reads to
+ *   the reads of one named post).
  * - Came back: any event of the installation on that day (UTC). Clients send `app_opened` once a
  *   day (migration 20261206164031); before an app has that update only onboarding steps exist, so
  *   the report says how many new installations ever sent one, and retention is not read without.
@@ -37,7 +39,7 @@ export type LaunchFunnelRow = {
   sentAppOpened: number;
   signedIn: number;
   startedCreation: number;
-  sharedPost: number;
+  postedPublicly: number;
   day1: LaunchFunnelRate;
   day7: LaunchFunnelRate;
   week1: LaunchFunnelRate;
@@ -82,7 +84,7 @@ function emptyRow(platform: LaunchFunnelRow['platform']): LaunchFunnelRow {
     sentAppOpened: 0,
     signedIn: 0,
     startedCreation: 0,
-    sharedPost: 0,
+    postedPublicly: 0,
     day1: { count: 0, of: 0 },
     day7: { count: 0, of: 0 },
     week1: { count: 0, of: 0 },
@@ -98,7 +100,7 @@ export function computeLaunchFunnel({
   events,
   seenBefore,
   usersWithGeneration,
-  usersWithSharedPost,
+  usersWithPublicPost,
   excludedUserIds,
   since,
   until,
@@ -107,7 +109,7 @@ export function computeLaunchFunnel({
   events: readonly LaunchFunnelEventRow[];
   seenBefore: ReadonlySet<string>;
   usersWithGeneration: ReadonlySet<string>;
-  usersWithSharedPost: ReadonlySet<string>;
+  usersWithPublicPost: ReadonlySet<string>;
   excludedUserIds: ReadonlySet<string>;
   since: string;
   until: string;
@@ -149,7 +151,7 @@ export function computeLaunchFunnel({
       continue;
     }
     const startedCreation = userIds.some((userId) => usersWithGeneration.has(userId));
-    const sharedPost = userIds.some((userId) => usersWithSharedPost.has(userId));
+    const postedPublicly = userIds.some((userId) => usersWithPublicPost.has(userId));
     const day1 = addDays(installation.firstDay, 1);
     const day7 = addDays(installation.firstDay, 7);
     const week1Days = Array.from({ length: 7 }, (_, index) => addDays(installation.firstDay, index + 1));
@@ -159,7 +161,7 @@ export function computeLaunchFunnel({
       if (installation.sentAppOpened) row.sentAppOpened += 1;
       if (installation.signedIn) row.signedIn += 1;
       if (startedCreation) row.startedCreation += 1;
-      if (sharedPost) row.sharedPost += 1;
+      if (postedPublicly) row.postedPublicly += 1;
       // Retention only from installations that send app_opened, once the day has ended.
       if (!installation.sentAppOpened) continue;
       if (day1 < today) {
@@ -194,14 +196,14 @@ function rate({ count, of }: LaunchFunnelRate): string {
 }
 
 export function formatLaunchFunnelReport(report: LaunchFunnelReport): string {
-  const header = ['platform', 'new', 'sent app_opened', 'signed in', 'started creation', 'shared post', 'day 1', 'day 7', 'week 1'];
+  const header = ['platform', 'new', 'sent app_opened', 'signed in', 'started creation', 'posted publicly', 'day 1', 'day 7', 'week 1'];
   const lines = report.rows.map((row) => [
     row.platform,
     String(row.newInstallations),
     `${row.sentAppOpened} (${percent(row.sentAppOpened, row.newInstallations)})`,
     `${row.signedIn} (${percent(row.signedIn, row.newInstallations)})`,
     `${row.startedCreation} (${percent(row.startedCreation, row.newInstallations)})`,
-    `${row.sharedPost} (${percent(row.sharedPost, row.newInstallations)})`,
+    `${row.postedPublicly} (${percent(row.postedPublicly, row.newInstallations)})`,
     rate(row.day1),
     rate(row.day7),
     rate(row.week1),
@@ -270,7 +272,7 @@ export async function fetchLaunchFunnel(
 
   const userIds = [...new Set(events.flatMap((event) => (event.user_id ? [event.user_id] : [])))];
   const usersWithGeneration = new Set<string>();
-  const usersWithSharedPost = new Set<string>();
+  const usersWithPublicPost = new Set<string>();
   for (const ids of chunks(userIds)) {
     const generations = await readAll<{ user_id: string }>((from, to) => supabase
       .from('generations')
@@ -283,10 +285,10 @@ export async function fetchLaunchFunnel(
       .from('posts')
       .select('user_id')
       .in('user_id', ids)
-      .in('visibility', ['public', 'unlisted'])
+      .eq('visibility', 'public')
       .order('id', { ascending: true })
       .range(from, to));
-    for (const row of posts) usersWithSharedPost.add(row.user_id);
+    for (const row of posts) usersWithPublicPost.add(row.user_id);
   }
 
   const excludedUserIds = new Set<string>();
@@ -300,7 +302,7 @@ export async function fetchLaunchFunnel(
     events,
     seenBefore,
     usersWithGeneration,
-    usersWithSharedPost,
+    usersWithPublicPost,
     excludedUserIds,
     since,
     until,
