@@ -1325,13 +1325,17 @@ export function createApiClient({
         cursor: params.cursor,
         limit: params.limit,
       })}`),
-    recordOnboardingEvent: async (body: OnboardingEventRequest) => {
+    /**
+     * `quiet`: the answer never speaks for the session (a 401 or 409 is a plain `ApiError`), for
+     * the launch funnel's daily `app_opened`, which is sent on every return to the foreground.
+     */
+    recordOnboardingEvent: async (body: OnboardingEventRequest, options: { quiet?: boolean } = {}) => {
       const installationId = await getInstallationId?.().catch(() => null);
       if (!installationId) return { success: false as const };
       return request<{ success: true }>('/api/onboarding/events', {
         method: 'POST',
         body: JSON.stringify({ ...body, installationId }),
-      });
+      }, options.quiet ? { auth: true, sessionNotices: false } : { auth: true });
     },
     /**
      * An error the app caught (`lib/client-error-report.ts`). Sent with the session when there is

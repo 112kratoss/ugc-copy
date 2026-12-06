@@ -48,6 +48,7 @@
     "ops:plugin-mirror": "node scripts/ops/plugin-mirror.mjs",
     "ops:search-coverage": "tsx --env-file-if-exists=.env.local scripts/ops/search-coverage.ts",
     "ops:search-report": "tsx --env-file-if-exists=.env.local scripts/ops/search-report.ts",
+    "ops:launch-funnel": "tsx --env-file-if-exists=.env.local scripts/ops/launch-funnel.ts",
     "search:relevance": "tsx --tsconfig tsconfig.scripts.json scripts/search/relevance-check.ts",
     "ops:storage-orphans": "tsx --env-file-if-exists=.env.local scripts/ops/storage-orphans.ts",
     "ops:feed-algorithm": "tsx --env-file-if-exists=.env.local scripts/ops/feed-algorithm.ts",

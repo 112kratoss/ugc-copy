@@ -32,6 +32,9 @@ export const onboardingEventNames = [
   'guided_creator_opened',
   'first_generation_started',
   'first_generation_succeeded',
+  // A return visit, once per installation per UTC day (migration 20261206164031): the launch
+  // funnel's day-1 and day-7 retention (`npm run ops:launch-funnel`).
+  'app_opened',
 ] as const;
 export type OnboardingEventName = (typeof onboardingEventNames)[number];
 

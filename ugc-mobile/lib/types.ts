@@ -164,7 +164,8 @@ export type OnboardingEventName =
   | 'reward_failed'
   | 'guided_creator_opened'
   | 'first_generation_started'
-  | 'first_generation_succeeded';
+  | 'first_generation_succeeded'
+  | 'app_opened';
 
 export interface OnboardingStateResponse {
   state: {

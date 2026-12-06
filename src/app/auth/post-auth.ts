@@ -9,6 +9,7 @@ import { logBackendError } from '@/lib/backend-logger';
 import { postOnboardingEventRouteResponse } from '@/lib/onboarding-route-adapter-service';
 import { readReferralVisitCookie, referralClaimStatus } from '@/lib/referral';
 import { resolveReferralDevice } from '@/lib/referral-device';
+import { WEB_INSTALLATION_ID_NAMESPACE } from '@/lib/web-app-open';
 import { claimReferralForUser, recordReferralAccountDevice } from '@/lib/referral-route-service';
 import { createServiceClient } from '@/lib/server-helpers';
 
@@ -76,8 +77,9 @@ function authEventStep(next: string) {
 // The events route keys its rows and its rate limit by an installation id, and
 // a browser has none. One derived from the account keeps a person's web
 // sign-ins on one key without storing anything the row does not already hold.
-function webInstallationId(userId: string) {
-  return `fid_${createHash('sha256').update(`web-auth:${userId}`).digest('hex')}`;
+// The browser's daily `app_opened` derives the same id (`src/lib/web-app-open.ts`).
+export function webInstallationId(userId: string) {
+  return `fid_${createHash('sha256').update(`${WEB_INSTALLATION_ID_NAMESPACE}${userId}`).digest('hex')}`;
 }
 
 /**

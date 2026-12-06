@@ -22,6 +22,7 @@ import {
     primeInviteShareCode,
 } from '@/lib/invite-share-code';
 import { clearStoredInviteHandoff } from '@/lib/invite-handoff';
+import { recordWebAppOpen } from '@/lib/web-app-open';
 import {
     useHasHydratedSupabaseAuthCookieHint,
     useSupabaseAuthCookieHint,
@@ -647,6 +648,20 @@ export function AuthProvider({
             void primeInviteShareCode({ userId: inviteUserId, accessToken: inviteAccessToken });
         }, 4000);
     }, [inviteAccessToken, inviteUserId, isLoading]);
+
+    // The launch funnel's return visits (`web-app-open.ts`): today's `app_opened` for whoever holds
+    // the session, an account or a guest, once per UTC day per browser, in idle time. Production
+    // only: a dev server here reads production (`.env.local`), and E2E runs one.
+    const appOpenUserId = !clientE2EAuth && process.env.NODE_ENV === 'production'
+        ? session?.user?.id ?? null
+        : null;
+    const appOpenAccessToken = appOpenUserId ? session?.access_token ?? null : null;
+    useEffect(() => {
+        if (!appOpenUserId || !appOpenAccessToken) return undefined;
+        return scheduleIdle(() => {
+            void recordWebAppOpen({ userId: appOpenUserId, accessToken: appOpenAccessToken });
+        }, 4000);
+    }, [appOpenAccessToken, appOpenUserId]);
 
     const resolvedIsLoading = !hasResolvedInitialState
         && !clientE2EAuth

@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { MagicbookletApiClient } from './api-client';
+import { createAppOpenTracker } from './app-open-tracker';
 import {
   defaultInstallOnboardingState,
   mergeInstallOnboardingState,
@@ -101,6 +102,26 @@ export function useOnboarding() {
   const value = useContext(OnboardingContext);
   if (!value) throw new Error('useOnboarding must be used within OnboardingProvider');
   return value;
+}
+
+/** One tracker per process, so a launch and a foreground at once share their send. */
+export const appOpenTracker = createAppOpenTracker({ storage: AsyncStorage });
+
+/**
+ * Today's `app_opened` for the launch funnel (`lib/app-open-tracker.ts`). Never in development,
+ * where emulator lab passes would count as people; its answer never speaks for the session, since
+ * an analytics event must not sign anybody out. `true` once the server kept it.
+ */
+export async function sendAppOpenedEvent(api: MagicbookletApiClient): Promise<boolean> {
+  if (__DEV__) return false;
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') return false;
+  const result = await api.recordOnboardingEvent({
+    clientEventId: Crypto.randomUUID(),
+    eventName: 'app_opened',
+    platform: Platform.OS,
+    occurredAt: new Date().toISOString(),
+  }, { quiet: true });
+  return result.success === true;
 }
 
 export async function trackOnboardingEvent(

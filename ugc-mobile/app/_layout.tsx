@@ -84,7 +84,7 @@ import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { useReducedMotion } from '@/lib/motion';
 import { openTappedNotification, subscribeToNotificationResponses, subscribeToNotificationsReceived } from '@/lib/notifications';
 import { isFirstOpenIntroShowing, subscribeFirstOpenIntro } from '@/lib/first-open-intro';
-import { OnboardingProvider, useOnboarding } from '@/lib/onboarding';
+import { OnboardingProvider, appOpenTracker, sendAppOpenedEvent, useOnboarding } from '@/lib/onboarding';
 import { installMediaQueryRetention, pruneInactiveMediaQueries } from '@/lib/media-query-retention';
 import { preloadPersistedAccountState } from '@/lib/persisted-account-state';
 import { restorePersistedHomeFeed } from '@/lib/persisted-home-feed';
@@ -348,6 +348,7 @@ function RootLayoutNav() {
           <OtaUpdateCoordinator />
           <IapLaunchCoordinator shellReady={shellReady} />
           <ClientErrorCoordinator />
+          <AppOpenCoordinator />
           <MediaDiagnosticsCoordinator />
           <SaverNoticeSync />
           <SafeAreaProvider>
@@ -722,6 +723,23 @@ function IapLaunchCoordinator({ shellReady }: { shellReady: boolean }) {
   // without the Credits tab being opened. Never part of sign-in or the first frames.
   const { identityUserId } = useAuth();
   useIapLaunchConfiguration(identityUserId, shellReady);
+  return null;
+}
+
+function AppOpenCoordinator() {
+  // The launch funnel's return visits (lib/app-open-tracker.ts): today's `app_opened`, once the
+  // session is back (a guest's included, since the events route needs one), and again at each
+  // return to the foreground, which sends only on a new UTC day.
+  const { api, isLoading, session } = useAuth();
+  const hasSession = Boolean(session);
+  useEffect(() => {
+    if (isLoading || !hasSession) return undefined;
+    const send = () => sendAppOpenedEvent(api);
+    void appOpenTracker.recordOpen(send);
+    return subscribeToAppForeground((foreground) => {
+      if (foreground) void appOpenTracker.recordOpen(send);
+    });
+  }, [api, hasSession, isLoading]);
   return null;
 }
 
