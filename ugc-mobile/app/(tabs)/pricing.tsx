@@ -30,6 +30,8 @@ import {
   CHARGED_PURCHASE_LANDED_NOTICE,
   CHARGED_PURCHASE_NOT_LANDED_NOTICE,
   DEFAULT_MOBILE_PRICING_PLAN_ID,
+  MISSING_CREDITS_CHECK_BUSY_LABEL,
+  MISSING_CREDITS_CHECK_LABEL,
   PAYMENT_PENDING_NOTICE,
   describeBalanceRefresh,
   describeRestoreOutcome,
@@ -37,6 +39,7 @@ import {
   getPricingPlanCarouselOffset,
   getPricingPlanIdForCarouselOffset,
   getPurchaseButtonLabel,
+  missingCreditsCheckHint,
   purchaseSyncedNotice,
   resolvePurchaseGate,
   resolveSelectedPricingPlan,
@@ -594,10 +597,10 @@ export default function PricingScreen() {
           accessibilityHint="Reads your Magic Booklet credit balance again"
         />
         <SecondaryButton
-          label={busyProductId === 'restore' ? 'Restoring…' : 'Restore purchases'}
+          label={busyProductId === 'restore' ? MISSING_CREDITS_CHECK_BUSY_LABEL : MISSING_CREDITS_CHECK_LABEL}
           onPress={() => void restorePurchases()}
           disabled={!identityUserId || busyProductId !== null}
-          accessibilityHint={`Checks your ${storeLabel} purchases for credits that have not reached your balance`}
+          accessibilityHint={missingCreditsCheckHint(storeLabel)}
         />
       </View>
     </Screen>
