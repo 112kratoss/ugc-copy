@@ -1346,7 +1346,8 @@ export async function restoreMobileEntitlements(
   ]);
 
   if (marketplacePurchases.error || bundlePurchases.error) {
-    throw new MobileCommerceError('Failed to restore mobile entitlements.', 500);
+    // The app shows this under "Could not check for missing credits", word for word.
+    throw new MobileCommerceError('Something went wrong on our side. Try again in a moment.', 500);
   }
 
   const marketplaceEntitlements = (marketplacePurchases.data ?? []).map((purchase) => ({

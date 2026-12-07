@@ -402,6 +402,9 @@ describe('refresh and check for missing credits (03-10)', () => {
 
     harness.platform.OS = 'ios';
     const ios = await renderScreen();
+    expect(labels(ios.tree)).toContain(
+      'Check for missing credits | Checks your App Store purchases for credits that have not reached your balance',
+    );
     expect(labels(ios.tree).filter((label) => /restor/i.test(label))).toEqual([]);
     renderer.act(() => ios.tree.unmount());
   });
