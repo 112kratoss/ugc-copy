@@ -324,7 +324,7 @@ describe('buying a credit pack (03-3)', () => {
   });
 });
 
-describe('refresh and restore (03-10)', () => {
+describe('refresh and check for missing credits (03-10)', () => {
   it('refreshes the balance with a profile read and never a store restore', async () => {
     const { tree, queryClient } = await renderScreen();
     // What refreshProfile() does under the hood: the profile query answers.
@@ -339,7 +339,7 @@ describe('refresh and restore (03-10)', () => {
     expect(notices(tree)).toContainEqual({
       tone: 'neutral',
       title: 'Balance refreshed',
-      body: 'If a purchase has not appeared yet, tap Restore purchases.',
+      body: 'If a purchase has not appeared yet, tap Check for missing credits.',
     });
   });
 
@@ -361,7 +361,7 @@ describe('refresh and restore (03-10)', () => {
     });
   });
 
-  it('restores from a separate action and shows a conflicting purchase it skipped', async () => {
+  it('checks for missing credits from a separate action and shows a conflicting purchase it skipped', async () => {
     harness.auth.api.restoreMobilePurchases.mockResolvedValue({
       success: true,
       credits: 2500,
@@ -372,30 +372,53 @@ describe('refresh and restore (03-10)', () => {
     });
     const { tree } = await renderScreen();
 
-    await press(secondaryButton(tree, 'Restore purchases'));
+    await press(secondaryButton(tree, 'Check for missing credits'));
 
     expect(harness.auth.api.restoreMobilePurchases).toHaveBeenCalledTimes(1);
     expect(harness.auth.refreshProfile).toHaveBeenCalledTimes(1);
     expect(notices(tree)).toContainEqual({
       tone: 'success',
-      title: 'Purchases restored',
+      title: 'Missing credits added',
       body: '1 purchase was added to your balance. 1 purchase (Starter) is already on file for another '
         + 'Magic Booklet account, so it was not added here.',
     });
-    // The restore credited a guest, which now holds value.
+    // The check credited a guest, which now holds value.
     expect(harness.auth.ensureGuestMergeTicket).toHaveBeenCalledTimes(1);
   });
 
-  it('names the store this phone uses in the restore hint', async () => {
+  // App Review rejected 0.1.11 (65) under 3.1.1 for a restore button: every
+  // pack is a consumable, which a store restore cannot bring back.
+  it('offers no button that says restore on either phone', async () => {
+    const labels = (tree: renderer.ReactTestRenderer) => tree.root
+      .findAll((node) => String(node.type) === 'secondary-button')
+      .map((node) => [node.props.label, node.props.accessibilityHint].join(' | '));
+
     const android = await renderScreen();
-    expect(secondaryButton(android.tree, 'Restore purchases').props.accessibilityHint)
+    expect(labels(android.tree)).toContain(
+      'Check for missing credits | Checks your Play Store purchases for credits that have not reached your balance',
+    );
+    expect(labels(android.tree).filter((label) => /restor/i.test(label))).toEqual([]);
+    renderer.act(() => android.tree.unmount());
+
+    harness.platform.OS = 'ios';
+    const ios = await renderScreen();
+    expect(labels(ios.tree)).toContain(
+      'Check for missing credits | Checks your App Store purchases for credits that have not reached your balance',
+    );
+    expect(labels(ios.tree).filter((label) => /restor/i.test(label))).toEqual([]);
+    renderer.act(() => ios.tree.unmount());
+  });
+
+  it('names the store this phone uses in the check\'s hint', async () => {
+    const android = await renderScreen();
+    expect(secondaryButton(android.tree, 'Check for missing credits').props.accessibilityHint)
       .toBe('Checks your Play Store purchases for credits that have not reached your balance');
     expect(String(secondaryButton(android.tree, 'Refresh credit balance').props.accessibilityHint)).not.toContain('App Store');
     renderer.act(() => android.tree.unmount());
 
     harness.platform.OS = 'ios';
     const ios = await renderScreen();
-    expect(secondaryButton(ios.tree, 'Restore purchases').props.accessibilityHint)
+    expect(secondaryButton(ios.tree, 'Check for missing credits').props.accessibilityHint)
       .toBe('Checks your App Store purchases for credits that have not reached your balance');
     renderer.act(() => ios.tree.unmount());
   });

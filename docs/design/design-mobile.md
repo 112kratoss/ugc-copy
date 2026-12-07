@@ -786,11 +786,11 @@ Create is a prompt-first single page for Image, Video and Motion, not a wizard.
 
 `app/(tabs)/pricing.tsx`. "Top up credits":
 
-- the store's packs and Restore purchases;
+- the store's packs and Check for missing credits, which asks the server to find a charged pack whose credits never landed. Every pack is a consumable, so nothing on the page offers a store restore: App Review rejected 0.1.11 under guideline 3.1.1 for the old "restore" label (2026-12-07), and `__tests__/app-review-consumables-wording.test.ts` keeps that wording out of the app;
 - a clear state for each reason a purchase can't happen, such as purchases unavailable in this build, turned off on the device, or packs unavailable;
 - a guest can buy first and create an account later.
 
-Buying and restoring show loading, success and error states. On a foldable or a tablet the page sits in the readable column (above), and the pack carousel's cards are sized from the column, as they are from the window on a phone.
+Buying and checking for missing credits show loading, success and error states. On a foldable or a tablet the page sits in the readable column (above), and the pack carousel's cards are sized from the column, as they are from the window on a phone.
 
 **Credit History** (`app/credit-history.tsx`, from the balance card's Credit history row and from Profile's Credits card) lists every credit in and out, newest first, for a guest and an account alike: signed amounts, rows that are not buttons, load more, pull to refresh, and the words of the web's `/credits`. On a foldable or a tablet its list sits in the readable column, as Credits does.
 

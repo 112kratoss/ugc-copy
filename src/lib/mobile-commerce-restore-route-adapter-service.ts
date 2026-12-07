@@ -56,7 +56,8 @@ async function enforceRestoreRateLimit(
     }
 
     dependencies.logError('Mobile commerce restore rate limit check failed:', error);
-    return NextResponse.json({ error: 'Failed to check commerce restore limits.' }, { status: 500 });
+    // The app shows this under "Could not check for missing credits", word for word.
+    return NextResponse.json({ error: 'Something went wrong on our side. Try again in a moment.' }, { status: 500 });
   }
 }
 
@@ -80,7 +81,7 @@ async function handleMobileCommerceRestorePOST(
     if (rateLimitResponse) return rateLimitResponse;
 
     return NextResponse.json(await dependencies.restoreMobileEntitlements(adminSupabase, user.id, {
-      // Someone is waiting on this answer: the app's Restore button, and its
+      // Someone is waiting on this answer: the app's Check for missing credits button, and its
       // fallback when a purchase it was just charged for has not landed. So
       // the pushes go out behind it rather than in front.
       runAfterResponse: dependencies.runAfterResponse,

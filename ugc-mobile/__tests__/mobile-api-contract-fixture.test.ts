@@ -1846,7 +1846,7 @@ describe('the shared answers the pricing and invite screens read', () => {
     expect(restoreLandedPurchase(restore, 0)).toBe(true);
     expect(describeRestoreOutcome(restore)).toEqual({
       tone: 'success',
-      title: 'Purchases restored',
+      title: 'Missing credits added',
       body: '1 purchase was added to your balance. 1 purchase (Starter) is already on file for another '
         + 'Magic Booklet account, so it was not added here.',
     });

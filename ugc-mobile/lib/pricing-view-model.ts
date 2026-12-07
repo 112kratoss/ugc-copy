@@ -138,12 +138,29 @@ export const CHARGED_PURCHASE_LANDED_NOTICE: PricingNotice = {
   body: 'Your purchase went through and your credits are now up to date.',
 };
 
+/**
+ * The button that asks the server to look through this account's store
+ * purchases for a credit pack that was charged but never reached the balance
+ * (`POST /api/mobile/commerce/restore`). Every pack is a consumable, which a
+ * store restore cannot bring back, so the words never offer one: App Review
+ * rejected 0.1.11 (65) under guideline 3.1.1 for this button's old label
+ * (2026-12-07), and `__tests__/app-review-consumables-wording.test.ts` keeps
+ * that wording out of the app. Credits live on the account, so signing in is
+ * what brings them to another device.
+ */
+export const MISSING_CREDITS_CHECK_LABEL = 'Check for missing credits';
+export const MISSING_CREDITS_CHECK_BUSY_LABEL = 'Checking…';
+
+export function missingCreditsCheckHint(storeLabel: string) {
+  return `Checks your ${storeLabel} purchases for credits that have not reached your balance`;
+}
+
 /** Said whenever the store took the money and the credits cannot be shown yet: never a failure. */
 export const CHARGED_PURCHASE_NOT_LANDED_NOTICE: PricingNotice = {
   tone: 'neutral',
   title: 'Purchase status',
   body: 'Your payment went through. Your credits have not landed yet — tap Refresh credit balance in a moment, '
-    + 'or Restore purchases if they still do not appear. You have not been charged twice.',
+    + `or ${MISSING_CREDITS_CHECK_LABEL} if they still do not appear. You have not been charged twice.`,
 };
 
 /**
@@ -188,13 +205,13 @@ export function describeRestoreOutcome(
     const restoredLine = `${restored} ${restored === 1 ? 'purchase was' : 'purchases were'} added to your balance.`;
     return {
       tone: 'success',
-      title: 'Purchases restored',
+      title: 'Missing credits added',
       body: skippedLine ? `${restoredLine} ${skippedLine}` : restoredLine,
     };
   }
   return {
     tone: 'neutral',
-    title: 'Nothing new to restore',
+    title: 'No missing credits',
     body: skippedLine ?? 'Every purchase on this account is already in your balance.',
   };
 }
@@ -202,7 +219,7 @@ export function describeRestoreOutcome(
 export function restoreFailedNotice(error: unknown): PricingNotice {
   return {
     tone: 'danger',
-    title: 'Restore did not finish',
+    title: 'Could not check for missing credits',
     body: error instanceof Error && error.message ? error.message : 'Check your connection, then try again.',
   };
 }
@@ -224,7 +241,7 @@ export function describeBalanceRefresh(
     return {
       tone: 'neutral',
       title: 'Balance refreshed',
-      body: 'If a purchase has not appeared yet, tap Restore purchases.',
+      body: `If a purchase has not appeared yet, tap ${MISSING_CREDITS_CHECK_LABEL}.`,
     };
   }
   if (state?.status === 'error' && state.errorUpdatedAt >= pressedAt) {

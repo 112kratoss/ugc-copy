@@ -4,6 +4,8 @@ import {
   CHARGED_PURCHASE_LANDED_NOTICE,
   CHARGED_PURCHASE_NOT_LANDED_NOTICE,
   DEFAULT_MOBILE_PRICING_PLAN_ID,
+  MISSING_CREDITS_CHECK_BUSY_LABEL,
+  MISSING_CREDITS_CHECK_LABEL,
   PAYMENT_PENDING_NOTICE,
   describeBalanceRefresh,
   describeRestoreOutcome,
@@ -12,6 +14,7 @@ import {
   getPricingPlanCarouselOffset,
   getPricingPlanIdForCarouselOffset,
   getPurchaseButtonLabel,
+  missingCreditsCheckHint,
   purchaseSyncedNotice,
   resolvePurchaseGate,
   resolveSelectedPricingPlan,
@@ -166,21 +169,45 @@ describe('what a purchase is called once the store has answered (03-3)', () => {
     // Reopening the screen re-reads nothing; the two buttons do.
     expect(CHARGED_PURCHASE_NOT_LANDED_NOTICE.body).not.toContain('reopen');
     expect(CHARGED_PURCHASE_NOT_LANDED_NOTICE.body).toContain('Refresh credit balance');
-    expect(CHARGED_PURCHASE_NOT_LANDED_NOTICE.body).toContain('Restore purchases');
+    expect(CHARGED_PURCHASE_NOT_LANDED_NOTICE.body).toContain('Check for missing credits');
   });
 });
 
-describe('restore purchases (03-10)', () => {
+describe('check for missing credits (03-10, renamed after App Review 3.1.1 on 2026-12-07)', () => {
   const conflict = (productId: string, transactionId = `tx-${productId}`) => ({
     transactionId,
     productId,
     reason: 'transaction_conflict' as const,
   });
 
-  it('reports what the restore added', () => {
+  it('labels the button as a check of this account, never a store restore', () => {
+    expect(MISSING_CREDITS_CHECK_LABEL).toBe('Check for missing credits');
+    expect(MISSING_CREDITS_CHECK_BUSY_LABEL).toBe('Checking…');
+    expect(missingCreditsCheckHint('App Store'))
+      .toBe('Checks your App Store purchases for credits that have not reached your balance');
+  });
+
+  it('never says restore in anything the check or its neighbours show', () => {
+    const shown = [
+      MISSING_CREDITS_CHECK_LABEL,
+      MISSING_CREDITS_CHECK_BUSY_LABEL,
+      missingCreditsCheckHint('App Store'),
+      missingCreditsCheckHint('Play Store'),
+      CHARGED_PURCHASE_NOT_LANDED_NOTICE,
+      describeRestoreOutcome({ restoredCreditPurchases: 1 }),
+      describeRestoreOutcome({ restoredCreditPurchases: 0 }),
+      restoreFailedNotice(new Error('Too many requests.')),
+      restoreFailedNotice('offline'),
+      describeBalanceRefresh({ status: 'success', dataUpdatedAt: 2, errorUpdatedAt: 0 }, 1),
+    ].flatMap((item) => (typeof item === 'string' ? [item] : item ? [item.title, item.body] : []));
+
+    expect(shown.filter((words) => /restor/i.test(words))).toEqual([]);
+  });
+
+  it('reports what the check added', () => {
     expect(describeRestoreOutcome({ restoredCreditPurchases: 1, skipped: [] })).toEqual({
       tone: 'success',
-      title: 'Purchases restored',
+      title: 'Missing credits added',
       body: '1 purchase was added to your balance.',
     });
     expect(describeRestoreOutcome({ restoredCreditPurchases: 2 }).body).toBe('2 purchases were added to your balance.');
@@ -189,12 +216,12 @@ describe('restore purchases (03-10)', () => {
   it('says plainly when there was nothing to add', () => {
     expect(describeRestoreOutcome({ restoredCreditPurchases: 0, skipped: [] })).toEqual({
       tone: 'neutral',
-      title: 'Nothing new to restore',
+      title: 'No missing credits',
       body: 'Every purchase on this account is already in your balance.',
     });
   });
 
-  it('names a conflicting purchase it skipped rather than failing the whole restore', () => {
+  it('names a conflicting purchase it skipped rather than failing the whole check', () => {
     expect(describeSkippedPurchases([conflict('magicbooklet.credits.starter')]))
       .toBe('1 purchase (Starter) is already on file for another Magic Booklet account, so it was not added here.');
     expect(describeRestoreOutcome({
@@ -202,7 +229,7 @@ describe('restore purchases (03-10)', () => {
       skipped: [conflict('magicbooklet.credits.starter')],
     })).toEqual({
       tone: 'neutral',
-      title: 'Nothing new to restore',
+      title: 'No missing credits',
       body: '1 purchase (Starter) is already on file for another Magic Booklet account, so it was not added here.',
     });
     expect(describeRestoreOutcome({
@@ -220,10 +247,10 @@ describe('restore purchases (03-10)', () => {
     expect(describeSkippedPurchases([])).toBeNull();
   });
 
-  it('says a restore that did not finish in its own words', () => {
+  it('says a check that did not finish in its own words', () => {
     expect(restoreFailedNotice(new Error('Too many requests.'))).toEqual({
       tone: 'danger',
-      title: 'Restore did not finish',
+      title: 'Could not check for missing credits',
       body: 'Too many requests.',
     });
     expect(restoreFailedNotice('offline').body).toBe('Check your connection, then try again.');
@@ -237,7 +264,7 @@ describe('refresh credit balance (03-10)', () => {
     expect(describeBalanceRefresh({ status: 'success', dataUpdatedAt: 1_200, errorUpdatedAt: 0 }, pressedAt)).toEqual({
       tone: 'neutral',
       title: 'Balance refreshed',
-      body: 'If a purchase has not appeared yet, tap Restore purchases.',
+      body: 'If a purchase has not appeared yet, tap Check for missing credits.',
     });
   });
 
