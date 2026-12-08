@@ -32,6 +32,10 @@ export function useAppleZoomSourceId(): string | null {
 
 export function useAppleZoomRetarget(_activeItemId: string | null, _pictureReturns = false) {}
 
+export function AppleZoomFollowsSourceParam() {
+  return null;
+}
+
 /** What a tile draws in the view a close shrinks the reel into: nothing, where no zoom runs. */
 export interface AppleZoomReturnPicture {
   picture: ZoomPreview | null;

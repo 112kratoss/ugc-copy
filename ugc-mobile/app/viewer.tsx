@@ -17,7 +17,7 @@ import Svg, { Defs, LinearGradient as SvgLinearGradient, Path, Stop } from 'reac
 import { AudioCreationPlayer } from '@/components/audio-creation-player';
 import { DoubleTapPressable } from '@/components/double-tap-pressable';
 import { AppleZoomReturnLandingCue, AppleZoomTopControlsCue } from '@/components/apple-zoom-progress';
-import { AppleZoomTarget, useAppleZoomRetarget, useAppleZoomSourceId } from '@/components/apple-zoom';
+import { AppleZoomFollowsSourceParam, AppleZoomTarget, useAppleZoomRetarget, useAppleZoomSourceId } from '@/components/apple-zoom';
 import { parseAppleZoomSourceId } from '@/lib/apple-zoom';
 import type { SideInsets } from '@/lib/app-shell-layout';
 import { createReelTouches } from '@/lib/reel-touches';
@@ -2019,6 +2019,9 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
         close UIKit's zoom is dragging tells nothing else (lib/reel-touches.ts). */}
     <View style={{ flex: 1, backgroundColor: ground }} {...reelTouches.handlers}>
       {zoomSurfaceId ? <AppleZoomReturnLandingCue surfaceId={zoomSurfaceId} itemId={zoomCloseId} touches={reelTouches} /> : null}
+      {/* Has UIKit's zoom close into the tile the param names now, not the
+          view the reel grew out of (Expo Router 58; `AppleZoomFollowsSourceParam`). */}
+      {zoomSurfaceId ? <AppleZoomFollowsSourceParam /> : null}
       {/* iOS: a reel pushed out of a tile keeps the navigator's default
           animation, which is how react-native-screens leaves the pop to UIKit's
           zoom back into the tile (lib/apple-zoom.ts); its dismissal gestures go

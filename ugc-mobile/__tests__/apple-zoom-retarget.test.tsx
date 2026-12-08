@@ -43,7 +43,9 @@ vi.mock('expo-router', () => ({
 vi.mock('expo-router/build/link/preview/native', () => ({ LinkZoomTransitionSource: () => null }));
 vi.mock('../lib/apple-zoom-available', () => ({ isAppleZoomAvailable: () => true }));
 
-import { APPLE_ZOOM_LANDED_AFTER_MS, useAppleZoomRetarget } from '../components/apple-zoom.ios';
+import { ZoomTransitionTargetContext, type DismissalBoundsRect } from 'expo-router/build/link/zoom/zoom-transition-context';
+
+import { APPLE_ZOOM_LANDED_AFTER_MS, APPLE_ZOOM_REFRESH_BOUNDS, AppleZoomFollowsSourceParam, useAppleZoomRetarget } from '../components/apple-zoom.ios';
 import { APPLE_ZOOM_SOURCE_PARAM, appleZoomOpenSourceId, appleZoomSourceId } from '../lib/apple-zoom';
 import { isAppleZoomReturnPictureHeld, noteAppleZoomPopEnded, resetAppleZoomReturnPictures } from '../lib/apple-zoom-surface';
 
@@ -279,5 +281,109 @@ describe('the picture a reel\'s close lands on', () => {
     renderer.act(() => tree.unmount());
     await Promise.resolve();
     noteAppleZoomPopEnded();
+  });
+});
+
+/**
+ * Expo Router 58's enabler sets UIKit's zoom up with the identifier the param
+ * holds at that moment and keeps it, setting it up again only when its
+ * dismissal bounds change (apple-zoom-enabler-setup.test.ts). A re-pointed
+ * param alone left every close shrinking into the page-shaped view the reel
+ * grew out of (owner's iPhone, store build 0.1.11, 2026-12-08).
+ */
+describe('the zoom set up again for the re-pointed param', () => {
+  /** The bounds the screen's enabler was given, one entry per commit that changed them. */
+  let committed: Array<DismissalBoundsRect | null> = [];
+
+  /**
+   * The screen around the reel: what Expo Router's `ZoomTransitionTargetContextProvider` gives it,
+   * a value made anew each time it draws, naming the identifier the route's param holds.
+   */
+  function Screen({ children }: { children?: React.ReactNode }) {
+    const [bounds, setBounds] = React.useState<DismissalBoundsRect | null>(null);
+    // StrictMode runs this twice as the screen mounts; one entry per value it was given.
+    React.useLayoutEffect(() => {
+      if (committed.length === 0 || committed[committed.length - 1] !== bounds) committed.push(bounds);
+    }, [bounds]);
+    const value = {
+      identifier: params[APPLE_ZOOM_SOURCE_PARAM] ?? null,
+      dismissalBoundsRect: bounds,
+      setDismissalBoundsRect: setBounds,
+      addEnabler: () => undefined,
+      removeEnabler: () => undefined,
+      hasEnabler: true,
+    };
+    return <ZoomTransitionTargetContext value={value}>{children}</ZoomTransitionTargetContext>;
+  }
+
+  /** The navigator draws the screen again once `setParams` has changed its route. */
+  const reel = (activeItemId: string) => (
+    <Screen>
+      <Reel activeItemId={activeItemId} />
+      <AppleZoomFollowsSourceParam />
+    </Screen>
+  );
+
+  it('changes the bounds for one commit each time the param is re-pointed, and puts them back', () => {
+    params = { [APPLE_ZOOM_SOURCE_PARAM]: appleZoomOpenSourceId(appleZoomSourceId(':r1:', 'post-1')) };
+    listeners.clear();
+    committed = [];
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(reel('post-1'));
+    });
+    expect(committed).toEqual([null]);
+
+    // Landed: the param names the tile's own view, and the enabler sets up again with it.
+    renderer.act(() => emit('transitionEnd', false));
+    renderer.act(() => tree.update(reel('post-1')));
+    expect(committed).toEqual([null, APPLE_ZOOM_REFRESH_BOUNDS, null]);
+
+    // Swiped on: the next post's tile, and the enabler sets up again.
+    renderer.act(() => tree.update(reel('post-2')));
+    renderer.act(() => tree.update(reel('post-2')));
+    expect(params[APPLE_ZOOM_SOURCE_PARAM]).toBe(appleZoomSourceId(':r1:', 'post-2'));
+    expect(committed).toEqual([null, APPLE_ZOOM_REFRESH_BOUNDS, null, APPLE_ZOOM_REFRESH_BOUNDS, null]);
+    renderer.act(() => tree.unmount());
+  });
+
+  it('leaves the bounds alone while the param still names what the reel was pushed with', () => {
+    params = { [APPLE_ZOOM_SOURCE_PARAM]: appleZoomSourceId(':r1:', 'post-1') };
+    listeners.clear();
+    committed = [];
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(<React.StrictMode>{reel('post-1')}</React.StrictMode>);
+    });
+    renderer.act(() => emit('transitionEnd', false));
+    renderer.act(() => tree.update(<React.StrictMode>{reel('post-1')}</React.StrictMode>));
+    expect(committed).toEqual([null]);
+    renderer.act(() => tree.unmount());
+  });
+
+  // Review of #1053: a pop under way keeps the transition it began with.
+  it('waits while UIKit is taking the reel away, and sets the zoom up if a swipe brings it back', () => {
+    vi.useFakeTimers();
+    try {
+      params = { [APPLE_ZOOM_SOURCE_PARAM]: appleZoomOpenSourceId(appleZoomSourceId(':r1:', 'post-1')) };
+      listeners.clear();
+      committed = [];
+      let tree!: renderer.ReactTestRenderer;
+      renderer.act(() => {
+        tree = renderer.create(reel('post-1'));
+      });
+      // A back swipe begun before the reel has landed, then the landing's deadline.
+      renderer.act(() => emit('transitionStart', true));
+      renderer.act(() => { vi.advanceTimersByTime(APPLE_ZOOM_LANDED_AFTER_MS); });
+      renderer.act(() => tree.update(reel('post-1')));
+      expect(params[APPLE_ZOOM_SOURCE_PARAM]).toBe(appleZoomSourceId(':r1:', 'post-1'));
+      expect(committed).toEqual([null]);
+      // Let go of: the reel is back, and the enabler sets up with the tile's view.
+      renderer.act(() => emit('gestureCancel', false));
+      expect(committed).toEqual([null, APPLE_ZOOM_REFRESH_BOUNDS, null]);
+      renderer.act(() => tree.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
