@@ -868,8 +868,8 @@ Four guards came from the security review of 2026-12-06 (record:
   sentence; the tool's description and both servers' instructions say the same. A change to
   what `get_post` returns of a stranger's post keeps to that
   (`POST_FIELDS_WRITTEN_BY_ITS_CREATOR` in `mcp-server-service.ts`).
-- **A daily spend cap.** Agents may spend `AGENT_DAILY_SPEND_LIMIT_CREDITS` (2,000, the Creator
-  pack; `backend-rate-limit.ts`) of an account's credits per UTC day, all its connected apps
+- **A daily spend cap.** Agents may spend `AGENT_DAILY_SPEND_LIMIT_CREDITS` (10,000, the largest
+  pack, the owner's number of 2026-12-08; `backend-rate-limit.ts`) of an account's credits per UTC day, all its connected apps
   together. `create_media` and `enhance_prompt` sum the day's charges in `agent_tool_calls`
   (`sumAgentSpendSince`) before they charge and answer `RATE_LIMITED` with `limit_credits`,
   `spent_today_credits` and `reset_at` past it. Like the publish cap it reads rows written

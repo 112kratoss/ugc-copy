@@ -431,13 +431,14 @@ export const AGENT_PUBLISH_RATE_LIMIT = {
  * Credits agents may spend for one account per UTC day, all its connected apps together (the
  * security review of 2026-12-06, finding 2). `expected_cost_credits` caps one run; this caps the
  * day, so a stolen token or an agent steered by something it read cannot spend a whole balance
- * at the website's pace. 2,000 is the Creator pack: far above a day of ordinary agent use, and
- * a bound on the worst one. Like the publish cap it is not a `check_backend_rate_limit` window:
+ * at the website's pace. 10,000 is the largest pack (owner, 2026-12-08: "raise it to 10000", from
+ * a first 2,000 that would have stopped a creator batching through a Pro pack): it stops a
+ * runaway and almost never a person. Like the publish cap it is not a `check_backend_rate_limit` window:
  * `create_media` and `enhance_prompt` sum the day's charges in `agent_tool_calls` before they
  * charge (`sumAgentSpendSince`). What the creator spends on the website or in the app is not
  * counted and not capped.
  */
-export const AGENT_DAILY_SPEND_LIMIT_CREDITS = 2_000;
+export const AGENT_DAILY_SPEND_LIMIT_CREDITS = 10_000;
 
 /**
  * `list_models` and `get_model` calls per account (the MCP server): the two tools nothing else
