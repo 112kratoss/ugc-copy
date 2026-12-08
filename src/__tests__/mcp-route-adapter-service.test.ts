@@ -143,7 +143,7 @@ function harness(overrides: {
   });
   const admin = { from, rpc: admissionRpc } as unknown as SupabaseClient;
   const log = vi.fn();
-  const requestLimit = vi.fn(overrides.requestLimit ?? (async () => undefined));
+  const requestLimit = vi.fn<(client: unknown, options: Record<string, unknown>) => Promise<unknown>>(overrides.requestLimit ?? (async () => undefined));
   // The route's `after`: every task is kept so a test can wait for the audit row behind the answer.
   const deferred: Array<Promise<unknown>> = [];
   const runAfterResponse = vi.fn((task: () => Promise<unknown>) => { deferred.push(task()); });
