@@ -2380,6 +2380,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           reelStill={reelMotion.still}
           groundStyle={zoom.groundStyle}
           stageStyle={zoom.stageStyle}
+          nativeZoom={zoom.nativeZoom}
           commentsOpen={commentsOpenItemId === activeItem.id}
           onOpenComments={() => {
             setCommentsReplyToId(null);
@@ -2402,7 +2403,7 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
           remixLoading={remixingItemId === activeItem.id}
           saveLoading={saveMutation.isPending && saveMutation.variables?.postId === activeItem.showcasePostId}
         />
-      ) : <ReelDetailsPanelGround width={detailsPanel.panelWidth} groundStyle={zoom.groundStyle} stageStyle={zoom.stageStyle} />
+      ) : <ReelDetailsPanelGround width={detailsPanel.panelWidth} groundStyle={zoom.groundStyle} stageStyle={zoom.stageStyle} nativeZoom={zoom.nativeZoom} />
     ) : null}
     </View>
     </ViewerActionsMenuProvider>

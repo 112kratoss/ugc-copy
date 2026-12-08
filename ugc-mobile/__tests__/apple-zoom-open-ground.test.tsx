@@ -143,6 +143,17 @@ describe('the reel\'s black under UIKit\'s zoom', () => {
     expect(drawn().style).toContainEqual({ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 });
   });
 
+  // React Native's `Animated.View` keys its animated props on every prop it is
+  // given, children included: a child element it had not seen made it swap the
+  // view's animated props for new ones, which puts the opacity back to its
+  // default for a frame, mid-push (review of #1054).
+  it('draws a new black without drawing the view that fades it again', () => {
+    const tree = mountGround();
+    renderer.act(() => tree.update(<AppleZoomOpenGround>grey</AppleZoomOpenGround>));
+    expect(tree.toJSON()).toBe('grey');
+    expect(animated.drawn).toHaveLength(1);
+  });
+
   it('is clear as the push begins, so the picture is seen growing out of its tile', () => {
     mountGround();
     expect(opacity()).toBe(0);

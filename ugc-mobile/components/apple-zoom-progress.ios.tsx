@@ -1,5 +1,5 @@
 import { useNavigation } from 'expo-router';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Animated, StyleSheet } from 'react-native';
 import { useTransitionProgress } from 'react-native-screens';
 
@@ -26,6 +26,13 @@ export const OPEN_GROUND_TO = 0.85;
 /** Whole by then whatever the transition reported, so a lost event never leaves the reel clear. */
 export const OPEN_GROUND_DEADLINE_MS = 700;
 
+/** What `AppleZoomOpenGround` holds, read inside the view that fades it. */
+const OpenGroundContent = createContext<ReactNode>(null);
+
+function OpenGroundSlot() {
+  return <>{useContext(OpenGroundContent)}</>;
+}
+
 /**
  * Brings the reel's black in behind its picture as UIKit's zoom grows the reel
  * out of a tile (lib/apple-zoom.ts), so the picture leads and the black fills
@@ -47,6 +54,13 @@ export const OPEN_GROUND_DEADLINE_MS = 700;
  * had got, and so does every transition once the push is over: the progress
  * starts again at 0 for each one, a screen pushed over the reel and popped
  * included.
+ *
+ * The view that fades is drawn once, and what it holds reaches it through a
+ * slot. React Native's `Animated.View` keys its animated props on every prop
+ * it is given, children included, so a child element it had not seen (its
+ * holder drawn again mid-push) made it swap them for new ones: the old ones
+ * put the opacity back to its default for a frame, and the new ones were drawn
+ * from the JS copies of values only the native driver moves (review of #1054).
  */
 export function AppleZoomOpenGround({ children }: { children: ReactNode }) {
   const navigation = useNavigation();
@@ -81,11 +95,15 @@ export function AppleZoomOpenGround({ children }: { children: ReactNode }) {
       unsubscribers.forEach((unsubscribe) => unsubscribe());
     };
   }, [landed, navigation]);
-  return (
-    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity }]}>
-      {children}
-    </Animated.View>
+  const faded = useMemo(
+    () => (
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity }]}>
+        <OpenGroundSlot />
+      </Animated.View>
+    ),
+    [opacity]
   );
+  return <OpenGroundContent.Provider value={children}>{faded}</OpenGroundContent.Provider>;
 }
 
 /**

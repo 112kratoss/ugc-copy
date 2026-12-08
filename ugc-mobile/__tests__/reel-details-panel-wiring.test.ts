@@ -62,7 +62,10 @@ describe('the reel beside its details panel', () => {
     // The panel hears the close for itself: the reel is not drawn again as it sets off.
     expect(viewer.match(/useReelClosing\(closing\)/g)).toHaveLength(1);
     expect(viewer).toContain('function ReelSystemBars({ closing }: { closing: ReelClosing }) {\n  const isFocused = useIsFocused();\n  const closed = useReelClosing(closing);');
-    expect(panel).toContain('const closed = useReelClosing(closing);\n  const shown = landed && !closed;');
+    expect(panel).toContain('const closed = useReelClosing(closing);');
+    // Out of a tile by UIKit's zoom it waits, with Back, for the push to have
+    // crossfaded to the reel: its page is solid (review of #1054).
+    expect(panel).toContain('const pushedIn = useViewerTopControlsShown();\n  const shown = landed && !closed && pushedIn;');
     // Its side darkens with the reel's ground as the zoom runs: drawn by the
     // flight beside the pane, then by the reel's own panel from the hand-off.
     expect(viewer).toContain('groundStyle={zoom.groundStyle}\n          stageStyle={zoom.stageStyle}');
@@ -79,7 +82,7 @@ describe('the reel beside its details panel', () => {
   it('closes the thread as another post lands, or the closing slide, and stands empty beside the closing slide', () => {
     expect(viewer.match(/if \(detailsPanel\) closePanelThread\(\);/g)).toHaveLength(2);
     expect(viewer).toContain('activeItem && !onEndSlide ? (\n        <ReelDetailsPanel');
-    expect(viewer).toContain('<ReelDetailsPanelGround width={detailsPanel.panelWidth} groundStyle={zoom.groundStyle} stageStyle={zoom.stageStyle} />');
+    expect(viewer).toContain('<ReelDetailsPanelGround width={detailsPanel.panelWidth} groundStyle={zoom.groundStyle} stageStyle={zoom.stageStyle} nativeZoom={zoom.nativeZoom} />');
   });
 
   it('keeps a slide\'s shape through a turn across an expanded window, so its clip keeps its place', () => {

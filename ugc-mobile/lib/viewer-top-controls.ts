@@ -1,7 +1,8 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
 /**
- * Whether the reel's Back and sound controls show (components/viewer-top-control.tsx).
+ * Whether the reel's Back and sound controls show (components/viewer-top-control.tsx),
+ * and with them the Details panel's page on a wide window (components/reel-details-panel.tsx).
  * Out of a tile by UIKit's zoom they come in once it has crossfaded to the reel
  * and go as a close begins (`AppleZoomTopControlsCue`); anywhere else they are
  * there from the start.

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import Reanimated from 'react-native-reanimated';
+import { AppleZoomOpenGround } from '@/components/apple-zoom-progress';
 import type { AnimatedViewStyle } from '@/components/media-zoom';
 
 import { PostComments } from '@/components/comments-sheet';
@@ -14,6 +15,7 @@ import { useReelClosing, type ReelClosing } from '@/lib/reel-closing';
 import { REEL_DETAILS_PAGE_PARTS, REEL_SLIDE_BUILD_STEP_MS } from '@/lib/reel-slide-build';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
+import { useViewerTopControlsShown } from '@/lib/viewer-top-controls';
 
 /**
  * A post's details beside its media, on an expanded window
@@ -54,6 +56,7 @@ export function ReelDetailsPanel({
   reelStill,
   groundStyle,
   stageStyle,
+  nativeZoom = false,
   commentsOpen,
   onOpenComments,
   onCloseComments,
@@ -95,6 +98,13 @@ export function ReelDetailsPanel({
    */
   groundStyle?: AnimatedViewStyle;
   stageStyle?: AnimatedViewStyle;
+  /**
+   * UIKit's zoom opened the reel (`MediaZoomStageValue.nativeZoom`): the
+   * panel's ground comes in with the stage's black as the push runs
+   * (`AppleZoomOpenGround`), so neither side of the reel stands solid round a
+   * picture still growing out of its tile.
+   */
+  nativeZoom?: boolean;
   /** The thread, in place of the details. */
   commentsOpen: boolean;
   onOpenComments: () => void;
@@ -115,7 +125,13 @@ export function ReelDetailsPanel({
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
   const closed = useReelClosing(closing);
-  const shown = landed && !closed;
+  // Out of a tile by UIKit's zoom the reel counts as landed from its first
+  // frame, and the details page is solid: drawn then, it darkened the panel
+  // ahead of the stage's black. It waits with the reel's Back for the push to
+  // have crossfaded to the reel (lib/viewer-top-controls.ts); anywhere else
+  // that is from the start.
+  const pushedIn = useViewerTopControlsShown();
+  const shown = landed && !closed && pushedIn;
   const [appearance] = useState(() => new Animated.Value(shown ? 1 : 0, { useNativeDriver: true }));
 
   // How many parts of the post's page are built: its facts on landing, a part
@@ -153,7 +169,7 @@ export function ReelDetailsPanel({
 
   return (
     <View style={{ width, height }}>
-    <PanelGround groundStyle={groundStyle} stageStyle={stageStyle} />
+    <PanelGround groundStyle={groundStyle} stageStyle={stageStyle} nativeZoom={nativeZoom} />
     <Animated.View
       pointerEvents={shown ? 'auto' : 'none'}
       accessibilityElementsHidden={!shown}
@@ -227,31 +243,40 @@ export function ReelDetailsPanelGround({
   width,
   groundStyle,
   stageStyle,
+  nativeZoom = false,
 }: {
   width: number;
   groundStyle?: AnimatedViewStyle;
   stageStyle?: AnimatedViewStyle;
+  /** As `ReelDetailsPanel`'s. */
+  nativeZoom?: boolean;
 }) {
   return (
     <View style={{ width }}>
-      <PanelGround groundStyle={groundStyle} stageStyle={stageStyle} />
+      <PanelGround groundStyle={groundStyle} stageStyle={stageStyle} nativeZoom={nativeZoom} />
     </View>
   );
 }
 
-/** The panel's dark ground and its edge, drawn with the reel's ground as the zoom runs. */
-function PanelGround({ groundStyle, stageStyle }: { groundStyle?: AnimatedViewStyle; stageStyle?: AnimatedViewStyle }) {
+/**
+ * The panel's dark ground and its edge, drawn with the reel's ground as the
+ * zoom runs, and brought in with the stage's black when UIKit's zoom opened it.
+ */
+function PanelGround({ groundStyle, stageStyle, nativeZoom }: { groundStyle?: AnimatedViewStyle; stageStyle?: AnimatedViewStyle; nativeZoom: boolean }) {
   const theme = useAppTheme();
+  const ground = (
+    <Reanimated.View
+      style={[{
+        flex: 1,
+        borderLeftWidth: StyleSheet.hairlineWidth,
+        borderLeftColor: theme.colors.border,
+        backgroundColor: theme.colors.app,
+      }, groundStyle]}
+    />
+  );
   return (
     <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, stageStyle]}>
-      <Reanimated.View
-        style={[{
-          flex: 1,
-          borderLeftWidth: StyleSheet.hairlineWidth,
-          borderLeftColor: theme.colors.border,
-          backgroundColor: theme.colors.app,
-        }, groundStyle]}
-      />
+      {nativeZoom ? <AppleZoomOpenGround>{ground}</AppleZoomOpenGround> : ground}
     </Reanimated.View>
   );
 }
