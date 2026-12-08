@@ -14,15 +14,25 @@ const transition = read('lib', 'media-zoom-transition.ts');
 // all, as Instagram's post viewer does (filmed side by side on the owner's
 // iPhone 16e, 2026-11-08): clear behind its media, the page showed UIKit's own
 // ground in its bands, white in the light scheme and a black slab in the dark.
+// Drawn by the slides, that black came up with the reel in UIKit's crossfade,
+// solid round a picture still the tile's size; on a reel UIKit's zoom opened it
+// is the stage's own ground alone since 2026-12-09, which comes in behind the
+// picture as the push grows the reel (`AppleZoomOpenGround`, tested in
+// apple-zoom-open-ground.test.tsx).
 describe('the reel\'s ground as it grows out of its tile and shrinks back', () => {
-  it('iOS: keeps its black, as Instagram\'s page does', () => {
-    expect(viewer).toMatch(/const groundClear = Platform\.OS === 'ios'\n\s+\? false\n/);
+  it('iOS: keeps its black, as Instagram\'s page does, the stage\'s own under UIKit\'s zoom', () => {
+    expect(viewer).toMatch(/const groundClear = Platform\.OS === 'ios'\n\s+\? zoom\.nativeZoom\n/);
+    expect(zoom).toContain('const nativeZoom = Boolean(origin?.native);');
     expect(viewer).not.toContain('setClosingSelf');
   });
 
   it('Android: always clear, over the stage\'s own ground, which is its black at rest and fades as a shrink runs', () => {
     expect(viewer).toMatch(/: true;\n/);
-    expect(zoom).toContain("backgroundColor: groundClear && Platform.OS === 'ios' ? 'transparent' : '#000'");
+  });
+
+  it('the stage always draws its black, brought in behind the picture by UIKit\'s zoom on a reel it opened', () => {
+    expect(zoom).toContain("style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }, stage.groundStyle]}");
+    expect(zoom).toContain('{stage.nativeZoom ? <AppleZoomOpenGround>{ground}</AppleZoomOpenGround> : ground}');
   });
 
   it('clears every layer behind the media, the window and the screen included', () => {

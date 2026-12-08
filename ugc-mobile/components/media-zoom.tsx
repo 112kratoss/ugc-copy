@@ -118,6 +118,7 @@ import {
   withholdAppleZoomSource,
   type AppleZoomReturnPicture,
 } from '@/components/apple-zoom';
+import { AppleZoomOpenGround } from '@/components/apple-zoom-progress';
 import { forgetAppleZoomSurface, noteAppleZoomPopBegan, noteAppleZoomPopEnded, registerAppleZoomSurface } from '@/lib/apple-zoom-surface';
 import { LetterboxBands } from '@/components/letterbox-bands';
 import { crossesIntoPanel, reelScreenFor } from '@/lib/reel-panel-layout';
@@ -1502,6 +1503,12 @@ function ZoomReturnVeilPicture({ picture, fading }: { picture: ZoomPreview; fadi
 export interface MediaZoomStageValue {
   /** True while the reel is growing out of, or shrinking back into, a tile. */
   zooming: boolean;
+  /**
+   * The reel came up under UIKit's own zoom (iOS, lib/apple-zoom.ts), which
+   * grows it out of the tile: its black comes in behind its picture as the
+   * push runs (`AppleZoomOpenGround`). Fixed for the reel's life.
+   */
+  nativeZoom: boolean;
   /** Latches once the reel is the thing on screen: work it can defer waits on this. */
   opened: boolean;
   /**
@@ -2611,6 +2618,7 @@ export function useMediaZoomStage({
 
   return {
     zooming,
+    nativeZoom,
     opened,
     landed,
     uncovering: uncovering.signal,
@@ -2653,11 +2661,18 @@ export function MediaZoomStage({
   children: ReactNode;
   /**
    * Clear behind the reel's media (`groundClear` in app/viewer.tsx), the
-   * window's own ground included. On Android the screen-wide ground stays: it
-   * is the reel's black at rest and fades as a shrink runs.
+   * window included. The screen-wide ground stays: it is the reel's black at
+   * rest, fades as the flight's shrink runs, and comes in behind the picture
+   * as UIKit's zoom grows the reel (`AppleZoomOpenGround`).
    */
   groundClear?: boolean;
 }) {
+  const ground = (
+    <Animated.View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }, stage.groundStyle]}
+    />
+  );
   return (
     // While the reel is not interactive the stage takes every touch itself, so
     // nothing reaches the screen showing through underneath it.
@@ -2671,10 +2686,7 @@ export function MediaZoomStage({
       needsOffscreenAlphaCompositing
       style={[{ flex: 1 }, stage.stageStyle]}
     >
-      <Animated.View
-        pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { backgroundColor: groundClear && Platform.OS === 'ios' ? 'transparent' : '#000' }, stage.groundStyle]}
-      />
+      {stage.nativeZoom ? <AppleZoomOpenGround>{ground}</AppleZoomOpenGround> : ground}
       <Animated.View
         collapsable={false}
         animatedProps={stage.clipProps}

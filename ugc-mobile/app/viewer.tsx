@@ -323,9 +323,10 @@ const ViewerLeavingContext = createContext(false);
 /** The reel's black. */
 const REEL_GROUND = '#000';
 /**
- * What the reel draws behind its media: its black, or clear on Android
- * (`groundClear` in the screen), where a close into a tile shrinks the picture
- * alone.
+ * What the reel draws behind its media: its black, or clear over the stage's
+ * own black (`groundClear` in the screen): on Android, where a close into a
+ * tile shrinks the picture alone, and on iOS under UIKit's zoom, whose open
+ * brings that black in behind the picture.
  */
 const ViewerGroundContext = createContext<string>(REEL_GROUND);
 
@@ -964,12 +965,17 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // shrinks that page, black, buttons and all, as Instagram's does (filmed on
   // the owner's iPhone 16e beside ours, 2026-11-08), over a page left lit, into
   // and out of the tile's shape
-  // (`useAppleZoomRetarget`). Clear behind its media, as the reel was from
-  // 2026-11-07, its page showed UIKit's own ground in the bands round a picture
-  // that does not fill the screen: white in the light scheme, a black slab in
-  // the dark one.
+  // (`useAppleZoomRetarget`). With nothing black behind its media, as the reel
+  // was from 2026-11-07, its page showed UIKit's own ground in the bands round
+  // a picture that does not fill the screen: white in the light scheme, a
+  // black slab in the dark one. On a reel UIKit's zoom opened, that black is
+  // the stage's screen-wide ground alone, with the slides clear over it, so
+  // that it can come in behind the picture as the zoom grows the reel
+  // (`AppleZoomOpenGround`): drawn by the slides too, it came up with them,
+  // solid round a picture still the tile's size (2026-12-09). It is whole
+  // from the end of the push, so the closes shrink the same black page.
   const groundClear = Platform.OS === 'ios'
-    ? false
+    ? zoom.nativeZoom
     // Android shrinks the reel itself (components/media-zoom.tsx), window and
     // all, in about three frames: too fast for a re-render to clear it as the
     // shrink begins (filmed on the Pixel 9a emulator). So it is always clear
@@ -3547,8 +3553,8 @@ function ImmersiveMedia({
     showcaseMediaZoomPreview(mediaItem)?.url,
     mediaItem.mediaKind === 'image' ? resolveShowcaseViewerImageSource(mediaItem, failedDisplayUrl).url : null,
   );
-  // Black bands around a picture that does not fill the page: none once the
-  // reel's ground has gone clear for a close, so the picture shrinks alone.
+  // Black bands around a picture that does not fill the page: none while the
+  // reel's ground is clear, where the stage's own ground is the black.
   const ground = useContext(ViewerGroundContext);
   const groundClear = ground !== REEL_GROUND;
   const letterboxBands = mediaAspectRatio && !groundClear ? (
