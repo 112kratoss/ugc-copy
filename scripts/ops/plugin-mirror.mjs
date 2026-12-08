@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Publishes the plugin marketplace, Claude Code's and Codex's, to its public repository.
 //
-// The marketplaces (`.claude-plugin/` for Claude Code, `.agents/plugins/` for Codex) and the one
+// The marketplaces (`.claude-plugin/` for Claude Code, the one file `.agents/plugins/marketplace.json` for Codex) and the one
 // plugin both list (`plugins/magicbooklet/`) are kept in this repository, beside the server they
 // drive, where `mcp-distribution-manifests.test.ts` holds them to it. People install from a
 // public repository of their own, named by the plugin manifest's `repository`, so installs do
@@ -26,13 +26,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/** The folders that are published, at the same paths: Claude Code's marketplace and the plugin. */
+export const MIRROR_FOLDERS = ['.claude-plugin', 'plugins'];
 /**
- * The folders that are published, at the same paths: Claude Code's marketplace, Codex's
- * (`.agents/plugins`, and nothing else of `.agents/`, which also holds this repository's own agent
- * skills), and the plugin both list.
+ * The files published by name: Codex's marketplace, which Codex reads from `.agents/plugins/`.
+ * One file and not its folder, because `.agents/` also holds this repository's own agent skills
+ * and nothing else of it, however it got there, is ever published.
  */
-export const MIRROR_FOLDERS = ['.claude-plugin', '.agents/plugins', 'plugins'];
+export const MIRROR_FILES = ['.agents/plugins/marketplace.json'];
+const MIRROR_PATHS = [...MIRROR_FOLDERS, ...MIRROR_FILES];
 const PLUGIN_MANIFEST = 'plugins/magicbooklet/.claude-plugin/plugin.json';
+/** Codex's manifest of the same plugin, which carries the same version (`versionProblem`). */
+const CODEX_PLUGIN_MANIFEST = 'plugins/magicbooklet/.codex-plugin/plugin.json';
 /** The plugin's README, which the public repository also shows at its root. */
 const ROOT_README = 'README.md';
 const ROOT_README_SOURCE = 'plugins/magicbooklet/README.md';
@@ -116,10 +121,10 @@ function committedFiles(cwd, ref, paths = []) {
 export function mirrorFiles(root, ref) {
   let files;
   if (ref) {
-    files = committedFiles(root, ref, MIRROR_FOLDERS);
+    files = committedFiles(root, ref, MIRROR_PATHS);
   } else {
     files = new Map();
-    for (const file of trackedFiles(root, MIRROR_FOLDERS)) {
+    for (const file of trackedFiles(root, MIRROR_PATHS)) {
       const stat = fs.lstatSync(path.join(root, file));
       if (!stat.isFile() || (stat.mode & 0o111) !== 0) throw new Error(`${file} is not a plain file.`);
       files.set(file, fs.readFileSync(path.join(root, file)));
@@ -152,7 +157,7 @@ export function repositoryOfRemote(url) {
 
 /** Whether a path belongs in the public repository at all. */
 export function isMirrorPath(file) {
-  return file === ROOT_README || MIRROR_FOLDERS.some((folder) => file.startsWith(`${folder}/`));
+  return file === ROOT_README || MIRROR_FILES.includes(file) || MIRROR_FOLDERS.some((folder) => file.startsWith(`${folder}/`));
 }
 
 /** Why a tree must not be published, one line per finding; empty when it may be. */
@@ -205,6 +210,12 @@ function compareVersions(left, right) {
 export function versionProblem(published, wanted) {
   const publishedVersion = pluginManifest(published)?.version;
   const wantedVersion = pluginManifest(wanted)?.version;
+  // Codex updates an installed copy by its own manifest's version, which nothing below reads.
+  const codexManifest = wanted.get(CODEX_PLUGIN_MANIFEST);
+  const codexVersion = codexManifest ? JSON.parse(codexManifest.toString('utf8')).version : wantedVersion;
+  if (codexVersion !== wantedVersion) {
+    return `${CODEX_PLUGIN_MANIFEST} is version ${codexVersion} and ${PLUGIN_MANIFEST} is ${wantedVersion}: the two rise together.`;
+  }
   if (!publishedVersion) return null;
   const order = compareVersions(wantedVersion, publishedVersion);
   if (order < 0) return `This is plugin ${wantedVersion} and ${publishedVersion} is published: an older plugin is never published over a newer one.`;
@@ -271,8 +282,16 @@ export function publishMirror({ url, wanted, push = false, confirm = false, now 
       fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
       fs.writeFileSync(path.join(directory, file), wanted.get(file), { flag: 'wx' });
     }
-    cloneGit(['add', '--all'], directory);
+    // Forced: an ignore rule of the operator's own (a global ignore that lists `.agents/`, say)
+    // must not leave a published file out of the commit.
+    cloneGit(['add', '--all', '--force'], directory);
     cloneGit(['commit', '--quiet', '-m', `Magic Booklet plugin ${pluginManifest(wanted)?.version}`], directory, { env: commitEnvironment(now) });
+    // What is pushed is what was asked for, file for file, or nothing is.
+    const committed = mirrorDifference(committedFiles(directory, 'HEAD'), wanted);
+    if (!committed.same) {
+      const off = [...committed.added, ...committed.changed, ...committed.removed];
+      return { outcome: 'refused', message: `The commit made in the clone does not hold what was to be published (${off.slice(0, 5).join(', ')}${off.length > 5 ? ', …' : ''}).`, difference };
+    }
     cloneGit(['push', '--quiet', 'origin', MIRROR_BRANCH], directory);
     return { outcome: 'published', difference, commit: cloneGit(['rev-parse', 'HEAD'], directory).trim() };
   } finally {

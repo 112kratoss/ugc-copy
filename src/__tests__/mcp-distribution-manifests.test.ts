@@ -5,7 +5,8 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { AGENT_OPEN_UPLOADS_MAX } from '@/lib/agent-input-upload';
+import { AGENT_OPEN_UPLOADS_MAX, AGENT_URL_FETCH_MAX_BYTES_BY_KIND } from '@/lib/agent-input-upload';
+import { MAX_POST_MEDIA_ITEMS } from '@/lib/post-media';
 import {
   AGENT_RESOURCE_CARDS_MAX,
   AGENT_RESOURCE_CARD_TEXT_MAX_LENGTH,
@@ -33,6 +34,8 @@ import {
 } from '@/lib/mcp-client-directory';
 import { MCP_TOOLS } from '@/lib/mcp-server-service';
 import {
+  MIRROR_FILES,
+  MIRROR_FOLDERS,
   findPrivateContent,
   isMirrorPath,
   mirrorDifference,
@@ -203,7 +206,8 @@ describe('the Claude Code plugin marketplace', () => {
     // Each is offered by its command in the README, and counted in the marketplace's line.
     const readme = readFileSync(path.join(PLUGIN_ROOT, 'README.md'), 'utf8');
     for (const skill of skills) {
-      expect(readme, skill).toContain(`/${MCP_PLUGIN_NAME}:${skill}`);
+      // In backticks, whole: `/magicbooklet:post` is not found inside `/magicbooklet:post-outside-media`.
+      expect(readme, skill).toContain(`\`/${MCP_PLUGIN_NAME}:${skill}\``);
     }
     expect(marketplace.plugins[0].description).toContain('five skills');
 
@@ -244,7 +248,7 @@ describe('the Claude Code plugin marketplace', () => {
     expect(fields.description).toMatch(/Use when the person asks to post, share or publish media they made/);
     const order = [
       '## 1. Find what they mean',
-      'Say which one you mean before anything is sent',
+      'wait for their yes before anything is sent',
       '## 2. The words',
       '## 3. Post it',
       '`request_upload`',
@@ -262,10 +266,22 @@ describe('the Claude Code plugin marketplace', () => {
     expect(body).toMatch(/call `upload_input` with `url`/);
     expect(body).toMatch(/Then call `upload_input` with the upload id that answer gave/);
     // A file the client hands over (ChatGPT) is attached by the client, never written by the agent.
-    expect(body).toMatch(/let the client attach it as `file`\. Never write that argument by hand\./);
+    expect(body).toMatch(/call `upload_input` with the file as `file`, and the client fills in where to fetch it\. Do not make up a `download_url`\./);
+    // A shell with no network never reserves an upload it cannot send.
+    expect(body).toMatch(/Where your shell has no network, use this and not `request_upload`/);
     // Where nothing reaches the file, the skill says so in place of trying something else.
     expect(body).toMatch(/If no way reaches the file from where you run .*, say so plainly/);
     expect(body).toMatch(/Only four uploads can be open at once/);
+    expect(AGENT_OPEN_UPLOADS_MAX).toBe(4);
+    // The sizes and the count are the server's own.
+    expect(body).toContain(`A picture may be ${AGENT_URL_FETCH_MAX_BYTES_BY_KIND.image / (1024 * 1024)} MB and a video ${AGENT_URL_FETCH_MAX_BYTES_BY_KIND.video / (1024 * 1024)} MB at most.`);
+    expect(body).toContain(`A post takes 1 to ${MAX_POST_MEDIA_ITEMS} pictures or videos`);
+    // Naming the pick is not the yes: nothing is sent until the person agrees to it, even when
+    // the title and the visibility came in the same message.
+    expect(body).toMatch(/wait for their yes before anything is sent\. Do this even when they gave the title and who can see it in the same message/);
+    expect(body).toMatch(/confirm which files, and that they are the person's to post/);
+    // A creation that already has a post: the same call would change who can see that post.
+    expect(body).toMatch(/say it is already posted, give them its link, and ask before posting it again; then leave visibility out unless they asked to change it/);
     expect(body).toMatch(/Ask; do not assume public/);
     expect(body).toMatch(/never name Magic Booklet/);
     expect(body).toMatch(/Keep the post id/);
@@ -357,6 +373,8 @@ describe('the Claude Code plugin marketplace', () => {
     expect(readme).toContain(MCP_CODEX_PLUGIN_INSTALL_COMMAND);
     expect(readme).toContain(codexLoginCommand());
     expect(readme).toContain(`port ${CODEX_CALLBACK_PORT}`);
+    // The daily limit counts public agent posts alone (`refusePublishOverLimit`).
+    expect(readme).toMatch(/A public post made by an agent counts toward a daily limit on public agent posts for your account; a private one does not\./);
   });
 });
 
@@ -450,7 +468,7 @@ describe('the plugin marketplace’s public repository', () => {
   });
 
   it('publishes these files and no others', () => {
-    // A file added under either folder is published with the next push, so it is named here first.
+    // A file added under a published folder is published with the next push, so it is named here first.
     expect([...files.keys()]).toEqual([
       '.agents/plugins/marketplace.json',
       '.claude-plugin/marketplace.json',
@@ -469,8 +487,11 @@ describe('the plugin marketplace’s public repository', () => {
     for (const file of files.keys()) expect(isMirrorPath(file), file).toBe(true);
     // Anything else in the public repository stops a push.
     expect(['LICENSE', 'src/lib/x.ts', '.github/workflows/x.yml', 'pluginsx/y'].filter(isMirrorPath)).toEqual([]);
-    // Of `.agents/`, Codex's marketplace alone: this repository's own agent skills live beside it.
-    expect(['.agents/skills/local-checks/SKILL.md', '.agents/pluginsx/y', '.agents/x.json'].filter(isMirrorPath)).toEqual([]);
+    // Of `.agents/`, Codex's marketplace alone, by name: this repository's own agent skills live
+    // beside it, and a second file in its folder is no part of the marketplace either.
+    expect(['.agents/skills/local-checks/SKILL.md', '.agents/plugins/notes.md', '.agents/plugins/marketplace.json.bak', '.agents/pluginsx/y', '.agents/x.json'].filter(isMirrorPath)).toEqual([]);
+    expect(MIRROR_FILES).toEqual(['.agents/plugins/marketplace.json']);
+    expect(MIRROR_FOLDERS).toEqual(['.claude-plugin', 'plugins']);
     expect([...files.keys()].filter((file) => file.startsWith('.agents/'))).toEqual(['.agents/plugins/marketplace.json']);
   });
 
@@ -478,6 +499,7 @@ describe('the plugin marketplace’s public repository', () => {
     // A push publishes a commit, never the working tree; the same reader takes both.
     const committed: Map<string, Buffer> = mirrorFiles(ROOT, 'HEAD');
     expect(committed.size).toBeGreaterThanOrEqual(8);
+    expect([...committed.keys()].filter((file) => file.startsWith('.agents/')).every((file) => MIRROR_FILES.includes(file))).toBe(true);
     expect(committed.get('README.md')?.equals(committed.get('plugins/magicbooklet/README.md') as Buffer)).toBe(true);
     expect(mirrorRepository(committed)).toMatch(/^[\w-]+\/[\w.-]+$/);
     for (const file of committed.keys()) expect(isMirrorPath(file), file).toBe(true);
@@ -501,6 +523,10 @@ describe('the plugin marketplace’s public repository', () => {
       write('plugins/magicbooklet/README.md', 'readme');
       write('plugins/magicbooklet/skills/a skill/with\ttab.md', 'spaced');
       write('.claude-plugin/marketplace.json', '{}');
+      // Of `.agents/`, a commit gives up Codex's marketplace and nothing beside it.
+      write('.agents/plugins/marketplace.json', '{"codex":true}');
+      write('.agents/plugins/notes.md', 'not published');
+      write('.agents/skills/own-skill/SKILL.md', 'not published');
       write('outside.md', 'not published');
       git('add', '--all');
       git('commit', '--quiet', '-m', 'plain');
@@ -508,12 +534,14 @@ describe('the plugin marketplace’s public repository', () => {
       write('plugins/magicbooklet/README.md', 'uncommitted');
       const plain: Map<string, Buffer> = mirrorFiles(repository, 'HEAD');
       expect([...plain.keys()]).toEqual([
+        '.agents/plugins/marketplace.json',
         '.claude-plugin/marketplace.json',
         'README.md',
         'plugins/magicbooklet/README.md',
         'plugins/magicbooklet/skills/a skill/with\ttab.md',
       ]);
       expect(plain.get('README.md')?.toString()).toBe('readme');
+      expect([...(mirrorFiles(repository) as Map<string, Buffer>).keys()].filter((file) => file.startsWith('.agents/'))).toEqual(['.agents/plugins/marketplace.json']);
       expect(plain.get('plugins/magicbooklet/skills/a skill/with\ttab.md')?.toString()).toBe('spaced');
 
       const secret = path.join(repository, 'outside.md');
@@ -589,7 +617,9 @@ describe('the plugin marketplace’s public repository', () => {
     const remote = path.join(home, 'public.git');
     const manifest = 'plugins/magicbooklet/.claude-plugin/plugin.json';
     const readme = 'plugins/magicbooklet/README.md';
+    const codexMarketplace = '.agents/plugins/marketplace.json';
     const treeAt = (version: string, text: string) => new Map([
+      [codexMarketplace, Buffer.from('{}')],
       ['.claude-plugin/marketplace.json', Buffer.from('{}')],
       ['README.md', Buffer.from(text)],
       [manifest, Buffer.from(JSON.stringify({ version }))],
@@ -597,11 +627,17 @@ describe('the plugin marketplace’s public repository', () => {
     ]);
     const quiet: NodeJS.ProcessEnv = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', PATH: process.env.PATH, NODE_ENV: 'test' };
     const inRemote = (...args: string[]) => execFileSync('git', args, { cwd: remote, env: quiet, encoding: 'utf8' });
-    const operator = { GIT_AUTHOR_NAME: 'Operator', GIT_AUTHOR_EMAIL: 'operator@example.invalid', GIT_COMMITTER_NAME: 'Operator', GIT_COMMITTER_EMAIL: 'operator@example.invalid', GIT_DIR: '/nonexistent' };
+    // The operator's own git: an identity, and a global ignore that lists `.agents/`, as one kept
+    // for agent folders would. Neither may shape what is published.
+    const operatorHome = path.join(home, 'operator');
+    const operator = { GIT_AUTHOR_NAME: 'Operator', GIT_AUTHOR_EMAIL: 'operator@example.invalid', GIT_COMMITTER_NAME: 'Operator', GIT_COMMITTER_EMAIL: 'operator@example.invalid', GIT_DIR: '/nonexistent', HOME: operatorHome, XDG_CONFIG_HOME: path.join(operatorHome, '.config') };
     const before = Object.fromEntries(Object.keys(operator).map((name) => [name, process.env[name]]));
     try {
       mkdirSync(remote);
       inRemote('init', '--quiet', '--bare', '--initial-branch=main');
+      mkdirSync(operatorHome);
+      writeFileSync(path.join(operatorHome, 'ignore'), '.agents/\n');
+      writeFileSync(path.join(operatorHome, '.gitconfig'), `[core]\n\texcludesFile = ${path.join(operatorHome, 'ignore')}\n`);
       Object.assign(process.env, operator);
 
       // A repository with no commit yet: a check says what it lacks, an unconfirmed push stops.
@@ -615,7 +651,7 @@ describe('the plugin marketplace’s public repository', () => {
       // The public identity and a UTC time, whatever the operator's shell exports.
       expect(inRemote('log', '-1', '--format=%an <%ae> | %cn <%ce> | %ad | %cd | %s', '--date=raw', 'main').trim())
         .toBe(`Magic Booklet <info@magicbooklet.com> | Magic Booklet <info@magicbooklet.com> | ${Date.UTC(2026, 10, 19, 12) / 1_000} +0000 | ${Date.UTC(2026, 10, 19, 12) / 1_000} +0000 | Magic Booklet plugin 1.0.0`);
-      expect(inRemote('ls-tree', '-r', '--name-only', 'main').trim().split('\n')).toEqual(['.claude-plugin/marketplace.json', 'README.md', manifest, readme]);
+      expect(inRemote('ls-tree', '-r', '--name-only', 'main').trim().split('\n')).toEqual([codexMarketplace, '.claude-plugin/marketplace.json', 'README.md', manifest, readme]);
       expect(publishMirror({ url: remote, wanted: treeAt('1.0.0', 'one'), push: true, confirm: true })).toEqual({ outcome: 'same' });
 
       // A change under the same version, or an older plugin, is not pushed; a newer one is.
@@ -678,5 +714,15 @@ describe('the plugin marketplace’s public repository', () => {
     // The marketplace's own file needs no plugin version, and a first publish has none to compare.
     expect(versionProblem(treeAt('1.1.2', 'same'), treeAt('1.1.2', 'same', '{"plugins":[]}'))).toBeNull();
     expect(versionProblem(new Map(), treeAt('1.1.2', 'new'))).toBeNull();
+    // Codex updates an installed copy by its own manifest's version: the two manifests rise together.
+    const codexManifest = 'plugins/magicbooklet/.codex-plugin/plugin.json';
+    const withCodex = (version: string, codexVersion: string, skillText: string) =>
+      new Map([...treeAt(version, skillText), [codexManifest, Buffer.from(JSON.stringify({ version: codexVersion }))]]);
+    expect(versionProblem(withCodex('1.2.0', '1.2.0', 'old'), withCodex('1.2.1', '1.2.0', 'new')))
+      .toBe(`${codexManifest} is version 1.2.0 and ${manifest} is 1.2.1: the two rise together.`);
+    expect(versionProblem(new Map(), withCodex('1.2.1', '1.2.0', 'new'))).toContain('the two rise together');
+    expect(versionProblem(withCodex('1.2.0', '1.2.0', 'old'), withCodex('1.2.1', '1.2.1', 'new'))).toBeNull();
+    // And the repository's own two are at one version now.
+    expect(versionProblem(new Map(), mirrorFiles(ROOT))).toBeNull();
   });
 });

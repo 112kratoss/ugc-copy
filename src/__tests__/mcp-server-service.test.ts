@@ -417,7 +417,8 @@ describe('MCP tool registry', () => {
     expect(tool('request_upload').description).toContain('25 MB for a picture, 50 MB for a clip, 50 MB for a track');
     expect(tool('request_upload').description).toContain('upload_input with the upload_id');
     // It does not overclaim for a client with no shell: that one stages by link.
-    expect(tool('request_upload').description).toMatch(/no shell stages by link instead: upload_input with url/u);
+    expect(tool('request_upload').description).toMatch(/An agent with no shell, or whose shell has no network \(ChatGPT\), does not call this/u);
+    expect(tool('request_upload').description).toMatch(/it stages with upload_input, by url or by the file its client hands over\./u);
     // A staged file feeds a run or becomes a post: said where an agent stages it and where it creates.
     expect(tool('upload_input').description).toContain('create_media.inputs[]');
     expect(tool('upload_input').description).toContain('publish_post.uploads[]');
@@ -1316,7 +1317,7 @@ describe('upload_input, a file the client hands over', () => {
     expect(MCP_TOOLS.filter((definition) => definition.meta).map((definition) => definition.name)).toEqual(['upload_input']);
     for (const surface of ['full', 'posts'] as const) {
       const schema = z.toJSONSchema(mcpToolInputSchema(tool('upload_input'), surface), { io: 'input' }) as unknown as {
-        properties: { file: { type: string; properties: Record<string, { type: string }>; required: string[] } };
+        properties: { file: { type: string; properties: Record<string, { type?: string; anyOf?: Array<{ type: string }> }>; required: string[] } };
         required?: string[];
       };
       const { file } = schema.properties;
@@ -1324,7 +1325,11 @@ describe('upload_input, a file the client hands over', () => {
       // All four are declared; only the two ChatGPT always sends are required.
       expect(Object.keys(file.properties).sort(), surface).toEqual(['download_url', 'file_id', 'file_name', 'mime_type']);
       expect([...file.required].sort(), surface).toEqual(['download_url', 'file_id']);
-      for (const property of Object.values(file.properties)) expect(property.type, surface).toBe('string');
+      // The two required are strings; the two optional are a string or null, so a client's null is taken.
+      expect([file.properties.download_url.type, file.properties.file_id.type], surface).toEqual(['string', 'string']);
+      for (const name of ['mime_type', 'file_name']) {
+        expect(file.properties[name].anyOf?.map((option) => option.type).sort(), `${surface} ${name}`).toEqual(['null', 'string']);
+      }
       // The file is one source of four, never a required argument.
       expect(schema.required ?? [], surface).not.toContain('file');
       expect(mcpToolDescription(tool('upload_input'), surface), surface).toContain('file: a file of the conversation that your client hands over itself');
@@ -1332,6 +1337,10 @@ describe('upload_input, a file the client hands over', () => {
     const input = tool('upload_input').inputSchema;
     expect(input.safeParse({ file: HANDED_OVER_FILE }).success).toBe(true);
     expect(input.safeParse({ file: { download_url: HANDED_OVER_FILE.download_url, file_id: 'file_abc' } }).success).toBe(true);
+    // A null where the client has no type or name: refused by the schema, the call would never reach the audit row.
+    expect(input.safeParse({ file: { download_url: HANDED_OVER_FILE.download_url, file_id: 'file_abc', mime_type: null, file_name: null } }).success).toBe(true);
+    // The words do not tell a model to keep its hands off the argument, only not to invent an address.
+    expect(JSON.stringify(z.toJSONSchema(input, { io: 'input' }))).toContain('pass the file here and the client fills in where to fetch it. Do not make up a download_url.');
     expect(input.safeParse({ file: { file_id: 'file_abc' } }).success).toBe(false);
     expect(input.safeParse({ file: { download_url: 'not a url', file_id: 'file_abc' } }).success).toBe(false);
     expect(input.safeParse({ file: 'file_abc' }).success).toBe(false);
@@ -1341,30 +1350,66 @@ describe('upload_input, a file the client hands over', () => {
     const { context, services, admin } = harness();
     const result = await tool('upload_input').handle({ file: HANDED_OVER_FILE }, context);
     expect(result.isError).toBeUndefined();
-    // The same source a link is: the same fetch, guard and sizes, with nothing taken on the client's word.
-    expect(services.stageAgentInput).toHaveBeenCalledWith({ admin, userId: USER_ID, source: { url: HANDED_OVER_FILE.download_url } });
+    // The same source a link is: the same fetch, guard and sizes. The client's type goes with it,
+    // for an address that names none; its id and name go nowhere.
+    expect(services.stageAgentInput).toHaveBeenCalledWith({
+      admin,
+      userId: USER_ID,
+      source: { url: HANDED_OVER_FILE.download_url, declaredMimeType: HANDED_OVER_FILE.mime_type },
+    });
     expect(structured(result)).toMatchObject({ kind: 'image', bytes: 4096, mime_type: 'image/jpeg', source_url: null });
     expect(text(result)).toContain('publish_post.uploads[]');
     expect(vi.mocked(services.enforceBackendRateLimit).mock.calls.map(([, options]) => options)).toEqual([
       { ...AGENT_UPLOAD_INPUT_RATE_LIMIT, key: USER_ID },
     ]);
+    // With no type from the client, or a null, the source is the bare link.
+    for (const mimeType of [undefined, null]) {
+      vi.mocked(services.stageAgentInput).mockClear();
+      await tool('upload_input').handle({ file: { download_url: HANDED_OVER_FILE.download_url, file_id: 'file_abc', mime_type: mimeType } }, context);
+      expect(services.stageAgentInput).toHaveBeenCalledWith({ admin, userId: USER_ID, source: { url: HANDED_OVER_FILE.download_url } });
+    }
   });
 
   it('says whose address failed when the fetch does, and passes what the file is on as it stands', async () => {
-    const fetchRefusals = ['INVALID_URL', 'PRIVATE_ADDRESS', 'UNRESOLVABLE_HOST', 'REDIRECT_REFUSED', 'HTTP_ERROR', 'NETWORK_ERROR', 'TIMEOUT'];
-    for (const code of fetchRefusals) {
-      const { context } = harness({ stageAgentInput: vi.fn(async () => ({ ok: false, code, message: 'The fetch failed.' })) as never });
+    const refusedWith = async (code: string, message: string, details?: Record<string, unknown>) => {
+      const { context } = harness({ stageAgentInput: vi.fn(async () => ({ ok: false, code, message, details })) as never });
       const refused = await tool('upload_input').handle({ file: HANDED_OVER_FILE }, context);
       expect(toolFailureCode(refused), code).toBe(code);
-      expect(text(refused), code).toContain('the address your client gave for the file it handed over');
+      return text(refused);
+    };
+    const WHOSE = 'That address is the one your client gave for the file it handed over, so there is no other for you to give.';
+    const TELL = 'Tell the person their app could not hand the file over; a public link to it, by url, is the other way.';
+    const RETRY = 'Try once more, and if it fails again, tell the person their app could not hand the file over; a public link to it, by url, is the other way.';
+
+    // The fetch's own messages (`public-url-media-fetch.ts`), not stand-ins: two of them tell the
+    // agent to give the file's final URL, which it cannot do for an address it did not write.
+    expect(await refusedWith('REDIRECT_REFUSED', 'The server redirected to cdn.example.net; a redirect is followed only on the same host. Give the file\'s final URL.', { redirect_host: 'cdn.example.net' }))
+      .toBe(`REDIRECT_REFUSED: The server redirected to cdn.example.net; a redirect is followed only on the same host. ${WHOSE} ${TELL}`);
+    expect(await refusedWith('REDIRECT_REFUSED', 'The server redirected more than once; give the file\'s final URL.'))
+      .toBe(`REDIRECT_REFUSED: The server redirected more than once. ${WHOSE} ${TELL}`);
+    // An address that will not serve the file a moment later either: the person is told at once.
+    for (const [code, message, details] of [
+      ['INVALID_URL', 'Give an https URL.', undefined],
+      ['PRIVATE_ADDRESS', 'The host resolves to a private address.', undefined],
+      ['UNRESOLVABLE_HOST', 'The host could not be resolved.', undefined],
+      ['HTTP_ERROR', 'The server answered 403.', { status: 403 }],
+    ] as const) {
+      const said = await refusedWith(code, message, details);
+      expect(said, code).toBe(`${code}: ${message} ${WHOSE} ${TELL}`);
       // The agent did not write the address, so it is not told to give another or to send base64.
-      expect(text(refused), code).not.toContain('send the bytes as base64');
+      expect(said, code).not.toMatch(/final URL|send the bytes as base64|Give a URL on a public host/);
     }
+    // One that may: tried once more before the person is told.
+    for (const [code, message, details] of [
+      ['TIMEOUT', 'The fetch took too long.', undefined],
+      ['NETWORK_ERROR', 'The connection failed: socket hang up', undefined],
+      ['HTTP_ERROR', 'The server answered 503.', { status: 503 }],
+    ] as const) {
+      expect(await refusedWith(code, message, details), code).toBe(`${code}: ${message} ${WHOSE} ${RETRY}`);
+    }
+    // What the file is reads as it does for a link.
     for (const code of ['UNSUPPORTED_MEDIA', 'TOO_LARGE', 'UPLOAD_BYTES_LIMIT']) {
-      const { context } = harness({ stageAgentInput: vi.fn(async () => ({ ok: false, code, message: 'Refused for what it is.' })) as never });
-      const refused = await tool('upload_input').handle({ file: HANDED_OVER_FILE }, context);
-      expect(toolFailureCode(refused), code).toBe(code);
-      expect(text(refused), code).toBe(`${code}: Refused for what it is.`);
+      expect(await refusedWith(code, 'Refused for what it is.'), code).toBe(`${code}: Refused for what it is.`);
     }
   });
 

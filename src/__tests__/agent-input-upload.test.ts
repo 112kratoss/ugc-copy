@@ -165,6 +165,13 @@ describe('stageAgentInput', () => {
       sourceUrl: 'https://cdn.example.com/a.jpg',
     });
     expect(dependencies.fetchPublicHttpsMedia).toHaveBeenCalledWith('https://cdn.example.com/a.jpg', { maxBytesByKind: AGENT_URL_FETCH_MAX_BYTES_BY_KIND });
+    // A handed-over file's declared type goes to the fetch, which reads it only where the server names none.
+    const handedOver = fakes();
+    await stageAgentInput({ admin: handedOver.admin, userId: USER_ID, source: { url: 'https://files.example.com/d/1', declaredMimeType: 'image/png' }, dependencies: handedOver.dependencies });
+    expect(handedOver.dependencies.fetchPublicHttpsMedia).toHaveBeenCalledWith('https://files.example.com/d/1', {
+      maxBytesByKind: AGENT_URL_FETCH_MAX_BYTES_BY_KIND,
+      typeWhenUnnamed: 'image/png',
+    });
     // The sign step is given the bytes as they are: their type, their kind and their real size.
     const [{ body, userId }] = vi.mocked(dependencies.createTemporaryMediaUploadIntent).mock.calls[0] as unknown as [{ body: Record<string, unknown>; userId: string }];
     expect(body).toEqual({ fileName: 'agent-image.jpg', mimeType: 'image/jpeg', kind: 'image', sizeBytes: JPEG.length });

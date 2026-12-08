@@ -20,7 +20,7 @@ Look at what was made in this conversation, newest first.
 - **A Magic Booklet creation**: a run you started with `create_media`, or one they name by its link or id. It has a generation id. If they say "my last creation" and you have no id, call `list_creations` and show the newest finished ones for them to pick.
 - **Media made with anything else**: a picture or video another tool or your own image tool made, a file you wrote or saved, or a file they point to. It is a file on this machine, a public https link, or a file of the conversation that your client can hand to a tool.
 
-Say which one you mean before anything is sent: its name and where it is, or the creation's link. If two or more could be meant, or none is certain, ask. A screenshot, a download or a file from the project is not theirs to post just because it is the newest picture: post only what they made or chose.
+Say which one you mean, its name and where it is or the creation's link, and wait for their yes before anything is sent. Do this even when they gave the title and who can see it in the same message: confirm which files, and that they are the person's to post. If two or more could be meant, or none is certain, ask. A screenshot, a download or a file from the project is not theirs to post just because it is the newest picture: post only what they made or chose.
 
 A post takes 1 to 5 pictures or videos, in the order they will show, and no audio.
 
@@ -33,13 +33,13 @@ A post takes 1 to 5 pictures or videos, in the order they will show, and no audi
 
 ## 3. Post it
 
-**A Magic Booklet creation.** Call `publish_post` with its `generation_id`, the title and their choices. By default the post carries the creation's recipe, its prompt and inputs, free, so others can remix it: ask whether they would rather not allow remixes. A creation that already has a post is not posted twice; say so and give them that post.
+**A Magic Booklet creation.** Call `publish_post` with its `generation_id`, the title and their choices. By default the post carries the creation's recipe, its prompt and inputs, free, so others can remix it: ask whether they would rather not allow remixes. A creation that already has a post (`list_creations` marks it `posted`) is not posted twice: the same call answers that post, and a visibility given with it changes who can see that post. So say it is already posted, give them its link, and ask before posting it again; then leave visibility out unless they asked to change it.
 
 **Media made elsewhere.** Stage each file, one at a time, then publish them together.
 
 - A file on this machine: say which file you are about to send, then call `request_upload` with its name, its type and its exact size in bytes (`wc -c < FILE` gives it). The answer holds one curl command: run it with the file's path, in single quotes, in place of FILE and wait for it to finish. It prints a line with "Key" once the file is stored; anything else is a refusal. Then call `upload_input` with the upload id that answer gave.
 - A link (a public https address): call `upload_input` with `url`.
-- A file your client hands to tools itself: call `upload_input` and let the client attach it as `file`. Never write that argument by hand.
+- A file of the conversation, where your client hands files to tools itself: call `upload_input` with the file as `file`, and the client fills in where to fetch it. Do not make up a `download_url`. Where your shell has no network, use this and not `request_upload`: an upload that is never sent holds one of the open places.
 
 A picture may be 25 MB and a video 50 MB at most. Only four uploads can be open at once for an account, and one that is refused keeps its place for up to a day, so give the exact size and the file's own type the first time. If no way reaches the file from where you run (no shell, no link, nothing to attach), say so plainly and tell them how to get it there: a public link, or the upload on magicbooklet.com.
 

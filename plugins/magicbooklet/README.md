@@ -57,7 +57,7 @@ Your browser opens on Magic Booklet; sign in if you need to and allow Codex. Sig
 
 ## Your credits and your account
 
-- Posting is free. A post made by an agent counts toward a daily limit on agent posts for your account.
+- Posting is free. A public post made by an agent counts toward a daily limit on public agent posts for your account; a private one does not.
 - Pricing a run is free, and the agent shows you the price before it creates. A run is never charged more than the price it was confirmed at: if the price changes, nothing is charged and the agent asks again. A failed run refunds itself.
 - Prompt enhancement is the one fixed charge with no price step, and the skill asks before using it. Agents cannot buy credits; top up on magicbooklet.com.
 - You approve the connection on Magic Booklet, and you can disconnect it under Connected apps on your profile. The sign-in lasts an hour and renews only while the connection stands; the agent never sees your password.
