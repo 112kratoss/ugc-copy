@@ -66,6 +66,13 @@ const UPLOAD_ID = '55555555-5555-4555-8555-555555555555';
 const STAGED_PICTURE = `uploads/${USER_ID}/${UPLOAD_ID}-paper-fox.png`;
 const STAGED_CLIP = `uploads/${USER_ID}/66666666-6666-4666-8666-666666666666-fox-run.mp4`;
 const UPLOAD_URL = `https://project.supabase.test/storage/v1/object/upload/sign/${STAGED_PICTURE}?token=signed`;
+/** A file of the conversation as ChatGPT hands it to an argument named in `openai/fileParams`. */
+const HANDED_OVER_FILE = {
+  download_url: 'https://files.example.test/download/file_abc?sig=short-lived',
+  file_id: 'file_abc',
+  mime_type: 'image/png',
+  file_name: 'paper-lantern.png',
+};
 
 const CURRENT = {
   transportVersion: 1 as const,
@@ -530,6 +537,8 @@ describe('MCP tool registry', () => {
         description: entry.description,
         inputSchema: entry.inputSchema,
         annotations: entry.annotations,
+        // `_meta` only where the tool states one (upload_input's file argument).
+        ...(entry.meta ? { _meta: entry.meta } : {}),
       });
       expect(typeof callback).toBe('function');
     }
@@ -1272,7 +1281,10 @@ describe('upload_input', () => {
     // Exactly one of the three: an upload_id beside either of the others is refused too.
     const two = await tool('upload_input').handle({ url: 'https://x/a.jpg', upload_id: UPLOAD_ID }, context);
     expect(toolFailureCode(two)).toBe('INVALID_REQUEST');
-    expect(text(two)).toContain('exactly one of url, base64 or upload_id');
+    expect(text(two)).toContain('exactly one of url, base64, upload_id or file');
+    // A handed-over file is a source like the others: beside any of them it is refused too.
+    expect(toolFailureCode(await tool('upload_input').handle({ url: 'https://x/a.jpg', file: HANDED_OVER_FILE }, context))).toBe('INVALID_REQUEST');
+    expect(toolFailureCode(await tool('upload_input').handle({ upload_id: UPLOAD_ID, file: HANDED_OVER_FILE }, context))).toBe('INVALID_REQUEST');
     expect(toolFailureCode(await tool('upload_input').handle({ base64: 'AAAA', mime_type: 'image/png', upload_id: UPLOAD_ID }, context))).toBe('INVALID_REQUEST');
     expect(services.stageAgentInput).not.toHaveBeenCalled();
     expect(services.enforceBackendRateLimit).not.toHaveBeenCalled();
@@ -1293,6 +1305,79 @@ describe('upload_input', () => {
       expect(toolFailureCode(result), code).toBe(code);
       expect(text(result), code).toMatch(words);
     }
+  });
+});
+
+describe('upload_input, a file the client hands over', () => {
+  it('names the argument ChatGPT fills, with the four properties its tool scan asks for', () => {
+    // ChatGPT passes a file of the conversation only into an argument the descriptor lists.
+    expect(tool('upload_input').meta).toEqual({ 'openai/fileParams': ['file'] });
+    // No other tool takes a file, so no other descriptor carries the key.
+    expect(MCP_TOOLS.filter((definition) => definition.meta).map((definition) => definition.name)).toEqual(['upload_input']);
+    for (const surface of ['full', 'posts'] as const) {
+      const schema = z.toJSONSchema(mcpToolInputSchema(tool('upload_input'), surface), { io: 'input' }) as unknown as {
+        properties: { file: { type: string; properties: Record<string, { type: string }>; required: string[] } };
+        required?: string[];
+      };
+      const { file } = schema.properties;
+      expect(file.type, surface).toBe('object');
+      // All four are declared; only the two ChatGPT always sends are required.
+      expect(Object.keys(file.properties).sort(), surface).toEqual(['download_url', 'file_id', 'file_name', 'mime_type']);
+      expect([...file.required].sort(), surface).toEqual(['download_url', 'file_id']);
+      for (const property of Object.values(file.properties)) expect(property.type, surface).toBe('string');
+      // The file is one source of four, never a required argument.
+      expect(schema.required ?? [], surface).not.toContain('file');
+      expect(mcpToolDescription(tool('upload_input'), surface), surface).toContain('file: a file of the conversation that your client hands over itself');
+    }
+    const input = tool('upload_input').inputSchema;
+    expect(input.safeParse({ file: HANDED_OVER_FILE }).success).toBe(true);
+    expect(input.safeParse({ file: { download_url: HANDED_OVER_FILE.download_url, file_id: 'file_abc' } }).success).toBe(true);
+    expect(input.safeParse({ file: { file_id: 'file_abc' } }).success).toBe(false);
+    expect(input.safeParse({ file: { download_url: 'not a url', file_id: 'file_abc' } }).success).toBe(false);
+    expect(input.safeParse({ file: 'file_abc' }).success).toBe(false);
+  });
+
+  it('fetches the handed-over file as a url is, and does not answer its short-lived address back', async () => {
+    const { context, services, admin } = harness();
+    const result = await tool('upload_input').handle({ file: HANDED_OVER_FILE }, context);
+    expect(result.isError).toBeUndefined();
+    // The same source a link is: the same fetch, guard and sizes, with nothing taken on the client's word.
+    expect(services.stageAgentInput).toHaveBeenCalledWith({ admin, userId: USER_ID, source: { url: HANDED_OVER_FILE.download_url } });
+    expect(structured(result)).toMatchObject({ kind: 'image', bytes: 4096, mime_type: 'image/jpeg', source_url: null });
+    expect(text(result)).toContain('publish_post.uploads[]');
+    expect(vi.mocked(services.enforceBackendRateLimit).mock.calls.map(([, options]) => options)).toEqual([
+      { ...AGENT_UPLOAD_INPUT_RATE_LIMIT, key: USER_ID },
+    ]);
+  });
+
+  it('says whose address failed when the fetch does, and passes what the file is on as it stands', async () => {
+    const fetchRefusals = ['INVALID_URL', 'PRIVATE_ADDRESS', 'UNRESOLVABLE_HOST', 'REDIRECT_REFUSED', 'HTTP_ERROR', 'NETWORK_ERROR', 'TIMEOUT'];
+    for (const code of fetchRefusals) {
+      const { context } = harness({ stageAgentInput: vi.fn(async () => ({ ok: false, code, message: 'The fetch failed.' })) as never });
+      const refused = await tool('upload_input').handle({ file: HANDED_OVER_FILE }, context);
+      expect(toolFailureCode(refused), code).toBe(code);
+      expect(text(refused), code).toContain('the address your client gave for the file it handed over');
+      // The agent did not write the address, so it is not told to give another or to send base64.
+      expect(text(refused), code).not.toContain('send the bytes as base64');
+    }
+    for (const code of ['UNSUPPORTED_MEDIA', 'TOO_LARGE', 'UPLOAD_BYTES_LIMIT']) {
+      const { context } = harness({ stageAgentInput: vi.fn(async () => ({ ok: false, code, message: 'Refused for what it is.' })) as never });
+      const refused = await tool('upload_input').handle({ file: HANDED_OVER_FILE }, context);
+      expect(toolFailureCode(refused), code).toBe(code);
+      expect(text(refused), code).toBe(`${code}: Refused for what it is.`);
+    }
+  });
+
+  it('refuses a handed-over track on the posting-only server before anything is counted or fetched', async () => {
+    const made = harness();
+    const { services } = made;
+    const context = { ...made.context, surface: 'posts' as const };
+    const refused = await tool('upload_input').handle({ file: { ...HANDED_OVER_FILE, mime_type: 'audio/mpeg' } }, context);
+    expect(toolFailureCode(refused)).toBe('UNSUPPORTED_MEDIA');
+    expect(services.enforceBackendRateLimit).not.toHaveBeenCalled();
+    expect(services.stageAgentInput).not.toHaveBeenCalled();
+    // A picture is staged there as on the full server.
+    expect((await tool('upload_input').handle({ file: HANDED_OVER_FILE }, context)).isError).toBeUndefined();
   });
 });
 
@@ -3349,7 +3434,11 @@ describe('the posting-only server', () => {
       expect(config.description, name).toBe(mcpToolDescription(tool(name), 'posts'));
       expect(config.annotations, name).toEqual(tool(name).annotations);
       expect(config.inputSchema, name).toBe(mcpToolInputSchema(tool(name), 'posts'));
+      // The descriptor's `_meta` goes out as the tool states it, and is absent where it states none.
+      expect(config._meta, name).toEqual(tool(name).meta);
+      expect('_meta' in config, name).toBe(tool(name).meta !== undefined);
     }
+    expect(registerTool.mock.calls.find(([name]) => name === 'upload_input')?.[1]._meta).toEqual({ 'openai/fileParams': ['file'] });
   });
 
   it('answers without naming a tool it does not have', async () => {

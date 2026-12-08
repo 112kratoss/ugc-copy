@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Publishes the Claude Code plugin marketplace to its public repository.
+// Publishes the plugin marketplace, Claude Code's and Codex's, to its public repository.
 //
-// The marketplace (`.claude-plugin/`) and its plugin (`plugins/magicbooklet/`) are kept in this
-// repository, beside the server they drive, where `mcp-distribution-manifests.test.ts` holds them
-// to it. People install from a public repository of their own, named by the plugin manifest's
-// `repository`, so installs do not depend on this repository being public. That repository is
-// output only: the files of the two folders at the same paths, and the plugin's README again at
-// the root. Anything else found there stops a push.
+// The marketplaces (`.claude-plugin/` for Claude Code, `.agents/plugins/` for Codex) and the one
+// plugin both list (`plugins/magicbooklet/`) are kept in this repository, beside the server they
+// drive, where `mcp-distribution-manifests.test.ts` holds them to it. People install from a
+// public repository of their own, named by the plugin manifest's `repository`, so installs do
+// not depend on this repository being public. That repository is output only: the files of those
+// folders at the same paths, and the plugin's README again at the root. Anything else found
+// there stops a push.
 //
 //   npm run ops:plugin-mirror -- check            # exit 1 when the public repository differs
 //   npm run ops:plugin-mirror -- push             # show what a push would change, and stop
@@ -25,8 +26,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** The folders that are published, at the same paths. */
-export const MIRROR_FOLDERS = ['.claude-plugin', 'plugins'];
+/**
+ * The folders that are published, at the same paths: Claude Code's marketplace, Codex's
+ * (`.agents/plugins`, and nothing else of `.agents/`, which also holds this repository's own agent
+ * skills), and the plugin both list.
+ */
+export const MIRROR_FOLDERS = ['.claude-plugin', '.agents/plugins', 'plugins'];
 const PLUGIN_MANIFEST = 'plugins/magicbooklet/.claude-plugin/plugin.json';
 /** The plugin's README, which the public repository also shows at its root. */
 const ROOT_README = 'README.md';

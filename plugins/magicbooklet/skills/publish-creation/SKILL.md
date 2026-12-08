@@ -11,7 +11,7 @@ allowed-tools:
 
 A post goes out under the person's name, on their profile and in Explore. Publish only the creation they chose, and only once they have agreed to its title and who can see it.
 
-If the Magic Booklet tools are missing, the server is not signed in: tell the person to run `/mcp`, pick the magicbooklet server and choose Authenticate.
+If the Magic Booklet tools are missing, the server is not connected or not signed in. In Claude Code, tell the person to run `/mcp`, pick the magicbooklet server and choose Authenticate. In Codex, tell them to run `codex mcp login magicbooklet` in a terminal. Any other client is set up at magicbooklet.com/developers/mcp.
 
 ## 1. Pick the creation
 

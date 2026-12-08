@@ -8,6 +8,8 @@ import {
   CODEX_CALLBACK_PORT,
   MCP_CLIENT_IDS,
   MCP_CLIENT_REDIRECT_URIS,
+  MCP_CODEX_PLUGIN_INSTALL_COMMAND,
+  MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND,
   MCP_DEVELOPERS_PAGE_URL,
   MCP_POSTING_ONLY_CLIENT_IDS,
   MCP_POSTS_PAGE_PATH,
@@ -21,6 +23,7 @@ import {
   claudeCodeServerEntry,
   codexAddCommand,
   codexConfigToml,
+  codexPluginServerEntry,
   cursorMcpJson,
   isPendingClientId,
   isPostingOnlyClientId,
@@ -113,6 +116,15 @@ describe('the MCP client directory', () => {
       url: 'https://magicbooklet.com/api/mcp',
       oauth: { clientId: 'cc-id', callbackPort: 8976 },
     });
+    // The Codex plugin's entry is Claude Code's shape with Codex's own port, the one its redirect is registered on.
+    expect(codexPluginServerEntry('cx-id')).toEqual({
+      type: 'http',
+      url: 'https://magicbooklet.com/api/mcp',
+      oauth: { clientId: 'cx-id', callbackPort: 8977 },
+    });
+    expect(MCP_CLIENT_REDIRECT_URIS.codex[0]).toContain(`:${codexPluginServerEntry('cx-id').oauth.callbackPort}/`);
+    expect(MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND).toBe('codex plugin marketplace add 112kratoss/magicbooklet-claude-plugin');
+    expect(MCP_CODEX_PLUGIN_INSTALL_COMMAND).toBe('codex plugin add magicbooklet@magicbooklet');
     expect(codexAddCommand('cx-id')).toBe('codex mcp add magicbooklet --url https://magicbooklet.com/api/mcp --oauth-client-id cx-id');
     expect(codexConfigToml('cx-id')).toBe([
       '[mcp_servers.magicbooklet]',

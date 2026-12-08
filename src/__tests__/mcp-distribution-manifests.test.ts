@@ -13,7 +13,10 @@ import {
 } from '@/lib/agent-upload-publish-request';
 import {
   CLAUDE_CODE_CALLBACK_PORT,
+  CODEX_CALLBACK_PORT,
   MCP_CLIENT_IDS,
+  MCP_CODEX_PLUGIN_INSTALL_COMMAND,
+  MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND,
   MCP_DEVELOPERS_PAGE_URL,
   MCP_PLUGIN_INSTALL_COMMAND,
   MCP_PLUGIN_MARKETPLACE_ADD_COMMAND,
@@ -21,8 +24,11 @@ import {
   MCP_PLUGIN_NAME,
   MCP_PLUGIN_REPOSITORY,
   MCP_SERVER_KEY,
+  MCP_SERVER_ORIGIN,
   MCP_SERVER_URL,
   claudeCodeServerEntry,
+  codexLoginCommand,
+  codexPluginServerEntry,
   isPendingClientId,
 } from '@/lib/mcp-client-directory';
 import { MCP_TOOLS } from '@/lib/mcp-server-service';
@@ -44,11 +50,11 @@ import {
 } from '@/lib/post-resource-bundles';
 
 /**
- * The Claude Code plugin marketplace: `.claude-plugin/marketplace.json` and its one plugin,
- * `plugins/magicbooklet/`, kept here and published to a public repository of their own by
- * `scripts/ops/plugin-mirror.mjs`. JSON and Markdown cannot import the client directory, so this
- * holds them to it, and holds what is published to a list; `claude plugin validate --strict`
- * checks their shape.
+ * The plugin marketplace: Claude Code's (`.claude-plugin/marketplace.json`), Codex's
+ * (`.agents/plugins/marketplace.json`) and the one plugin both list, `plugins/magicbooklet/`,
+ * kept here and published to a public repository of their own by `scripts/ops/plugin-mirror.mjs`.
+ * JSON and Markdown cannot import the client directory, so this holds them to it, and holds what
+ * is published to a list; `claude plugin validate --strict` checks the Claude Code half's shape.
  */
 
 const ROOT = process.cwd();
@@ -69,6 +75,32 @@ type PluginManifest = {
   homepage: string;
   repository: string;
   mcpServers: Record<string, unknown>;
+};
+
+/** Codex's manifest: the same facts, the skills folder by path and what its plugin list shows. */
+type CodexPluginManifest = PluginManifest & {
+  skills: string;
+  interface: {
+    displayName: string;
+    shortDescription: string;
+    longDescription: string;
+    developerName: string;
+    websiteURL: string;
+    privacyPolicyURL: string;
+    termsOfServiceURL: string;
+    defaultPrompt: string[];
+  };
+};
+
+type CodexMarketplace = {
+  name: string;
+  interface: { displayName: string };
+  plugins: Array<{
+    name: string;
+    source: { source: string; path: string };
+    policy: { installation: string; authentication: string };
+    category: string;
+  }>;
 };
 
 function readJson<T>(...segments: string[]): T {
@@ -164,16 +196,16 @@ describe('the Claude Code plugin marketplace', () => {
     }
   });
 
-  it('carries the four skills, each pre-approving only the server’s free reads', () => {
+  it('carries the five skills, each pre-approving only the server’s free reads', () => {
     const skillsDir = path.join(PLUGIN_ROOT, 'skills');
     const skills = readdirSync(skillsDir).sort();
-    expect(skills).toEqual(['create-ugc-ad', 'post-outside-media', 'publish-creation', 'share-a-skill']);
+    expect(skills).toEqual(['create-ugc-ad', 'post', 'post-outside-media', 'publish-creation', 'share-a-skill']);
     // Each is offered by its command in the README, and counted in the marketplace's line.
     const readme = readFileSync(path.join(PLUGIN_ROOT, 'README.md'), 'utf8');
     for (const skill of skills) {
       expect(readme, skill).toContain(`/${MCP_PLUGIN_NAME}:${skill}`);
     }
-    expect(marketplace.plugins[0].description).toContain('four skills');
+    expect(marketplace.plugins[0].description).toContain('five skills');
 
     const readOnlyTools = new Set<string>(MCP_TOOLS.filter((tool) => tool.annotations.readOnlyHint).map((tool) => tool.name));
     const offeredTools = new Set<string>(MCP_TOOLS.map((tool) => tool.name));
@@ -202,6 +234,42 @@ describe('the Claude Code plugin marketplace', () => {
     for (const name of NEVER_PRE_APPROVED) {
       expect(offeredTools.has(name), `${name} is kept from pre-approval but is no tool`).toBe(true);
     }
+  });
+
+  it('posts what was just made only when asked: finds it, says which, agrees the words, then posts', () => {
+    const { body, fields } = readSkill(path.join(PLUGIN_ROOT, 'skills', 'post', 'SKILL.md'));
+    // The owner's rule (2026-12-08): the person calls the skill after the media exists. It never
+    // offers a post because something was made, and what triggers it is their asking.
+    expect(body).toMatch(/Never post because media was made; post because they asked\./);
+    expect(fields.description).toMatch(/Use when the person asks to post, share or publish media they made/);
+    const order = [
+      '## 1. Find what they mean',
+      'Say which one you mean before anything is sent',
+      '## 2. The words',
+      '## 3. Post it',
+      '`request_upload`',
+      'curl command',
+      '`publish_post` with `uploads`',
+      '`made_with`',
+      '## 4. After',
+    ].map((words) => body.indexOf(words, body.indexOf('## 1. Find what they mean')));
+    expect(order.every((index) => index >= 0), 'the skill names each step').toBe(true);
+    expect([...order].sort((left, right) => left - right)).toEqual(order);
+    // The newest picture is not theirs to post for being the newest.
+    expect(body).toMatch(/post only what they made or chose/);
+    // Both kinds of media: a creation by its id, and anything else staged first.
+    expect(body).toMatch(/Call `publish_post` with its `generation_id`/);
+    expect(body).toMatch(/call `upload_input` with `url`/);
+    expect(body).toMatch(/Then call `upload_input` with the upload id that answer gave/);
+    // A file the client hands over (ChatGPT) is attached by the client, never written by the agent.
+    expect(body).toMatch(/let the client attach it as `file`\. Never write that argument by hand\./);
+    // Where nothing reaches the file, the skill says so in place of trying something else.
+    expect(body).toMatch(/If no way reaches the file from where you run .*, say so plainly/);
+    expect(body).toMatch(/Only four uploads can be open at once/);
+    expect(body).toMatch(/Ask; do not assume public/);
+    expect(body).toMatch(/never name Magic Booklet/);
+    expect(body).toMatch(/Keep the post id/);
+    expect(body).toMatch(/`delete_post` takes a post down for good; use it only when they ask\./);
   });
 
   it('posts outside media in the order the server needs: stage, send a local file with the printed command, then publish with what made it', () => {
@@ -284,6 +352,79 @@ describe('the Claude Code plugin marketplace', () => {
     expect(readme).toContain(MCP_SERVER_URL);
     expect(readme).toContain(`port ${CLAUDE_CODE_CALLBACK_PORT}`);
     expect(readme).toContain(MCP_DEVELOPERS_PAGE_URL.replace('https://', ''));
+    // Codex's half: its own commands, its sign-in and its port.
+    expect(readme).toContain(MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND);
+    expect(readme).toContain(MCP_CODEX_PLUGIN_INSTALL_COMMAND);
+    expect(readme).toContain(codexLoginCommand());
+    expect(readme).toContain(`port ${CODEX_CALLBACK_PORT}`);
+  });
+});
+
+describe('the Codex plugin', () => {
+  const marketplace = readJson<CodexMarketplace>(ROOT, '.agents', 'plugins', 'marketplace.json');
+  const codex = readJson<CodexPluginManifest>(PLUGIN_ROOT, '.codex-plugin', 'plugin.json');
+  const claudeCode = readJson<PluginManifest>(PLUGIN_ROOT, '.claude-plugin', 'plugin.json');
+
+  it('lists the same plugin folder under the marketplace name Codex’s install command uses', () => {
+    expect(marketplace.name).toBe(MCP_PLUGIN_MARKETPLACE_NAME);
+    expect(marketplace.interface.displayName).toBe('Magic Booklet');
+    expect(marketplace.plugins).toHaveLength(1);
+    const [entry] = marketplace.plugins;
+    expect(entry.name).toBe(MCP_PLUGIN_NAME);
+    expect(codex.name).toBe(entry.name);
+    // Codex resolves the path from the repository's root, where the public repository has the folder too.
+    expect(entry.source.source).toBe('local');
+    expect(entry.source.path).toBe(`./plugins/${MCP_PLUGIN_NAME}`);
+    expect(path.resolve(ROOT, entry.source.path)).toBe(PLUGIN_ROOT);
+    expect(entry.policy).toEqual({ installation: 'AVAILABLE', authentication: 'ON_INSTALL' });
+    expect(MCP_CODEX_PLUGIN_INSTALL_COMMAND).toBe(`codex plugin add ${entry.name}@${marketplace.name}`);
+    expect(MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND).toBe(`codex plugin marketplace add ${MCP_PLUGIN_REPOSITORY}`);
+  });
+
+  it('declares the production server with the Codex client and its pinned port, in the manifest itself', () => {
+    // Codex's own client and port: with Claude Code's manifest alone, Codex would read that one
+    // and send Claude Code's client id from a port its redirect is not registered on.
+    expect(isPendingClientId(MCP_CLIENT_IDS.codex), 'the Codex plugin needs a registered client').toBe(false);
+    expect(codex.mcpServers).toEqual({ [MCP_SERVER_KEY]: codexPluginServerEntry(MCP_CLIENT_IDS.codex) });
+    expect(codex.mcpServers[MCP_SERVER_KEY]).toMatchObject({ url: MCP_SERVER_URL, oauth: { callbackPort: CODEX_CALLBACK_PORT } });
+    expect(codex.mcpServers).not.toEqual(claudeCode.mcpServers);
+    // Inline, as in Claude Code's: no .mcp.json, which this repository's guard and the mirror both refuse.
+    expect(existsSync(path.join(PLUGIN_ROOT, '.mcp.json'))).toBe(false);
+  });
+
+  it('is the same plugin as Claude Code’s: one version, one skills folder, the same public repository', () => {
+    // The mirror reads the version from Claude Code's manifest, and an installed copy of either
+    // updates only when its own manifest's version changes: the two rise together.
+    expect(codex.version).toBe(claudeCode.version);
+    expect(codex.name).toBe(claudeCode.name);
+    expect(codex.homepage).toBe(MCP_DEVELOPERS_PAGE_URL);
+    expect(codex.repository).toBe(`https://github.com/${MCP_PLUGIN_REPOSITORY}`);
+    expect(codex.author.name).toBe('Magic Booklet');
+    expect(codex.skills).toBe('./skills/');
+    expect(existsSync(path.join(PLUGIN_ROOT, codex.skills, 'post', 'SKILL.md'))).toBe(true);
+    // What Codex's plugin list shows links only to the product's own pages.
+    expect(codex.interface.displayName).toBe('Magic Booklet');
+    expect(codex.interface.developerName).toBe('Magic Booklet');
+    expect(codex.interface.websiteURL).toBe(MCP_SERVER_ORIGIN);
+    expect(codex.interface.privacyPolicyURL).toBe(`${MCP_SERVER_ORIGIN}/privacy`);
+    expect(codex.interface.termsOfServiceURL).toBe(`${MCP_SERVER_ORIGIN}/terms`);
+    expect(existsSync(path.join(ROOT, 'src', 'app', 'privacy'))).toBe(true);
+    expect(existsSync(path.join(ROOT, 'src', 'app', 'terms'))).toBe(true);
+    expect(codex.interface.defaultPrompt.length).toBeGreaterThan(0);
+    // Codex shows at most three starters, and the first is the skill the package was made for.
+    expect(codex.interface.defaultPrompt.length).toBeLessThanOrEqual(3);
+    expect(codex.interface.defaultPrompt[0]).toMatch(/^Post /);
+  });
+
+  it('tells a person how to sign in from either agent, in every skill', () => {
+    // The skills are shared, so none can assume Claude Code's /mcp.
+    const skillsDir = path.join(PLUGIN_ROOT, 'skills');
+    for (const skill of readdirSync(skillsDir)) {
+      const { body } = readSkill(path.join(skillsDir, skill, 'SKILL.md'));
+      expect(body, skill).toContain('In Claude Code, tell the person to run `/mcp`');
+      expect(body, skill).toContain(`In Codex, tell them to run \`${codexLoginCommand()}\``);
+      expect(body, skill).toContain(MCP_DEVELOPERS_PAGE_URL.replace('https://', ''));
+    }
   });
 });
 
@@ -311,12 +452,15 @@ describe('the plugin marketplace’s public repository', () => {
   it('publishes these files and no others', () => {
     // A file added under either folder is published with the next push, so it is named here first.
     expect([...files.keys()]).toEqual([
+      '.agents/plugins/marketplace.json',
       '.claude-plugin/marketplace.json',
       'README.md',
       'plugins/magicbooklet/.claude-plugin/plugin.json',
+      'plugins/magicbooklet/.codex-plugin/plugin.json',
       'plugins/magicbooklet/README.md',
       'plugins/magicbooklet/skills/create-ugc-ad/SKILL.md',
       'plugins/magicbooklet/skills/post-outside-media/SKILL.md',
+      'plugins/magicbooklet/skills/post/SKILL.md',
       'plugins/magicbooklet/skills/publish-creation/SKILL.md',
       'plugins/magicbooklet/skills/share-a-skill/SKILL.md',
     ]);
@@ -325,6 +469,9 @@ describe('the plugin marketplace’s public repository', () => {
     for (const file of files.keys()) expect(isMirrorPath(file), file).toBe(true);
     // Anything else in the public repository stops a push.
     expect(['LICENSE', 'src/lib/x.ts', '.github/workflows/x.yml', 'pluginsx/y'].filter(isMirrorPath)).toEqual([]);
+    // Of `.agents/`, Codex's marketplace alone: this repository's own agent skills live beside it.
+    expect(['.agents/skills/local-checks/SKILL.md', '.agents/pluginsx/y', '.agents/x.json'].filter(isMirrorPath)).toEqual([]);
+    expect([...files.keys()].filter((file) => file.startsWith('.agents/'))).toEqual(['.agents/plugins/marketplace.json']);
   });
 
   it('reads a commit the way it reads the checkout', () => {

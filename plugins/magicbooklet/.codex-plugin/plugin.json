@@ -1,0 +1,41 @@
+{
+  "name": "magicbooklet",
+  "version": "1.2.0",
+  "description": "Post the pictures and videos you make to your Magic Booklet profile, create AI images and videos with your Magic Booklet credits, every run priced before it starts, and share prompts, guides and skills.",
+  "author": {
+    "name": "Magic Booklet",
+    "email": "info@magicbooklet.com",
+    "url": "https://magicbooklet.com"
+  },
+  "homepage": "https://magicbooklet.com/developers/mcp",
+  "repository": "https://github.com/112kratoss/magicbooklet-claude-plugin",
+  "keywords": ["mcp", "ai-video", "ai-image", "ugc", "ads", "magic-booklet"],
+  "skills": "./skills/",
+  "mcpServers": {
+    "magicbooklet": {
+      "type": "http",
+      "url": "https://magicbooklet.com/api/mcp",
+      "oauth": {
+        "clientId": "6508034a-cdb9-4f23-9263-7bf332096acb",
+        "callbackPort": 8977
+      }
+    }
+  },
+  "interface": {
+    "displayName": "Magic Booklet",
+    "shortDescription": "Post what you make, and create AI media",
+    "longDescription": "Post a picture or video you just made, with Codex or any other tool, to your Magic Booklet profile and Explore, saying what made it. Create AI images and videos with your Magic Booklet credits, every run priced before it starts, and share prompts, guides and skills as posts.",
+    "developerName": "Magic Booklet",
+    "category": "Creativity",
+    "capabilities": ["Interactive", "Write"],
+    "websiteURL": "https://magicbooklet.com",
+    "privacyPolicyURL": "https://magicbooklet.com/privacy",
+    "termsOfServiceURL": "https://magicbooklet.com/terms",
+    "defaultPrompt": [
+      "Post the picture you just made on Magic Booklet",
+      "Make a UGC ad for my product on Magic Booklet",
+      "Share this skill on Magic Booklet"
+    ],
+    "screenshots": []
+  }
+}

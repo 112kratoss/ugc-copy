@@ -6,9 +6,9 @@ import { MCP_POSTS_ROUTE_PATH, MCP_ROUTE_PATH } from '@/lib/agent-token';
  *
  * One constant per fact, read by everything that states it: the setup page (`/developers/mcp`)
  * and the protected-resource metadata's documentation link import it, and since a JSON file
- * cannot import anything, tests hold the Claude Code plugin (`plugins/magicbooklet/`), its
- * marketplace (`.claude-plugin/marketplace.json`) and the MCP registry entry (`server.json`) to
- * these values.
+ * cannot import anything, tests hold the plugin (`plugins/magicbooklet/`, with a manifest for
+ * Claude Code and one for Codex), its two marketplaces (`.claude-plugin/marketplace.json`,
+ * `.agents/plugins/marketplace.json`) and the MCP registry entry (`server.json`) to these values.
  *
  * Production only. Each client id is a row in the production project's OAuth server and the
  * consent page lives on the production Site URL, so the URLs here are production's whatever
@@ -62,6 +62,17 @@ export const MCP_PLUGIN_MARKETPLACE_NAME = 'magicbooklet';
 export const MCP_PLUGIN_NAME = 'magicbooklet';
 export const MCP_PLUGIN_MARKETPLACE_ADD_COMMAND = `claude plugin marketplace add ${MCP_PLUGIN_REPOSITORY}`;
 export const MCP_PLUGIN_INSTALL_COMMAND = `claude plugin install ${MCP_PLUGIN_NAME}@${MCP_PLUGIN_MARKETPLACE_NAME}`;
+
+/**
+ * The same plugin folder, for Codex. Codex reads a marketplace from `.agents/plugins/marketplace.json`
+ * and a plugin from `.codex-plugin/plugin.json`, which sits beside Claude Code's manifest in
+ * `plugins/magicbooklet/` and shares its `skills/`. The manifest is Codex's own because the server
+ * entry is: Codex signs in with its own client and port, and would otherwise read Claude Code's
+ * manifest as an alternate one and send Claude Code's client id from a port that client is not
+ * registered with. Both marketplaces are published to the one public repository.
+ */
+export const MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND = `codex plugin marketplace add ${MCP_PLUGIN_REPOSITORY}`;
+export const MCP_CODEX_PLUGIN_INSTALL_COMMAND = `codex plugin add ${MCP_PLUGIN_NAME}@${MCP_PLUGIN_MARKETPLACE_NAME}`;
 
 /**
  * Claude Code's OAuth callback listener. GoTrue matches a redirect URI exactly (no
@@ -176,6 +187,20 @@ export function claudeCodeServerEntry(clientId: string) {
     type: 'http',
     url: MCP_SERVER_URL,
     oauth: { clientId, callbackPort: CLAUDE_CODE_CALLBACK_PORT },
+  } as const;
+}
+
+/**
+ * The server entry the Codex plugin declares in `plugins/magicbooklet/.codex-plugin/plugin.json`
+ * (`mcpServers`, inline). Codex reads the Claude Code shape, camelCase included, so the entry
+ * differs from `claudeCodeServerEntry` in the client and the port alone; the pinned port is what
+ * makes Codex's redirect the registered one (`MCP_CLIENT_REDIRECT_URIS.codex`).
+ */
+export function codexPluginServerEntry(clientId: string) {
+  return {
+    type: 'http',
+    url: MCP_SERVER_URL,
+    oauth: { clientId, callbackPort: CODEX_CALLBACK_PORT },
   } as const;
 }
 
