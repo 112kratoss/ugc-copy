@@ -452,20 +452,6 @@ export const AGENT_CATALOG_READ_RATE_LIMIT = {
 } as const;
 
 /**
- * Requests to the MCP routes from one network that carry a well-formed agent token, counted
- * before the token is looked up, so a flood of made-up tokens stops costing a lookup each (a
- * request with no token, or with anything that is not shaped like one, is refused before any
- * database call and is not counted). Keyed by network, like the token endpoint's own limit, and
- * sized like it: Claude and ChatGPT reach the server from a few shared addresses for all of
- * their users.
- */
-export const AGENT_MCP_REQUEST_RATE_LIMIT = {
-  scope: 'agent-mcp:request',
-  limit: 600,
-  windowSeconds: 60,
-} as const;
-
-/**
  * `upload_input` calls per account (the MCP server): checked before any byte is fetched, so a
  * loop of large or failing downloads is counted and stopped, where the sign step's own limit
  * (`TEMPORARY_MEDIA_UPLOAD_SIGN_RATE_LIMIT`) would see only the downloads that reached it.

@@ -70,8 +70,16 @@ export async function countAgentPublicPublishesSince(
   return count ?? 0;
 }
 
-/** The most rows one day's sum reads; far above what the start limits let an account record in a day. */
-export const AGENT_SPEND_SUM_ROW_LIMIT = 5_000;
+/**
+ * The most rows one API response carries (`max_rows` in supabase/config.toml). A larger `.limit()`
+ * is cut silently, so the day's sum is read in ordered pages (PR 1050's review: one read of
+ * "up to 5,000" summed an arbitrary 1,000 rows, and the prompt enhancer's own limit lets an
+ * account record 8,640 charging rows a day).
+ */
+export const AGENT_SPEND_SUM_PAGE_SIZE = 1_000;
+
+/** Pages one sum may read before it gives up; a sum that gives up throws, and nothing is charged. */
+export const AGENT_SPEND_SUM_MAX_PAGES = 50;
 
 /**
  * The credits agents spent for the account since `since` (the day's start): the sum of what its
@@ -79,26 +87,43 @@ export const AGENT_SPEND_SUM_ROW_LIMIT = 5_000;
  * its answer charged the creator (`mcp-route-adapter-service.ts`), so quotes, failures and
  * replays add nothing; a run that failed later and was refunded still counts, which is what
  * stops a loop of failing runs. Summed here, not in the database: the Data API's aggregates are
- * not relied on, and a day holds few such rows.
+ * not relied on.
+ *
+ * Read oldest first, a page at a time, each page asking the exact count of the day's rows, so
+ * the read ends when every row has been received whatever the server's page cap is (an empty
+ * page ends it too). The rows are only ever appended, so a page never shifts under the offset.
+ * `stopAbove` ends the read early once the sum has passed it: the caller refuses at any sum
+ * above its cap, so the answer may then be less than the day's whole spend, never less than
+ * `stopAbove`. A day with more rows than `AGENT_SPEND_SUM_MAX_PAGES` pages throws.
  */
 export async function sumAgentSpendSince(
   admin: SupabaseClient,
-  { userId, since }: { userId: string; since: Date },
+  { userId, since, stopAbove }: { userId: string; since: Date; stopAbove?: number },
 ): Promise<number> {
-  const { data, error } = await admin
-    .from(AGENT_TOOL_CALLS_TABLE)
-    .select('cost_credits')
-    .eq('user_id', userId)
-    .eq('ok', true)
-    .gt('cost_credits', 0)
-    .gte('created_at', since.toISOString())
-    .limit(AGENT_SPEND_SUM_ROW_LIMIT);
-  if (error) throw error;
   let total = 0;
-  for (const row of (data ?? []) as Array<{ cost_credits: number | null }>) {
-    if (typeof row.cost_credits === 'number' && Number.isFinite(row.cost_credits) && row.cost_credits > 0) total += row.cost_credits;
+  let received = 0;
+  for (let page = 0; page < AGENT_SPEND_SUM_MAX_PAGES; page += 1) {
+    const { data, error, count } = await admin
+      .from(AGENT_TOOL_CALLS_TABLE)
+      .select('cost_credits', { count: 'exact' })
+      .eq('user_id', userId)
+      .eq('ok', true)
+      .gt('cost_credits', 0)
+      .gte('created_at', since.toISOString())
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(received, received + AGENT_SPEND_SUM_PAGE_SIZE - 1);
+    if (error) throw error;
+    const rows = (data ?? []) as Array<{ cost_credits: number | null }>;
+    for (const row of rows) {
+      if (typeof row.cost_credits === 'number' && Number.isFinite(row.cost_credits) && row.cost_credits > 0) total += row.cost_credits;
+    }
+    received += rows.length;
+    if (rows.length === 0) return total;
+    if (typeof count === 'number' && received >= count) return total;
+    if (stopAbove !== undefined && total > stopAbove) return total;
   }
-  return total;
+  throw new Error('The agents\' daily spend could not be summed: the day holds more rows than one sum reads.');
 }
 
 export type AgentToolCallRow = {

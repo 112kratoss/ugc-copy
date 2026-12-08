@@ -9,7 +9,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { hashAgentSecret } from '@/lib/agent-oauth-tokens';
 import { IDENTITY_ADMISSION_HEADER } from '@/lib/identity-admission-assertion';
-import { AGENT_MCP_REQUEST_RATE_LIMIT, BackendRateLimitError } from '@/lib/backend-rate-limit';
 import {
   MCP_MAX_BATCH_MESSAGES,
   bearerChallenge,
@@ -127,7 +126,6 @@ function harness(overrides: {
   /** Which server the route is; the full one unless said. */
   surface?: McpSurface;
   /** The count made before the token lookup; it passes unless said. */
-  requestLimit?: () => Promise<unknown>;
 } = {}) {
   const admissionRpc = vi.fn(async () => ({ data: overrides.admission === undefined ? ADMITTED : overrides.admission, error: null }));
   const requestClients: Array<ReturnType<typeof routeClient>> = [];
@@ -143,7 +141,6 @@ function harness(overrides: {
   });
   const admin = { from, rpc: admissionRpc } as unknown as SupabaseClient;
   const log = vi.fn();
-  const requestLimit = vi.fn<(client: unknown, options: Record<string, unknown>) => Promise<unknown>>(overrides.requestLimit ?? (async () => undefined));
   // The route's `after`: every task is kept so a test can wait for the audit row behind the answer.
   const deferred: Array<Promise<unknown>> = [];
   const runAfterResponse = vi.fn((task: () => Promise<unknown>) => { deferred.push(task()); });
@@ -155,7 +152,6 @@ function harness(overrides: {
     siteUrl: SITE,
     kieApiKey: 'kie-test-key',
     log,
-    enforceBackendRateLimit: requestLimit as unknown as McpRouteDependencies['enforceBackendRateLimit'],
     runAfterResponse,
     env: overrides.env ?? {},
     services: {
@@ -167,7 +163,6 @@ function harness(overrides: {
   return {
     handlers: createMcpRouteHandlers(dependencies),
     admissionRpc,
-    requestLimit,
     createRequestServiceClient,
     requestClients,
     log,
@@ -427,42 +422,21 @@ describe('MCP route adapter', () => {
   });
 });
 
-describe('the count before the token lookup', () => {
-  // The security review of 2026-12-06, finding 3: each made-up token cost a database lookup.
-  it('counts a request with a well-formed token on its network before the lookup, and answers 429 over it without one', async () => {
-    const open = harness();
-    const request = rpc('tools/list');
-    request.headers.set('x-vercel-forwarded-for', '203.0.113.9');
-    expect((await open.handlers.POST(request)).status).toBe(200);
-    expect(open.requestLimit.mock.calls.map(([, options]) => options)).toEqual([{ ...AGENT_MCP_REQUEST_RATE_LIMIT, key: '203.0.113.9' }]);
-    expect(open.requestLimit.mock.invocationCallOrder[0]).toBeLessThan(open.admissionRpc.mock.invocationCallOrder[0]);
-
-    const flooded = harness({
-      requestLimit: async () => { throw new BackendRateLimitError({ allowed: false, limit: 600, remaining: 0, retryAfterSeconds: 17, resetAt: '2026-12-08T10:01:00Z' }); },
-    });
-    const response = await flooded.handlers.POST(rpc('tools/list'));
-    expect(response.status).toBe(429);
-    expect(response.headers.get('retry-after')).toBe('17');
-    expect(response.headers.get('cache-control')).toBe('private, no-store');
-    await expect(response.json()).resolves.toMatchObject({ code: 'RATE_LIMITED', retryAfterSeconds: 17 });
-    expect(flooded.admissionRpc).not.toHaveBeenCalled();
-    expect(flooded.createRequestServiceClient).not.toHaveBeenCalled();
-  });
-
-  it('counts nothing for a request refused before any database call: no token, or one of another kind', async () => {
-    const { handlers, requestLimit } = harness();
-    expect((await handlers.POST(rpc('tools/list', undefined, { token: null }))).status).toBe(401);
-    expect((await handlers.POST(rpc('tools/list', undefined, { token: JWT }))).status).toBe(401);
-    expect(requestLimit).not.toHaveBeenCalled();
-  });
-
-  it('goes on to admission when the count cannot be made: the limiter is a guard, admission the boundary', async () => {
-    const down = harness({ requestLimit: async () => { throw new Error('limiter down'); } });
-    expect((await down.handlers.POST(rpc('tools/list'))).status).toBe(200);
-    expect(down.admissionRpc).toHaveBeenCalledTimes(1);
-    // And admission still refuses what it should.
-    const refused = harness({ admission: null, requestLimit: async () => { throw new Error('limiter down'); } });
-    expect((await refused.handlers.POST(rpc('tools/list'))).status).toBe(401);
+describe('a made-up token', () => {
+  // The security review of 2026-12-06, finding 3, asked for a count in front of the lookup.
+  // PR 1050 added one by network and its review took it out: the count was itself a database
+  // write on every request, and a flood sent through Claude's or ChatGPT's shared addresses
+  // would have refused every real agent behind them. So the cost stays what it was, one lookup,
+  // and nothing here answers 429.
+  it('costs the one admission lookup and nothing else, and is answered 401 however many came before', async () => {
+    const { handlers, admissionRpc, createRequestServiceClient } = harness({ admission: null });
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await handlers.POST(rpc('tools/list'));
+      expect(response.status).toBe(401);
+      expect(response.headers.get('www-authenticate')).toContain('Bearer');
+    }
+    expect(admissionRpc).toHaveBeenCalledTimes(5);
+    expect(createRequestServiceClient).not.toHaveBeenCalled();
   });
 });
 

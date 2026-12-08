@@ -82,8 +82,6 @@ function harness(overrides: { admission?: unknown; admissionError?: unknown; sur
     siteUrl: SITE,
     kieApiKey: 'kie-test-key',
     log,
-    // The count before the lookup has cases of its own in mcp-route-adapter-service.test.ts.
-    enforceBackendRateLimit: vi.fn(async () => undefined) as unknown as McpRouteDependencies['enforceBackendRateLimit'],
     runAfterResponse: (task) => { deferred.push(task()); },
     env: {},
     services: {
