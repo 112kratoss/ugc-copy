@@ -29,15 +29,15 @@
       "$note": "Build 84 (EAS build f76a4c1d from main d2b060da4, store run 47614532210) went to the alpha track on 2026-12-06 and was promoted to production with full rollout at 16:49 IST the same day (managed publishing is off, so Google's approval published it); the public Play listing served 0.1.11, updated on 6 Dec 2026, when read on 2026-12-07. Its runtime d31fc322 is the one EAS recorded for the build, and for build 83 (EAS 85c7babe from main 9b8ce228e, alpha only, superseded by 84), so every update published at this fingerprint reaches production and alpha alike. Phones still on 0.1.10 (82, bc8a8f2a) keep update group 2b72956a (main 30f37bdff) and are reached by no update from main, whose Expo SDK 58 tree (#1039) moved the runtime; they move by the store update."
     },
     "ios": {
-      "fingerprint": "b15a04bb89b605fb7c0d6ee486913e1ecc88dd19",
-      "appVersion": "0.1.10",
-      "buildNumber": 63,
-      "shipped": "2026-11-30",
+      "fingerprint": "e5ef2b5439547a700afe7d53478a36f8696a420e",
+      "appVersion": "0.1.11",
+      "buildNumber": 66,
+      "shipped": "2026-12-08",
       "tracks": [
         "appstore",
         "testflight"
       ],
-      "$note": "Build 63 (EAS build d59f30c4 from main 99ed11489, store run 46362611034) was approved and released to the App Store on 2026-11-30 22:26 IST (16:56 UTC) as version 0.1.10, released automatically on approval; the same build is on TestFlight. Its runtime b15a04bb is the one EAS recorded for the build, so every update published at this fingerprint reaches the App Store and TestFlight alike. Phones still on 0.1.9 (60-62, e2115703) are reached by no update from main; they move by the store update. Hold: 0.1.11 build 66 (EAS 6aad9697 from main 1637306ab, runtime e5ef2b54, shared with builds 64 and 65) has been in App Review since 2026-12-07, so publish no iOS update at e5ef2b54 until it is approved and recorded here; main's iOS runtime is e5ef2b54, so meanwhile the preflight refuses every iOS update from main."
+      "$note": "Build 66 (EAS build 6aad9697 from main 1637306ab, store run 47824967258) was resubmitted to App Review on 2026-12-07 18:57 IST, after 0.1.11 build 65 was rejected under 3.1.1, with release set to automatic on approval; App Store Connect showed it Ready for Distribution on 2026-12-08, when the public listing still served 0.1.10 (the listing lags). The same build is on TestFlight. Its runtime e5ef2b54 is the one EAS recorded for the build, and for builds 64 (2b612e3c from 9b8ce228e) and 65 (3ce0024b from d2b060da4), so every update published at this fingerprint reaches the App Store and TestFlight alike. Phones still on 0.1.10 (63, b15a04bb) keep update group e6ddc9a0 (main 30f37bdff) and are reached by no update from main, whose Expo SDK 58 tree (#1039) moved the runtime; they move by the store update."
     }
   }
 }

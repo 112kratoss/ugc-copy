@@ -74,8 +74,8 @@ describe('mobile production release contracts', () => {
     expect(nativeChangesUnderShippedVersion({ version: '0.1.11', ...large }, shippedAt('0.1.11'))).toEqual([]);
 
     // This tree, started as the workflow starts it: both changes, at 0.1.11 (pinned in the first case,
-    // since the plan's Track D bump) while ota-targets.json records iOS 0.1.10 and Android 0.1.11, a
-    // build that has the activity, so there is nothing to refuse: `status` 0 and `stderr` ''. A pass
+    // since the plan's Track D bump) while ota-targets.json records 0.1.11 on both platforms, builds
+    // that have the activity, so there is nothing to refuse: `status` 0 and `stderr` ''. A pass
     // and a skip read the same here, and the next case keeps the script's start covered on a refused
     // tree of its own.
     const run = spawnSync(process.execPath, ['ugc-mobile/scripts/verify-store-version.mjs'], { cwd: repoRoot, encoding: 'utf8' });
