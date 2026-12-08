@@ -1,5 +1,6 @@
 import { useNavigation } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Animated, StyleSheet } from 'react-native';
 import { useTransitionProgress } from 'react-native-screens';
 
 import {
@@ -9,8 +10,101 @@ import {
   releaseAppleZoomReturnPicture,
 } from '@/lib/apple-zoom-surface';
 import type { ReelTouches } from '@/lib/reel-touches';
-import { listenForScreenLeaving } from '@/lib/use-screen-leaving';
+import { listenForScreenLeaving, listenToTransition } from '@/lib/use-screen-leaving';
 import { listenForRouteRemoval } from '@/lib/route-removal';
+
+/**
+ * Where in the push the reel's black starts to come in, and where it is whole,
+ * as shares of the push's progress (`AppleZoomOpenGround`). The progress
+ * follows the zoom's spring: 0.5 some 65 ms into the push and 0.85 by about
+ * 130 ms (iPhone 17 Pro simulator, iOS 26.4, 2026-12-09), when the picture
+ * is nearly full size. Until the black is whole the bands show UIKit's own
+ * ground, white in the light scheme, so it comes in quickly once it starts.
+ */
+export const OPEN_GROUND_FROM = 0.5;
+export const OPEN_GROUND_TO = 0.85;
+/** Whole by then whatever the transition reported, so a lost event never leaves the reel clear. */
+export const OPEN_GROUND_DEADLINE_MS = 700;
+
+/** What `AppleZoomOpenGround` holds, read inside the view that fades it. */
+const OpenGroundContent = createContext<ReactNode>(null);
+
+function OpenGroundSlot() {
+  return <>{useContext(OpenGroundContent)}</>;
+}
+
+/**
+ * Brings the reel's black in behind its picture as UIKit's zoom grows the reel
+ * out of a tile (lib/apple-zoom.ts), so the picture leads and the black fills
+ * in round it as the reel reaches full size, the open drawn as the close is in
+ * reverse.
+ *
+ * Drawn with the reel, the black came up with it in UIKit's crossfade: the
+ * black page was solid in the bands round the picture three or four frames
+ * into the push, with the picture barely bigger than the tile. So it was on
+ * the iPhone 16e and on the simulators from the Expo SDK 58 build on, where on
+ * SDK 55 the page had stayed see-through for the first few frames and the
+ * picture had been seen growing (archive/ios-ig-transitions-2026-11-08,
+ * archive/ios-zoom-close-into-tile-2026-12-09).
+ *
+ * The opacity is worked out on the UI thread from the transition's progress,
+ * which react-native-screens reports to the native driver every frame, so the
+ * JS thread, mounting the reel as the push runs, has nothing to do per frame.
+ * A close of the reel (`closing`) keeps the black whole however far the push
+ * had got, and so does every transition once the push is over: the progress
+ * starts again at 0 for each one, a screen pushed over the reel and popped
+ * included.
+ *
+ * The view that fades is drawn once, and what it holds reaches it through a
+ * slot. React Native's `Animated.View` keys its animated props on every prop
+ * it is given, children included, so a child element it had not seen (its
+ * holder drawn again mid-push) made it swap them for new ones: the old ones
+ * put the opacity back to its default for a frame, and the new ones were drawn
+ * from the JS copies of values only the native driver moves (review of #1054).
+ */
+export function AppleZoomOpenGround({ children }: { children: ReactNode }) {
+  const navigation = useNavigation();
+  const { progress, closing } = useTransitionProgress();
+  // 1 once the push is over. Native from the start, which makes the whole
+  // expression native as it is attached: a value changed from JS before it
+  // is native reaches the view through `setNativeProps` on Fabric, and is put
+  // back over what the native driver draws at every later layout.
+  const [landed] = useState(() => new Animated.Value(0, { useNativeDriver: true }));
+  const opacity = useMemo(
+    () => Animated.add(
+      Animated.add(
+        progress.interpolate({ inputRange: [OPEN_GROUND_FROM, OPEN_GROUND_TO], outputRange: [0, 1], extrapolate: 'clamp' }),
+        closing,
+      ),
+      landed,
+    ).interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
+    [closing, landed, progress]
+  );
+  useEffect(() => {
+    const land = () => landed.setValue(1);
+    const deadline = setTimeout(land, OPEN_GROUND_DEADLINE_MS);
+    const unsubscribers = [
+      listenToTransition(navigation, 'transitionEnd', land),
+      // A close begun before the push was over.
+      listenToTransition(navigation, 'transitionStart', (event) => {
+        if (event.data?.closing === true) land();
+      }),
+    ];
+    return () => {
+      clearTimeout(deadline);
+      unsubscribers.forEach((unsubscribe) => unsubscribe());
+    };
+  }, [landed, navigation]);
+  const faded = useMemo(
+    () => (
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity }]}>
+        <OpenGroundSlot />
+      </Animated.View>
+    ),
+    [opacity]
+  );
+  return <OpenGroundContent.Provider value={children}>{faded}</OpenGroundContent.Provider>;
+}
 
 /**
  * The share of the push after which the reel's top controls come in. The

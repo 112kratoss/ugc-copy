@@ -21,7 +21,10 @@
  * (`appleZoomPageFrame` in lib/media-zoom-transition.ts). Lined up with the
  * picture instead, the zoom's first frame on an iPhone drew the tile's picture
  * lower in its tile by as much as the picture sits below the top of the screen
- * ("the media goes down first"). Once the push has landed, the reel points the
+ * ("the media goes down first"). The reel's own black comes in behind its
+ * picture as the push runs (`AppleZoomOpenGround`,
+ * components/apple-zoom-progress.ios.tsx), so the picture is seen growing out
+ * of the tile before the black fills in round it. Once the push has landed, the reel points the
  * param at the tile's own view (`appleZoomSourceId`), which the closes shrink
  * the reel into, in the tile's shape — the tile of whichever post the reader
  * has moved to (`useAppleZoomRetarget`) — and marks where its media sits so

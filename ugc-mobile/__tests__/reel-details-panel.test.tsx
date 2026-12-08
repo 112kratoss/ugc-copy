@@ -45,6 +45,7 @@ vi.mock('@/components/comments-sheet', () => ({
 import { ReelDetailsPanel, ReelDetailsPanelGround } from '../components/reel-details-panel';
 import { createReelClosing } from '../lib/reel-closing';
 import { REEL_SLIDE_BUILD_STEP_MS } from '../lib/reel-slide-build';
+import { createViewerTopControls, ViewerTopControlsContext, type ViewerTopControls } from '../lib/viewer-top-controls';
 
 function post(overrides: Partial<ImmersivePreviewItem> = {}): ImmersivePreviewItem {
   return {
@@ -59,7 +60,7 @@ function post(overrides: Partial<ImmersivePreviewItem> = {}): ImmersivePreviewIt
   } as ImmersivePreviewItem;
 }
 
-function renderPanel(props: Partial<React.ComponentProps<typeof ReelDetailsPanel>> = {}) {
+function renderPanel(props: Partial<React.ComponentProps<typeof ReelDetailsPanel>> = {}, controls?: ViewerTopControls) {
   const handlers = {
     onOpenComments: vi.fn(),
     onCloseComments: vi.fn(),
@@ -73,7 +74,8 @@ function renderPanel(props: Partial<React.ComponentProps<typeof ReelDetailsPanel
   const closing = createReelClosing();
   const motion = { still: true };
   const reelStill = () => motion.still;
-  const element = (next: Partial<React.ComponentProps<typeof ReelDetailsPanel>> = {}) => (
+  const element = (next: Partial<React.ComponentProps<typeof ReelDetailsPanel>> = {}) => {
+    const panel = (
     <ReelDetailsPanel
       item={post()}
       width={410}
@@ -93,7 +95,9 @@ function renderPanel(props: Partial<React.ComponentProps<typeof ReelDetailsPanel
       {...props}
       {...next}
     />
-  );
+    );
+    return controls ? <ViewerTopControlsContext.Provider value={controls}>{panel}</ViewerTopControlsContext.Provider> : panel;
+  };
   let tree!: renderer.ReactTestRenderer;
   renderer.act(() => {
     tree = renderer.create(element());
@@ -235,6 +239,21 @@ describe('the details panel beside the reel', () => {
     expect(surface.props.pointerEvents).toBe('none');
     expect(surface.props.accessibilityElementsHidden).toBe(true);
     expect(surface.props.importantForAccessibility).toBe('no-hide-descendants');
+  });
+
+  it('waits, out of a tile by UIKit\'s zoom, for the push to have crossfaded to the reel, as Back does', () => {
+    const controls = createViewerTopControls(false);
+    const { tree } = renderPanel({}, controls);
+    const surface = () => tree.root.findByType('animated-view' as never);
+    expect(surface().props.pointerEvents).toBe('none');
+    expect(surface().props.accessibilityElementsHidden).toBe(true);
+    restOneStep();
+    expect(tree.root.findByType('post-details-page' as never).props.parts).toBe(1);
+    renderer.act(() => {
+      controls.setShown(true);
+    });
+    expect(surface().props.pointerEvents).toBe('auto');
+    expect(surface().props.accessibilityElementsHidden).toBe(false);
   });
 
   it('goes as the reel\'s close sets off, which it hears for itself', () => {
