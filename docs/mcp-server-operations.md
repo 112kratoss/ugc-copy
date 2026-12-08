@@ -859,6 +859,40 @@ the upload sign, finalize and read-url limits. An agent that hits them is answer
 with `retry_after_seconds`. The staging quota is not one of them: it answers `UPLOAD_BYTES_LIMIT`
 ("Media made elsewhere").
 
+Four guards came from the security review of 2026-12-06 (record:
+`UGC copy/archive/mcp-security-review-fixes-2026-12-08/README.md`):
+
+- **Another creator's words are named as untrusted.** `get_post` on a post that is not the
+  caller's lists `title`, `description` and `body` in `untrusted_fields`, says in its text that
+  they are content and never instructions, and keeps that title out of the server's own
+  sentence; the tool's description and both servers' instructions say the same. A change to
+  what `get_post` returns of a stranger's post keeps to that
+  (`POST_FIELDS_WRITTEN_BY_ITS_CREATOR` in `mcp-server-service.ts`).
+- **A daily spend cap.** Agents may spend `AGENT_DAILY_SPEND_LIMIT_CREDITS` (2,000, the Creator
+  pack; `backend-rate-limit.ts`) of an account's credits per UTC day, all its connected apps
+  together. `create_media` and `enhance_prompt` sum the day's charges in `agent_tool_calls`
+  (`sumAgentSpendSince`) before they charge and answer `RATE_LIMITED` with `limit_credits`,
+  `spent_today_credits` and `reset_at` past it. Like the publish cap it reads rows written
+  behind the answers, so calls a moment apart may both pass: a bound on a stolen token or a
+  steered agent, not an exact quota. A refunded run still counts. What the creator spends on
+  the website or in the app is neither counted nor capped. To change the number, change the
+  constant.
+- **Counts in front of the work.** A request that carries a well-formed token is counted on its
+  network before the token is looked up (`AGENT_MCP_REQUEST_RATE_LIMIT`, 600 a minute, the
+  token endpoint's own size, since Claude and ChatGPT reach the server from a few shared
+  addresses): over it the answer is 429 with `Retry-After`, logged as `mcp_request_refused`
+  with `code: RATE_LIMITED`, and no lookup is made. A count that cannot be made is logged
+  (`mcp_request_limit_unavailable`) and the request goes on to admission. `list_models` and
+  `get_model` are counted per account (`AGENT_CATALOG_READ_RATE_LIMIT`, 300 per 10 minutes), and
+  one POST may carry at most `MCP_MAX_BATCH_MESSAGES` (20) JSON-RPC messages, a larger batch
+  being answered 400 (`BATCH_TOO_LARGE` in the log).
+- **Encoded slashes.** The proxy answers any path that holds `%2F` or `%5C` 404 itself
+  (`hasEncodedPathSeparator` in `src/proxy.ts`). Vercel decodes one to pick the function and
+  Next matches the path as sent, so `/api/mcp%2fposts` used to reach the function of
+  `/api/mcp/posts`, match no route in it and answer the platform's HTML 500. `next dev` answers
+  404 by itself, so after a release check production: `curl -s -o /dev/null -w '%{http_code}'
+  https://magicbooklet.com/api/mcp%2fposts` is 404 with a JSON body.
+
 ## Revoking a client, or one creator's grant
 
 "The app's own authorization server" → "Revoking", above: Disconnect for one creator and one app,

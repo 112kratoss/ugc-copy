@@ -70,6 +70,37 @@ export async function countAgentPublicPublishesSince(
   return count ?? 0;
 }
 
+/** The most rows one day's sum reads; far above what the start limits let an account record in a day. */
+export const AGENT_SPEND_SUM_ROW_LIMIT = 5_000;
+
+/**
+ * The credits agents spent for the account since `since` (the day's start): the sum of what its
+ * charging tool calls recorded, every connected app together. A row carries a cost only where
+ * its answer charged the creator (`mcp-route-adapter-service.ts`), so quotes, failures and
+ * replays add nothing; a run that failed later and was refunded still counts, which is what
+ * stops a loop of failing runs. Summed here, not in the database: the Data API's aggregates are
+ * not relied on, and a day holds few such rows.
+ */
+export async function sumAgentSpendSince(
+  admin: SupabaseClient,
+  { userId, since }: { userId: string; since: Date },
+): Promise<number> {
+  const { data, error } = await admin
+    .from(AGENT_TOOL_CALLS_TABLE)
+    .select('cost_credits')
+    .eq('user_id', userId)
+    .eq('ok', true)
+    .gt('cost_credits', 0)
+    .gte('created_at', since.toISOString())
+    .limit(AGENT_SPEND_SUM_ROW_LIMIT);
+  if (error) throw error;
+  let total = 0;
+  for (const row of (data ?? []) as Array<{ cost_credits: number | null }>) {
+    if (typeof row.cost_credits === 'number' && Number.isFinite(row.cost_credits) && row.cost_credits > 0) total += row.cost_credits;
+  }
+  return total;
+}
+
 export type AgentToolCallRow = {
   user_id: string;
   client_id: string;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NextRequest } from 'next/server';
 
-import { isMobileCorsPath, isRootAuthCodeRedirect, proxy } from '@/proxy';
+import { hasEncodedPathSeparator, isMobileCorsPath, isRootAuthCodeRedirect, proxy } from '@/proxy';
 import mobileApiOperationsV1 from '../../contracts/mobile-api-operations-v1.json';
 
 function materializeRouteTemplate(template: string) {
@@ -231,5 +231,37 @@ describe('mobile API CORS proxy', () => {
     expect(response.headers.get('location')).toBe(
       'https://magicbooklet.com/auth/callback?code=auth-code&next=%2Fprofile%3Fwelcome%3D1'
     );
+  });
+});
+
+describe('a path with an encoded slash', () => {
+  // The security review of 2026-12-06, finding 4. Vercel decodes `%2F` to pick the function and
+  // Next matches the path as sent, so `/api/mcp%2fposts` reached the function of /api/mcp/posts,
+  // matched no route inside it and answered the platform's HTML 500. `next dev` answers 404 by
+  // itself, so only the proxy's own answer can be held here; production is checked after a release.
+  it('is answered 404 by the proxy itself, before any gate reads the path, for every method', async () => {
+    for (const path of ['/api/mcp%2fposts', '/api/mcp%2Fposts', '/api/oauth%2fgrants', '/api/showcase%2ffeed', '/api/admin%2fsession', '/api/posts%5Cx']) {
+      for (const method of ['GET', 'POST', 'OPTIONS']) {
+        const response = await proxy(new NextRequest(`https://magicbooklet.com${path}`, {
+          method,
+          // A mobile client's preflight is otherwise answered 204 for any path.
+          headers: { 'x-magicbooklet-client': 'mobile', authorization: 'Bearer not-a-token' },
+        }));
+        expect(response.status, `${method} ${path}`).toBe(404);
+        expect(response.headers.get('cache-control'), `${method} ${path}`).toBe('private, no-store');
+        expect(response.headers.get('access-control-allow-methods'), `${method} ${path}`).toBeNull();
+        await expect(response.json(), `${method} ${path}`).resolves.toEqual({ error: 'Not found', code: 'NOT_FOUND' });
+      }
+    }
+  });
+
+  it('is told from an ordinary path, a query that holds one, and an encoding of anything else', () => {
+    const request = (url: string) => new NextRequest(`https://magicbooklet.com${url}`);
+    expect(hasEncodedPathSeparator(request('/api/mcp/posts'))).toBe(false);
+    expect(hasEncodedPathSeparator(request('/api/search?q=a%2Fb'))).toBe(false);
+    expect(hasEncodedPathSeparator(request('/api/creators/caf%C3%A9'))).toBe(false);
+    expect(hasEncodedPathSeparator(request('/api/creators/a%20b'))).toBe(false);
+    expect(hasEncodedPathSeparator(request('/api%2fmcp'))).toBe(true);
+    expect(hasEncodedPathSeparator(request('/api/mcp%5cposts'))).toBe(true);
   });
 });

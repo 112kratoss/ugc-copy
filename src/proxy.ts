@@ -230,10 +230,43 @@ function applyMobileCompatibilityHeaders(response: NextResponse) {
   return response;
 }
 
+const ENCODED_PATH_SEPARATOR = /%(?:2f|5c)/iu;
+
+/**
+ * Whether the path holds an encoded slash or backslash (`%2F`, `%5C`). No route here has a
+ * segment that can hold one (ids, handles, slugs), and the two layers that route a request
+ * disagree about it: Vercel decodes it to pick the function (`/api/mcp%2fposts` reaches the
+ * function of `/api/mcp/posts`), and Next, inside that function, matches the path as sent and
+ * finds no route, so every such `/api` path whose decoded form is a real route answered the
+ * platform's HTML 500 (the security review of 2026-12-06, finding 4; `next dev` answers 404, so
+ * only production showed it). The proxy runs for those requests, so it answers them itself.
+ * Both spellings of the address are read, since which one a host hands the proxy is the host's
+ * choice.
+ */
+export function hasEncodedPathSeparator(request: NextRequest): boolean {
+  if (ENCODED_PATH_SEPARATOR.test(request.nextUrl.pathname)) return true;
+  try {
+    return ENCODED_PATH_SEPARATOR.test(new URL(request.url).pathname);
+  } catch {
+    return false;
+  }
+}
+
+function notFoundResponse(): NextResponse {
+  return NextResponse.json(
+    { error: 'Not found', code: 'NOT_FOUND' },
+    { status: 404, headers: { 'Cache-Control': 'private, no-store' } },
+  );
+}
+
 export async function proxy(
   request: NextRequest,
   identityDependencies: ProxyIdentityDependencies = {},
 ): Promise<NextResponse> {
+  // Before anything reads the path: no gate below is asked about an address two layers read
+  // two ways.
+  if (hasEncodedPathSeparator(request)) return notFoundResponse();
+
   // Admin traffic is resolved before the mobile compatibility gate: the admin
   // console is a browser-only surface and must never be version-gated or
   // CORS-exposed alongside the mobile API.

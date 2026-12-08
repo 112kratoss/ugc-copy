@@ -98,3 +98,23 @@ test('the posting-only server is a resource of its own: its document names its U
   const stream = await request.get('/api/mcp/posts', { timeout: 0 });
   expect(stream.status()).toBe(405);
 });
+
+test('a path with an encoded slash is answered 404 by the proxy, never passed on', async ({ request }) => {
+  // On Vercel `/api/mcp%2fposts` reached the function of /api/mcp/posts and answered the
+  // platform's HTML 500 (the security review of 2026-12-06, finding 4). This server answers such
+  // a path 404 with its not-found page when the proxy lets it through; the JSON body is the
+  // proxy's own answer, which is what production serves too.
+  for (const path of ['/api/mcp%2fposts', '/api/oauth%2fgrants', '/api/showcase%2Ffeed']) {
+    for (const method of ['GET', 'POST']) {
+      const response = await request.fetch(path, {
+        method,
+        timeout: 0,
+        headers: { 'content-type': 'application/json' },
+        ...(method === 'POST' ? { data: { jsonrpc: '2.0', id: 1, method: 'tools/list' } } : {}),
+      });
+      expect(response.status(), `${method} ${path}`).toBe(404);
+      expect(response.headers()['content-type'], `${method} ${path}`).toContain('application/json');
+      expect(await response.json(), `${method} ${path}`).toEqual({ error: 'Not found', code: 'NOT_FOUND' });
+    }
+  }
+});

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   AGENT_PUBLISH_RECORD_CODES,
+  AGENT_SPEND_SUM_ROW_LIMIT,
   AGENT_TOOL_CALLS_TABLE,
   buildAgentToolCallRow,
   countAgentPublicPublishesSince,
@@ -10,6 +11,7 @@ import {
   nextUtcMidnight,
   recordAgentToolCall,
   startOfUtcDay,
+  sumAgentSpendSince,
   uuidOrNull,
 } from '@/lib/agent-tool-calls';
 
@@ -91,6 +93,33 @@ describe('the daily cap\'s count', () => {
     expect(await countAgentPublicPublishesSince({ from: () => empty } as unknown as SupabaseClient, { userId: USER_ID, since })).toBe(0);
     const broken = { select: () => broken, eq: () => broken, gte: async () => ({ count: null, error: { message: 'down' } }) };
     await expect(countAgentPublicPublishesSince({ from: () => broken } as unknown as SupabaseClient, { userId: USER_ID, since })).rejects.toEqual({ message: 'down' });
+  });
+
+  it('sums what agents spent for the account since the day began, from the rows that charged', async () => {
+    const rows = [{ cost_credits: 19 }, { cost_credits: 1 }, { cost_credits: null }, { cost_credits: 4 }];
+    const query = {
+      select: vi.fn(() => query),
+      eq: vi.fn(() => query),
+      gt: vi.fn(() => query),
+      gte: vi.fn(() => query),
+      limit: vi.fn(async () => ({ data: rows, error: null })),
+    };
+    const admin = { from: vi.fn(() => query) } as unknown as SupabaseClient;
+    const since = new Date('2026-12-08T00:00:00.000Z');
+    expect(await sumAgentSpendSince(admin, { userId: USER_ID, since })).toBe(24);
+    expect(vi.mocked(admin.from)).toHaveBeenCalledWith(AGENT_TOOL_CALLS_TABLE);
+    expect(query.select).toHaveBeenCalledWith('cost_credits');
+    // The account's rows, whichever app made them: no client and no tool is named.
+    expect(query.eq.mock.calls).toEqual([['user_id', USER_ID], ['ok', true]]);
+    expect(query.gt).toHaveBeenCalledWith('cost_credits', 0);
+    expect(query.gte).toHaveBeenCalledWith('created_at', '2026-12-08T00:00:00.000Z');
+    expect(query.limit).toHaveBeenCalledWith(AGENT_SPEND_SUM_ROW_LIMIT);
+
+    const empty = { select: () => empty, eq: () => empty, gt: () => empty, gte: () => empty, limit: async () => ({ data: null, error: null }) };
+    expect(await sumAgentSpendSince({ from: () => empty } as unknown as SupabaseClient, { userId: USER_ID, since })).toBe(0);
+    // A sum that cannot be read is never read as nothing spent.
+    const broken = { select: () => broken, eq: () => broken, gt: () => broken, gte: () => broken, limit: async () => ({ data: null, error: { message: 'down' } }) };
+    await expect(sumAgentSpendSince({ from: () => broken } as unknown as SupabaseClient, { userId: USER_ID, since })).rejects.toEqual({ message: 'down' });
   });
 
   it('measures the window as the UTC day, whatever the server\'s clock zone', () => {

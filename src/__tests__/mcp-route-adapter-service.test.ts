@@ -9,10 +9,13 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { hashAgentSecret } from '@/lib/agent-oauth-tokens';
 import { IDENTITY_ADMISSION_HEADER } from '@/lib/identity-admission-assertion';
+import { AGENT_MCP_REQUEST_RATE_LIMIT, BackendRateLimitError } from '@/lib/backend-rate-limit';
 import {
+  MCP_MAX_BATCH_MESSAGES,
   bearerChallenge,
   createMcpRouteHandlers,
   isMcpServerDisabled,
+  isOversizedMcpBatch,
   type McpRouteDependencies,
 } from '@/lib/mcp-route-adapter-service';
 import { MCP_POSTING_ONLY_CLIENT_IDS } from '@/lib/mcp-client-directory';
@@ -123,6 +126,8 @@ function harness(overrides: {
   auditInsert?: () => Promise<{ error: unknown }>;
   /** Which server the route is; the full one unless said. */
   surface?: McpSurface;
+  /** The count made before the token lookup; it passes unless said. */
+  requestLimit?: () => Promise<unknown>;
 } = {}) {
   const admissionRpc = vi.fn(async () => ({ data: overrides.admission === undefined ? ADMITTED : overrides.admission, error: null }));
   const requestClients: Array<ReturnType<typeof routeClient>> = [];
@@ -138,6 +143,7 @@ function harness(overrides: {
   });
   const admin = { from, rpc: admissionRpc } as unknown as SupabaseClient;
   const log = vi.fn();
+  const requestLimit = vi.fn(overrides.requestLimit ?? (async () => undefined));
   // The route's `after`: every task is kept so a test can wait for the audit row behind the answer.
   const deferred: Array<Promise<unknown>> = [];
   const runAfterResponse = vi.fn((task: () => Promise<unknown>) => { deferred.push(task()); });
@@ -149,6 +155,7 @@ function harness(overrides: {
     siteUrl: SITE,
     kieApiKey: 'kie-test-key',
     log,
+    enforceBackendRateLimit: requestLimit as unknown as McpRouteDependencies['enforceBackendRateLimit'],
     runAfterResponse,
     env: overrides.env ?? {},
     services: {
@@ -160,6 +167,7 @@ function harness(overrides: {
   return {
     handlers: createMcpRouteHandlers(dependencies),
     admissionRpc,
+    requestLimit,
     createRequestServiceClient,
     requestClients,
     log,
@@ -416,6 +424,80 @@ describe('MCP route adapter', () => {
     const response = await handlers.POST(rpc('tools/call', { name: 'frobnicate_post', arguments: {} }));
     const body = await response.json();
     expect(body.error ?? body.result?.isError).toBeTruthy();
+  });
+});
+
+describe('the count before the token lookup', () => {
+  // The security review of 2026-12-06, finding 3: each made-up token cost a database lookup.
+  it('counts a request with a well-formed token on its network before the lookup, and answers 429 over it without one', async () => {
+    const open = harness();
+    const request = rpc('tools/list');
+    request.headers.set('x-vercel-forwarded-for', '203.0.113.9');
+    expect((await open.handlers.POST(request)).status).toBe(200);
+    expect(open.requestLimit.mock.calls.map(([, options]) => options)).toEqual([{ ...AGENT_MCP_REQUEST_RATE_LIMIT, key: '203.0.113.9' }]);
+    expect(open.requestLimit.mock.invocationCallOrder[0]).toBeLessThan(open.admissionRpc.mock.invocationCallOrder[0]);
+
+    const flooded = harness({
+      requestLimit: async () => { throw new BackendRateLimitError({ allowed: false, limit: 600, remaining: 0, retryAfterSeconds: 17, resetAt: '2026-12-08T10:01:00Z' }); },
+    });
+    const response = await flooded.handlers.POST(rpc('tools/list'));
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('17');
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    await expect(response.json()).resolves.toMatchObject({ code: 'RATE_LIMITED', retryAfterSeconds: 17 });
+    expect(flooded.admissionRpc).not.toHaveBeenCalled();
+    expect(flooded.createRequestServiceClient).not.toHaveBeenCalled();
+  });
+
+  it('counts nothing for a request refused before any database call: no token, or one of another kind', async () => {
+    const { handlers, requestLimit } = harness();
+    expect((await handlers.POST(rpc('tools/list', undefined, { token: null }))).status).toBe(401);
+    expect((await handlers.POST(rpc('tools/list', undefined, { token: JWT }))).status).toBe(401);
+    expect(requestLimit).not.toHaveBeenCalled();
+  });
+
+  it('goes on to admission when the count cannot be made: the limiter is a guard, admission the boundary', async () => {
+    const down = harness({ requestLimit: async () => { throw new Error('limiter down'); } });
+    expect((await down.handlers.POST(rpc('tools/list'))).status).toBe(200);
+    expect(down.admissionRpc).toHaveBeenCalledTimes(1);
+    // And admission still refuses what it should.
+    const refused = harness({ admission: null, requestLimit: async () => { throw new Error('limiter down'); } });
+    expect((await refused.handlers.POST(rpc('tools/list'))).status).toBe(401);
+  });
+});
+
+describe('a JSON-RPC batch', () => {
+  function batch(count: number) {
+    return new NextRequest(`${SITE}/api/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${APP_TOKEN}` },
+      body: JSON.stringify(Array.from({ length: count }, (_unused, index) => ({ jsonrpc: '2.0', id: index + 1, method: 'tools/list' }))),
+    });
+  }
+
+  it('is refused over the cap as an invalid request, after admission and before any tool runs', async () => {
+    const { handlers, admissionRpc, createRequestServiceClient, log } = harness();
+    const response = await handlers.POST(batch(MCP_MAX_BATCH_MESSAGES + 1));
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      jsonrpc: '2.0',
+      error: { code: -32600, message: `Invalid Request: a batch may hold at most ${MCP_MAX_BATCH_MESSAGES} messages.` },
+      id: null,
+    });
+    // Only an admitted caller is told the cap; nothing ran for it.
+    expect(admissionRpc).toHaveBeenCalledTimes(1);
+    expect(createRequestServiceClient).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('reads only a body that opens as an array, and leaves everything else to the transport', () => {
+    const message = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+    expect(isOversizedMcpBatch(JSON.stringify(Array.from({ length: MCP_MAX_BATCH_MESSAGES }, () => message)))).toBe(false);
+    expect(isOversizedMcpBatch(`  ${JSON.stringify(Array.from({ length: MCP_MAX_BATCH_MESSAGES + 1 }, () => message))}`)).toBe(true);
+    // One message whose arguments hold a long list is not a batch.
+    expect(isOversizedMcpBatch(JSON.stringify({ ...message, params: { arguments: { uploads: Array.from({ length: 50 }, () => 'x') } } }))).toBe(false);
+    expect(isOversizedMcpBatch('[not json')).toBe(false);
+    expect(isOversizedMcpBatch('')).toBe(false);
   });
 });
 

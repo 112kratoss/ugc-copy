@@ -13,6 +13,12 @@ import { isAppAgentAccessToken } from '@/lib/agent-token';
 import { buildAgentToolCallRow, recordAgentToolCall } from '@/lib/agent-tool-calls';
 import { getApiRequestId } from '@/lib/api-cache';
 import { logBackendEvent, logBackendInfo, logBackendWarning } from '@/lib/backend-logger';
+import {
+  AGENT_MCP_REQUEST_RATE_LIMIT,
+  BackendRateLimitError,
+  enforceBackendRateLimit,
+} from '@/lib/backend-rate-limit';
+import { getClientNetworkKey } from '@/lib/client-network-key';
 import type { RunAfterResponse } from '@/lib/deferrable-notification';
 import {
   createMcpServer,
@@ -63,7 +69,11 @@ import { createRequestServiceClient, createServiceClient } from '@/lib/server-he
  * run on a service-role client made for the request and told who the admitted account is; the
  * agent's token is taken off the request the services see, so it goes nowhere. A JWT of any
  * kind, an agent's or a first-party session's, is answered 401 before anything reads it, so a
- * copied app session cannot drive the server.
+ * copied app session cannot drive the server. A request that carries something shaped like the
+ * app's token is counted against its network first (`AGENT_MCP_REQUEST_RATE_LIMIT`), so a flood
+ * of made-up tokens is answered 429 without a lookup each; a count that cannot be made is logged
+ * and the request goes on to admission, which is the boundary. One POST may carry at most
+ * `MCP_MAX_BATCH_MESSAGES` JSON-RPC messages.
  *
  * The record. Every tool call writes one log line (`mcp_tool_call`, below) and one row of
  * `public.agent_tool_calls` (`agent-tool-calls.ts`), the audit table moderation reads to list
@@ -73,6 +83,13 @@ import { createRequestServiceClient, createServiceClient } from '@/lib/server-he
  */
 
 export const MCP_DISABLED_RETRY_AFTER_SECONDS = 300;
+
+/**
+ * The most JSON-RPC messages one POST may carry. The SDK takes a hundred; no client here sends a
+ * batch at all (the protocol dropped batching in 2025-06-18), and one request is one count of
+ * the network limit, so a hundred tool calls behind it was more than that count should buy.
+ */
+export const MCP_MAX_BATCH_MESSAGES = 20;
 
 type Environment = Record<string, string | undefined>;
 
@@ -86,6 +103,8 @@ export type McpRouteDependencies = {
   kieApiKey?: string;
   siteUrl?: string;
   log?: typeof logBackendEvent;
+  /** The limiter the request is counted on before its token is looked up. */
+  enforceBackendRateLimit?: typeof enforceBackendRateLimit;
   /** Where the audit row and a publish's alert go once the answer is out; Next's `after` by default. */
   runAfterResponse?: RunAfterResponse;
   env?: Environment;
@@ -115,6 +134,40 @@ function disabledResponse(): NextResponse {
     { error: 'The Magic Booklet MCP server is switched off for maintenance. Try again later.', code: 'MCP_SERVER_DISABLED' },
     { status: 503, headers: { 'Retry-After': String(MCP_DISABLED_RETRY_AFTER_SECONDS), 'Cache-Control': NO_STORE } },
   );
+}
+
+function rateLimitedResponse(retryAfterSeconds: number): NextResponse {
+  return NextResponse.json(
+    { error: 'Too many requests from this network. Try again shortly.', code: 'RATE_LIMITED', retryAfterSeconds },
+    { status: 429, headers: { 'Retry-After': String(retryAfterSeconds), 'Cache-Control': NO_STORE } },
+  );
+}
+
+/** JSON-RPC's own refusal of a request it will not read (-32600, Invalid Request). */
+function batchTooLargeResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      jsonrpc: '2.0',
+      error: { code: -32600, message: `Invalid Request: a batch may hold at most ${MCP_MAX_BATCH_MESSAGES} messages.` },
+      id: null,
+    },
+    { status: 400, headers: { 'Cache-Control': NO_STORE } },
+  );
+}
+
+/**
+ * Whether a body is a JSON-RPC batch over the cap. Only a body that opens with `[` is parsed
+ * here, so a single message (every client's, a base64 upload's included) is not parsed twice; a
+ * body that is not JSON is left to the transport, which answers it in the protocol's words.
+ */
+export function isOversizedMcpBatch(body: string): boolean {
+  if (!/^\s*\[/u.test(body)) return false;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return Array.isArray(parsed) && parsed.length > MCP_MAX_BATCH_MESSAGES;
+  } catch {
+    return false;
+  }
 }
 
 function methodNotAllowedResponse(): NextResponse {
@@ -163,17 +216,19 @@ const modernHandler = createMcpHandler(
  * caller sent. The body is read once, as `rebuildAdmittedRequest` does
  * (`route-owned-identity-admission.ts`) and for the same reason.
  */
-async function rebuildRequestWithoutCredentials(request: NextRequest): Promise<NextRequest> {
+async function rebuildRequestWithoutCredentials(request: NextRequest): Promise<{ admitted: NextRequest; body: string }> {
   const headers = new Headers(request.headers);
   headers.delete('authorization');
   headers.delete(IDENTITY_ADMISSION_HEADER);
   headers.delete(IDENTITY_PROXY_TIMING_HEADER);
-  return new NextRequest(request.url, {
+  const body = await request.text();
+  const admitted = new NextRequest(request.url, {
     method: request.method,
     headers,
     signal: request.signal,
-    body: await request.text(),
+    body,
   });
+  return { admitted, body };
 }
 
 /** What the SDK is given as the token: a marker, never the secret. */
@@ -296,6 +351,22 @@ async function handleMcpPost(request: NextRequest, dependencies: McpRouteDepende
     return admin;
   };
 
+  // Counted before the lookup, by network: the token says nothing yet about who is asking.
+  try {
+    await (dependencies.enforceBackendRateLimit ?? enforceBackendRateLimit)(createAdminSupabase(), {
+      ...AGENT_MCP_REQUEST_RATE_LIMIT,
+      key: getClientNetworkKey(request.headers),
+    });
+  } catch (error) {
+    if (error instanceof BackendRateLimitError) {
+      logBackendWarning('mcp_request_refused', { status: 429, code: 'RATE_LIMITED', surface });
+      return rateLimitedResponse(error.retryAfterSeconds);
+    }
+    // The limiter is a guard in front of admission, not the boundary: a count that could not be
+    // made does not refuse an agent whose token admission can still judge.
+    logBackendWarning('mcp_request_limit_unavailable', { surface, error });
+  }
+
   const admission = await admitAgentAccessToken(bearer, { admin: createAdminSupabase(), surface });
   if (!admission.ok) {
     logBackendWarning('mcp_request_refused', { status: admission.status, code: admission.code, surface });
@@ -307,7 +378,11 @@ async function handleMcpPost(request: NextRequest, dependencies: McpRouteDepende
         );
   }
   const { userId, clientId } = admission;
-  const admitted = await rebuildRequestWithoutCredentials(request);
+  const { admitted, body } = await rebuildRequestWithoutCredentials(request);
+  if (isOversizedMcpBatch(body)) {
+    logBackendWarning('mcp_request_refused', { status: 400, code: 'BATCH_TOO_LARGE', surface, clientId });
+    return batchTooLargeResponse();
+  }
   const makeRequestClient = dependencies.createRequestServiceClient ?? createRequestServiceClient;
   let requestClient: ReturnType<typeof createRequestServiceClient> | null = null;
   const createUserSupabase: McpToolContext['createUserSupabase'] = () => {
