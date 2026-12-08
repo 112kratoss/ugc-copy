@@ -163,6 +163,7 @@ The jump is three SDKs (55 to 58) and five React Native minors (0.83 to 0.88) in
   - That means iOS 0.1.10 (`b15a04bb`) and Android 0.1.10 (`bc8a8f2a`, on Play production since 2026-12-02). Android 0.1.9 (`121d6980`) is already reached by none.
   - Until the new binaries are live, updates from main reach nobody.
   - Status 2026-12-07: the upgrade merged in #1039 on 2026-12-05. Android 0.1.11 (84, `d31fc322`) has been on Play production since 2026-12-06 and takes main's updates. iOS 0.1.11 (66, `e5ef2b54`) is in App Review.
+  - Status 2026-12-08: App Review passed iOS 0.1.11 (66, `e5ef2b54`; App Store Connect: Ready for Distribution), and `ota-targets.json` records it, so iPhones on 0.1.11 take main's updates too.
 - **So the upgrade merges to main only at the release cut**, in the commit the store builds are made from.
   - `ota-targets.json` gets both new entries in the commit that ships them, as `.claude/rules/mobile-release.md` says.
 - **Hotfixes for the old binaries.**

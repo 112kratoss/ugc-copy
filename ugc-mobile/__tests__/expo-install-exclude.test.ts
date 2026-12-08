@@ -51,8 +51,8 @@ const read = (relativePath: string) => readFileSync(join(projectRoot, relativePa
  * the 0.1.9 release bump (#763: expo 55.0.32, expo-updates 55.0.33,
  * expo-auth-session 55.0.19, expo-dev-client 55.0.41), and ota-targets.json
  * recorded those 0.1.9 builds. The 0.1.10 builds (iOS 63, Android 82) held
- * nothing, and neither did the 0.1.11 builds: ota-targets.json records
- * Android 84 now, and records iOS 0.1.11 once App Review passes. Fill it
+ * nothing, and neither did the 0.1.11 builds: ota-targets.json records them
+ * (Android 84, iOS 66). Fill it
  * again, with HELD_FOR set to the version in users' hands, when Expo next
  * ships a patch release main should not take until a store build.
  */
