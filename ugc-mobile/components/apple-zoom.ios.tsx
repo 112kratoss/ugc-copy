@@ -11,7 +11,8 @@
 import { Image, type ImageStyle } from 'expo-image';
 import { Link, useLocalSearchParams, useNavigation } from 'expo-router';
 import { LinkZoomTransitionSource } from 'expo-router/build/link/preview/native';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { ZoomTransitionTargetContext, type DismissalBoundsRect } from 'expo-router/build/link/zoom/zoom-transition-context';
+import { use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import {
@@ -181,6 +182,56 @@ export const APPLE_ZOOM_LANDED_AFTER_MS = 450;
 const POP_ACTIONS = new Set(['GO_BACK', 'POP', 'POP_TO', 'POP_TO_TOP']);
 
 /**
+ * Dismissal bounds no gesture begins inside, held for one commit to have Expo
+ * Router's enabler set the zoom up again (`useZoomFollowsSourceParam`). Not
+ * `{ maxX: 0, maxY: 0 }`, which the enabler is already given while the reel's
+ * gestures are off (the Details panel), so that the change always reaches it.
+ */
+export const APPLE_ZOOM_REFRESH_BOUNDS: DismissalBoundsRect = { minX: 0, maxX: 0, minY: 0, maxY: 0 };
+
+/**
+ * Has UIKit's zoom take the view the route's param names now, not the one the
+ * reel was pushed with.
+ *
+ * Expo Router 58's enabler (`LinkZoomTransitionEnabler` in its
+ * LinkZoomTransition.swift) reads the param once, as it sets the zoom up, and
+ * keeps that identifier for every close: so the zoom still finds the view after
+ * `router.back()` has taken the enabler out of React. It sets the zoom up when
+ * it is mounted and again whenever its dismissal bounds change, and never for a
+ * new identifier alone. Expo Router 55 looked the param up as each close began,
+ * which is what re-pointing it relied on (`useAppleZoomRetarget`). On store
+ * build 0.1.11 every close went into the page-shaped view the reel grew out of
+ * (`appleZoomOpenSourceId`): on Explore a dark box of the page at the tile's
+ * scale, and from the Creations card list, nearly the screen's own width,
+ * hardly any shrink at all (owner's iPhone, 2026-12-08).
+ *
+ * So once the param has changed, the bounds change too, for one commit: no
+ * gesture can begin in them, and the commit after puts back the ones the
+ * enabler had. Each change sets the zoom up again, with the identifier the
+ * param holds by then. The bounds are the screen's (`ZoomTransitionTargetContext`,
+ * which `usePreventZoomTransitionDismissal` sets); the app sets none of its own.
+ */
+function useZoomFollowsSourceParam(sourceId: string | null) {
+  const setBounds = use(ZoomTransitionTargetContext)?.setDismissalBoundsRect;
+  // The identifier the enabler last set the zoom up with: the push's, then
+  // each one it has been made to take.
+  const setUpWithRef = useRef(sourceId);
+  const [refreshing, setRefreshing] = useState(false);
+  useEffect(() => {
+    if (!setBounds || !sourceId || sourceId === setUpWithRef.current) return;
+    setUpWithRef.current = sourceId;
+    setBounds(APPLE_ZOOM_REFRESH_BOUNDS);
+    setRefreshing(true);
+  }, [setBounds, sourceId]);
+  // A commit later, so the enabler is given both changes.
+  useEffect(() => {
+    if (!refreshing || !setBounds) return;
+    setBounds(null);
+    setRefreshing(false);
+  }, [refreshing, setBounds]);
+}
+
+/**
  * Points the zoom at the tile of the post `activeItemId` names: the reel passes
  * the one the reader tapped, whatever post they are on (`zoomCloseItemId` in
  * lib/media-zoom-transition.ts), so a close shrinks back into it as
@@ -201,6 +252,7 @@ export function useAppleZoomRetarget(
 ) {
   const navigation = useNavigation();
   const sourceId = useAppleZoomSourceId();
+  useZoomFollowsSourceParam(sourceId);
   // Whether UIKit has begun to take the reel away: by a pop of its own (the
   // bar's Back, a drag, the edge swipe) the reel leaves React only once the pop
   // is over, where a pop the app asks for takes it out of React first.
