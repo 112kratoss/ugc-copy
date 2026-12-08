@@ -9,7 +9,7 @@ allowed-tools:
 
 A text post on Magic Booklet can carry a resource: cards of text and links that people unlock from the post. That is how a skill, a prompt or a guide is shared there. The post goes out under the person's name, so share only what they chose, and only once they have agreed to the title, the words and who can see it.
 
-If the Magic Booklet tools are missing, the server is not signed in: tell the person to run `/mcp`, pick the magicbooklet server and choose Authenticate.
+If the Magic Booklet tools are missing, the server is not connected or not signed in. In Claude Code, tell the person to run `/mcp`, pick the magicbooklet server and choose Authenticate. In Codex, tell them to run `codex mcp login magicbooklet` in a terminal. Any other client is set up at magicbooklet.com/developers/mcp.
 
 ## 1. What is being shared
 

@@ -21,6 +21,9 @@ import { Kicker, Pill, SectionHeader, Surface, Text } from '@/components/DesignS
 import { JsonLd } from '@/components/JsonLd';
 import {
   CLAUDE_CODE_CALLBACK_PORT,
+  CODEX_CALLBACK_PORT,
+  MCP_CODEX_PLUGIN_INSTALL_COMMAND,
+  MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND,
   MCP_DEVELOPERS_PAGE_PATH,
   MCP_PLUGIN_INSTALL_COMMAND,
   MCP_PLUGIN_MARKETPLACE_ADD_COMMAND,
@@ -145,7 +148,7 @@ type ClientSetup = {
   anchor: string;
   name: string;
   steps: SetupStep[];
-  /** A second way in, under the steps: the Claude Code plugin. */
+  /** A second way in, under the steps: the plugin, in Claude Code and in Codex. */
   alternative?: { title: string; text: ReactNode; steps: SetupStep[] };
   note?: ReactNode;
 };
@@ -199,7 +202,7 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
       ],
       alternative: {
         title: 'Or install the plugin',
-        text: 'The Magic Booklet plugin adds the same server and four skills: one that takes a UGC ad from brief to post, one that publishes a creation, one that posts media made elsewhere, and one that shares a skill, a prompt or a guide. Sign in with /mcp as above. Use the command or the plugin, not both: each would add its own magicbooklet server and ask you to sign in again.',
+        text: 'The Magic Booklet plugin adds the same server and five skills: one that posts what you just made, one that takes a UGC ad from brief to post, one that publishes a creation, one that posts media made elsewhere, and one that shares a skill, a prompt or a guide. Sign in with /mcp as above. Use the command or the plugin, not both: each would add its own magicbooklet server and ask you to sign in again.',
         steps: [
           { text: 'Add the marketplace:', code: { value: MCP_PLUGIN_MARKETPLACE_ADD_COMMAND, label: 'the marketplace command' } },
           { text: 'Install the plugin:', code: { value: MCP_PLUGIN_INSTALL_COMMAND, label: 'the plugin install command' } },
@@ -256,6 +259,15 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
           code: { value: codexLoginCommand(), label: 'the Codex sign-in command' },
         },
       ],
+      alternative: {
+        title: 'Or install the plugin',
+        text: 'The Magic Booklet plugin adds the same server, its port already pinned, and the same five skills as in Claude Code, the first of which posts what you just made with Codex or any other tool. Sign in with the last command above. Use the commands above or the plugin, not both: each would add its own magicbooklet server and ask you to sign in again.',
+        steps: [
+          { text: 'Add the marketplace:', code: { value: MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND, label: 'the Codex marketplace command' } },
+          { text: 'Install the plugin:', code: { value: MCP_CODEX_PLUGIN_INSTALL_COMMAND, label: 'the Codex plugin install command' } },
+        ],
+      },
+      note: `Signing in listens on port ${CODEX_CALLBACK_PORT}, so keep that port free while you sign in.`,
     },
     {
       surface: 'cursor',

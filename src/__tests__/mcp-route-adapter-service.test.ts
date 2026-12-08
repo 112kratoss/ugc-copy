@@ -310,6 +310,16 @@ describe('MCP route adapter', () => {
       expect(tool.annotations, tool.name).toBeDefined();
     }
     expect(tools.find((tool) => tool.name === 'create_media')?.annotations).toMatchObject({ destructiveHint: true });
+    // What ChatGPT reads to hand a file of the conversation to a tool: the argument named in the
+    // descriptor's `_meta`, and in the schema the four properties its tool scan asks for.
+    const upload = tools.find((tool) => tool.name === 'upload_input') as unknown as {
+      _meta?: Record<string, unknown>;
+      inputSchema: { properties: { file: { properties: Record<string, unknown>; required: string[] } } };
+    };
+    expect(upload._meta).toEqual({ 'openai/fileParams': ['file'] });
+    expect(Object.keys(upload.inputSchema.properties.file.properties).sort()).toEqual(['download_url', 'file_id', 'file_name', 'mime_type']);
+    expect([...upload.inputSchema.properties.file.required].sort()).toEqual(['download_url', 'file_id']);
+    expect(tools.filter((tool) => '_meta' in tool).map((tool) => tool.name)).toEqual(['upload_input']);
   });
 
   it('runs the tools as the admitted account, and logs one line per tool call without the prompt', async () => {
@@ -540,6 +550,8 @@ describe('the posting-only MCP route', () => {
       expect(tool.description, tool.name).not.toMatch(/create_media|quote_generation|enhance_prompt|list_models|get_model|get_generation/u);
       expect(tool.annotations, tool.name).toBeDefined();
     }
+    // The posting-only server takes a handed-over file as the full one does.
+    expect((tools.find((tool) => tool.name === 'upload_input') as { _meta?: unknown })._meta).toEqual({ 'openai/fileParams': ['file'] });
   });
 
   it('refuses a tool it does not have, and runs one it has under the same record', async () => {

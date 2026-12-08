@@ -9,7 +9,7 @@ allowed-tools:
 
 A post goes out under the person's name, on their profile and in Explore. This skill posts media that was not made on Magic Booklet: a picture or a video from another tool, or a file of their own. Post only the files they chose, and only once they have agreed to the title, to what made the media and to who can see it.
 
-If the Magic Booklet tools are missing, the server is not signed in: tell the person to run `/mcp`, pick the magicbooklet server and choose Authenticate.
+If the Magic Booklet tools are missing, the server is not connected or not signed in. In Claude Code, tell the person to run `/mcp`, pick the magicbooklet server and choose Authenticate. In Codex, tell them to run `codex mcp login magicbooklet` in a terminal. Any other client is set up at magicbooklet.com/developers/mcp.
 
 Media made on Magic Booklet is not for this skill: a creation is published from its generation id, which carries its own model and recipe.
 

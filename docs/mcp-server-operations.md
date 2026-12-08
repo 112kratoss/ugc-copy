@@ -407,9 +407,11 @@ staged in the `uploads` bucket as the web's composer stages one, and the post is
 composer's own create (`createOwnerPostForRoute`), so it is a post the web could have made from
 the same files: `source_kind` `external`, no creation behind it, no recipe.
 
-**Staging a file** is `upload_input`, which now takes one of three sources:
+**Staging a file** is `upload_input`, which takes one of four sources:
 
 - `url` and `base64`, as before.
+- `file` (2026-12-08): a file of the conversation that the client hands over itself. See "A file
+  the client hands over", below.
 - `upload_id`: a file on the agent's own machine. `request_upload` (`file_name`, `mime_type`,
   `size_bytes`) signs an upload through the web's sign step and answers the signed URL, the
   headers and the one command that sends the file, in its text and as `curl`:
@@ -430,8 +432,56 @@ the same files: `source_kind` `external`, no creation behind it, no recipe.
   one). The rule runs first so a file that fails it is never finalized: finalized is the state
   `publish_post` takes a file in, and a failing file whose removal failed must not reach it.
 
-  Only a client with a shell can do this (Claude Code, Codex, Cursor). Claude.ai, Claude Desktop
-  and ChatGPT stage by `url`; the tool's description and the setup page say so.
+  Only a client whose shell reaches the internet can do this (Claude Code, Codex, Cursor).
+  Claude.ai and Claude Desktop stage by `url`, and ChatGPT by `url` or by `file` (below): its
+  sandbox has a shell and no network, so `request_upload`'s description and the server's
+  instructions tell such a client not to call it. An upload reserved and never sent holds one of
+  the account's four open places until the daily reclaim.
+
+**A file the client hands over** (`file`, 2026-12-08). ChatGPT has no way to any of the other
+three for a picture it made itself, which a test on 2026-12-08 showed: the picture sits in its
+sandbox with no network (the `request_upload` command fails on DNS), it has no public address,
+and the model cannot write a file's bytes out as `base64`. What ChatGPT does have is a file
+hand-off: a tool whose descriptor carries `_meta["openai/fileParams"]` naming a top-level
+argument is given, in that argument, `{ download_url, file_id, mime_type?, file_name? }` for a
+file of the conversation. So `upload_input` states `_meta: { "openai/fileParams": ["file"] }` on
+both servers (`McpToolDefinition.meta`, passed to the SDK as `_meta`) and takes `file` in that
+shape, `download_url` and `file_id` required.
+
+Nothing new fetches it: `file.download_url` goes to `stageAgentInput` as a `url` does, behind the
+same SSRF guard (`public-url-media-fetch.ts`), at the same caps, through the same signature rule,
+counted by the same limit, and a handed-over track is refused on the posting server as any track
+is. The answer's `source_url` is null, so a short-lived address is not kept or shown.
+
+- **The type.** A link's type is the `Content-Type` its server answers, held to the bytes by the
+  signature rule. A file host may answer every download as `application/octet-stream`, or name
+  no type, so `file.mime_type` goes to the fetch as `typeWhenUnnamed`: it is read only where the
+  response's own type is missing or that generic one, a server that names a type is believed
+  over it, and the bytes are held to it exactly as to a header (a picture must carry a picture's
+  signature; a type the storage policy does not take is refused). It opens nothing a header
+  would not, since whoever serves the address already chooses the header. `mime_type` also
+  refuses a track on the posting server before anything is fetched. `file_id` and `file_name`
+  are taken and not used.
+- **Nulls.** `mime_type` and `file_name` take `null` as well as nothing. A call the input schema
+  refuses is answered by the SDK before the tool runs, so it leaves no row in `agent_tool_calls`
+  and no log line: a client that sent `null` for a type it did not have would have failed where
+  nothing could be read.
+- **Refusals.** Where the fetch itself failed (`INVALID_URL`, `PRIVATE_ADDRESS`,
+  `UNRESOLVABLE_HOST`, `REDIRECT_REFUSED`, `HTTP_ERROR`, `NETWORK_ERROR`, `TIMEOUT`) the answer
+  says the address was the client's own, drops the fetch's "give the file's final URL" (the
+  agent did not write the address and has no other), and says what is left: once more for a
+  timeout, a dropped connection or a 5xx, and otherwise telling the person, with a public link
+  by `url` as the other way (`handedOverFileRefusal`). A refusal of the file itself, its type or
+  its size, reads as it does for a link.
+- **The words.** The argument's description tells the model to pass the file and not to make up
+  a `download_url`. Whether ChatGPT's model then fills it for a picture it made is the first
+  thing the live test settles.
+
+Not yet proven against ChatGPT itself, which can only be tried once this is live and the
+plugin's tool list is refreshed: OpenAI's documentation does not say whether a picture the model
+generated is handed over as an uploaded one is, what host serves `download_url`, or whether it
+redirects to another host, which the fetch refuses. If the fetch refuses it, the refusal's code
+in `agent_tool_calls` says which of those it was.
 
 **Limits.** `request_upload` counts against `AGENT_UPLOAD_INPUT_RATE_LIMIT` with `upload_input`
 (30 per 10 minutes per account, counted before anything is signed) and holds the declared size to
@@ -1026,7 +1076,8 @@ When a surface's client is registered ("Registering a client", above, with the r
 1. Replace the placeholder in `MCP_CLIENT_IDS` with the id. The page shows that surface as
    available from the next deploy.
 2. For Claude Code, put the same id in the plugin, `plugins/magicbooklet/.claude-plugin/plugin.json`
-   (`mcpServers.magicbooklet.oauth.clientId`), and raise its `version`: to `1.0.0` for the first
+   (`mcpServers.magicbooklet.oauth.clientId`); for Codex, in `.codex-plugin/plugin.json` beside
+   it. Raise `version` in both manifests together: to `1.0.0` for the first
    real id (it stays `0.x` while the id is a placeholder), and a step for any later change. An
    installed plugin updates only when its version changes, so a copy installed with the
    placeholder would otherwise never sign in. `mcp-distribution-manifests.test.ts` fails until
@@ -1079,7 +1130,8 @@ section 9) has the sources.
     client's one redirect URI is `http://127.0.0.1:8977/callback/PPpoTd8EYBlz`.
 
   Then `codex mcp login magicbooklet` (`--no-browser` prints the URL and takes the pasted
-  redirect). If the server ever sends `iss` and advertises
+  redirect). The plugin (below) is the other way in, one or the other: its manifest carries the
+  client id and the port, so nothing is pinned by hand. If the server ever sends `iss` and advertises
   `authorization_response_iss_parameter_supported`, Codex changes how it picks the callback:
   register what `codex mcp add` then prints.
 - **Cursor**: `"auth": { "CLIENT_ID": "<id>" }` on the server's entry in `~/.cursor/mcp.json`
@@ -1103,7 +1155,8 @@ The marketplace is `.claude-plugin/marketplace.json` (name `magicbooklet`) and p
 from a public repository of its own, `112kratoss/magicbooklet-claude-plugin`, which is published
 from this one ("Publishing the plugin", below). It lists one plugin, `plugins/magicbooklet/`,
 which declares the server with
-the Claude Code client and port 8976, and four skills: `create-ugc-ad` (models, quote, the
+the Claude Code client and port 8976, and five skills: `post` (since plugin 1.2.0, below),
+`create-ugc-ad` (models, quote, the
 person's yes, `create_media` with `expected_cost_credits` and one `idempotency_key`, the wait,
 an offer to publish), `publish-creation` (a finished creation, a title that is no placeholder,
 `publish_post`) and, since plugin 1.1.0, `post-outside-media` (stage each file, by link through
@@ -1130,17 +1183,64 @@ and signs in with `/mcp`.
 - The skills pre-approve only the server's free reads (`allowed-tools`); `create_media`,
   `enhance_prompt`, `publish_post`, `delete_post`, `upload_input` and `request_upload` always
   reach the person's permission prompt, which the manifest test holds.
-- Any change to the plugin raises `version` in `plugin.json` (see "Filling in a client id").
+- Any change to the plugin raises `version` in both manifests, Claude Code's and Codex's (see
+  "Filling in a client id"); the test holds them equal and the mirror refuses a commit where
+  they differ.
 - `claude plugin validate --strict .` checks the marketplace and `claude plugin validate --strict
   plugins/magicbooklet` the plugin and its skills; both passed on Claude Code 2.1.302.
 
+#### The `post` skill (plugin 1.2.0, 2026-12-08)
+
+The owner's design, 2026-12-08: no offer is made when media is created. A person makes a picture
+or a video, with Magic Booklet or with whatever their agent has (Codex's own image tool, another
+MCP server, a file), and then calls the skill, which posts it. So `post` starts from the
+conversation: it finds the newest thing made there, says which it is and waits for the person's
+yes before anything is sent (even where the title and the visibility came in the same message),
+asks for the title and who can see it, and then takes the creation path (`publish_post` with
+`generation_id`) or the outside path (`request_upload` and its command, or `url`, or the
+conversation's file as `file`; then `publish_post` with `uploads` and `made_with`). It never
+posts because media was made, and never takes the newest picture on the machine for the
+person's own. For a creation that already has a post it says so and asks first, and then leaves
+`visibility` out unless the person asked to change it, because the same call would change who
+can see that post. The two older posting skills stay, and any of the three is used when the
+person asks for what it does. The manifest test holds its order and rules.
+
+#### The Codex package (plugin 1.2.0, 2026-12-08)
+
+Codex installs the same folder. What it reads, measured on Codex CLI 0.173.0 (the one inside the
+ChatGPT desktop app) with a `CODEX_HOME` of its own:
+
+- A marketplace is `.agents/plugins/marketplace.json` at a repository's root (the one file of
+  `.agents/` the mirror publishes, by name): `name`, and per
+  plugin a `source` (`local`, with a path from the root) and a `policy`. Ours lists the one
+  plugin, `./plugins/magicbooklet`, `AVAILABLE` and `ON_INSTALL`.
+- A plugin is `.codex-plugin/plugin.json`, beside Claude Code's manifest. `skills` names the
+  shared `./skills/` folder and `mcpServers` holds the server inline, in Claude Code's shape
+  with Codex's own client and `callbackPort` 8977 (`codexPluginServerEntry`). Codex reads
+  `.claude-plugin/plugin.json` as an alternate manifest when it finds no other, which would hand
+  it Claude Code's client id on a port that client is not registered with: that is why Codex has
+  a manifest of its own, and why the test holds the two to one version.
+- A creator installs it with `codex plugin marketplace add 112kratoss/magicbooklet-claude-plugin`
+  and `codex plugin add magicbooklet@magicbooklet`, then `codex mcp login magicbooklet`. From
+  the scratch home the login built `https://magicbooklet.com/oauth/authorize` with the Codex
+  client id, `redirect_uri=http://127.0.0.1:8977/callback/PPpoTd8EYBlz`,
+  `resource=https://magicbooklet.com/api/mcp` and S256: the registered client, exactly.
+- The skills' `allowed-tools` names are Claude Code's and mean nothing to Codex, which asks for
+  each tool as its own settings say. The skills' sign-in line names both agents.
+
+The same proof for a later change, leaving the operator's Codex untouched:
+
+```bash
+export CODEX_HOME="$(mktemp -d)"; codex plugin marketplace add 112kratoss/magicbooklet-claude-plugin && codex plugin add magicbooklet@magicbooklet && codex mcp list
+```
+
 #### Publishing the plugin
 
-The two folders stay in this repository, beside the server, so the manifest test can hold the
+The folders stay in this repository, beside the server, so the manifest test can hold the
 skills to the server's tools and limits and a plugin change lands in the PR of the server change
 it describes. The public repository is output only: the files of `.claude-plugin/` and
-`plugins/` at the same paths, the plugin's README again at the root, a history of its own and no
-workflows. `scripts/ops/plugin-mirror.mjs` writes it, and reads the repository's name from the
+`plugins/` and the one file `.agents/plugins/marketplace.json` (Codex's marketplace, named in
+`MIRROR_FILES`; nothing else of `.agents/` is ever read) at the same paths, the plugin's README again at the root, a history of its own and no workflows. `scripts/ops/plugin-mirror.mjs` writes it, and reads the repository's name from the
 plugin manifest's `repository`, which the test holds to `MCP_PLUGIN_REPOSITORY`.
 
 What it publishes is a commit, never the working tree: `origin/main` as a fetch just found it,
@@ -1149,16 +1249,25 @@ so a stale checkout, another branch or an uncommitted edit cannot reach the publ
 be public before it is merged (the move itself was one: the public repository had to hold the
 plugin before the release that names it).
 
-1. Change the plugin and raise `version` in `plugin.json`, in a PR like any other. A file added
-   under either folder is named in the test's list of published files first.
-2. Once it is merged: `npm run ops:plugin-mirror -- check` says what the public repository
-   lacks (exit 1 when it differs), and `npm run ops:plugin-mirror -- push` shows the same and
-   stops.
+1. Change the plugin and raise `version` in both manifests (`.claude-plugin/plugin.json` and
+   `.codex-plugin/plugin.json`, held equal by the test), in a PR like any other. A file added
+   under a published folder is named in the test's list of published files first.
+2. When to publish depends on what the change says in public. A change the setup page or the
+   README does not depend on is published once it is merged. A change that makes either of them
+   name something the public repository must already hold (a new install command, a new
+   skill's name: plugin 1.2.0 added Codex's commands and its marketplace file) is published
+   first, with `--ref <the PR's commit>`, and merged after, by the public-repository-first rule
+   at the end of this section. Until `origin/main` holds that version, a plain `check` reads an
+   older plugin than the published one and says so. Either way: `npm run ops:plugin-mirror --
+   check` says what the public repository lacks (exit 1 when it differs), and `npm run
+   ops:plugin-mirror -- push` shows the same and stops.
 3. `npm run ops:plugin-mirror -- push --confirm` commits and pushes it, as `Magic Booklet
    <info@magicbooklet.com>` at a UTC time: the operator's git identity, `GIT_*` variables,
-   signing key and hooks take no part in the clone, the commit or the push. A push is
-   publication: only on the owner's word.
-4. Prove an install from it with a config of its own, which leaves the operator's untouched:
+   signing key, hooks and ignore rules take no part in the clone, the commit or the push (the
+   add is forced, and the commit is read back and held to what was to be published before it
+   is pushed). A push is publication: only on the owner's word.
+4. Prove an install from it with a config of its own, which leaves the operator's untouched
+   (Codex's line is under "The Codex package"):
 
    ```bash
    export CLAUDE_CONFIG_DIR="$(mktemp -d)"; claude plugin marketplace add 112kratoss/magicbooklet-claude-plugin && claude plugin install magicbooklet@magicbooklet && claude plugin list

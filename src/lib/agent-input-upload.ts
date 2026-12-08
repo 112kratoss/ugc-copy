@@ -73,7 +73,11 @@ export const AGENT_URL_FETCH_MAX_BYTES_BY_KIND: Record<StorageMediaKind, number>
 };
 
 export type AgentInputSource =
-  | { url: string }
+  /**
+   * A public https URL. `declaredMimeType` is the type the agent's client gave for a file it
+   * handed over (`upload_input`'s `file`), used only where the server at the URL names none.
+   */
+  | { url: string; declaredMimeType?: string }
   | { base64: string; mimeType: string }
   /** An upload `requestAgentUpload` signed, once the agent has PUT the file to it. */
   | { uploadId: string };
@@ -335,7 +339,10 @@ async function obtainBytes(
   dependencies: AgentInputUploadDependencies,
 ): Promise<DecodedBytes & { sourceUrl?: string | null }> {
   if ('url' in source) {
-    const fetched = await dependencies.fetchPublicHttpsMedia(source.url, { maxBytesByKind: AGENT_URL_FETCH_MAX_BYTES_BY_KIND });
+    const fetched = await dependencies.fetchPublicHttpsMedia(source.url, {
+      maxBytesByKind: AGENT_URL_FETCH_MAX_BYTES_BY_KIND,
+      ...(source.declaredMimeType ? { typeWhenUnnamed: source.declaredMimeType } : {}),
+    });
     if (!fetched.ok) return fetched;
     return { ok: true, bytes: fetched.bytes, contentType: fetched.contentType, kind: fetched.kind, sourceUrl: fetched.finalUrl };
   }

@@ -13,7 +13,7 @@ allowed-tools:
 
 Turn the person's brief into a finished video or image on their Magic Booklet account. Every run spends their credits, so price it first and start nothing they have not agreed to at that price.
 
-If the Magic Booklet tools are missing, the server is not signed in: tell the person to run `/mcp`, pick the magicbooklet server and choose Authenticate.
+If the Magic Booklet tools are missing, the server is not connected or not signed in. In Claude Code, tell the person to run `/mcp`, pick the magicbooklet server and choose Authenticate. In Codex, tell them to run `codex mcp login magicbooklet` in a terminal. Any other client is set up at magicbooklet.com/developers/mcp.
 
 ## 1. The brief
 

@@ -63,6 +63,12 @@ export type HostLookup = (hostname: string) => Promise<string[]>;
 export type PublicMediaFetchOptions = {
   /** The most bytes a file of each kind may be; the kind is read from the response's type. */
   maxBytesByKind: Record<StorageMediaKind, number>;
+  /**
+   * The type the caller was told the file has, for a server that names none: read only where the
+   * response's own type is missing or the generic `application/octet-stream`, and held to the
+   * bytes exactly as a header's type is. A server that names a type is believed over it.
+   */
+  typeWhenUnnamed?: string;
   /** The whole fetch, redirect included, gives up after this. */
   timeoutMs?: number;
   /** Resolves a host to its addresses; the system resolver unless a test supplies one. */
@@ -72,6 +78,8 @@ export type PublicMediaFetchOptions = {
 };
 
 export const PUBLIC_MEDIA_FETCH_TIMEOUT_MS = 30_000;
+/** What a response's type reads as when the server names none (`typeWhenUnnamed`). */
+const UNNAMED_CONTENT_TYPES: ReadonlySet<string> = new Set(['', 'application/octet-stream', 'binary/octet-stream']);
 const MAX_REDIRECTS = 1;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const USER_AGENT = 'Magicbooklet-MCP/1.0 (+https://magicbooklet.com)';
@@ -288,7 +296,7 @@ type HopResult =
 function fetchHop(
   url: URL,
   addresses: string[],
-  options: Required<Pick<PublicMediaFetchOptions, 'maxBytesByKind' | 'request'>> & { deadline: number },
+  options: Required<Pick<PublicMediaFetchOptions, 'maxBytesByKind' | 'request'>> & Pick<PublicMediaFetchOptions, 'typeWhenUnnamed'> & { deadline: number },
 ): Promise<HopResult> {
   return new Promise((resolve) => {
     const remaining = options.deadline - Date.now();
@@ -325,7 +333,11 @@ function fetchHop(
         finish({ ok: false, code: 'HTTP_ERROR', message: `The server answered ${status}.`, details: { status } });
         return;
       }
-      const contentType = canonicalContentType(response.headers['content-type']);
+      const named = canonicalContentType(response.headers['content-type']);
+      // A file host that serves every download as a plain byte stream names no type of its own.
+      const contentType = UNNAMED_CONTENT_TYPES.has(named) && options.typeWhenUnnamed
+        ? canonicalContentType(options.typeWhenUnnamed)
+        : named;
       const mediaKind = mediaKindOfMimeType(contentType);
       if (!mediaKind || !isAllowedStorageMediaMimeType(mediaKind, contentType)) {
         response.resume();
@@ -383,7 +395,7 @@ export async function fetchPublicHttpsMedia(value: string, options: PublicMediaF
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     const resolved = await resolvePublicHost(url.hostname, lookup);
     if (!resolved.ok) return resolved;
-    const result = await fetchHop(url, resolved.addresses, { maxBytesByKind: options.maxBytesByKind, request, deadline });
+    const result = await fetchHop(url, resolved.addresses, { maxBytesByKind: options.maxBytesByKind, typeWhenUnnamed: options.typeWhenUnnamed, request, deadline });
     if ('ok' in result) return result;
     if (result.kind === 'body') {
       const sniffed = sniffMediaKind(result.bytes);

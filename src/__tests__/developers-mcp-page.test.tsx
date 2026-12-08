@@ -6,6 +6,8 @@ import { connectSentence, mcpPageMetadata } from '@/app/developers/mcp/mcp-page-
 import McpDevelopersPage, { metadata } from '@/app/developers/mcp/page';
 import {
   MCP_CLIENT_IDS,
+  MCP_CODEX_PLUGIN_INSTALL_COMMAND,
+  MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND,
   MCP_PLUGIN_INSTALL_COMMAND,
   MCP_PLUGIN_MARKETPLACE_ADD_COMMAND,
   MCP_SERVER_URL,
@@ -106,7 +108,7 @@ describe('/developers/mcp', () => {
     expect(controls).toHaveClass('md:grid-cols-3');
 
     // The plugin carries a skill for it.
-    expect(within(block('Claude Code')).getByText(/adds the same server and four skills: .* one that posts media made elsewhere, and one that shares a skill, a prompt or a guide\./)).toBeInTheDocument();
+    expect(within(block('Claude Code')).getByText(/adds the same server and five skills: one that posts what you just made, .* one that posts media made elsewhere, and one that shares a skill, a prompt or a guide\./)).toBeInTheDocument();
   });
 
   it('says an agent can write a text post and share prompts, guides and skills, free or at a price the person approves', () => {
@@ -202,6 +204,13 @@ describe('/developers/mcp', () => {
       .toBeInTheDocument();
     expect(within(codex).getByText(/callback_port = 8977/)).toBeInTheDocument();
     expect(within(codex).getByText('codex mcp login magicbooklet')).toBeInTheDocument();
+    // The plugin is the other way in, as in Claude Code: the same public repository, Codex's own commands.
+    expect(within(codex).getByText(MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND)).toBeInTheDocument();
+    expect(within(codex).getByText(MCP_CODEX_PLUGIN_INSTALL_COMMAND)).toBeInTheDocument();
+    expect(MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND).toBe(MCP_PLUGIN_MARKETPLACE_ADD_COMMAND.replace(/^claude /, 'codex '));
+    expect(within(codex).getByText(/Use the commands above or the plugin, not both/)).toBeInTheDocument();
+    expect(within(codex).getByText(/port 8977/)).toBeInTheDocument();
+    expect(within(block('Claude Code')).getByText(/the same server and five skills/)).toBeInTheDocument();
 
     const cursor = block('Cursor');
     expect(within(cursor).getByText(/"CLIENT_ID": "cursor-client-id"/)).toBeInTheDocument();

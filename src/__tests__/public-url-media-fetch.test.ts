@@ -221,6 +221,32 @@ describe('fetchPublicHttpsMedia', () => {
     expect(await fetchPublicHttpsMedia('https://cdn.example.com/a.m4a', { maxBytesByKind: CAPS, lookup: publicLookup, request: alias.request })).toMatchObject({ ok: true, contentType: 'audio/mp4', kind: 'audio' });
   });
 
+  it('takes the caller’s type only where the server names none, and holds the bytes to it all the same', async () => {
+    const fetchWith = (headers: Record<string, string>, body: Buffer, typeWhenUnnamed?: string) =>
+      fetchPublicHttpsMedia('https://files.example.com/download/abc', {
+        maxBytesByKind: CAPS,
+        lookup: publicLookup,
+        request: transport([{ status: 200, headers, body }]).request,
+        typeWhenUnnamed,
+      });
+
+    // A file host that serves every download as a byte stream, or with no type at all.
+    for (const headers of [{ 'content-type': 'application/octet-stream' }, { 'content-type': 'binary/octet-stream; charset=binary' }, {}] as Array<Record<string, string>>) {
+      expect(await fetchWith(headers, PNG, 'image/png'), JSON.stringify(headers)).toMatchObject({ ok: true, contentType: 'image/png', kind: 'image' });
+      // With no type from the caller either, it is refused as before.
+      expect(await fetchWith(headers, PNG), JSON.stringify(headers)).toMatchObject({ ok: false, code: 'UNSUPPORTED_MEDIA' });
+    }
+    // A server that names a type is believed over the caller.
+    expect(await fetchWith({ 'content-type': 'image/jpeg' }, JPEG, 'image/png')).toMatchObject({ ok: true, contentType: 'image/jpeg' });
+    expect(await fetchWith({ 'content-type': 'text/html' }, HTML, 'image/png')).toMatchObject({ ok: false, code: 'UNSUPPORTED_MEDIA', details: { content_type: 'text/html' } });
+    // The caller's type opens nothing a header would not: the bytes must be that kind, and the type one the policy takes.
+    expect(await fetchWith({ 'content-type': 'application/octet-stream' }, HTML, 'image/png')).toMatchObject({ ok: false, code: 'UNSUPPORTED_MEDIA', details: { content_type: 'image/png', sniffed_kind: null } });
+    expect(await fetchWith({ 'content-type': 'application/octet-stream' }, HTML, 'text/html')).toMatchObject({ ok: false, code: 'UNSUPPORTED_MEDIA', details: { content_type: 'text/html' } });
+    expect(await fetchWith({ 'content-type': 'application/octet-stream' }, Buffer.from('<svg/>'), 'image/svg+xml')).toMatchObject({ ok: false, code: 'UNSUPPORTED_MEDIA' });
+    // And the size is capped by the kind the caller named.
+    expect(await fetchWith({ 'content-type': 'application/octet-stream', 'content-length': String(CAPS.image + 1) }, PNG, 'image/png')).toMatchObject({ ok: false, code: 'TOO_LARGE' });
+  });
+
   it('answers an HTTP error, a failed connection and a deadline as their own codes', async () => {
     const notFound = transport([{ status: 404, headers: { 'content-type': 'text/plain' }, body: Buffer.from('gone') }]);
     expect(await fetchPublicHttpsMedia('https://cdn.example.com/a.jpg', { maxBytesByKind: CAPS, lookup: publicLookup, request: notFound.request }))

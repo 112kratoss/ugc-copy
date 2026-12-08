@@ -381,6 +381,11 @@ export interface McpToolDefinition<Schema extends AnySchema = AnySchema> {
   postsInputSchema?: Schema;
   annotations: ToolAnnotations;
   inputSchema: Schema;
+  /**
+   * The descriptor's `_meta`, for what a client reads beside the schema. One key so far:
+   * `openai/fileParams`, the top-level arguments ChatGPT fills with a file of the conversation.
+   */
+  meta?: Record<string, unknown>;
   // A method signature rather than a property: TypeScript relates methods bivariantly, so a
   // tool whose handler takes its own schema's output is assignable to the registry's element
   // type, while the SDK still gives each handler the arguments its schema parsed.
@@ -1258,7 +1263,7 @@ async function refuseUploadOverLimit(context: McpToolContext): Promise<CallToolR
   }
 }
 
-function isAudioMimeType(mimeType: string | undefined): boolean {
+function isAudioMimeType(mimeType: string | null | undefined): boolean {
   return typeof mimeType === 'string' && mimeType.trim().toLowerCase().startsWith('audio/');
 }
 
@@ -1268,19 +1273,68 @@ function audioCannotBePosted(field: string): CallToolResult {
   return toolFailure('UNSUPPORTED_MEDIA', message, { field_errors: { [field]: message } });
 }
 
+/**
+ * A file the agent's own client hands over in place of a link: ChatGPT fills an argument named in
+ * `openai/fileParams` with this object for a file of the conversation, one the person attached or
+ * a picture it made. The four properties are the ones ChatGPT's tool scan asks for, the first two
+ * required. `download_url` is fetched exactly as `url` is, behind the same guard, so a client
+ * that builds the object by hand gains nothing a link would not give it.
+ */
+const HANDED_OVER_FILE = z.object({
+  download_url: z.url().describe('Where the client serves the file for a short time. Fetched as url is.'),
+  file_id: z.string().min(1).max(512).describe('The client\'s own id for the file.'),
+  // Nullish, not optional: a client that has no type or name for the file may send null, and a
+  // call the schema refuses is answered by the SDK before this server's audit row is written.
+  mime_type: z.string().max(200).nullish().describe('The file\'s type, when the client names it. Used only where the address names none.'),
+  file_name: z.string().max(512).nullish().describe('The file\'s name, when the client names it.'),
+});
+const UPLOAD_INPUT_ONE_SOURCE = 'Give exactly one of url, base64, upload_id or file.';
+const HANDED_OVER_FILE_WORDS = `A file of the conversation, where your client hands files to tools itself: pass the file here and the client fills in where to fetch it. Do not make up a download_url. ${UPLOAD_INPUT_ONE_SOURCE}`;
+/**
+ * The fetch's refusals that say the address did not serve the file, as against what the file is:
+ * `true` where the same address may serve it a moment later.
+ */
+const HANDED_OVER_FILE_FETCH_FAILURES: ReadonlyMap<string, boolean> = new Map([
+  ['INVALID_URL', false],
+  ['PRIVATE_ADDRESS', false],
+  ['UNRESOLVABLE_HOST', false],
+  ['REDIRECT_REFUSED', false],
+  ['HTTP_ERROR', false],
+  ['NETWORK_ERROR', true],
+  ['TIMEOUT', true],
+]);
+
+/**
+ * What a refused handed-over file says. The client made the address, so the agent has no better
+ * one to give: the fetch's own "give the file's final URL" is taken out, and where the fetch
+ * itself failed the agent is told whose address it was and what is left to do. A refusal of the
+ * file itself (its type, its size) reads as it does for a link.
+ */
+function handedOverFileRefusal(code: string, message: string, details: Record<string, unknown>): string {
+  const transient = HANDED_OVER_FILE_FETCH_FAILURES.get(code);
+  if (transient === undefined) return message;
+  const said = message.replace(/; give the file's final URL\.$/u, '.').replace(/ Give the file's final URL\.$/u, '');
+  const status = typeof details.status === 'number' ? details.status : 0;
+  const whose = 'That address is the one your client gave for the file it handed over, so there is no other for you to give.';
+  const left = 'tell the person their app could not hand the file over; a public link to it, by url, is the other way.';
+  return transient || status >= 500
+    ? `${said} ${whose} Try once more, and if it fails again, ${left}`
+    : `${said} ${whose} ${left.charAt(0).toUpperCase()}${left.slice(1)}`;
+}
+
 const uploadInputTool = defineTool({
   name: 'upload_input',
   title: 'Stage a file',
   description: [
     'Stage a picture, clip or track of the person\'s own, and get back what create_media takes for it as an input and publish_post as an upload.',
-    `Give exactly one source. url: a public https URL this server fetches (at most ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.image)} for a picture, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.video)} for a clip, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.audio)} for a track; one redirect on the same host is followed). base64 with mime_type (at most ${megabytes(AGENT_BASE64_MAX_BYTES)} decoded; send a larger file by url). upload_id: a file on your own machine that you sent to the upload_url request_upload gave, once that upload has finished.`,
+    `Give exactly one source. url: a public https URL this server fetches (at most ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.image)} for a picture, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.video)} for a clip, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.audio)} for a track; one redirect on the same host is followed). base64 with mime_type (at most ${megabytes(AGENT_BASE64_MAX_BYTES)} decoded; send a larger file by url). upload_id: a file on your own machine that you sent to the upload_url request_upload gave, once that upload has finished. file: a file of the conversation that your client hands over itself, where it does (ChatGPT); it is fetched as a url is, at the same sizes.`,
     'The answer\'s input (url and storage_path) feeds a run in create_media.inputs[], with the slot and kind get_model names, or becomes a post as it is: its storage_path goes into publish_post.uploads[] (a picture or a clip; a track is for a run only). The staged file is kept about two hours and the signed URL about an hour, so stage right before you create or publish.',
     'Only public hosts are fetched (PRIVATE_ADDRESS otherwise), and only the picture, clip and track types Magic Booklet takes, checked against the file\'s own bytes (UNSUPPORTED_MEDIA). The creator\'s own outputs need no staging: pass their URL from get_generation or list_creations.',
     'With upload_id, NOT_READY means nothing is stored yet (send the file, then call again), and UPLOAD_BYTES_LIMIT, from any source, that the creator\'s open uploads hold all the staging space an account has.',
   ].join(' '),
   postsDescription: [
     'Stage a picture or a clip of the person\'s own, and get back what publish_post takes for it as an upload.',
-    `Give exactly one source. url: a public https URL this server fetches (at most ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.image)} for a picture, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.video)} for a clip; one redirect on the same host is followed). base64 with mime_type (at most ${megabytes(AGENT_BASE64_MAX_BYTES)} decoded; send a larger file by url). upload_id: a file on your own machine that you sent to the upload_url request_upload gave, once that upload has finished.`,
+    `Give exactly one source. url: a public https URL this server fetches (at most ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.image)} for a picture, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.video)} for a clip; one redirect on the same host is followed). base64 with mime_type (at most ${megabytes(AGENT_BASE64_MAX_BYTES)} decoded; send a larger file by url). upload_id: a file on your own machine that you sent to the upload_url request_upload gave, once that upload has finished. file: a file of the conversation that your client hands over itself, where it does; it is fetched as a url is, at the same sizes.`,
     'The answer\'s input.storage_path goes into publish_post.uploads[]. A post takes pictures and clips, so an audio track cannot be published. A staged file is temporary, so stage right before you publish.',
     'Only public hosts are fetched (PRIVATE_ADDRESS otherwise), and the file\'s type is checked against its own bytes (UNSUPPORTED_MEDIA). A creation already in the creator\'s library needs no staging: publish_post takes its generation_id.',
     'With upload_id, NOT_READY means nothing is stored yet (send the file, then call again), and UPLOAD_BYTES_LIMIT, from any source, that the creator\'s open uploads hold all the staging space an account has.',
@@ -1288,22 +1342,26 @@ const uploadInputTool = defineTool({
   // Open world: by URL it reaches hosts outside Magicbooklet.
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   inputSchema: z.object({
-    url: z.url().optional().describe('A public https URL of the file. Give exactly one of url, base64 or upload_id.'),
+    url: z.url().optional().describe(`A public https URL of the file. ${UPLOAD_INPUT_ONE_SOURCE}`),
     base64: z.string().min(4).max(AGENT_BASE64_MAX_CHARACTERS).optional().describe(`The file\'s bytes in standard base64 (a data: URL is accepted), at most ${megabytes(AGENT_BASE64_MAX_BYTES)} decoded.`),
     mime_type: z.string().min(3).max(100).optional().describe('The file\'s own type, required with base64 (image/jpeg, image/png, video/mp4, audio/mpeg, …).'),
     upload_id: z.uuid().optional().describe('The upload_id request_upload gave, after the file was PUT to its upload_url. The file is checked against the size and type request_upload was told.'),
+    file: HANDED_OVER_FILE.optional().describe(HANDED_OVER_FILE_WORDS),
   }),
   postsInputSchema: z.object({
-    url: z.url().optional().describe('A public https URL of the picture or clip. Give exactly one of url, base64 or upload_id.'),
+    url: z.url().optional().describe(`A public https URL of the picture or clip. ${UPLOAD_INPUT_ONE_SOURCE}`),
     base64: z.string().min(4).max(AGENT_BASE64_MAX_CHARACTERS).optional().describe(`The file\'s bytes in standard base64 (a data: URL is accepted), at most ${megabytes(AGENT_BASE64_MAX_BYTES)} decoded.`),
     mime_type: z.string().min(3).max(100).optional().describe('The file\'s own type, required with base64 (image/jpeg, image/png, video/mp4, …).'),
     upload_id: z.uuid().optional().describe('The upload_id request_upload gave, after the file was PUT to its upload_url. The file is checked against the size and type request_upload was told.'),
+    file: HANDED_OVER_FILE.optional().describe(HANDED_OVER_FILE_WORDS),
   }),
-  async handle({ url, base64, mime_type: mimeType, upload_id: uploadId }, context) {
-    const sources = [url, base64, uploadId].filter((source) => source !== undefined).length;
+  // ChatGPT fills `file` itself, with a file of the conversation (HANDED_OVER_FILE).
+  meta: { 'openai/fileParams': ['file'] },
+  async handle({ url, base64, mime_type: mimeType, upload_id: uploadId, file }, context) {
+    const sources = [url, base64, uploadId, file].filter((source) => source !== undefined).length;
     if (sources !== 1) {
-      return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, 'Give exactly one of url, base64 or upload_id.', {
-        field_errors: { url: 'Give url, base64 or upload_id: one of them, and only one.' },
+      return toolFailure(MCP_ERROR_CODES.INVALID_REQUEST, UPLOAD_INPUT_ONE_SOURCE, {
+        field_errors: { url: 'Give url, base64, upload_id or file: one of them, and only one.' },
       });
     }
     if (base64 !== undefined && !mimeType) {
@@ -1315,21 +1373,29 @@ const uploadInputTool = defineTool({
     // refused before a byte is staged. By url or upload_id the kind is known only once the file
     // is read, and the answer then says it cannot be posted.
     if (context.surface === 'posts' && isAudioMimeType(mimeType)) return audioCannotBePosted('mime_type');
+    if (context.surface === 'posts' && isAudioMimeType(file?.mime_type)) return audioCannotBePosted('file');
     const limited = await refuseUploadOverLimit(context);
     if (limited) return limited;
     const staged = await context.services.stageAgentInput({
       admin: context.createAdminSupabase(),
       userId: context.userId,
+      // A handed-over file is a link like any other: the same fetch, the same guard, the same sizes.
       source: url !== undefined
         ? { url }
-        : base64 !== undefined
-          ? { base64, mimeType: mimeType as string }
-          : { uploadId: uploadId as string },
+        : file !== undefined
+          // Its type is used only where the address names none; the bytes are held to it either way.
+          ? { url: file.download_url, ...(file.mime_type ? { declaredMimeType: file.mime_type } : {}) }
+          : base64 !== undefined
+            ? { base64, mimeType: mimeType as string }
+            : { uploadId: uploadId as string },
     });
     if (!staged.ok) {
       if (staged.code === 'RATE_LIMITED') return rateLimited(staged.retryAfterSeconds);
       if (staged.code === 'UPLOAD_FAILED') {
         return toolFailure(MCP_ERROR_CODES.UNAVAILABLE, `${staged.message} Try again in a moment.`, staged.details ?? {});
+      }
+      if (file !== undefined) {
+        return toolFailure(staged.code, handedOverFileRefusal(staged.code, staged.message, staged.details ?? {}), staged.details ?? {});
       }
       const next = staged.code === 'TOO_LARGE' && base64 !== undefined
         ? ' Send the file by url instead.'
@@ -1362,7 +1428,8 @@ const uploadInputTool = defineTool({
         bytes: staged.bytes,
         mime_type: staged.mimeType,
         expires_in_seconds: staged.expiresInSeconds,
-        source_url: staged.sourceUrl,
+        // A handed-over file's address is the client's own short-lived one, not a link to keep.
+        source_url: file !== undefined ? null : staged.sourceUrl,
       },
     );
   },
@@ -1375,14 +1442,14 @@ const requestUploadTool = defineTool({
   name: 'request_upload',
   title: 'Request an upload for a local file',
   description: [
-    'Get a signed URL to send a file from your own machine to Magic Booklet\'s staging, for an agent that can run a command (Claude Code, Codex, Cursor). An agent with no shell stages by link instead: upload_input with url.',
+    'Get a signed URL to send a file from your own machine to Magic Booklet\'s staging, for an agent that can run a command that reaches the internet (Claude Code, Codex, Cursor). An agent with no shell, or whose shell has no network (ChatGPT), does not call this, since an upload that is never sent holds one of the creator\'s few open places for up to a day: it stages with upload_input, by url or by the file its client hands over.',
     `Tell it the file's name, its own type (mime_type) and its exact size in bytes (size_bytes): at most ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.image)} for a picture, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.video)} for a clip, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.audio)} for a track.`,
     'The answer gives upload_url, the headers to send and the one curl command that does it (PUT the raw bytes; any HTTP client that sends the same method, headers and body works). Run it with the file\'s path, wait for it to finish, then call upload_input with the upload_id: that checks the stored file against the size and type given here and its own bytes, and answers the input create_media and publish_post take.',
     'Nothing is staged until upload_input says so, and a file whose size or type differs from what was declared is removed. The URL lasts about two hours; tell the person which file you are sending before you send it.',
     `Send and stage one file at a time (request_upload, the command, upload_input, then the next file): a creator can have at most ${AGENT_OPEN_UPLOADS_MAX} uploads open at once, and one that was refused or never finished keeps its place for up to a day (UPLOAD_BYTES_LIMIT says so).`,
   ].join(' '),
   postsDescription: [
-    'Get a signed URL to send a file from your own machine to Magic Booklet\'s staging, for an agent that can run a command (Claude Code, Codex, Cursor). An agent with no shell stages by link instead: upload_input with url.',
+    'Get a signed URL to send a file from your own machine to Magic Booklet\'s staging, for an agent that can run a command that reaches the internet (Claude Code, Codex, Cursor). An agent with no shell, or whose shell has no network, does not call this, since an upload that is never sent holds one of the creator\'s few open places for up to a day: it stages with upload_input, by url or by the file its client hands over.',
     `Tell it the file's name, its own type (mime_type) and its exact size in bytes (size_bytes): at most ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.image)} for a picture, ${megabytes(AGENT_URL_FETCH_MAX_BYTES_BY_KIND.video)} for a clip.`,
     'The answer gives upload_url, the headers to send and the one curl command that does it (PUT the raw bytes; any HTTP client that sends the same method, headers and body works). Run it with the file\'s path, wait for it to finish, then call upload_input with the upload_id: that checks the stored file against the size and type given here and its own bytes, and answers the upload publish_post takes.',
     'Nothing is staged until upload_input says so, and a file whose size or type differs from what was declared is removed. The URL lasts about two hours; tell the person which file you are sending before you send it.',
@@ -2597,7 +2664,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
   'Magic Booklet makes AI images, videos and motion clips with the signed-in creator\'s credits, and publishes them, media the creator made elsewhere, and text posts with prompts, guides or skills attached, to the creator\'s profile.',
   'Flow for a creation: list_models → get_model → (upload_input for the person\'s own files) → quote_generation → tell the person the price → create_media with expected_cost_credits → get_generation with wait_seconds until settled.',
   'Flow for a post: once get_generation says succeeded, publish_post with the generation_id and a title. The post is public at once unless visibility is private; tell the person before publishing and give them post_url after. get_post reads a post, delete_post removes one of the creator\'s own.',
-  'Flow for media made elsewhere (another tool, the person\'s own files): stage each picture or clip with upload_input, by url, or for a file on your machine request_upload → run the curl command it gives → upload_input with the upload_id; then publish_post with uploads, a title and made_with naming what made the media. Ask the person before posting it publicly, and keep the post_id.',
+  'Flow for media made elsewhere (another tool, the person\'s own files): stage each picture or clip with upload_input, by url, or as file where your client hands a file of the conversation to a tool itself (ChatGPT; use this, not request_upload, when your shell has no network), or for a file on your machine request_upload → run the curl command it gives → upload_input with the upload_id; then publish_post with uploads, a title and made_with naming what made the media. Ask the person before posting it publicly, and keep the post_id.',
   'Flow for a text post, or for sharing a prompt, a guide or a skill: publish_post with a title and a body and neither generation_id nor uploads; resources attaches cards of text and links, where the whole prompt or skill goes. A resource is free unless the person names a price: state resource_price_tokens to them (100 tokens = $1.00) and get their yes before publishing, and never choose a price yourself.',
   'Every run spends the creator\'s credits; a failed run refunds them. Never promise a result before get_generation says succeeded.',
   `Agents may spend at most ${AGENT_DAILY_SPEND_LIMIT_CREDITS} of a creator\'s credits per UTC day, all connected apps together; past that create_media and enhance_prompt answer RATE_LIMITED with reset_at.`,
@@ -2606,7 +2673,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
 
 export const MCP_POSTS_SERVER_INSTRUCTIONS = [
   'This server publishes to the signed-in creator\'s Magic Booklet profile: media the creator made elsewhere, text posts with prompts, guides or skills attached, and creations already in their Magic Booklet library. It starts no run and spends no credits.',
-  'Flow for media made elsewhere (another tool, the person\'s own files): stage each picture or clip with upload_input, by url, or for a file on your machine request_upload → run the curl command it gives → upload_input with the upload_id; then publish_post with uploads, a title and made_with naming what made the media. Ask the person before posting it publicly, and keep the post_id.',
+  'Flow for media made elsewhere (another tool, the person\'s own files): stage each picture or clip with upload_input, by url, or as file where your client hands a file of the conversation to a tool itself (use this, not request_upload, when your shell has no network), or for a file on your machine request_upload → run the curl command it gives → upload_input with the upload_id; then publish_post with uploads, a title and made_with naming what made the media. Ask the person before posting it publicly, and keep the post_id.',
   'Flow for a text post, or for sharing a prompt, a guide or a skill: publish_post with a title and a body and neither generation_id nor uploads; resources attaches cards of text and links, where the whole prompt or skill goes. A resource is free unless the person names a price: state resource_price_tokens to them (100 tokens = $1.00) and get their yes before publishing, and never choose a price yourself.',
   'Flow for a creation in the library: list_creations → publish_post with its generation_id and a title. That also shares the creation\'s recipe (its exact prompt) for others to remix unless allow_remixes is false: say so when you ask.',
   'A post is public at once unless visibility is private: ask the person before you publish, say whether it will be public, and give them post_url after. get_post reads a post, delete_post removes one of the creator\'s own after they confirm.',
@@ -2676,6 +2743,7 @@ export function registerMcpTools(server: McpServer, context: McpToolContext): vo
         description: mcpToolDescription(tool, context.surface),
         inputSchema: mcpToolInputSchema(tool, context.surface),
         annotations: tool.annotations,
+        ...(tool.meta ? { _meta: tool.meta } : {}),
       },
       (args) => runMcpTool(tool, args, context),
     );
