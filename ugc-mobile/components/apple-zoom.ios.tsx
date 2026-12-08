@@ -31,7 +31,7 @@ import {
   subscribeToAppleZoomReturnPictures,
 } from '@/lib/apple-zoom-surface';
 import { appleZoomAlignmentRect, type ZoomPreview, type ZoomRect, type ZoomSize } from '@/lib/media-zoom-transition';
-import { listenForScreenLeaving, listenToTransition } from '@/lib/use-screen-leaving';
+import { listenForScreenLeaving, listenToTransition, useScreenLeaving } from '@/lib/use-screen-leaving';
 import { listenForRouteRemoval } from '@/lib/route-removal';
 
 /**
@@ -183,7 +183,7 @@ const POP_ACTIONS = new Set(['GO_BACK', 'POP', 'POP_TO', 'POP_TO_TOP']);
 
 /**
  * Dismissal bounds no gesture begins inside, held for one commit to have Expo
- * Router's enabler set the zoom up again (`useZoomFollowsSourceParam`). Not
+ * Router's enabler set the zoom up again (`AppleZoomFollowsSourceParam`). Not
  * `{ maxX: 0, maxY: 0 }`, which the enabler is already given while the reel's
  * gestures are off (the Details panel), so that the change always reaches it.
  */
@@ -206,29 +206,45 @@ export const APPLE_ZOOM_REFRESH_BOUNDS: DismissalBoundsRect = { minX: 0, maxX: 0
  * hardly any shrink at all (owner's iPhone, 2026-12-08).
  *
  * So once the param has changed, the bounds change too, for one commit: no
- * gesture can begin in them, and the commit after puts back the ones the
- * enabler had. Each change sets the zoom up again, with the identifier the
- * param holds by then. The bounds are the screen's (`ZoomTransitionTargetContext`,
- * which `usePreventZoomTransitionDismissal` sets); the app sets none of its own.
+ * gesture can begin in them, and the commit after clears them again. Each
+ * change sets the zoom up again, with the identifier the param holds by then.
+ * The bounds are the screen's (`ZoomTransitionTargetContext`, which Expo
+ * Router's `usePreventZoomTransitionDismissal` sets). The app sets none of its
+ * own, so clearing them is putting them back; `apple-zoom-enabler-setup.test.ts`
+ * fails if the app ever calls that hook.
+ *
+ * Not while UIKit is taking the reel away (`useScreenLeaving`): a pop already
+ * under way keeps the transition it began with, as it did before, rather than
+ * have it replaced mid-flight. A back swipe let go of brings the reel back, and
+ * the zoom is set up then.
+ *
+ * A component that draws nothing, not a hook of the reel's: Expo Router makes
+ * the context's value anew each time the screen's route changes, and the change
+ * takes two commits of its own, so only this is drawn again for them, never the
+ * whole reel.
  */
-function useZoomFollowsSourceParam(sourceId: string | null) {
-  const setBounds = use(ZoomTransitionTargetContext)?.setDismissalBoundsRect;
+export function AppleZoomFollowsSourceParam() {
+  const target = use(ZoomTransitionTargetContext);
+  const identifier = target?.identifier ?? null;
+  const setBounds = target?.setDismissalBoundsRect;
+  const leaving = useScreenLeaving();
   // The identifier the enabler last set the zoom up with: the push's, then
   // each one it has been made to take.
-  const setUpWithRef = useRef(sourceId);
+  const setUpWithRef = useRef(identifier);
   const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
-    if (!setBounds || !sourceId || sourceId === setUpWithRef.current) return;
-    setUpWithRef.current = sourceId;
+    if (leaving || !setBounds || !identifier || identifier === setUpWithRef.current) return;
+    setUpWithRef.current = identifier;
     setBounds(APPLE_ZOOM_REFRESH_BOUNDS);
     setRefreshing(true);
-  }, [setBounds, sourceId]);
+  }, [identifier, leaving, setBounds]);
   // A commit later, so the enabler is given both changes.
   useEffect(() => {
     if (!refreshing || !setBounds) return;
     setBounds(null);
     setRefreshing(false);
   }, [refreshing, setBounds]);
+  return null;
 }
 
 /**
@@ -252,7 +268,6 @@ export function useAppleZoomRetarget(
 ) {
   const navigation = useNavigation();
   const sourceId = useAppleZoomSourceId();
-  useZoomFollowsSourceParam(sourceId);
   // Whether UIKit has begun to take the reel away: by a pop of its own (the
   // bar's Back, a drag, the edge swipe) the reel leaves React only once the pop
   // is over, where a pop the app asks for takes it out of React first.
