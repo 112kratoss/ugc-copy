@@ -88,6 +88,7 @@ function harness(overrides: { admission?: unknown; admissionError?: unknown; sur
       listOwnerGenerationsForRoute: listOwnerGenerationsForRoute as unknown as McpToolServices['listOwnerGenerationsForRoute'],
       enhancePromptForUser: enhancePromptForUser as unknown as McpToolServices['enhancePromptForUser'],
       enforceBackendRateLimit: vi.fn(async () => undefined) as unknown as McpToolServices['enforceBackendRateLimit'],
+      sumAgentSpendSince: vi.fn(async () => 0) as unknown as McpToolServices['sumAgentSpendSince'],
     },
   };
   return {

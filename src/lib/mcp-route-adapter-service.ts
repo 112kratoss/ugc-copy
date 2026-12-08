@@ -63,7 +63,12 @@ import { createRequestServiceClient, createServiceClient } from '@/lib/server-he
  * run on a service-role client made for the request and told who the admitted account is; the
  * agent's token is taken off the request the services see, so it goes nowhere. A JWT of any
  * kind, an agent's or a first-party session's, is answered 401 before anything reads it, so a
- * copied app session cannot drive the server.
+ * copied app session cannot drive the server. A made-up token costs that one lookup and no more.
+ * Nothing counts requests by network in front of it (tried in PR 1050 and taken out at its
+ * review): the count was a database write on every request, so it saved nothing a lookup costs,
+ * and agents in Claude and ChatGPT reach this route from their platform's shared addresses, so
+ * a flood of made-up tokens sent through one of those platforms would have refused every real
+ * agent on it. One POST may carry at most `MCP_MAX_BATCH_MESSAGES` JSON-RPC messages.
  *
  * The record. Every tool call writes one log line (`mcp_tool_call`, below) and one row of
  * `public.agent_tool_calls` (`agent-tool-calls.ts`), the audit table moderation reads to list
@@ -73,6 +78,13 @@ import { createRequestServiceClient, createServiceClient } from '@/lib/server-he
  */
 
 export const MCP_DISABLED_RETRY_AFTER_SECONDS = 300;
+
+/**
+ * The most JSON-RPC messages one POST may carry. The SDK takes a hundred; no client here sends a
+ * batch at all (the protocol dropped batching in 2025-06-18), and one request is one count of
+ * the network limit, so a hundred tool calls behind it was more than that count should buy.
+ */
+export const MCP_MAX_BATCH_MESSAGES = 20;
 
 type Environment = Record<string, string | undefined>;
 
@@ -115,6 +127,33 @@ function disabledResponse(): NextResponse {
     { error: 'The Magic Booklet MCP server is switched off for maintenance. Try again later.', code: 'MCP_SERVER_DISABLED' },
     { status: 503, headers: { 'Retry-After': String(MCP_DISABLED_RETRY_AFTER_SECONDS), 'Cache-Control': NO_STORE } },
   );
+}
+
+/** JSON-RPC's own refusal of a request it will not read (-32600, Invalid Request). */
+function batchTooLargeResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      jsonrpc: '2.0',
+      error: { code: -32600, message: `Invalid Request: a batch may hold at most ${MCP_MAX_BATCH_MESSAGES} messages.` },
+      id: null,
+    },
+    { status: 400, headers: { 'Cache-Control': NO_STORE } },
+  );
+}
+
+/**
+ * Whether a body is a JSON-RPC batch over the cap. Only a body that opens with `[` is parsed
+ * here, so a single message (every client's, a base64 upload's included) is not parsed twice; a
+ * body that is not JSON is left to the transport, which answers it in the protocol's words.
+ */
+export function isOversizedMcpBatch(body: string): boolean {
+  if (!/^\s*\[/u.test(body)) return false;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return Array.isArray(parsed) && parsed.length > MCP_MAX_BATCH_MESSAGES;
+  } catch {
+    return false;
+  }
 }
 
 function methodNotAllowedResponse(): NextResponse {
@@ -163,17 +202,19 @@ const modernHandler = createMcpHandler(
  * caller sent. The body is read once, as `rebuildAdmittedRequest` does
  * (`route-owned-identity-admission.ts`) and for the same reason.
  */
-async function rebuildRequestWithoutCredentials(request: NextRequest): Promise<NextRequest> {
+async function rebuildRequestWithoutCredentials(request: NextRequest): Promise<{ admitted: NextRequest; body: string }> {
   const headers = new Headers(request.headers);
   headers.delete('authorization');
   headers.delete(IDENTITY_ADMISSION_HEADER);
   headers.delete(IDENTITY_PROXY_TIMING_HEADER);
-  return new NextRequest(request.url, {
+  const body = await request.text();
+  const admitted = new NextRequest(request.url, {
     method: request.method,
     headers,
     signal: request.signal,
-    body: await request.text(),
+    body,
   });
+  return { admitted, body };
 }
 
 /** What the SDK is given as the token: a marker, never the secret. */
@@ -307,7 +348,11 @@ async function handleMcpPost(request: NextRequest, dependencies: McpRouteDepende
         );
   }
   const { userId, clientId } = admission;
-  const admitted = await rebuildRequestWithoutCredentials(request);
+  const { admitted, body } = await rebuildRequestWithoutCredentials(request);
+  if (isOversizedMcpBatch(body)) {
+    logBackendWarning('mcp_request_refused', { status: 400, code: 'BATCH_TOO_LARGE', surface, clientId });
+    return batchTooLargeResponse();
+  }
   const makeRequestClient = dependencies.createRequestServiceClient ?? createRequestServiceClient;
   let requestClient: ReturnType<typeof createRequestServiceClient> | null = null;
   const createUserSupabase: McpToolContext['createUserSupabase'] = () => {

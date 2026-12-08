@@ -10,9 +10,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { hashAgentSecret } from '@/lib/agent-oauth-tokens';
 import { IDENTITY_ADMISSION_HEADER } from '@/lib/identity-admission-assertion';
 import {
+  MCP_MAX_BATCH_MESSAGES,
   bearerChallenge,
   createMcpRouteHandlers,
   isMcpServerDisabled,
+  isOversizedMcpBatch,
   type McpRouteDependencies,
 } from '@/lib/mcp-route-adapter-service';
 import { MCP_POSTING_ONLY_CLIENT_IDS } from '@/lib/mcp-client-directory';
@@ -123,6 +125,7 @@ function harness(overrides: {
   auditInsert?: () => Promise<{ error: unknown }>;
   /** Which server the route is; the full one unless said. */
   surface?: McpSurface;
+  /** The count made before the token lookup; it passes unless said. */
 } = {}) {
   const admissionRpc = vi.fn(async () => ({ data: overrides.admission === undefined ? ADMITTED : overrides.admission, error: null }));
   const requestClients: Array<ReturnType<typeof routeClient>> = [];
@@ -416,6 +419,59 @@ describe('MCP route adapter', () => {
     const response = await handlers.POST(rpc('tools/call', { name: 'frobnicate_post', arguments: {} }));
     const body = await response.json();
     expect(body.error ?? body.result?.isError).toBeTruthy();
+  });
+});
+
+describe('a made-up token', () => {
+  // The security review of 2026-12-06, finding 3, asked for a count in front of the lookup.
+  // PR 1050 added one by network and its review took it out: the count was itself a database
+  // write on every request, and a flood sent through Claude's or ChatGPT's shared addresses
+  // would have refused every real agent behind them. So the cost stays what it was, one lookup,
+  // and nothing here answers 429.
+  it('costs the one admission lookup and nothing else, and is answered 401 however many came before', async () => {
+    const { handlers, admissionRpc, createRequestServiceClient } = harness({ admission: null });
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await handlers.POST(rpc('tools/list'));
+      expect(response.status).toBe(401);
+      expect(response.headers.get('www-authenticate')).toContain('Bearer');
+    }
+    expect(admissionRpc).toHaveBeenCalledTimes(5);
+    expect(createRequestServiceClient).not.toHaveBeenCalled();
+  });
+});
+
+describe('a JSON-RPC batch', () => {
+  function batch(count: number) {
+    return new NextRequest(`${SITE}/api/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${APP_TOKEN}` },
+      body: JSON.stringify(Array.from({ length: count }, (_unused, index) => ({ jsonrpc: '2.0', id: index + 1, method: 'tools/list' }))),
+    });
+  }
+
+  it('is refused over the cap as an invalid request, after admission and before any tool runs', async () => {
+    const { handlers, admissionRpc, createRequestServiceClient, log } = harness();
+    const response = await handlers.POST(batch(MCP_MAX_BATCH_MESSAGES + 1));
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      jsonrpc: '2.0',
+      error: { code: -32600, message: `Invalid Request: a batch may hold at most ${MCP_MAX_BATCH_MESSAGES} messages.` },
+      id: null,
+    });
+    // Only an admitted caller is told the cap; nothing ran for it.
+    expect(admissionRpc).toHaveBeenCalledTimes(1);
+    expect(createRequestServiceClient).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('reads only a body that opens as an array, and leaves everything else to the transport', () => {
+    const message = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+    expect(isOversizedMcpBatch(JSON.stringify(Array.from({ length: MCP_MAX_BATCH_MESSAGES }, () => message)))).toBe(false);
+    expect(isOversizedMcpBatch(`  ${JSON.stringify(Array.from({ length: MCP_MAX_BATCH_MESSAGES + 1 }, () => message))}`)).toBe(true);
+    // One message whose arguments hold a long list is not a batch.
+    expect(isOversizedMcpBatch(JSON.stringify({ ...message, params: { arguments: { uploads: Array.from({ length: 50 }, () => 'x') } } }))).toBe(false);
+    expect(isOversizedMcpBatch('[not json')).toBe(false);
+    expect(isOversizedMcpBatch('')).toBe(false);
   });
 });
 

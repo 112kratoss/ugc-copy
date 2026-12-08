@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   AGENT_PUBLISH_RECORD_CODES,
+  AGENT_SPEND_SUM_MAX_PAGES,
+  AGENT_SPEND_SUM_PAGE_SIZE,
   AGENT_TOOL_CALLS_TABLE,
   buildAgentToolCallRow,
   countAgentPublicPublishesSince,
@@ -10,6 +12,7 @@ import {
   nextUtcMidnight,
   recordAgentToolCall,
   startOfUtcDay,
+  sumAgentSpendSince,
   uuidOrNull,
 } from '@/lib/agent-tool-calls';
 
@@ -91,6 +94,82 @@ describe('the daily cap\'s count', () => {
     expect(await countAgentPublicPublishesSince({ from: () => empty } as unknown as SupabaseClient, { userId: USER_ID, since })).toBe(0);
     const broken = { select: () => broken, eq: () => broken, gte: async () => ({ count: null, error: { message: 'down' } }) };
     await expect(countAgentPublicPublishesSince({ from: () => broken } as unknown as SupabaseClient, { userId: USER_ID, since })).rejects.toEqual({ message: 'down' });
+  });
+
+  /**
+   * A ledger that answers the sum's read as the Data API does: the rows asked for by `range`,
+   * never more than `maxRows` of them whatever was asked (`max_rows`), with the exact count of
+   * all the rows the filters match.
+   */
+  function spendLedger(costs: Array<number | null>, { maxRows = 1_000, count = true }: { maxRows?: number; count?: boolean } = {}) {
+    const query = {
+      select: vi.fn(() => query),
+      eq: vi.fn(() => query),
+      gt: vi.fn(() => query),
+      gte: vi.fn(() => query),
+      order: vi.fn(() => query),
+      range: vi.fn(async (from: number, to: number) => ({
+        data: costs.slice(from, Math.min(to + 1, from + maxRows)).map((cost) => ({ cost_credits: cost })),
+        count: count ? costs.length : null,
+        error: null,
+      })),
+    };
+    return { query, admin: { from: vi.fn(() => query) } as unknown as SupabaseClient };
+  }
+  const since = new Date('2026-12-08T00:00:00.000Z');
+
+  it('sums what agents spent for the account since the day began, from the rows that charged', async () => {
+    const { query, admin } = spendLedger([19, 1, null, 4]);
+    expect(await sumAgentSpendSince(admin, { userId: USER_ID, since })).toBe(24);
+    expect(vi.mocked(admin.from)).toHaveBeenCalledWith(AGENT_TOOL_CALLS_TABLE);
+    expect(query.select).toHaveBeenCalledWith('cost_credits', { count: 'exact' });
+    // The account's rows, whichever app made them: no client and no tool is named.
+    expect(query.eq.mock.calls).toEqual([['user_id', USER_ID], ['ok', true]]);
+    expect(query.gt).toHaveBeenCalledWith('cost_credits', 0);
+    expect(query.gte).toHaveBeenCalledWith('created_at', '2026-12-08T00:00:00.000Z');
+    // A total order, oldest first: the rows are only appended, so no page shifts under its offset.
+    expect(query.order.mock.calls).toEqual([['created_at', { ascending: true }], ['id', { ascending: true }]]);
+    expect(query.range.mock.calls).toEqual([[0, AGENT_SPEND_SUM_PAGE_SIZE - 1]]);
+
+    expect(await sumAgentSpendSince(spendLedger([]).admin, { userId: USER_ID, since })).toBe(0);
+    const nothing = { select: () => nothing, eq: () => nothing, gt: () => nothing, gte: () => nothing, order: () => nothing, range: async () => ({ data: null, count: null, error: null }) };
+    expect(await sumAgentSpendSince({ from: () => nothing } as unknown as SupabaseClient, { userId: USER_ID, since })).toBe(0);
+    // A sum that cannot be read is never read as nothing spent.
+    const broken = { ...nothing, select: () => broken, eq: () => broken, gt: () => broken, gte: () => broken, order: () => broken, range: async () => ({ data: null, count: null, error: { message: 'down' } }) };
+    await expect(sumAgentSpendSince({ from: () => broken } as unknown as SupabaseClient, { userId: USER_ID, since })).rejects.toEqual({ message: 'down' });
+  });
+
+  it('sums a day of more rows than one response carries: every page, not the first thousand (PR 1050\'s review)', async () => {
+    // 2,500 enhancer charges of 2 credits, then one run of 400: a single read cut at 1,000 rows
+    // answered 2,000 and let the cap be passed all day.
+    const costs = [...Array.from({ length: 2_500 }, () => 2), 400];
+    const { query, admin } = spendLedger(costs);
+    expect(await sumAgentSpendSince(admin, { userId: USER_ID, since })).toBe(5_400);
+    expect(query.range.mock.calls).toEqual([[0, 999], [1_000, 1_999], [2_000, 2_999]]);
+
+    // A server whose cap is lower than the page asked for costs pages, never rows.
+    const tight = spendLedger(costs, { maxRows: 400 });
+    expect(await sumAgentSpendSince(tight.admin, { userId: USER_ID, since })).toBe(5_400);
+    expect(tight.query.range.mock.calls.at(-1)).toEqual([2_400, 3_399]);
+    // And so does an answer with no count: the read then ends at the first empty page.
+    const uncounted = spendLedger(costs, { count: false });
+    expect(await sumAgentSpendSince(uncounted.admin, { userId: USER_ID, since })).toBe(5_400);
+    expect(uncounted.query.range).toHaveBeenCalledTimes(4);
+  });
+
+  it('stops reading once the sum has passed what the caller refuses above, and gives up loudly on a day too long to read', async () => {
+    const costs = Array.from({ length: 6_000 }, () => 2);
+    const { query, admin } = spendLedger(costs);
+    // Past 3,000 after the second page: the caller refuses at any sum above it, so no third read.
+    expect(await sumAgentSpendSince(admin, { userId: USER_ID, since, stopAbove: 3_000 })).toBe(4_000);
+    expect(query.range).toHaveBeenCalledTimes(2);
+    // A sum that lands exactly on the mark is not past it, and reads on.
+    const onTheMark = spendLedger(costs);
+    expect(await sumAgentSpendSince(onTheMark.admin, { userId: USER_ID, since, stopAbove: 4_000 })).toBe(6_000);
+
+    const endless = spendLedger(Array.from({ length: (AGENT_SPEND_SUM_MAX_PAGES + 1) * 10 }, () => 1), { maxRows: 10 });
+    await expect(sumAgentSpendSince(endless.admin, { userId: USER_ID, since })).rejects.toThrow('could not be summed');
+    expect(endless.query.range).toHaveBeenCalledTimes(AGENT_SPEND_SUM_MAX_PAGES);
   });
 
   it('measures the window as the UTC day, whatever the server\'s clock zone', () => {
