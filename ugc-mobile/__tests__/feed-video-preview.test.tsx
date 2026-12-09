@@ -1852,6 +1852,56 @@ describe('FeedVideoPreview on a long clip, taking the whole clip back from the r
     }
   });
 
+  // Opened again inside its thirty seconds and closed again: the tile's layer
+  // went with its screen's focus, so the second hand-back is a new layer's, and
+  // counts from the frame the second reel left.
+  it('gives a clip a second reel hands back thirty seconds of its own', () => {
+    vi.useFakeTimers();
+    try {
+      focusState.focused = false;
+      const tree = renderTile();
+      const { player, asPlayer } = closeInto(tree, 12);
+      const lent = offered!;
+
+      renderer.act(() => {
+        expect(lendVideoPlayer(asPlayer, lent.reattach)).toBe(true);
+        expect(adoptVideoPlayer(asPlayer)).toBe(true);
+      });
+      focusState.focused = false;
+      renderer.act(() => tree.update(tile()));
+      expect(player.release).not.toHaveBeenCalled();
+
+      player.currentTime = 50;
+      renderer.act(() => {
+        handBackVideoPlayer(asPlayer, TILE, whole);
+      });
+      renderer.act(() => tree.root.findByType('video-view' as never).props.onFirstFrameRender());
+      focusState.focused = true;
+      renderer.act(() => {
+        endVideoReturn(asPlayer);
+      });
+      renderer.act(() => tree.update(tile()));
+      expect(tree.root.findByType('video-view' as never).props.player).toBe(player);
+
+      player.currentTime = 55;
+      renderer.act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(tree.root.findByType('video-view' as never).props.player).toBe(player);
+      expect(videoState.createVideoPlayer).not.toHaveBeenCalled();
+
+      player.currentTime = 80.5;
+      renderer.act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(videoState.createVideoPlayer).toHaveBeenCalledTimes(1);
+      expect(videoState.createVideoPlayer.mock.calls[0][0]).toMatchObject({ uri: teaser });
+      renderer.act(() => tree.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('counts nothing against a clip it holds paused, only prepared', () => {
     vi.useFakeTimers();
     try {

@@ -91,9 +91,10 @@ function ReturnedVideoLayer({ player, tileKey, url, returning }: {
   // A long clip plays on for thirty seconds of itself at most, and never past
   // its end: a short one loops out of the cache, a long one is still being
   // fetched as it plays (lib/returned-long-clip.ts). Then it rests, as after a
-  // drag, on the frame it has reached.
+  // drag, on the frame it has reached. Each hand-back is its own thirty
+  // seconds: a second reel's close finds this layer still mounted.
   const [spent, setSpent] = useState(false);
-  const [takenAtSeconds] = useState(() => playerSeconds(player));
+  if (returning && spent) setSpent(false);
   const playsOn = returnedVideoPlaysOn({ previewsAllowed, restsHeld: restsNow, rests }) && !spent;
   const drawn = useRef(false);
   const release = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -117,6 +118,8 @@ function ReturnedVideoLayer({ player, tileKey, url, returning }: {
   }, [player, playsOn, returning]);
   useEffect(() => {
     if (returning || !playsOn) return undefined;
+    // Counted from the frame the reel left it on, as the tile begins to play it.
+    const takenAtSeconds = playerSeconds(player);
     const spend = () => {
       if (!isVideoPlayerOnLoan(player) && isLongClip(player)) setSpent(true);
     };
@@ -128,7 +131,7 @@ function ReturnedVideoLayer({ player, tileKey, url, returning }: {
       ended.remove();
       clearInterval(timer);
     };
-  }, [player, playsOn, returning, takenAtSeconds]);
+  }, [player, playsOn, returning]);
   // The app left, or on Android something came over the page (the shade, a
   // dialog, a Modal: `blur` is the activity's window losing the focus): the
   // clip rests, as the feeds' previews stop there

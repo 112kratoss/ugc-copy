@@ -216,6 +216,50 @@ describe('the clip a closing reel hands back to a poster tile', () => {
     act(() => tree.unmount());
   });
 
+  // The tile's layer can outlive a second reel (the test above this block's
+  // sibling, "plays on again after the tile lent it to a second reel"): each
+  // hand-back is its own thirty seconds, counted from the frame that reel left.
+  it('plays a long clip on again when a second reel hands it back, for thirty seconds of its own', () => {
+    const tree = mount();
+    const { player } = clipPlayer(95, 6);
+    handBack(tree, player);
+    land(player);
+    player.currentTime = 36.5;
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    player.play.mockClear();
+
+    // Tapped again: the reel takes the tile's player, plays on, and hands it back.
+    act(() => {
+      expect(lendVideoPlayer(player, () => {})).toBe(true);
+      expect(adoptVideoPlayer(player)).toBe(true);
+    });
+    player.currentTime = 60;
+    act(() => {
+      expect(handBackVideoPlayer(player, TILE, URL)).toBe(true);
+    });
+    act(() => {
+      videoViews(tree)[0].props.onFirstFrameRender();
+    });
+    land(player);
+    expect(player.play).toHaveBeenCalledTimes(1);
+
+    player.currentTime = 80;
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(player.pause).toHaveBeenCalledTimes(1);
+
+    player.currentTime = 90.5;
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(player.pause).toHaveBeenCalledTimes(2);
+    act(() => tree.unmount());
+  });
+
   it('lets a short clip loop for as long as the grid stands still', () => {
     const tree = mount();
     const { player, listeners } = clipPlayer(12, 6);
