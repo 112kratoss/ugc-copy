@@ -31,6 +31,7 @@ import {
 } from '@/lib/media-performance';
 import { MEDIA_DISPLAY_DEADLINE_MS } from '@/lib/media-recovery';
 import { createReaderMoveFilter } from '@/lib/reader-video-moves';
+import { RETURNED_LONG_CLIP_CHECK_MS, returnedLongClipIsSpent } from '@/lib/returned-long-clip';
 import { useMediaSource } from '@/lib/use-media-source';
 import { hexWithAlpha } from '@/lib/eased-fade';
 import { appTheme, mediaColors, themes } from '@/lib/theme';
@@ -85,6 +86,15 @@ function resumePlayer(player: VideoPlayer, pausedHere = false) {
   }
 }
 
+/** Where a player's clock stands, or NaN for one already released. */
+function playerSeconds(player: VideoPlayer) {
+  try {
+    return player.currentTime;
+  } catch {
+    return Number.NaN;
+  }
+}
+
 /**
  * How often a player reports its time; 0 stops the reports. Set here rather
  * than by an assignment in the layer: the layer holds its player in state, and
@@ -127,6 +137,7 @@ export function FeedVideoPreview({
   url,
   streamUrl = null,
   lendableStreamUrl = null,
+  returnStreamUrl = null,
   previewUrl,
   previewCacheKey,
   previewThumbhash,
@@ -164,6 +175,16 @@ export function FeedVideoPreview({
    * on with it instead of starting the clip over. Null for a teaser.
    */
   lendableStreamUrl?: string | null;
+  /**
+   * The file the reel plays for this clip, where the tile streams another: a
+   * long clip's tile streams its teaser. The tile lends the reel nothing then,
+   * and still takes the reel's own player back when the reel closes into it,
+   * so the whole clip carries on here from the reel's frame instead of the
+   * teaser starting over. It plays on for thirty seconds of the clip at most
+   * and never past its end, then the tile is its teaser again
+   * (lib/returned-long-clip.ts). Null where the tile streams the reel's file.
+   */
+  returnStreamUrl?: string | null;
   previewUrl?: string | null;
   previewCacheKey?: string;
   previewThumbhash?: string | null;
@@ -240,16 +261,19 @@ export function FeedVideoPreview({
   // (lib/video-player-loans.ts). Until that reel has gone the tile holds a player
   // without its screen's focus, so it can take this one over from under the reel.
   const tileKey = useMediaZoomTileKey();
+  // The file a hand-back comes under: the one the tile lends, or the reel's
+  // own where the tile streams another (`returnStreamUrl`).
+  const returnUrl = lendableStreamUrl ?? returnStreamUrl;
   const returning = useSyncExternalStore(
     subscribeToVideoReturns,
-    () => Boolean(tileKey && lendableStreamUrl && isVideoReturnPending(tileKey, lendableStreamUrl)),
+    () => Boolean(tileKey && returnUrl && isVideoReturnPending(tileKey, returnUrl)),
   );
   // And a tile whose player iOS's own zoom is carrying up keeps drawing it
   // until the push has landed: UIKit grows this very view into the reel, and
   // the reel's view of the same player fades in over it (lib/apple-zoom.ts).
   const lending = useSyncExternalStore(
     subscribeToVideoLoanHolds,
-    () => Boolean(tileKey && lendableStreamUrl && isVideoLoanHeld(tileKey, lendableStreamUrl)),
+    () => Boolean(tileKey && returnUrl && isVideoLoanHeld(tileKey, returnUrl)),
   );
   const canStream = (isFocused || returning || lending) && Boolean(streamUrl);
   const canPlay = active && canStream;
@@ -294,11 +318,17 @@ export function FeedVideoPreview({
   const playerMounted = wantsPlayer && !failureShown;
   // Whether this tile would take back the player of a reel closing into it: it
   // would hold a player on this stream anyway, were its screen focused.
-  const takesReturn = Boolean(tileKey && lendableStreamUrl && streamUrl) && (active || prepared) && !playbackFailed;
+  const takesReturn = Boolean(tileKey && returnUrl && streamUrl) && (active || prepared) && !playbackFailed;
   useEffect(() => {
-    if (!takesReturn || !tileKey || !lendableStreamUrl) return undefined;
-    return acceptVideoReturn(tileKey, lendableStreamUrl);
-  }, [lendableStreamUrl, takesReturn, tileKey]);
+    if (!takesReturn || !tileKey || !returnUrl) return undefined;
+    return acceptVideoReturn(tileKey, returnUrl);
+  }, [returnUrl, takesReturn, tileKey]);
+  // The whole clip a reel handed this tile has played on for as long as it may
+  // (lib/returned-long-clip.ts): the next player is the tile's own, on its
+  // teaser, under the poster until it has drawn.
+  const endReturnedClip = useCallback(() => {
+    setPlayerSlot((slot) => (slot.mounted ? { mounted: true, generation: slot.generation + 1 } : slot));
+  }, []);
   if (playerSlot.mounted !== playerMounted) {
     setPlayerSlot({
       mounted: playerMounted,
@@ -489,8 +519,10 @@ export function FeedVideoPreview({
           key={playerKey}
           source={streamSource}
           lendableUrl={lendableStreamUrl}
+          returnUrl={returnUrl}
           returnKey={tileKey}
           returning={returning}
+          onReturnedClipSpent={endReturnedClip}
           contentFit={videoContentFit}
           playing={canPlay}
           uncached={loads.uncached}
@@ -582,8 +614,10 @@ let feedPlaybackSequence = 0;
 function FeedVideoPlayerLayer({
   source,
   lendableUrl,
+  returnUrl,
   returnKey,
   returning,
+  onReturnedClipSpent,
   contentFit,
   playing,
   uncached,
@@ -596,10 +630,14 @@ function FeedVideoPlayerLayer({
   source: { uri: string; headers?: Record<string, string> };
   /** Offered to the zoom out of this tile under this stream; null offers nothing. */
   lendableUrl: string | null;
+  /** The file a reel closing into the tile hands its player back under: `lendableUrl`, or the reel's own for a teaser tile. */
+  returnUrl: string | null;
   /** The zoom tile this is (`zoomTileKey`), for taking back a reel's player; null outside one. */
   returnKey: string | null;
   /** A reel is handing this tile its player back and has not gone yet. */
   returning: boolean;
+  /** The whole clip a reel handed a teaser tile has played on for as long as it may. */
+  onReturnedClipSpent: () => void;
   contentFit: 'cover' | 'contain';
   playing: boolean;
   /** Whether this attempt goes around expo-video's cache (lib/video-load-recovery.ts), read when it starts. */
@@ -617,8 +655,15 @@ function FeedVideoPlayerLayer({
   // place of a new one. A new one showed the poster — the clip's first frame —
   // until it drew, then started the clip from wherever it was told: a flash of
   // frame zero and a jump, on every return from a playing video.
-  const [{ player, returned }] = useState<{ player: VideoPlayer; returned: boolean }>(() => {
-    const taken = returnKey && lendableUrl ? claimReturnedVideoPlayer(returnKey, lendableUrl) : null;
+  //
+  // `carried`: the player handed back is on another file than this tile
+  // streams, the whole of a long clip where the tile's own would be on its
+  // teaser. The tile plays on with it all the same, and offers it to the next
+  // reel under the reel's file; what ends it is below.
+  const [{ player, returned, carried, takenAtSeconds }] = useState<{
+    player: VideoPlayer; returned: boolean; carried: boolean; takenAtSeconds: number;
+  }>(() => {
+    const taken = returnKey && returnUrl ? claimReturnedVideoPlayer(returnKey, returnUrl) : null;
     // Through the cache unless an earlier attempt failed on iOS: a clip that
     // loops downloads again each time round without it, a cost only those pay.
     const instance = taken ?? createVideoPlayer(videoAttemptSource({ ...source, useCaching: true }, uncached), MEDIA_PLAYER_OPTIONS);
@@ -638,7 +683,8 @@ function FeedVideoPlayerLayer({
     // the player's whole life: changing it on a handoff stalls iOS scrolling
     // (see FEED_PREVIEW_FORWARD_BUFFER_SECONDS).
     instance.bufferOptions = { preferredForwardBufferDuration: FEED_PREVIEW_FORWARD_BUFFER_SECONDS };
-    return { player: instance, returned: taken !== null };
+    const onAnotherFile = taken !== null && returnUrl !== lendableUrl;
+    return { player: instance, returned: taken !== null, carried: onAnotherFile, takenAtSeconds: onAnotherFile ? playerSeconds(instance) : 0 };
   });
   const releaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playingRef = useRef(playing);
@@ -663,11 +709,12 @@ function FeedVideoPlayerLayer({
   // A new native view, for taking the player back: on Android a player draws in
   // one view at a time, and a view it has left does not reclaim it on its own.
   const [surfaceGeneration, setSurfaceGeneration] = useState(0);
+  const offerUrl = carried ? returnUrl : lendableUrl;
   useEffect(() => {
-    if (!offerVideo || !lendableUrl) return undefined;
+    if (!offerVideo || !offerUrl) return undefined;
     return offerVideo({
       player,
-      url: lendableUrl,
+      url: offerUrl,
       // A failed player waiting for the next attempt under the poster stands in
       // for nothing: the zoom flies the poster instead.
       hasFrame: () => hasFrameRef.current && !failedRef.current,
@@ -684,7 +731,32 @@ function FeedVideoPlayerLayer({
         if (playingRef.current && !returningRef.current && isAppForeground()) resumePlayer(player);
       },
     });
-  }, [lendableUrl, offerVideo, player]);
+  }, [offerUrl, offerVideo, player]);
+
+  // A long clip handed back plays on for thirty seconds of itself at most, and
+  // never past its end (lib/returned-long-clip.ts): the tile is then its teaser
+  // again. Read from the player's own clock, once a second and only while this
+  // tile plays it: a clip held paused spends nothing, and one lent to the reel
+  // again is the reel's to loop.
+  const spentRef = useRef(onReturnedClipSpent);
+  useEffect(() => {
+    spentRef.current = onReturnedClipSpent;
+  }, [onReturnedClipSpent]);
+  useEffect(() => {
+    if (!carried) return undefined;
+    const ended = player.addListener('playToEnd', () => {
+      if (!isVideoPlayerOnLoan(player)) spentRef.current();
+    });
+    return () => ended.remove();
+  }, [carried, player]);
+  useEffect(() => {
+    if (!carried || !playing || returning) return undefined;
+    const timer = setInterval(() => {
+      if (isVideoPlayerOnLoan(player)) return;
+      if (returnedLongClipIsSpent({ takenAtSeconds, currentSeconds: playerSeconds(player) })) spentRef.current();
+    }, RETURNED_LONG_CLIP_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [carried, player, playing, returning, takenAtSeconds]);
 
   const handleFirstFrameRender = useCallback(() => {
     hasFrameRef.current = true;

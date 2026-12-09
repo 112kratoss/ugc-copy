@@ -497,6 +497,18 @@ describe('ShowcaseMediaPreview', () => {
       expect(onVideoProgress).toHaveBeenCalledWith(7.9 / 95.5, 95_500);
     });
 
+    it('tells a teaser tile which file the reel will hand back, and a tile that streams the reel\'s own file none', () => {
+      const teaser = 'https://cdn.example.com/clip.teaser.mp4';
+      const rendition = 'https://cdn.example.com/clip.feed.mp4';
+      const long = renderVideo({ teaserUrl: teaser, feedStreamUrl: teaser, renditionUrl: rendition, durationSeconds: 38 });
+      expect(long.props.lendableStreamUrl).toBeNull();
+      expect(long.props.returnStreamUrl).toBe(rendition);
+
+      const short = renderVideo({ feedStreamUrl: rendition, renditionUrl: rendition, durationSeconds: 12 });
+      expect(short.props.lendableStreamUrl).toBe(rendition);
+      expect(short.props.returnStreamUrl).toBeNull();
+    });
+
     it('reports nothing for a teaser of a clip whose length is unknown', () => {
       const onVideoProgress = vi.fn();
       const teaser = 'https://cdn.example.com/clip.teaser.mp4';

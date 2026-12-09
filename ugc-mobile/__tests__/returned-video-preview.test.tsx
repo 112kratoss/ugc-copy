@@ -52,7 +52,22 @@ type FakePlayer = VideoPlayer & {
 function fakePlayer(): FakePlayer {
   return {
     play: vi.fn(), pause: vi.fn(), release: vi.fn(), muted: false, timeUpdateEventInterval: 0.25,
+    addListener: vi.fn(() => ({ remove: vi.fn() })),
   } as unknown as FakePlayer;
+}
+
+/** A clip of `duration` seconds, `currentTime` seconds in, whose `playToEnd` the test can fire. */
+function clipPlayer(duration: number, currentTime: number) {
+  const listeners = new Map<string, () => void>();
+  const player = Object.assign(fakePlayer(), {
+    duration,
+    currentTime,
+    addListener: vi.fn((name: string, listener: () => void) => {
+      listeners.set(name, listener);
+      return { remove: vi.fn(() => { if (listeners.get(name) === listener) listeners.delete(name); }) };
+    }),
+  });
+  return { player: player as FakePlayer & { duration: number; currentTime: number }, listeners };
 }
 
 function mount() {
@@ -157,6 +172,61 @@ describe('the clip a closing reel hands back to a poster tile', () => {
     land(player);
 
     expect(player.play).toHaveBeenCalledTimes(1);
+    expect(player.pause).not.toHaveBeenCalled();
+    act(() => tree.unmount());
+  });
+
+  // A clip a feed streams only the head of (over thirty seconds) is not looped
+  // in a grid either: it plays on for thirty seconds of itself, or to its end,
+  // and rests there (lib/returned-long-clip.ts). The owner asked what a tile's
+  // clip costs; a short clip loops out of the cache, a long one is still being
+  // fetched as it plays.
+  it('rests a long clip once thirty seconds of it have played on', () => {
+    const tree = mount();
+    const { player } = clipPlayer(95, 6);
+    handBack(tree, player);
+    land(player);
+    expect(player.play).toHaveBeenCalledTimes(1);
+
+    player.currentTime = 35.5;
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(player.pause).not.toHaveBeenCalled();
+
+    player.currentTime = 36.2;
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    // Still the tile's to draw, on the frame it reached.
+    expect(videoViews(tree)).toHaveLength(1);
+    expect(player.release).not.toHaveBeenCalled();
+    act(() => tree.unmount());
+  });
+
+  it('rests a long clip that reaches its end rather than looping it', () => {
+    const tree = mount();
+    const { player, listeners } = clipPlayer(38, 30);
+    handBack(tree, player);
+    land(player);
+
+    act(() => listeners.get('playToEnd')?.());
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    act(() => tree.unmount());
+  });
+
+  it('lets a short clip loop for as long as the grid stands still', () => {
+    const tree = mount();
+    const { player, listeners } = clipPlayer(12, 6);
+    handBack(tree, player);
+    land(player);
+
+    act(() => listeners.get('playToEnd')?.());
+    player.currentTime = 2;
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
     expect(player.pause).not.toHaveBeenCalled();
     act(() => tree.unmount());
   });

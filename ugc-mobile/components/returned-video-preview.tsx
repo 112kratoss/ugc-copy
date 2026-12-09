@@ -8,6 +8,7 @@ import { useMediaZoomTileKey, useMediaZoomVideoOffer } from '@/lib/media-zoom-vi
 import {
   getReturnedVideoRests, restReturnedVideos, restsHeldByReturnedVideo, returnedVideoPlaysOn, subscribeToReturnedVideoRests,
 } from '@/lib/returned-video-rest';
+import { RETURNED_LONG_CLIP_CHECK_MS, RETURNED_LONG_CLIP_PLAY_ON_SECONDS, returnedLongClipIsSpent } from '@/lib/returned-long-clip';
 import { usePreviewPlaybackAllowed } from '@/lib/use-preview-playback-allowed';
 import {
   acceptVideoReturn, claimReturnedVideoPlayer, getReturningVideoPlayer,
@@ -60,6 +61,24 @@ function setPlaying(player: VideoPlayer, playing: boolean) {
   }
 }
 
+/** Where a player's clock stands, or NaN for one already released. */
+function playerSeconds(player: VideoPlayer) {
+  try {
+    return player.currentTime;
+  } catch {
+    return Number.NaN;
+  }
+}
+
+/** A clip a feed streams only the head of: one it would not loop whole (lib/returned-long-clip.ts). */
+function isLongClip(player: VideoPlayer) {
+  try {
+    return player.duration > RETURNED_LONG_CLIP_PLAY_ON_SECONDS;
+  } catch {
+    return false;
+  }
+}
+
 function ReturnedVideoLayer({ player, tileKey, url, returning }: {
   player: VideoPlayer; tileKey: string; url: string; returning: boolean;
 }) {
@@ -69,7 +88,13 @@ function ReturnedVideoLayer({ player, tileKey, url, returning }: {
   const [restsHeld, setRestsHeld] = useState(rests);
   const restsNow = restsHeldByReturnedVideo(restsHeld, rests, returning);
   if (restsNow !== restsHeld) setRestsHeld(restsNow);
-  const playsOn = returnedVideoPlaysOn({ previewsAllowed, restsHeld: restsNow, rests });
+  // A long clip plays on for thirty seconds of itself at most, and never past
+  // its end: a short one loops out of the cache, a long one is still being
+  // fetched as it plays (lib/returned-long-clip.ts). Then it rests, as after a
+  // drag, on the frame it has reached.
+  const [spent, setSpent] = useState(false);
+  const [takenAtSeconds] = useState(() => playerSeconds(player));
+  const playsOn = returnedVideoPlaysOn({ previewsAllowed, restsHeld: restsNow, rests }) && !spent;
   const drawn = useRef(false);
   const release = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -90,6 +115,20 @@ function ReturnedVideoLayer({ player, tileKey, url, returning }: {
     if (returning || isVideoPlayerOnLoan(player)) return;
     setPlaying(player, playsOn);
   }, [player, playsOn, returning]);
+  useEffect(() => {
+    if (returning || !playsOn) return undefined;
+    const spend = () => {
+      if (!isVideoPlayerOnLoan(player) && isLongClip(player)) setSpent(true);
+    };
+    const ended = player.addListener('playToEnd', spend);
+    const timer = setInterval(() => {
+      if (returnedLongClipIsSpent({ takenAtSeconds, currentSeconds: playerSeconds(player) })) spend();
+    }, RETURNED_LONG_CLIP_CHECK_MS);
+    return () => {
+      ended.remove();
+      clearInterval(timer);
+    };
+  }, [player, playsOn, returning, takenAtSeconds]);
   // The app left, or on Android something came over the page (the shade, a
   // dialog, a Modal: `blur` is the activity's window losing the focus): the
   // clip rests, as the feeds' previews stop there

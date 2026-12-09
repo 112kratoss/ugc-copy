@@ -145,6 +145,24 @@ export function getShowcaseFeedStreamUrl(item: ShowcaseMediaItem): string | null
   return item.preview?.teaserUrl ?? item.teaserUrl ?? getShowcaseMediaRenditionUrl(item);
 }
 
+/**
+ * The file a reel closing into a feed tile may hand back to it, where the tile
+ * streams another: a long clip's tile streams its teaser, and the reel plays
+ * the whole rendition the teaser was cut from. The tile carries on with that
+ * player (lib/returned-long-clip.ts).
+ *
+ * Null where the tile streams the reel's own file, which it lends and takes
+ * back as it is; where the server left the tile a poster, so a feed streams
+ * nothing of that clip; and where the reel plays the source for want of a
+ * rendition, which a feed never streams.
+ */
+export function getShowcaseReturnStreamUrl(item: ShowcaseMediaItem): string | null {
+  const streamUrl = getShowcaseFeedStreamUrl(item);
+  const renditionUrl = getShowcaseMediaRenditionUrl(item);
+  if (!streamUrl || !renditionUrl || streamUrl === renditionUrl) return null;
+  return renditionUrl;
+}
+
 export function hasShowcaseVideoWithoutPreview(item: ShowcaseFeedItem) {
   return getShowcasePreviewMediaItems(item).some((mediaItem) =>
     mediaItem.mediaKind === 'video' && !getShowcaseMediaPreviewUrl(mediaItem)
