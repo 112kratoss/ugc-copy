@@ -34,11 +34,13 @@ import {
   reelNoteCardLayout,
   reelRailShapes,
   reelRailSlotHeight,
+  reelRailSlotShape,
   splitReelRail,
   type ReelChromeLayout,
   type ReelRailSlotShape,
 } from '../lib/reel-chrome-layout';
 import { reelCaptionBottom } from '../lib/reel-progress-view-model';
+import { getViewerActionSlots } from '../lib/viewer-actions';
 import { viewerTopBadgeTop } from '../lib/viewer-chrome';
 import { MEDIUM_WINDOW_MIN_WIDTH } from '../lib/window-class';
 
@@ -103,7 +105,7 @@ function ownerPost(): ImmersivePreviewItem {
   } as Partial<ImmersivePreviewItem>);
 }
 
-const GUEST_RAIL: ReelRailSlotShape[] = ['bare-count', 'bare-count', 'bare', 'round-labelled', 'round-labelled', 'bare'];
+const GUEST_RAIL: ReelRailSlotShape[] = ['bare-labelled', 'bare-labelled', 'bare', 'bare-labelled', 'round-labelled', 'bare'];
 /** The tallest rail that ships: four labelled buttons (Visibility, Recipe, Details, Remix). */
 const LINKED_CREATION_RAIL = reelRailShapes(linkedCreation());
 const OWNER_RAILS = [LINKED_CREATION_RAIL, reelRailShapes(unlinkedCreation()), reelRailShapes(ownerPost())];
@@ -212,11 +214,13 @@ describe('a phone turned sideways', () => {
   // phones) and never less than 48 at the bottom (`resolvedBottomInset`).
   it('splits the Pixel 9a\'s rail (Phase 0: cut off top and bottom) into two columns beside the picture', () => {
     const layout = reelChromeLayout({ width: 923, height: 411, topInset: 54, bottomInset: 48, aspectRatio: 9 / 16, rail: GUEST_RAIL });
-    expect(layout.rail).toMatchObject({ placement: 'outside', columns: 2, gap: 4 });
+    // At its full gaps since 2026-12-09: Details lost its disc and 8pt of height
+    // with it (the gaps were closed to 4 while it was a round button).
+    expect(layout.rail).toMatchObject({ placement: 'outside', columns: 2, gap: 12 });
     expect(layout.rail.left).toBeCloseTo(647.5);
     // The narrow picture's frame is widened to a phone's room for the caption.
     expect(923 - layout.frame.left - layout.frame.right).toBeCloseTo(REEL_CHROME_MIN_FRAME_WIDTH);
-    expect(layout.rail.bottom + tallest(GUEST_RAIL, 2, 4)).toBeLessThanOrEqual(411 - viewerTopBadgeTop(54));
+    expect(layout.rail.bottom + tallest(GUEST_RAIL, 2, 12)).toBeLessThanOrEqual(411 - viewerTopBadgeTop(54));
   });
 
   it('keeps a rail inside a wide picture under the counter\'s row, in three columns (review of #1007)', () => {
@@ -234,10 +238,11 @@ describe('a phone turned sideways', () => {
     expect(layout.rail.left!).toBeGreaterThanOrEqual(832 - layout.frame.right - REEL_COUNTER_SIDE_INSET);
   });
 
-  it('gives a 720p phone (800 × 360) three columns beside the reel\'s own shape and a caption of 300pt', () => {
+  it('gives a 720p phone (800 × 360) two closed-up columns beside the reel\'s own shape and a caption of 300pt', () => {
     const layout = reelChromeLayout({ width: 800, height: 360, topInset: 24, bottomInset: 48, aspectRatio: 9 / 16, rail: GUEST_RAIL });
-    expect(layout.rail).toMatchObject({ placement: 'outside', columns: 3, gap: 12 });
-    expect(layout.rail.bottom + tallest(GUEST_RAIL, 3, 12)).toBeLessThanOrEqual(360 - viewerTopBadgeTop(24));
+    // Three columns until 2026-12-09, when Details was still a round button.
+    expect(layout.rail).toMatchObject({ placement: 'outside', columns: 2, gap: 4 });
+    expect(layout.rail.bottom + tallest(GUEST_RAIL, 2, 4)).toBeLessThanOrEqual(360 - viewerTopBadgeTop(24));
     expect(800 - layout.caption.left - layout.caption.right).toBeGreaterThan(300);
   });
 
@@ -249,7 +254,8 @@ describe('a phone turned sideways', () => {
   });
 
   it('fits an owner\'s linked creation, four labelled buttons, beside the picture on a Pixel 9a', () => {
-    expect(LINKED_CREATION_RAIL).toEqual(['round-labelled', 'round-labelled', 'bare', 'round-labelled', 'round-labelled', 'bare']);
+    // Visibility, Recipe, Share, Details, Remix, the •••: one round button, the last word.
+    expect(LINKED_CREATION_RAIL).toEqual(['bare-labelled', 'bare-labelled', 'bare', 'bare-labelled', 'round-labelled', 'bare']);
     const layout = reelChromeLayout({ width: 923, height: 411, topInset: 54, bottomInset: 48, aspectRatio: 9 / 16, rail: LINKED_CREATION_RAIL });
     expect(layout.rail.placement).toBe('outside');
     expect(layout.rail.bottom + tallest(LINKED_CREATION_RAIL, layout.rail.columns, layout.rail.gap)).toBeLessThanOrEqual(411 - viewerTopBadgeTop(54));
@@ -281,11 +287,11 @@ describe('the rail\'s slots', () => {
   it('draws a guest\'s post as Save, Comment, Share, Details, Remix and the •••', () => {
     expect(reelRailShapes(post())).toEqual(GUEST_RAIL);
     // No details page, no Details button.
-    expect(reelRailShapes(post({ details: undefined }))).toEqual(['bare-count', 'bare-count', 'bare', 'round-labelled', 'bare']);
+    expect(reelRailShapes(post({ details: undefined }))).toEqual(['bare-labelled', 'bare-labelled', 'bare', 'round-labelled', 'bare']);
   });
 
   it('draws no Details beside the details panel, where the details already stand', () => {
-    expect(reelRailShapes(post(), { detailsPage: false })).toEqual(['bare-count', 'bare-count', 'bare', 'round-labelled', 'bare']);
+    expect(reelRailShapes(post(), { detailsPage: false })).toEqual(['bare-labelled', 'bare-labelled', 'bare', 'round-labelled', 'bare']);
     const size = { width: 870, height: 800, topInset: 24, bottomInset: 48, fontScale: 1 };
     expect(reelChromeLayoutFor(post(), size, { detailsPage: false }).rail.columns).toBe(1);
     // A phone is a phone, panel or no panel.
@@ -294,10 +300,10 @@ describe('the rail\'s slots', () => {
 
   it('counts a label at the system text size', () => {
     expect(reelRailSlotHeight('bare')).toBe(48);
-    expect(reelRailSlotHeight('bare-count')).toBe(66);
+    expect(reelRailSlotHeight('bare-labelled')).toBe(66);
     expect(reelRailSlotHeight('round-labelled')).toBe(74);
     expect(reelRailSlotHeight('round-labelled', 1.4)).toBe(54 + 5 + 21);
-    expect(reelRailSlotHeight('bare-count', Number.NaN)).toBe(66);
+    expect(reelRailSlotHeight('bare-labelled', Number.NaN)).toBe(66);
   });
 
   it('measures the buttons `RailActionButton` draws (review of #1007)', () => {
@@ -307,9 +313,30 @@ describe('the rail\'s slots', () => {
     expect(button).toContain(`height: bare ? ${REEL_RAIL_BARE_BUTTON_HEIGHT} : ${REEL_RAIL_ROUND_BUTTON_HEIGHT},`);
     expect(button).toContain(`gap: ${REEL_RAIL_LABEL_GAP},`);
     expect(button).toContain(`lineHeight: ${REEL_RAIL_LABEL_LINE_HEIGHT},`);
-    expect(button).toContain(`marginTop: bare ? -${REEL_RAIL_BARE_LABEL_PULL} : 0,`);
+    // The label's padding is room for its shadow and its margin takes it back, so neither is counted.
+    expect(button).toContain('padding: RAIL_LABEL_SHADOW_ROOM,');
+    expect(button).toContain('margin: -RAIL_LABEL_SHADOW_ROOM,');
+    expect(button).toContain(`marginTop: (bare ? -${REEL_RAIL_BARE_LABEL_PULL} : 0) - RAIL_LABEL_SHADOW_ROOM,`);
     expect(button).toContain(`minWidth: ${REEL_RAIL_BUTTON_MIN_WIDTH},`);
     expect(button).toContain(`maxWidth: ${REEL_RAIL_BUTTON_MAX_WIDTH},`);
+  });
+
+  it('counts as round exactly the slots the rail draws on coral: the primary one', () => {
+    // `RailActionButton` is bare unless `primary`, and the rail passes `primary`
+    // from the slot's tone (the create slot is always the primary one).
+    const chrome = readFileSync(path.join(__dirname, '..', 'components', 'reel-chrome.tsx'), 'utf8');
+    expect(chrome).toContain("primary={slot.tone === 'primary'}");
+    expect(chrome).toContain('const bare = !primary;');
+    const slots = [post(), linkedCreation(), unlinkedCreation(), ownerPost()].flatMap((item) => getViewerActionSlots(item));
+    expect(slots.some((slot) => slot.tone === 'primary')).toBe(true);
+    for (const slot of slots) {
+      expect(`${slot.id}: ${reelRailSlotShape(slot.id) === 'round-labelled'}`).toBe(`${slot.id}: ${slot.tone === 'primary'}`);
+    }
+    // A viewer's rail has one filled button, so it says which action is the main
+    // one. Only an owner's unposted creation has two: Publish and Remix.
+    const round = (item: ImmersivePreviewItem) => reelRailShapes(item).filter((shape) => shape === 'round-labelled').length;
+    expect([post(), linkedCreation(), ownerPost()].map(round)).toEqual([1, 1, 1]);
+    expect(round(unlinkedCreation())).toBe(2);
   });
 
   it('splits in reading order, the first column first', () => {

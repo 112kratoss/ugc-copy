@@ -110,10 +110,10 @@ export const REEL_PLATE_RAIL_GAP = 12;
  */
 export const REEL_TOP_BADGE_ROW_CLEARANCE = 32;
 
-// A rail button's drawing (`RailActionButton`): a bare icon in a 48pt square, a
-// round button of 54, and a 15pt label 5pt under either (pulled 2pt closer
-// under a bare icon). `reel-chrome-layout.test.ts` reads them back out of the
-// button, so the fit follows the button if it changes.
+// A rail button's drawing (`RailActionButton`): a bare icon in a 48pt square,
+// the one round button of 54, and a 15pt label 5pt under either (pulled 2pt
+// closer under a bare icon). `reel-chrome-layout.test.ts` reads them back out
+// of the button, so the fit follows the button if it changes.
 export const REEL_RAIL_BARE_BUTTON_HEIGHT = 48;
 export const REEL_RAIL_ROUND_BUTTON_HEIGHT = 54;
 export const REEL_RAIL_LABEL_GAP = 5;
@@ -122,18 +122,21 @@ export const REEL_RAIL_BARE_LABEL_PULL = 2;
 
 /**
  * How a rail slot is drawn: a bare icon (Share, the •••), a bare icon with a
- * count under it (Save, Comment), or a round button with a word (Details,
- * Remix, the owner's controls).
+ * count or a word under it (Save, Comment, Details, an owner's Visibility and
+ * Recipe), or the rail's one round button with its word (Remix or Recreate, an
+ * owner's Publish). Details and the owner's two were round too, on dark discs,
+ * until 2026-12-09.
  */
-export type ReelRailSlotShape = 'bare' | 'bare-count' | 'round-labelled';
+export type ReelRailSlotShape = 'bare' | 'bare-labelled' | 'round-labelled';
 
 const BARE_SLOTS: ReadonlySet<ViewerActionSlotId> = new Set(['share']);
-const COUNT_SLOTS: ReadonlySet<ViewerActionSlotId> = new Set(['save', 'comment']);
+/** The slots `getViewerActionSlots` gives the primary tone, which the rail draws on coral. */
+const ROUND_SLOTS: ReadonlySet<ViewerActionSlotId> = new Set(['create', 'publish']);
 
 export function reelRailSlotShape(id: ViewerActionSlotId): ReelRailSlotShape {
   if (BARE_SLOTS.has(id)) return 'bare';
-  if (COUNT_SLOTS.has(id)) return 'bare-count';
-  return 'round-labelled';
+  if (ROUND_SLOTS.has(id)) return 'round-labelled';
+  return 'bare-labelled';
 }
 
 /**
@@ -156,7 +159,7 @@ export function reelRailShapes(item: ImmersivePreviewItem, { detailsPage = true 
 export function reelRailSlotHeight(shape: ReelRailSlotShape, fontScale = 1): number {
   const label = REEL_RAIL_LABEL_LINE_HEIGHT * (Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1);
   if (shape === 'bare') return REEL_RAIL_BARE_BUTTON_HEIGHT;
-  if (shape === 'bare-count') return REEL_RAIL_BARE_BUTTON_HEIGHT + REEL_RAIL_LABEL_GAP + label - REEL_RAIL_BARE_LABEL_PULL;
+  if (shape === 'bare-labelled') return REEL_RAIL_BARE_BUTTON_HEIGHT + REEL_RAIL_LABEL_GAP + label - REEL_RAIL_BARE_LABEL_PULL;
   return REEL_RAIL_ROUND_BUTTON_HEIGHT + REEL_RAIL_LABEL_GAP + label;
 }
 

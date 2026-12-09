@@ -84,6 +84,27 @@ describe('S6 — the status bar over full-bleed media', () => {
     }
   });
 
+  // Where the system has no glass, Back and the sound control are bare white
+  // glyphs on this shade (lib/viewer-top-control-surface.ts). What a glyph is
+  // read against is its own halo, black at the generator's opacity, lying on
+  // the shaded picture: over a pure-white photo that has to clear body-text
+  // contrast at every row a control covers. (The shade alone does not: under
+  // the control row it has faded to 1.4:1 against white.)
+  it.each(insets)('keeps a bare Back and sound glyph readable on a white photo at inset %i', (inset) => {
+    const halo = Number(read('scripts/generate-reel-icons.mjs').match(/group\('rgba\(0,0,0,([\d.]+)\)'/)![1]);
+    const haloOver = (ground: string) => `#${[1, 3, 5]
+      .map((offset) => Math.round((1 - halo) * Number.parseInt(ground.slice(offset, offset + 2), 16)).toString(16).padStart(2, '0'))
+      .join('')}`;
+    const { stops } = viewerTopScrim(inset);
+    const top = viewerTopControlTop(inset);
+    for (let y = top; y <= top + VIEWER_TOP_CONTROL_SIZE; y += 1) {
+      expect(contrastRatio('#ffffff', haloOver(shadeOverWhite(scrimAlphaAt(stops, y))))).toBeGreaterThanOrEqual(MIN_BODY_CONTRAST);
+    }
+    // And the halo is what they are drawn in: the same wrapper the rail's glyphs take.
+    expect(viewer).toContain('<IconShadow><BackGlyph size={appTheme.icon.feature} color="#ffffff" /></IconShadow>');
+    expect(read('components/zoom-post-chrome.tsx')).toContain('<IconShadow><BackGlyph size={appTheme.icon.feature} color="#ffffff" /></IconShadow>');
+  });
+
   // Measured on a Pixel 9a, the old shade was a solid bar, a 54px straight
   // ramp and a kink: its steepest step lost 0.045 of opacity a point. An eased
   // fade that reaches past the control row stays under half of that everywhere.

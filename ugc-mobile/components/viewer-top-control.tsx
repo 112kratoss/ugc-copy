@@ -1,12 +1,13 @@
-import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { GlassView } from 'expo-glass-effect';
 import { useEffect, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, Animated, Platform, Pressable, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, Animated, Pressable, type ViewStyle } from 'react-native';
 
 import { useAnimatedState, useReducedMotion } from '@/lib/motion';
 import { useReelStageSides } from '@/lib/reel-stage-sides';
 import { appTheme } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
 import { viewerTopControlTop, VIEWER_TOP_CONTROL_SIZE } from '@/lib/viewer-chrome';
+import { viewerTopControlsHaveSurface } from '@/lib/viewer-top-control-surface';
 import { useViewerTopControlsShown } from '@/lib/viewer-top-controls';
 
 /**
@@ -25,7 +26,12 @@ type ViewerTopControlProps = {
   children: ReactNode;
 };
 
-/** The reel's Back and sound controls share one fixed, accessible glass surface. */
+/**
+ * The reel's Back and sound controls: one fixed, accessible 48pt target each.
+ * On glass where the system has it, as the navigation bar's own Back is there;
+ * bare on the reel's top shade everywhere else
+ * (`lib/viewer-top-control-surface.ts` says why).
+ */
 export function ViewerTopControl({ label, onPress, topInset, side, selected, children }: ViewerTopControlProps) {
   // The reel's scope is dark in both schemes. The glass has to be told: left on
   // 'auto' it follows the window, and a light-mode window would put light glass
@@ -37,9 +43,7 @@ export function ViewerTopControl({ label, onPress, topInset, side, selected, chi
   // Not seen under UIKit's zoom into the reel until the push has crossfaded,
   // nor once a close has begun (lib/viewer-top-controls.ts).
   const shown = useViewerTopControlsShown();
-  const [glassAvailable] = useState(() => (
-    Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlassEffectAPIAvailable()
-  ));
+  const [glassAvailable] = useState(viewerTopControlsHaveSurface);
   const [reduceTransparency, setReduceTransparency] = useState(false);
   // Glass is not faded with opacity: under an ancestor whose opacity changed it
   // never rendered its effect again (simulator, 2026-11-03). It materialises
@@ -124,7 +128,10 @@ export function ViewerTopControl({ label, onPress, topInset, side, selected, chi
         onPress={onPress}
         style={({ pressed }) => ({
           ...content,
-          backgroundColor: 'rgba(0,0,0,0.3)',
+          // Under Reduce Transparency the glass gives way to a dark disc, as the
+          // bar's own items do. With no glass to stand in for, no disc at all:
+          // the glyph's halo and the top shade carry it.
+          ...(glassAvailable ? { backgroundColor: 'rgba(0,0,0,0.3)' } : null),
           opacity: pressed ? appTheme.opacity.pressed : 1,
         })}
       >

@@ -35,8 +35,9 @@ describe('immersive viewer comment icon', () => {
   });
 
   it('keeps every bare rail glyph on the halo path', () => {
-    expect(source).toContain('iconShadow = true');
-    expect(source).toContain('bare && iconShadow ? <IconShadow>{icon}</IconShadow> : (renderReelIcon(icon, false) ?? icon)');
-    expect(source).not.toContain('iconShadow={false}');
+    // No switch to turn it off by any more: a button is bare unless it is the
+    // primary one, and a bare glyph is always drawn in its halo.
+    expect(source).toContain('const glyph = bare ? <IconShadow>{icon}</IconShadow> : (renderReelIcon(icon, false) ?? icon);');
+    expect(source).not.toContain('iconShadow');
   });
 });

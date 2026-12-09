@@ -26,9 +26,14 @@ import { describe, expect, it } from 'vitest';
  *
  * The halo is baked into the rasters, so it cannot be checked by rendering:
  * `scripts/generate-reel-icons.mjs` writes the PNGs and `IconShadow` draws the
- * same halo in SVG for the glyphs that have no raster (Back, the sound
- * control). Both are held here, because a change to one alone would ship a rail
- * whose icons disagree.
+ * same halo in SVG for a glyph that has no raster. Both are held here, because
+ * a change to one alone would ship a rail whose icons disagree.
+ *
+ * Since 2026-12-09 nothing on the rail but the primary button has a ground of
+ * its own (Details and an owner's Visibility and Recipe stood on dark discs
+ * until then), and where the system has no glass Back and the sound control
+ * stand bare on the top shade. So every glyph that is not ink on coral is held
+ * to the halo here, those four included.
  */
 const mobileRoot = path.resolve(__dirname, '..');
 const generator = readFileSync(path.join(mobileRoot, 'scripts/generate-reel-icons.mjs'), 'utf8');
@@ -77,20 +82,43 @@ describe('the reel glyphs read on pale media', () => {
     expect(generator).toContain(`group(color, fill, ${GLYPH_STROKE}, 0)`);
   });
 
-  it('keeps every white rail raster on the halo variant', () => {
-    const white = assetKeys.filter((key) => key.includes('|#ffffff|'));
-    expect(white.length).toBeGreaterThan(0);
-    for (const key of white) {
-      const [name, , , , , shadow] = key.split('|');
-      // A filled button draws its glyph on its own colour, so only the bare
-      // ones — which sit on the picture — are held here.
-      if (['FileText', 'Globe'].includes(name)) continue;
-      expect(shadow, `${name} is a bare white glyph and needs its halo`).toBe('true');
+  it('keeps every raster on the halo variant, but ink on the coral button', () => {
+    // The primary button is the one ground the rail has: its glyph is ink on
+    // coral and needs no edge. Everything else stands on the picture.
+    const INK = '#050505';
+    expect(assetKeys.some((key) => key.includes(`|${INK}|`))).toBe(true);
+    expect(assetKeys.filter((key) => !key.includes(`|${INK}|`)).length).toBeGreaterThan(8);
+    for (const key of assetKeys) {
+      const [name, , color, , , shadow] = key.split('|');
+      expect(shadow, `${name} in ${color}`).toBe(color === INK ? 'false' : 'true');
     }
   });
 
-  it('sends every bare rail glyph through IconShadow', () => {
-    // `iconShadow={false}` is how the comment bubble lost its halo entirely.
-    expect(chrome).not.toContain('iconShadow={false}');
+  it('has a halo raster for every glyph the rail and the top controls draw bare', () => {
+    // As the components ask for them: the size, the colour, no fill, the theme's stroke.
+    const feature = Number(readFileSync(path.join(mobileRoot, 'lib/theme.ts'), 'utf8').match(/\bfeature: (\d+),/)![1]);
+    const bare = [
+      // The rail (components/reel-chrome.tsx).
+      'Heart|30|#ffffff', 'MessageCircle|30|#ffffff', 'Share|28|#ffffff', 'Share2|28|#ffffff', 'Ellipsis|28|#ffffff',
+      'FileText|28|#ffffff', 'Globe|28|#ffffff', 'WandSparkles|28|#67d6a7', 'LockKeyhole|28|#f2b95e', 'Link2|28|#f2b95e',
+      // Back, in each platform's shape, and the sound control (app/viewer.tsx, components/zoom-post-chrome.tsx).
+      `ChevronLeft|${feature}|#ffffff`, `ArrowLeft|${feature}|#ffffff`, `Volume2|${feature}|#ffffff`, `VolumeX|${feature}|#ffffff`,
+    ];
+    for (const glyph of bare) expect(assetKeys).toContain(`${glyph}|none|${GLYPH_STROKE}|true`);
+    // The sizes the rail asks for, so a raster is what it gets.
+    expect(chrome).toContain('const RAIL_GLYPH_SIZE = 28;');
+    expect(chrome).toContain('<FileText size={RAIL_GLYPH_SIZE} color="#ffffff" />');
+    expect(chrome).toContain('<Globe size={RAIL_GLYPH_SIZE} color="#ffffff" />');
+    expect(chrome).toContain('<Wand2 size={RAIL_GLYPH_SIZE} color={theme.colors.success} />');
+    expect(chrome).toContain('<NotPublicMark size={RAIL_GLYPH_SIZE} color={theme.colors.warning} />');
+  });
+
+  it('sends every glyph that is not on the coral button through IconShadow', () => {
+    // `iconShadow={false}` is how the comment bubble lost its halo entirely,
+    // and `variant` is how Details came to stand on a disc with none.
+    expect(chrome).not.toContain('iconShadow');
+    expect(chrome).not.toMatch(/variant="(bare|round)"/);
+    expect(chrome).toContain('const bare = !primary;');
+    expect(chrome).toContain('const glyph = bare ? <IconShadow>{icon}</IconShadow> : (renderReelIcon(icon, false) ?? icon);');
   });
 });

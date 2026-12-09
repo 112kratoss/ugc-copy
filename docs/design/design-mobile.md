@@ -617,6 +617,8 @@ Rules:
   - Vertical paging between posts, with one video playing at a time.
   - A swipe left opens the post's details page; a sideways drag that starts on the progress bar scrubs instead.
 - **Right rail:** Save, Comment, Share, Details, and Remix or Recreate (coral).
+  - Every action is a bare white glyph on the picture, with a count or a word under it. Only the primary action is a button: its glyph in ink on a coral disc (Remix or Recreate, and Publish on an owner's unposted creation). Details and an owner's Visibility and Recipe stood on dark discs with a ring until 2026-12-09, when the owner found the eye going to the discs instead of the post.
+  - A glyph on the picture carries a dark halo, 1.2pt on every side, baked into its raster (`scripts/generate-reel-icons.mjs`, `lib/reel-icon-assets.ts`): 4.76:1 against the glyph over a white picture (`reel-glyph-contrast.test.ts`). A word or a count has a close, dense shadow in the same spirit, with room around it so iOS does not cut the shadow off in a box. Adding a glyph to the rail means adding its halo raster.
   - The post's views sit under Save and Comment, and are no button (`post-view-count.tsx` says where else they show).
   - Own posts add Publish and a visibility control.
   - Paid posts add Unlock.
@@ -639,6 +641,7 @@ Rules:
   - The creator and caption sit on a shade at the bottom.
   - Pictures and videos that don't fill the screen sit on plain black bands (`mediaColors.mediaGround`), as in a video player. The same black fills any contained picture or video elsewhere, such as reference tiles and creator-profile videos. Nothing is blurred: `media-blur-guard.test.ts` allows no `blurRadius`.
   - A top shade sits under the status bar.
+  - **Back and the sound control** (`components/viewer-top-control.tsx`, `lib/viewer-top-control-surface.ts`): 48pt targets at the top corners. Where the system has Liquid Glass (iOS 26 on) the reel's Back and Mute are the navigation bar's own items, on the system's glass (`lib/viewer-native-back.ts`), and the ones the app draws itself there (the loading shell's, those beside the details panel, the copies in the window a post grows in) match them: glass, or a dark disc under Reduce Transparency. Everywhere else (Android, iOS before 26) they are bare glyphs in the rail's halo on the top shade, with no disc (2026-12-09, for the same reason as the rail's). Over a white picture the halo on the shade keeps them past 4.5:1 (`hig-full-screen.test.ts`).
 - **Progress bar** (`components/reel-progress-bar.tsx`, rules in `lib/reel-progress-view-model.ts`): a video's thin coral line under the caption, on the unplayed `mediaColors.mediaTrack`.
   - It follows the clip. A sideways drag on it scrubs: the line thickens with a thumb, the time shows on a `mediaChip` above it, and the rail and caption step aside. A tap seeks; letting go plays on, or stays paused if the clip was.
   - A swipe up or down that starts on it still moves the reel.
