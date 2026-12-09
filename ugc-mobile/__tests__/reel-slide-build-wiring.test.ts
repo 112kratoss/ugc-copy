@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
  */
 const viewer = readFileSync('app/viewer.tsx', 'utf8');
 const detailsPage = readFileSync('components/post-details-page.tsx', 'utf8');
+const zoomSource = readFileSync('components/media-zoom.tsx', 'utf8');
 
 describe('the reel builds a slide entering its window in steps', () => {
   it('tells each slide how much of it is built, the slide in view always whole', () => {
@@ -24,9 +25,19 @@ describe('the reel builds a slide entering its window in steps', () => {
   // the neighbours landed in the opened video's first second.
   it('draws the neighbours whole until the reel has opened, and records what it drew; iOS records nothing', () => {
     expect(viewer).toContain(
-      'const builds = slidesStaged\n    ? reelSlideBuildsDrawn({ builds: slideBuilds, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened })\n    : slideBuilds;',
+      'const builds = slidesStaged\n    ? reelSlideBuildsDrawn({ builds: slideBuilds, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened, underPlayingClip })\n    : slideBuilds;',
     );
-    expect(viewer).toMatch(/useEffect\(\(\) => \{\s+if \(!slidesStaged\) return;\s+setSlideBuilds\(\(current\) => reelSlideBuildsDrawn\(\{ builds: current, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom\.opened \}\)\);\s+\}, \[activeItemId, slideNeighbourIds, slidesStaged, zoom\.opened\]\);/);
+    expect(viewer).toMatch(/useEffect\(\(\) => \{\s+if \(!slidesStaged\) return;\s+setSlideBuilds\(\(current\) => reelSlideBuildsDrawn\(\{ builds: current, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom\.opened, underPlayingClip \}\)\);\s+\}, \[activeItemId, slideNeighbourIds, slidesStaged, underPlayingClip, zoom\.opened\]\);/);
+  });
+
+  // S24, 2026-12-09: a zoom that landed on a clip its tile was already playing built both neighbours
+  // under it (some 320 views, frames of 17 and 65 ms) and the clip stood still for 80 ms as it arrived.
+  it('leaves the neighbours shells under a clip that plays through the landing, by the rule its own slide plays it by', () => {
+    expect(viewer).toContain('const underPlayingClip = mediaZoomLentVideoFor(zoom.lentVideo, activeMedia.playbackUrl) !== null;');
+    expect(zoomSource).toContain('return mediaZoomLentVideoFor(useContext(MediaZoomLentVideoContext), url);');
+    // A shell still reports its layout: the zoom uncovers the reel once its neighbours are drawn.
+    expect(viewer.match(/onLayoutAsNeighbour=\{index === activeIndex \? undefined : zoom\.reportNeighbourDrawn\}/g)).toHaveLength(2);
+    expect(viewer.match(/<View collapsable=\{false\} onLayout=\{onLayoutAsNeighbour\}/g)).toHaveLength(2);
   });
 
   // Review of #979: steps landed in a close's shrink and under a screen pushed over the reel.

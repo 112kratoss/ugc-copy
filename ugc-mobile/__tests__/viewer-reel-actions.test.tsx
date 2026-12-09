@@ -189,6 +189,7 @@ vi.mock('@/components/media-zoom', () => ({
   MediaZoomCarriedPicture: nothing,
   MediaZoomChrome: passThrough,
   MediaZoomStage: passThrough,
+  mediaZoomLentVideoFor: () => null,
   peekOpeningPost: () => null,
   peekOpeningPreview: () => null,
   useMediaZoomLanded: () => true,

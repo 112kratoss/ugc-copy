@@ -22,7 +22,7 @@ import { parseAppleZoomSourceId } from '@/lib/apple-zoom';
 import type { SideInsets } from '@/lib/app-shell-layout';
 import { createReelTouches } from '@/lib/reel-touches';
 import { popToRemixCreator, remixCreatorBelowReel, removeRemixCreator, type RemixStackState } from '@/lib/remix-creator-under-reel';
-import { MediaZoomCarriedPicture, MediaZoomChrome, MediaZoomStage, peekOpeningPost, peekOpeningPreview, useMediaZoomLanded, useMediaZoomLentVideo, useMediaZoomOpened, useMediaZoomPaintReport, useMediaZoomReclaims, useMediaZoomStage, useMediaZoomUncovering, type MediaZoomLentVideo } from '@/components/media-zoom';
+import { MediaZoomCarriedPicture, MediaZoomChrome, MediaZoomStage, mediaZoomLentVideoFor, peekOpeningPost, peekOpeningPreview, useMediaZoomLanded, useMediaZoomLentVideo, useMediaZoomOpened, useMediaZoomPaintReport, useMediaZoomReclaims, useMediaZoomStage, useMediaZoomUncovering, type MediaZoomLentVideo } from '@/components/media-zoom';
 import { closesPictureAlone, IOS_BACK_FLIES_PICTURE, mediaItemAspectRatio, mediaRectInScreen, showcaseMediaZoomPreview, showcaseViewerMediaPicture, zoomCloseItemId, type ZoomPreview } from '@/lib/media-zoom-transition';
 import { useMediaSource } from '@/lib/use-media-source';
 import { useVideoLoadDeadline } from '@/lib/use-video-load-deadline';
@@ -1024,13 +1024,18 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // What the slides draw: the one in view whole and, until a tile's zoom has
   // uncovered the reel, its neighbours whole too, built under the landed
   // picture as they always were. Recorded, so a slide keeps what it drew.
+  // Under a clip the tile was already playing nothing is built unseen (it
+  // plays on in the landed picture, and stood still for 80 ms on the S24 while
+  // the neighbours were built): those neighbours land as shells and are built
+  // by the steps at rest below, once the reel has opened.
+  const underPlayingClip = mediaZoomLentVideoFor(zoom.lentVideo, activeMedia.playbackUrl) !== null;
   const builds = slidesStaged
-    ? reelSlideBuildsDrawn({ builds: slideBuilds, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened })
+    ? reelSlideBuildsDrawn({ builds: slideBuilds, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened, underPlayingClip })
     : slideBuilds;
   useEffect(() => {
     if (!slidesStaged) return;
-    setSlideBuilds((current) => reelSlideBuildsDrawn({ builds: current, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened }));
-  }, [activeItemId, slideNeighbourIds, slidesStaged, zoom.opened]);
+    setSlideBuilds((current) => reelSlideBuildsDrawn({ builds: current, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened, underPlayingClip }));
+  }, [activeItemId, slideNeighbourIds, slidesStaged, underPlayingClip, zoom.opened]);
   // Whether the reel and its sideways lists are still (lib/reel-slide-build.ts):
   // a finger on the reel or on a slide's pages or a page of notes, and their
   // momentum (a snap after the let-go, Back from Details) each hold the steps.

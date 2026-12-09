@@ -1030,8 +1030,12 @@ const MediaZoomCarriedContext = createContext<MediaZoomCarried | null>(null);
  * the lent player for one of the slide's own, and the clip started over.
  */
 export function useMediaZoomLentVideo(url: string) {
-  const lent = useContext(MediaZoomLentVideoContext);
-  if (!lent) return null;
+  return mediaZoomLentVideoFor(useContext(MediaZoomLentVideoContext), url);
+}
+
+/** The same rule for a caller that holds the stage itself: the reel, which builds less under a clip that plays as it lands. */
+export function mediaZoomLentVideoFor(lent: MediaZoomLentVideo | null, url: string | null | undefined) {
+  if (!lent || !url) return null;
   return lent.video.url === url || signedMediaIdentity(lent.video.url) === signedMediaIdentity(url) ? lent : null;
 }
 
