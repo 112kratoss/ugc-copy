@@ -60,9 +60,10 @@ import {
   reduceShowcaseActivation,
   type OpenedPostTap,
   type ShowcaseActivationEvent,
+  type ShowcaseOpenedOnScreen,
   type ShowcaseVideoPlacementOf,
 } from '@/lib/showcase-feed-activation';
-import { videoTilePlacement, type VideoTilePlacement } from '@/lib/showcase-video-placement';
+import { listCellOnScreen, videoTilePlacement, type VideoTilePlacement } from '@/lib/showcase-video-placement';
 import {
   createShowcaseFeedViewerQueryKey,
   createShowcasePostQueryKey,
@@ -194,9 +195,10 @@ function runShowcaseActivation(
   event: ShowcaseActivationEvent,
   setActiveVideoIds: (ids: string[]) => void,
   placementOf: ShowcaseVideoPlacementOf,
+  openedOnScreen: ShowcaseOpenedOnScreen,
 ) {
   const previous = refs.activation.current;
-  const next = reduceShowcaseActivation(previous, event, SHOWCASE_PLAYBACK_ALLOWANCE, undefined, placementOf);
+  const next = reduceShowcaseActivation(previous, event, SHOWCASE_PLAYBACK_ALLOWANCE, undefined, placementOf, openedOnScreen);
   refs.activation.current = next;
 
   if (refs.settleTimer.current) {
@@ -207,7 +209,7 @@ function runShowcaseActivation(
   // in `settling` forever, so arm a confirm timer whenever we enter it.
   if (next.scroll === 'settling') {
     refs.settleTimer.current = setTimeout(
-      () => runShowcaseActivation(refs, { type: 'settleTimeout' }, setActiveVideoIds, placementOf),
+      () => runShowcaseActivation(refs, { type: 'settleTimeout' }, setActiveVideoIds, placementOf, openedOnScreen),
       SHOWCASE_SETTLE_CONFIRM_MS
     );
   }
@@ -456,6 +458,9 @@ export default function ShowcaseScreen() {
       event,
       (activeIds) => activationStore.publish({ activeIds }),
       (item) => measureShowcaseVideoTile(feedRef.current, viewableIndexRef.current.get(item.id), item.id, tileRoomRef.current),
+      // The tile opened lets its slot go once the grid has left it behind with
+      // no drag: the tab pressed again, the status bar tapped, a refresh.
+      (itemId) => listCellOnScreen(feedRef.current, (card) => card.item.id === itemId),
     );
   }, [activationStore]);
   // The tile the reader opened takes the playing slot once its reel has the

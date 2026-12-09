@@ -328,6 +328,36 @@ describe('Home feed playback', () => {
       disconnect();
     });
 
+    it('lets the slot go once the opened card has left the screen with no drag', () => {
+      const { store, controller, disconnect } = restingOnB();
+      disconnect();
+      // The screen says where the card is. The Home tab pressed again takes
+      // the list to the top with no drag, and the card opened further down is
+      // off screen: it held the slot there, and no clip played at the top.
+      let onScreen: boolean | null = true;
+      const disconnectScreen = controller.connect({ openedOnScreen: () => onScreen });
+      openUnderReel(controller, 'c');
+      controller.dispatch(see('a'));
+      expect(store.snapshot().activeIds).toEqual(['c']);
+
+      onScreen = false;
+      controller.dispatch(see('a'));
+      expect(store.snapshot().activeIds).toEqual(['a']);
+      disconnectScreen();
+    });
+
+    it('asks a screen nothing once it has disconnected', () => {
+      const { store, controller, disconnect } = restingOnB();
+      disconnect();
+      const openedOnScreen = vi.fn(() => false);
+      controller.connect({ openedOnScreen })();
+      controller.connect();
+      openUnderReel(controller, 'c');
+      controller.dispatch(see('a'));
+      expect(openedOnScreen).not.toHaveBeenCalled();
+      expect(store.snapshot().activeIds).toEqual(['c']);
+    });
+
     it('builds a player for an opened card that had none, within the budget', () => {
       const { store, controller, disconnect, publishes, settle } = restingOnB();
       openUnderReel(controller, 'e');

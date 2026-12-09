@@ -61,10 +61,11 @@ export function isShowcaseCoverVideoStreaming(item: ShowcaseFeedItem, active: bo
  * placed as the feed orders it, so with none measured this is the rule above.
  *
  * `openedId` is the video whose post the reader opened from its tile and has
- * not scrolled away from since (`opened`, lib/showcase-feed-activation.ts). It
- * is offered its surface's slot before any other, in the report or not, cut
- * off or whole: the reel closes into that tile, and it is the one the reader
- * is looking at when the grid is back.
+ * not scrolled away from since (`opened`, lib/showcase-feed-activation.ts,
+ * which lets it go at a drag or once the tile is off screen). It is offered
+ * its surface's slot before any other, in the report or not, cut off or
+ * whole: the reel closes into that tile, and it is the one the reader is
+ * looking at when the grid is back.
  *
  * Each surface spends its own allowance (`VideoPlaybackAllowance`), which is
  * what lets Home's shelf and its feed play at the same time instead of one

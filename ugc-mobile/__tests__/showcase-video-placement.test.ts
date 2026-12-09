@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  listCellOnScreen,
   orderVideoTilesByPlacement,
   VIDEO_TILE_FULL_VISIBLE,
   VIDEO_TILE_HOLD_VISIBLE,
@@ -90,5 +91,59 @@ describe('orderVideoTilesByPlacement', () => {
   it('orders the cut-off clips by how much of each is in view, an unmeasured one last', () => {
     expect(orderVideoTilesByPlacement(['a', 'unmeasured', 'b'], [], places({ a: cut(0.6), b: cut(0.8) })))
       .toEqual(['b', 'a', 'unmeasured']);
+  });
+});
+
+describe('listCellOnScreen', () => {
+  interface Card { item: { id: string } }
+  /** A list of 400-point cells under a 300-point header, in an 800-point window. */
+  function list(offset: number, overrides: Partial<Parameters<typeof listCellOnScreen<Card>>[0]> = {}) {
+    const data: Card[] = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ item: { id } }));
+    return {
+      props: { data },
+      getLayout: (index: number) => (index < data.length ? { y: index * 400, height: 400 } : undefined),
+      getFirstItemOffset: () => 300,
+      getAbsoluteLastScrollOffset: () => offset,
+      getWindowSize: () => ({ height: 800 }),
+      ...overrides,
+    };
+  }
+  const card = (id: string) => (entry: Card) => entry.item.id === id;
+
+  it('says a cell is on screen while any part of it is in the window', () => {
+    // 'c' spans 1100 to 1500 of the content.
+    expect(listCellOnScreen(list(900), card('c'))).toBe(true);
+    // Its last point under the window's top, and its first above the window's foot.
+    expect(listCellOnScreen(list(1499), card('c'))).toBe(true);
+    expect(listCellOnScreen(list(301), card('c'))).toBe(true);
+  });
+
+  it('says a cell is off screen once the window is past it, either way', () => {
+    expect(listCellOnScreen(list(1500), card('c'))).toBe(false);
+    expect(listCellOnScreen(list(300), card('c'))).toBe(false);
+    // The list taken to the top from deep in the feed.
+    expect(listCellOnScreen(list(0), card('f'))).toBe(false);
+  });
+
+  it('counts a cell from the first cell\'s place, under the header', () => {
+    // 'a' spans 300 to 700: at the top it is in the window, header and all.
+    expect(listCellOnScreen(list(0), card('a'))).toBe(true);
+    expect(listCellOnScreen(list(700), card('a'))).toBe(false);
+  });
+
+  it('says nothing of what it cannot measure', () => {
+    expect(listCellOnScreen(null, card('c'))).toBeNull();
+    expect(listCellOnScreen(list(0, { props: { data: null } }), card('c'))).toBeNull();
+    // No such card in the list: the screen lets that slot go by itself.
+    expect(listCellOnScreen(list(0), card('gone'))).toBeNull();
+    expect(listCellOnScreen(list(0, { getLayout: () => ({ y: 800, height: 0 }) }), card('c'))).toBeNull();
+    // A FlashList before its first layout has no cell, and throws when asked for its window.
+    const notLaidOut = list(0, {
+      getLayout: () => undefined,
+      getWindowSize: () => { throw new Error('LayoutManager is not initialized'); },
+    });
+    expect(listCellOnScreen(notLaidOut, card('c'))).toBeNull();
+    // A list with no window yet, or one out of layout.
+    expect(listCellOnScreen(list(0, { getWindowSize: () => ({ height: 0 }) }), card('c'))).toBeNull();
   });
 });

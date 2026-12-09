@@ -56,6 +56,7 @@ import { takeOffHomeShelf } from '@/lib/home-shelf-cache';
 import { homeShelfGuestReturnTo, isHomeShelfInView, readHomeShelfItems } from '@/lib/home-shelf-view-model';
 import { createHomeFeedPlaybackController } from '@/lib/home-feed-playback';
 import { openedEventAtBlur, openedPostTap, type OpenedPostTap } from '@/lib/showcase-feed-activation';
+import { listCellOnScreen } from '@/lib/showcase-video-placement';
 import { feedMediaMaxHeight, homeColumnPlace, homeFeedColumn, homePanes } from '@/lib/readable-column';
 import { homeCommentsPlace, homeFeedSnapshot, homeThreadPostLeftFeed, type HomeFeedSnapshot } from '@/lib/home-comments-pane';
 import { useTabSelected } from '@/lib/use-tab-selected';
@@ -268,7 +269,12 @@ export function HomeDashboard() {
   const [activationStore] = useState(() => createFeedVideoActivationStore());
   const [playbackController] = useState(() => createHomeFeedPlaybackController(activationStore));
   const foreground = useAppForeground();
-  useEffect(() => playbackController.connect(), [playbackController]);
+  // Connected with how to tell whether the card a reel opened from is still
+  // on screen: off it with no drag (the tab pressed again, the status bar
+  // tapped), the card lets the playing slot go (lib/showcase-feed-activation.ts).
+  useEffect(() => playbackController.connect({
+    openedOnScreen: (itemId) => listCellOnScreen(feedRef.current, (card) => card.item.id === itemId),
+  }), [playbackController]);
   // Autoplay previews (Settings → Playback): on mobile data under Wi-Fi only
   // the feed prepares no neighbour and hands the playing slot over only at rest.
   const autoplayPolicy = useAutoplayPolicy();

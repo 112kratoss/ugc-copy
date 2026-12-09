@@ -53,6 +53,44 @@ export function videoTilePlacement(
   };
 }
 
+/** What is read of a list to place one of its cells in its window. FlashList's own handle has all of it. */
+export interface CellWindowList<Card> {
+  props: { data?: ReadonlyArray<Card> | null };
+  getLayout(index: number): { y: number; height: number } | undefined;
+  getFirstItemOffset(): number;
+  getAbsoluteLastScrollOffset(): number;
+  getWindowSize(): { height: number };
+}
+
+/**
+ * Whether the cell of the card `isCard` picks out has any part in the list's
+ * window, as the list stands when it is asked. The whole window, with what is
+ * drawn over it: this is for telling a tile that has gone from one the reader
+ * may still be looking at, and a part under the dock is not gone.
+ *
+ * Null where that cannot be said: no list, no such card in its data, a cell
+ * not laid out, or a window without a height.
+ */
+export function listCellOnScreen<Card>(
+  list: CellWindowList<Card> | null | undefined,
+  isCard: (card: Card) => boolean,
+): boolean | null {
+  const data = list?.props.data;
+  if (!list || !data) return null;
+  const index = data.findIndex(isCard);
+  if (index === -1) return null;
+  // The cell first: a FlashList not laid out yet has none, and throws when
+  // asked for its window.
+  const cell = list.getLayout(index);
+  if (!cell || !(cell.height > 0)) return null;
+  const windowHeight = list.getWindowSize().height;
+  if (!(windowHeight > 0)) return null;
+  // A cell's place is counted from the first cell's, under the header.
+  const top = list.getFirstItemOffset() + cell.y;
+  const offset = list.getAbsoluteLastScrollOffset();
+  return top + cell.height > offset && top < offset + windowHeight;
+}
+
 /**
  * The order the playing slots are offered in. `ids` are the viewable videos in
  * feed order and `heldIds` the ones playing now:

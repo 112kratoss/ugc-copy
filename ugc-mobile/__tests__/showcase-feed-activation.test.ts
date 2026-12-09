@@ -326,6 +326,56 @@ describe('reduceShowcaseActivation', () => {
       expect(state.activeIds).toEqual(['whole']);
     });
 
+    it('lets the slot go once the opened tile has left the screen with no drag', () => {
+      // The tab pressed again, or the status bar tapped: the list goes to the
+      // top with no drag, and the tile opened further down kept the slot
+      // there, off screen, with no clip playing at the top.
+      let onScreen: boolean | null = true;
+      const reduce = (state: ShowcaseActivationState, event: ShowcaseActivationEvent) => (
+        reduceShowcaseActivation(state, event, feedOnly(1), undefined, undefined, () => onScreen)
+      );
+      let state = reduce(INITIAL_SHOWCASE_ACTIVATION_STATE, sawVideos([item('playing'), item('tapped')]));
+      state = reduce(state, { type: 'opened', item: item('tapped') });
+
+      // On screen, or under a screen that cannot say: the tile keeps its slot.
+      expect(reduce(state, sawVideos([item('top')])).activeIds).toEqual(['tapped']);
+      onScreen = null;
+      expect(reduce(state, sawVideos([item('top')])).activeIds).toEqual(['tapped']);
+
+      onScreen = false;
+      state = reduce(state, sawVideos([item('top')]));
+      expect(state.openedId).toBeNull();
+      expect(state.activeIds).toEqual(['top']);
+    });
+
+    it('lets go of a tile off screen only at an election, which hands the slot on', () => {
+      const openedOnScreen = vi.fn((_id: string) => false as boolean | null);
+      const reduce = (state: ShowcaseActivationState, event: ShowcaseActivationEvent) => (
+        reduceShowcaseActivation(state, event, feedOnly(1), undefined, undefined, openedOnScreen)
+      );
+      let state = reduce(INITIAL_SHOWCASE_ACTIVATION_STATE, sawVideos([item('playing'), item('tapped')]));
+      // No tile is held: nothing to ask.
+      state = reduce(state, { type: 'momentumEnd' });
+      expect(openedOnScreen).not.toHaveBeenCalled();
+
+      openedOnScreen.mockReturnValue(true);
+      state = reduce(state, { type: 'opened', item: item('tapped') });
+      expect(openedOnScreen).toHaveBeenLastCalledWith('tapped');
+
+      // A change of policy and the start of a coast elect nothing: a hold let
+      // go there would leave the slot with a tile nobody can see.
+      openedOnScreen.mockReturnValue(false);
+      state = reduce(state, { type: 'policyChanged', electOnlyAtRest: true, preparedLimit: 0 });
+      state = reduce(state, { type: 'momentumBegin' });
+      state = reduce(state, sawVideos([item('top')]));
+      expect(state.openedId).toBe('tapped');
+      expect(state.activeIds).toEqual(['tapped']);
+
+      state = reduce(state, { type: 'momentumEnd' });
+      expect(state.openedId).toBeNull();
+      expect(state.activeIds).toEqual(['top']);
+    });
+
     it('lets the slot go when the opened post has left the feed', () => {
       const opened = run([sawVideos([item('playing')]), { type: 'opened', item: item('hidden-from-the-reel') }]);
 
