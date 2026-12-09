@@ -373,9 +373,15 @@ function dropReturn(pending: VideoReturn) {
   if (!pending.claimed) {
     loans.delete(pending.player);
     releaseSoon(pending.player);
-  } else if (loans.get(pending.player)?.stage === 'returning') {
-    // Its tile never let go of it: the player is the tile's again.
-    loans.delete(pending.player);
+  } else {
+    const loan = loans.get(pending.player);
+    if (loan?.stage === 'returning') {
+      // Its tile never let go of it: the player is the tile's again. A failure
+      // while the reel had it is the tile's to show now, and the tile tells one
+      // only when it is given the player back (components/feed-video-preview.tsx).
+      loans.delete(pending.player);
+      if (isVideoPlayerUnusable(pending.player)) loan.giveBack?.();
+    }
   }
   notifyReturnListeners();
 }

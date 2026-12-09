@@ -566,7 +566,7 @@ function adoptedPlayerTileStillHolds() {
 
 describe('a player handed back to the tile that lent it, before that tile let go of it', () => {
   it('stays the tile’s: the return ends at once when the reel has gone, and releases nothing', () => {
-    const { player } = adoptedPlayerTileStillHolds();
+    const { player, giveBack } = adoptedPlayerTileStillHolds();
     expect(handBackVideoPlayer(player, TILE, STREAM)).toBe(true);
     expect(isVideoReturnPending(TILE, STREAM)).toBe(true);
     // No other tile takes it: it never left this one.
@@ -582,8 +582,24 @@ describe('a player handed back to the tile that lent it, before that tile let go
     vi.advanceTimersByTime(VIDEO_RETURN_TIMEOUT_MS * 2);
     expect(player.pause).not.toHaveBeenCalled();
     expect(player.release).not.toHaveBeenCalled();
+    // Never given back: the tile's view keeps drawing it as it was.
+    expect(giveBack).not.toHaveBeenCalled();
     // The tile's own again: it pauses and releases it itself when it unmounts.
     expect(lenderUnmounting(player)).toBe(false);
+  });
+
+  it('is given back once the reel has gone if it failed meanwhile, so the tile tells the failure', () => {
+    const { player, giveBack } = adoptedPlayerTileStillHolds();
+    handBackVideoPlayer(player, TILE, STREAM);
+    // The stream drops while the reel closes: the tile keeps the cause until the loan ends.
+    markVideoPlayerFailed(player, 'network');
+    expect(giveBack).not.toHaveBeenCalled();
+
+    endVideoReturn(player);
+
+    expect(giveBack).toHaveBeenCalledTimes(1);
+    expect(isVideoPlayerOnLoan(player)).toBe(false);
+    expect(player.release).not.toHaveBeenCalled();
   });
 
   it('is never released when a reel opened during the close hands back its own player', () => {
