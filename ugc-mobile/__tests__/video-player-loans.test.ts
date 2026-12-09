@@ -571,6 +571,9 @@ describe('a player handed back to the tile that lent it, before that tile let go
     expect(isVideoReturnPending(TILE, STREAM)).toBe(true);
     // No other tile takes it: it never left this one.
     expect(claimReturnedVideoPlayer(TILE, STREAM)).toBeNull();
+    // Still the reel's while it is up: the tile leaves its progress reports
+    // alone (components/feed-video-preview.tsx).
+    expect(isVideoPlayerOnLoan(player)).toBe(true);
 
     endVideoReturn(player);
 
@@ -652,6 +655,60 @@ describe('a player handed back to the tile that lent it, before that tile let go
     vi.advanceTimersByTime(RELEASED_LOAN_GRACE_MS);
     expect(player.release).toHaveBeenCalledTimes(1);
     expect(giveBack).not.toHaveBeenCalled();
+  });
+
+  it('is not the tile’s to release if its view goes while the reel is still up', () => {
+    const { player } = adoptedPlayerTileStillHolds();
+    handBackVideoPlayer(player, TILE, STREAM);
+    // The finger still holds the reel; the tile's view goes (its election moved, say).
+    expect(lenderUnmounting(player)).toBe(true);
+
+    // Let go of: the reel plays on with it.
+    expect(reclaimVideoPlayer(player)).toBe(true);
+    vi.advanceTimersByTime(VIDEO_RETURN_TIMEOUT_MS * 2);
+    expect(player.pause).not.toHaveBeenCalled();
+    expect(player.release).not.toHaveBeenCalled();
+    releaseAdoptedVideoPlayer(player);
+    vi.advanceTimersByTime(RELEASED_LOAN_GRACE_MS);
+    expect(player.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for the tile’s next view once its view has gone, as any hand-back does', () => {
+    const { player } = adoptedPlayerTileStillHolds();
+    handBackVideoPlayer(player, TILE, STREAM);
+    lenderUnmounting(player);
+
+    expect(claimReturnedVideoPlayer(TILE, STREAM)).toBe(player);
+    reportReturnedVideoDrawn(player);
+    endVideoReturn(player);
+    expect(isVideoReturnPending(TILE, STREAM)).toBe(false);
+    vi.advanceTimersByTime(VIDEO_RETURN_TIMEOUT_MS * 2);
+    expect(player.release).not.toHaveBeenCalled();
+  });
+
+  it('is released once the reel has gone when the tile’s view went and none took it', () => {
+    const { player } = adoptedPlayerTileStillHolds();
+    handBackVideoPlayer(player, TILE, STREAM);
+    lenderUnmounting(player);
+
+    endVideoReturn(player);
+    vi.advanceTimersByTime(VIDEO_RETURN_TIMEOUT_MS + RELEASED_LOAN_GRACE_MS);
+    expect(player.release).toHaveBeenCalledTimes(1);
+    expect(isVideoPlayerOnLoan(player)).toBe(false);
+  });
+
+  it('stays the tile’s when a dismissal let go of is followed by Back before the tile’s view has gone', () => {
+    const { player } = adoptedPlayerTileStillHolds();
+    handBackVideoPlayer(player, TILE, STREAM);
+    reclaimVideoPlayer(player);
+
+    expect(handBackVideoPlayer(player, TILE, STREAM, true)).toBe(true);
+    // The view that never let go still has it: nothing new takes it up.
+    expect(claimReturnedVideoPlayer(TILE, STREAM)).toBeNull();
+    endVideoReturn(player);
+    vi.advanceTimersByTime(VIDEO_RETURN_STILL_MS + VIDEO_RETURN_TIMEOUT_MS * 2);
+    expect(player.release).not.toHaveBeenCalled();
+    expect(isVideoPlayerOnLoan(player)).toBe(false);
   });
 });
 

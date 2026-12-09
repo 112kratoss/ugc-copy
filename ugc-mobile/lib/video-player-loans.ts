@@ -80,7 +80,10 @@ export const VIDEO_RETURN_TIMEOUT_MS = 2000;
 export const VIDEO_RETURN_STILL_MS = 250;
 
 interface Loan {
-  /** `returning`: handed back to the tile, which has not taken it yet. */
+  /**
+   * `returning`: handed back to the tile, which has not taken it yet, or which
+   * never let go of it and the reel that handed it back is still up.
+   */
   stage: 'lent' | 'adopted' | 'returning';
   /** The tile that lent it is still mounted, and takes it back when the loan ends. */
   lenderMounted: boolean;
@@ -232,12 +235,23 @@ export function isVideoPlayerOnLoan(player: VideoPlayer) {
 /**
  * The lending tile is unmounting. True when its player is out on loan, in which
  * case the tile must neither pause nor release it: it is no longer the tile's.
+ *
+ * That includes a player handed back to a tile that never let go of it
+ * (`handBackVideoPlayer`) while the reel that handed it back is still up: the
+ * reel is drawing it, and takes it back should the dismissal be let go of. The
+ * hand-back then waits on the tile as any other does, for its next view to
+ * take the player up, or ends in a release once the reel has gone.
  */
 export function lenderUnmounting(player: VideoPlayer): boolean {
   const loan = loans.get(player);
   if (!loan) return false;
   loan.lenderMounted = false;
   loan.giveBack = null;
+  const pending = pendingReturn;
+  if (loan.stage === 'returning' && pending?.player === player && pending.claimed) {
+    pending.claimed = false;
+    pending.drawn = false;
+  }
   return true;
 }
 
@@ -359,6 +373,9 @@ function dropReturn(pending: VideoReturn) {
   if (!pending.claimed) {
     loans.delete(pending.player);
     releaseSoon(pending.player);
+  } else if (loans.get(pending.player)?.stage === 'returning') {
+    // Its tile never let go of it: the player is the tile's again.
+    loans.delete(pending.player);
   }
   notifyReturnListeners();
 }
@@ -376,10 +393,13 @@ function dropReturn(pending: VideoReturn) {
  * that tile drawing the player until the push has landed (`holdVideoLoan`),
  * and a dismissal begun before then hands it back to a tile still holding it.
  * That tile takes up no return — it has the player already — so the return is
- * claimed and drawn from the start, and the loan is over. Left waiting for a
- * claim that could never come, the return ended in a release under the tile
- * still playing the clip, which threw at its next play() and took the Explore
- * screen down (the owner's iPhone, 2026-12-09).
+ * claimed and drawn from the start. Left waiting for a claim that could never
+ * come, the return ended in a release under the tile still playing the clip,
+ * which threw at its next play() and took the Explore screen down (the owner's
+ * iPhone, 2026-12-09). The loan still lasts until the return ends, as it does
+ * until a tile takes any return up: should the tile's view go while the reel
+ * is up, the player is still the reel's, not the tile's to release
+ * (`lenderUnmounting`).
  */
 export function handBackVideoPlayer(player: VideoPlayer, tileKey: string, url: string, still = false): boolean {
   const loan = loans.get(player);
@@ -389,7 +409,6 @@ export function handBackVideoPlayer(player: VideoPlayer, tileKey: string, url: s
   loan.stage = 'returning';
   handedBack.add(player);
   const tileStillHolds = loan.lenderMounted;
-  if (tileStillHolds) loans.delete(player);
   const pending: VideoReturn = {
     player,
     key: returnKey(tileKey, url),
@@ -518,7 +537,11 @@ export function reclaimVideoPlayer(player: VideoPlayer): boolean {
   pending.still = null;
   pendingReturn = null;
   handedBack.delete(player);
-  loans.set(player, { stage: 'adopted', lenderMounted: false, giveBack: null, timeout: null });
+  // Still on loan when no tile has taken it, or when the tile that lent it
+  // never let go of it: whether that tile is mounted still holds.
+  const loan = loans.get(player);
+  if (loan?.stage === 'returning') loan.stage = 'adopted';
+  else loans.set(player, { stage: 'adopted', lenderMounted: false, giveBack: null, timeout: null });
   notifyReturnListeners();
   return true;
 }
