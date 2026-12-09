@@ -1025,9 +1025,9 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // uncovered the reel, its neighbours whole too, built under the landed
   // picture as they always were. Recorded, so a slide keeps what it drew.
   // Under a clip the tile was already playing nothing is built unseen (it
-  // plays on in the landed picture, and stood still for 80 ms on the S24 while
-  // the neighbours were built): those neighbours land as shells and are built
-  // by the steps at rest below, once the reel has opened.
+  // plays on in the landed picture, and stood still for 80 ms on the S24 as
+  // the reel was built under it): the neighbours, most of that work, land as
+  // shells and are built by the steps at rest below, once the reel has opened.
   const underPlayingClip = mediaZoomLentVideoFor(zoom.lentVideo, activeMedia.playbackUrl) !== null;
   const builds = slidesStaged
     ? reelSlideBuildsDrawn({ builds: slideBuilds, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened, underPlayingClip })

@@ -30,8 +30,8 @@ describe('the reel builds a slide entering its window in steps', () => {
     expect(viewer).toMatch(/useEffect\(\(\) => \{\s+if \(!slidesStaged\) return;\s+setSlideBuilds\(\(current\) => reelSlideBuildsDrawn\(\{ builds: current, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom\.opened, underPlayingClip \}\)\);\s+\}, \[activeItemId, slideNeighbourIds, slidesStaged, underPlayingClip, zoom\.opened\]\);/);
   });
 
-  // S24, 2026-12-09: a zoom that landed on a clip its tile was already playing built both neighbours
-  // under it (some 320 views, frames of 17 and 65 ms) and the clip stood still for 80 ms as it arrived.
+  // S24, 2026-12-09: a zoom that landed on a clip its tile was already playing built some 500 views under
+  // it in frames of up to 65 ms, about 300 of them the two neighbours', and the clip stood still for 80 ms.
   it('leaves the neighbours shells under a clip that plays through the landing, by the rule its own slide plays it by', () => {
     expect(viewer).toContain('const underPlayingClip = mediaZoomLentVideoFor(zoom.lentVideo, activeMedia.playbackUrl) !== null;');
     expect(zoomSource).toContain('return mediaZoomLentVideoFor(useContext(MediaZoomLentVideoContext), url);');

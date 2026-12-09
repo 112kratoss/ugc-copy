@@ -230,9 +230,9 @@ describe('what the slides draw as the reel opens', () => {
   });
 });
 
-// S24, store app 0.1.11, 2026-12-09: a zoom that landed on a clip its tile was already playing built both
-// neighbours under it, some 320 of the landing's 480 views in two frames of 17 and 65 ms, and the clip
-// stood still for 80 ms as it arrived.
+// S24, store app 0.1.11, 2026-12-09: a zoom that landed on a clip its tile was already playing built some
+// 500 views under it in frames of up to 65 ms, about 300 of them the two neighbours', and the clip stood
+// still for 80 ms as it arrived.
 describe('what the slides draw as the reel opens on a clip that is already playing', () => {
   it('draws the slide in view whole and leaves its neighbours shells', () => {
     const drawn = reelSlideBuildsDrawn({ builds: builds(), activeItemId: 'a', neighbourIds: ['b', 'c'], opened: false, underPlayingClip: true });
