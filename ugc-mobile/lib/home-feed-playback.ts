@@ -82,6 +82,12 @@ export function fastCoastHoldMs(releaseVelocity: number | undefined) {
  * so neither silences the other, and what they play comes off the prepared
  * window's share of the ceiling.
  *
+ * A card whose post the reader opened takes its surface's slot as Home loses
+ * the focus to the reel (`opened`, lib/showcase-feed-activation.ts) and keeps
+ * it until the reader drags the feed: the reel closes into that card, which
+ * then carries on with the clip, where the card that had been playing used to
+ * start over beside it.
+ *
  * A handoff between two cards the window covers touches only the winner and
  * the video it takes over from: the outgoing video stays prepared until the
  * window moves, so that commit mounts and unmounts nothing. Two things an
@@ -227,6 +233,14 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
   function dispatch(event: HomeFeedPlaybackEvent) {
     if (event.type === 'itemsChanged') {
       items = event.items;
+      // The post a card opened has left the feed (hidden or blocked from its
+      // reel, or a refresh brought other posts): the slot it kept is free.
+      const { openedId } = activation;
+      if (openedId !== null && !items.some((item) => item.id === openedId)) {
+        activation = reduceShowcaseActivation(activation, { type: 'openedGone' }, allowance, readyWhileMoving);
+        publishElection();
+        return;
+      }
       scheduleWindowStep();
       return;
     }
@@ -294,7 +308,7 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
     const candidateIds = activation.candidates.map((item) => item.id);
     if (candidateIds.length) {
       if (!sameStringList(candidateIds, viewableIds)) viewableIds = candidateIds;
-      const anchors = selectActiveShowcaseVideoIds(activation.candidates, allowance, activation.activeIds);
+      const anchors = selectActiveShowcaseVideoIds(activation.candidates, allowance, activation.activeIds, undefined, activation.openedId);
       if (!sameStringList(anchors, anchorIds)) anchorIds = anchors;
     }
 

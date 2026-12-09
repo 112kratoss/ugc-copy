@@ -45,6 +45,7 @@ import {
   feedLandingCardPlace,
   feedLandingScrollArrived,
   initialFeedLanding,
+  profileFeedActiveVideoId,
   reduceFeedLanding,
   shouldScrollToFeedTarget,
   type FeedLandingCardPlace,
@@ -54,6 +55,7 @@ import { refreshProfileLibraryHead } from '@/lib/profile-library-head';
 import { PROFILE_MEDIA_LOAD_MORE_COOLDOWN_MS } from '@/lib/profile-media-query';
 import { getProfileHandle } from '@/lib/profile-view-model';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
+import { OPENED_POST_BLUR_WINDOW_MS } from '@/lib/showcase-feed-activation';
 import { shareLinkContent } from '@/lib/share-sheet-content';
 import { MotionView, useReducedMotion } from '@/lib/motion';
 import { BackGlyph } from '@/lib/platform-glyphs';
@@ -169,6 +171,23 @@ export function ProfileMediaFeedScreen() {
   const [linkPendingIds, setLinkPendingIds] = useState<readonly string[]>([]);
   const feedPendingAction = pendingAction ?? (linkPendingIds.length ? 'share-link' : null);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  // The video card whose post the reader has just opened, until the feed loses
+  // the focus to its reel; and the card that holds the playing slot for having
+  // been opened, until the reader moves the feed. The reel closes into that
+  // card, which takes the clip back and carries on with it (the owner,
+  // 2026-12-09: "the video resumes in small preview"). Not at the tap, where
+  // the feed still has the focus and the card would build a player of its own
+  // under the opening reel.
+  const openedTapRef = useRef<{ id: string; at: number } | null>(null);
+  const openedVideoIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (isFocused) return;
+    const tap = openedTapRef.current;
+    openedTapRef.current = null;
+    if (!tap || Date.now() - tap.at > OPENED_POST_BLUR_WINDOW_MS) return;
+    openedVideoIdRef.current = tap.id;
+    setActiveVideoId(tap.id);
+  }, [isFocused]);
   // An audio creation scrolled right off the screen has no control left to stop
   // it with. Left alone it played on until the list reused its row, at no point
   // a person could predict, and lost its place when it did; so its sound stops
@@ -221,6 +240,12 @@ export function ProfileMediaFeedScreen() {
   } = library;
   const selection = openedItemDeleted ? 'found' : library.selection;
   const cards = useMemo(() => buildProfileFeedCards(items), [items]);
+  // The card the reader opened has gone (deleted from its reel): it holds the
+  // playing slot no longer, and the list's next report elects as usual.
+  useEffect(() => {
+    const opened = openedVideoIdRef.current;
+    if (opened && !cards.some((card) => card.id === opened)) openedVideoIdRef.current = null;
+  }, [cards]);
   const activeItem = useMemo(
     () => items.find((item) => item.id === actionsOpenItemId) ?? null,
     [items, actionsOpenItemId]
@@ -430,6 +455,7 @@ export function ProfileMediaFeedScreen() {
     item: ImmersivePreviewItem,
     options: { comments?: boolean; initialPage?: 'details'; initialSection?: 'story' | 'prompt'; zoom?: AppleZoomOpen | null } = {}
   ) => {
+    if (item.mediaKind === 'video') openedTapRef.current = { id: item.id, at: Date.now() };
     router.push(immersivePreviewOpenHref(item, options) as never);
   }, []);
 
@@ -708,10 +734,14 @@ export function ProfileMediaFeedScreen() {
         onScrollBeginDrag={() => {
           // The reader's own scroll outranks the landing: never yank them back.
           dispatchLanding({ type: 'reader-scrolled' });
+          // And they are moving on from the card they opened.
+          openedVideoIdRef.current = null;
         }}
         onViewableItemsChanged={({ viewableItems }: { viewableItems: Array<ViewToken<ProfileFeedCard>> }) => {
-          const firstVideo = viewableItems.find((token) => token.item?.item.mediaKind === 'video');
-          setActiveVideoId(firstVideo?.item?.id ?? null);
+          setActiveVideoId(profileFeedActiveVideoId(
+            viewableItems.flatMap((token) => (token.item ? [token.item] : [])),
+            openedVideoIdRef.current,
+          ));
 
           if (initialId) {
             const targetVisible = viewableItems.some((token) => token.item?.id === initialId);
@@ -742,7 +772,10 @@ export function ProfileMediaFeedScreen() {
           <ProfileFeedCardView
             card={card}
             contentWidth={cardWidth}
-            showActiveVideo={isFocused && activeVideoId === card.id}
+            // Under a reel too: the tile streams only on a focused screen by
+            // itself (`FeedVideoPreview`), and one still holding the slot is the
+            // one a closing reel hands its player back to.
+            showActiveVideo={activeVideoId === card.id}
             screenFocused={isFocused}
             mediaWatchdog={isFocused}
             pendingAction={feedPendingAction}

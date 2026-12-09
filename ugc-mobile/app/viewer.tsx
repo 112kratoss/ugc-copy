@@ -1,7 +1,7 @@
 import { useDecodedImageAspectRatio } from '@/lib/use-decoded-image-aspect-ratio';
 import { hashKey, useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { router, Stack, useLocalSearchParams, useNavigation } from 'expo-router';
+import { router, Stack, useCanGoBack, useLocalSearchParams, useNavigation } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { type VideoPlayer, type VideoPlayerStatus } from 'expo-video';
 import { useViewerVideoPlayer } from '@/lib/use-viewer-video-player';
@@ -473,7 +473,17 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // which replaces it with Explore. Only with Liquid Glass too: before iOS 26
   // the bar draws a bare chevron, where ours draws a disc that reads over any
   // picture.
-  const [nativeBack] = useState(() => Platform.OS === 'ios' && isLiquidGlassAvailable() && router.canGoBack());
+  //
+  // Asked of the hook, which reads the navigation state this render is drawn
+  // from. `router.canGoBack()` asks the navigation container's ref, and during
+  // the reel's first render that still answers for the state before the push:
+  // false until some other navigation had happened in the session, so the
+  // first post opened after a launch, from Home, kept the reel's own Back and
+  // its slower JS pop (measured on the simulator, 2026-12-09: 86 to 114 ms
+  // from the press to the zoom's start, against the bar's 15 to 43 ms on an
+  // iPhone 16e, `lib/viewer-native-back.ts`), and every later one had the bar's.
+  const canGoBack = useCanGoBack();
+  const [nativeBack] = useState(() => Platform.OS === 'ios' && isLiquidGlassAvailable() && canGoBack);
   // The states drawn instead of the reel keep their own Back and Mute: the bar
   // the loaded reel set up stays until it is told to go.
   const shellHidesBar = nativeBack ? <Stack.Screen options={{ headerShown: false }} /> : null;

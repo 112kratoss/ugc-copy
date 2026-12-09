@@ -541,7 +541,7 @@ describe('a player its tile took back from a reel that is still closing', () => 
     }
 
     // The closing reel's route removal, then its player's unmount
-    // (lib/use-viewer-video-player.ios.ts).
+    // (lib/use-viewer-video-player.ts).
     handBackVideoPlayer(player, TILE, STREAM, true);
     if (isVideoPlayerHandedBack(player)) endVideoReturn(player);
     else releaseAdoptedVideoPlayer(player);

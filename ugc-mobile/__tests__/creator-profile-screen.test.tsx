@@ -51,6 +51,7 @@ const mocks = vi.hoisted(() => ({
   // The grid's own place-keeping (`lib/use-keyed-masonry-place.ts`), as the page drives it.
   place: { onScroll: vi.fn(), onScrollBeginDrag: vi.fn(), onContentSizeChange: vi.fn(), owe: vi.fn(), oweResize: vi.fn(), stop: vi.fn() },
   keyedGridData: vi.fn((data: unknown[]) => data),
+  /** Whether the reel opens and closes by UIKit's zoom here (lib/apple-zoom-available.ts). */
   /** Each picture as it mounts: a header drawn again would mount its avatar again. */
   imageMounts: [] as string[],
 }));
@@ -176,6 +177,9 @@ vi.mock('@/components/native-menu', () => ({
 vi.mock('@/components/showcase-media-preview', () => ({
   ShowcaseMediaPreview: (props: MockProps) => React.createElement('showcase-media-preview', props),
 }));
+vi.mock('@/components/returned-video-preview', () => ({
+  ReturnedVideoPreview: (props: MockProps) => React.createElement('returned-video-preview', props),
+}));
 vi.mock('@/components/feed-pagination-footer', () => ({
   FeedLoadMoreErrorFooter: (props: MockProps) => React.createElement('load-more-error', props),
 }));
@@ -222,6 +226,7 @@ import { CreatorProfileScreen } from '@/components/creator-profile-screen';
 import { AppShellContext } from '@/lib/app-shell-context';
 import { appShellFor } from '@/lib/app-shell-layout';
 import { CREATOR_GRID_GAP } from '@/lib/profile-grid-layout';
+import { getReturnedVideoRests } from '@/lib/returned-video-rest';
 import { SideInsetsContext } from '@/lib/side-insets-context';
 
 function post(id: string, creatorId = 'creator-1'): ShowcaseFeedItem {
@@ -955,6 +960,59 @@ describe("a tile's views", () => {
       .map((node) => node.props.style.bottom);
     // Dots 5 tall, 10 up, and a gap of 6; the corner's inset of 8 without them.
     expect(placements).toEqual([21, 8]);
+  });
+});
+
+describe("a clip's tile and the reel that closes into it", () => {
+  // The owner, 2026-12-09: "opned one video and the press back and the video
+  // resumes in small preview". The reel hands its player to the tile it shrinks
+  // into, on both platforms, and a tile that is one poster of a clip carries on
+  // with it (components/returned-video-preview.tsx) until the grid is dragged.
+  const clip = (id: string, previewUrl: string | null): ShowcaseFeedItem => ({
+    ...post(id),
+    mediaUrl: `https://cdn.example.test/${id}.mp4`,
+    mediaKind: 'video',
+    category: 'video',
+    mediaItems: [{
+      id: `${id}:0`,
+      url: `https://cdn.example.test/${id}.mp4`,
+      renditionUrl: `https://cdn.example.test/${id}-720.mp4`,
+      previewUrl,
+      mediaKind: 'video',
+      contentType: 'video/mp4',
+      originalName: null,
+      width: 720,
+      height: 1280,
+      durationSeconds: 5,
+      sortOrder: 0,
+      gridReady: true,
+    }],
+  });
+  const returnedStreams = (tree: renderer.ReactTestRenderer) =>
+    byType(tree, 'returned-video-preview').map((node) => node.props.url);
+
+  // Without UIKit's zoom here (the mock says it is not available): Android's
+  // reel hands its player back as well as an iPhone's.
+  it('takes back the stream the reel plays, on a tile that is one poster of a clip', async () => {
+    // A clip with no poster plays in its tile itself and takes its own player
+    // back; a picture has no clip.
+    const picture = { ...post('picture'), mediaUrl: 'https://cdn.example.test/picture.png', mediaKind: 'image' as const };
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage({
+      items: [clip('poster', 'https://cdn.example.test/poster.jpg'), clip('bare', null), picture],
+    }));
+    const tree = await renderScreen(newQueryClient());
+
+    expect(returnedStreams(tree)).toEqual(['https://cdn.example.test/poster-720.mp4']);
+  });
+
+  it('rests the clip a reel handed back when the grid is dragged', async () => {
+    mocks.api.getCreatorProfile.mockResolvedValue(creatorPage());
+    await renderScreen(newQueryClient());
+    const before = getReturnedVideoRests();
+
+    mocks.list.onScrollBeginDrag?.();
+
+    expect(getReturnedVideoRests()).toBe(before + 1);
   });
 });
 

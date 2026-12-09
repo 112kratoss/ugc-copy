@@ -227,7 +227,6 @@ describe('S6 — no player holds the audio session while it is silent', () => {
   const playerFiles = [
     'app/viewer.tsx',
     'lib/use-viewer-video-player.ts',
-    'lib/use-viewer-video-player.ios.ts',
     'components/feed-video-preview.tsx',
     'components/recoverable-video-preview.tsx',
     // An audio creation's player. It makes sound only after a tap, and gives

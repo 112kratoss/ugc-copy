@@ -4,6 +4,7 @@ import type { ImmersivePreviewItem } from '../lib/immersive-preview-view-model';
 import {
   buildProfileFeedCards,
   getProfileFeedMediaHeight,
+  profileFeedActiveVideoId,
   toProfileFeedCard,
 } from '../lib/profile-feed-card-view-model';
 
@@ -59,6 +60,27 @@ function item(overrides: Partial<ImmersivePreviewItem> = {}): ImmersivePreviewIt
 }
 
 describe('profile feed card view model', () => {
+  describe('the card whose clip plays', () => {
+    const cards = buildProfileFeedCards([
+      item({ id: 'picture' }),
+      item({ id: 'clip-1', mediaKind: 'video' }),
+      item({ id: 'clip-2', mediaKind: 'video' }),
+    ], NOW);
+
+    it('is the first video card in view', () => {
+      expect(profileFeedActiveVideoId(cards, null)).toBe('clip-1');
+      expect(profileFeedActiveVideoId(cards.slice(0, 1), null)).toBeNull();
+      expect(profileFeedActiveVideoId([], null)).toBeNull();
+    });
+
+    it('is the card the reader opened, whatever is in view, until they move the feed', () => {
+      expect(profileFeedActiveVideoId(cards, 'clip-2')).toBe('clip-2');
+      // Under the reel the list may report another card, or none.
+      expect(profileFeedActiveVideoId(cards.slice(0, 2), 'clip-2')).toBe('clip-2');
+      expect(profileFeedActiveVideoId([], 'clip-2')).toBe('clip-2');
+    });
+  });
+
   it('drops a body that only repeats the title', () => {
     // The card would otherwise print the same sentence twice, once as the
     // headline and once as the caption.

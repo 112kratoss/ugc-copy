@@ -96,6 +96,60 @@ describe('showcase display helpers', () => {
     expect(selectActiveShowcaseVideoIds(visibleItems, feedOnly(2), ['c'])).toEqual(['c', 'a']);
   });
 
+  describe('where the screen can say how each tile sits', () => {
+    const video = (id: string) => item({ id, category: 'video', mediaKind: 'video', mediaUrl: `https://cdn.example.com/${id}.mp4` });
+    const places = (table: Record<string, { visible: number; offCentre: number }>) => (
+      (placed: ShowcaseFeedItem) => table[placed.id] ?? null
+    );
+
+    it('moves the slot off a playing clip the top edge has cut in half, to one in full view', () => {
+      // The owner's recording, 2026-12-09: the clip at the top of Explore played
+      // on, half of it gone, while a whole clip in the middle showed its poster.
+      const visibleItems = [video('cut-off-at-top'), video('whole-in-the-middle')];
+
+      expect(selectActiveShowcaseVideoIds(visibleItems, feedOnly(1), ['cut-off-at-top'], places({
+        'cut-off-at-top': { visible: 0.6, offCentre: 0.45 },
+        'whole-in-the-middle': { visible: 1, offCentre: 0.05 },
+      }))).toEqual(['whole-in-the-middle']);
+    });
+
+    it('starts the clip in full view nearest the middle, not the topmost', () => {
+      const visibleItems = [video('top'), video('middle'), video('bottom')];
+
+      expect(selectActiveShowcaseVideoIds(visibleItems, feedOnly(1), [], places({
+        top: { visible: 0.6, offCentre: 0.45 },
+        middle: { visible: 1, offCentre: 0.05 },
+        bottom: { visible: 1, offCentre: 0.3 },
+      }))).toEqual(['middle']);
+    });
+
+    it('holds a playing clip that is still mostly in view', () => {
+      const visibleItems = [video('playing'), video('more-central')];
+
+      expect(selectActiveShowcaseVideoIds(visibleItems, feedOnly(1), ['playing'], places({
+        playing: { visible: 0.8, offCentre: 0.3 },
+        'more-central': { visible: 1, offCentre: 0 },
+      }))).toEqual(['playing']);
+    });
+
+    it('lists the held clips first, so an election that changes nothing returns the same list', () => {
+      const visibleItems = [video('a'), video('b'), video('c')];
+
+      expect(selectActiveShowcaseVideoIds(visibleItems, feedOnly(2), ['c', 'a'], places({
+        a: { visible: 1, offCentre: 0 },
+        b: { visible: 1, offCentre: 0.1 },
+        c: { visible: 1, offCentre: 0.3 },
+      }))).toEqual(['c', 'a']);
+    });
+
+    it('elects as it always has where no tile can be measured', () => {
+      const visibleItems = [video('a'), video('b')];
+
+      expect(selectActiveShowcaseVideoIds(visibleItems, feedOnly(1), [], () => null)).toEqual(['a']);
+      expect(selectActiveShowcaseVideoIds(visibleItems, feedOnly(1), ['b'], () => null)).toEqual(['b']);
+    });
+  });
+
   it('does not select an active video when no visible item can preview', () => {
     expect(
       selectActiveShowcaseVideoIds([

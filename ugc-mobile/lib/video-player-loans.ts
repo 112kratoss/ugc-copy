@@ -271,7 +271,7 @@ export function adoptVideoPlayer(player: VideoPlayer): boolean {
   return true;
 }
 
-/** A viewer-created player can also leave with a receiving tile on iOS. */
+/** A viewer-created player can also leave with a receiving tile (lib/use-viewer-video-player.ts). */
 export function ownViewerVideoPlayer(player: VideoPlayer) {
   loans.set(player, { stage: 'adopted', lenderMounted: false, giveBack: null, timeout: null });
 }

@@ -154,6 +154,16 @@ export function feedLandingCardPlace(targetIndex: number, cardCount: number): Fe
   return targetIndex === cardCount - 1 ? 'end' : 'top';
 }
 
+/**
+ * The card whose clip plays in the card feed: the one whose post the reader
+ * opened from it, until they move the feed again, else the first video card in
+ * view. An opened card keeps the slot whatever the list reports under its reel,
+ * so the reel has a card to hand its player back to when it closes into it.
+ */
+export function profileFeedActiveVideoId(viewable: ProfileFeedCard[], openedId: string | null): string | null {
+  return openedId ?? viewable.find((card) => card.item.mediaKind === 'video')?.id ?? null;
+}
+
 export interface ProfileFeedCard {
   id: string;
   item: ImmersivePreviewItem;

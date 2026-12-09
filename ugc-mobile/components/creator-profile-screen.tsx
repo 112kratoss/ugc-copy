@@ -62,7 +62,9 @@ import { buildImmersiveShowcaseItems, showcaseFeedItemOpenHref } from '@/lib/imm
 import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
-import { getShowcasePreviewMediaItems, hasShowcasePreviewMedia, hasShowcaseVideoWithoutPreview } from '@/lib/showcase-media';
+import { getShowcaseMediaPreviewUrl, getShowcasePlaybackUrl, getShowcasePreviewMediaItems, hasShowcasePreviewMedia, hasShowcaseVideoWithoutPreview } from '@/lib/showcase-media';
+import { ReturnedVideoPreview } from '@/components/returned-video-preview';
+import { restReturnedVideos } from '@/lib/returned-video-rest';
 import { SHOWCASE_MEDIA_DOTS_BOTTOM, SHOWCASE_MEDIA_DOTS_HEIGHT } from '@/lib/showcase-media-dots';
 import { shareLinkContent } from '@/lib/share-sheet-content';
 import { getShowcasePostDisplayText, isTextOnlyShowcasePost } from '@/lib/showcase-display';
@@ -708,7 +710,11 @@ export function CreatorProfileScreen({
         numColumns={columns}
         onContentSizeChange={handleContentSizeChange}
         onScroll={(event) => gridPlace.onScroll(event.nativeEvent.contentOffset.y)}
-        onScrollBeginDrag={gridPlace.onScrollBeginDrag}
+        onScrollBeginDrag={() => {
+          gridPlace.onScrollBeginDrag();
+          // The clip a reel handed back to a tile rests where it is.
+          restReturnedVideos();
+        }}
         onEndReached={requestNextPage}
         // Two screens of runway: a third of one ran out under a fling on the
         // profile grid (feel audit 2026-11-27).
@@ -980,6 +986,13 @@ function CreatorPostTile({ activeVideoPreview, item, onPress, width }: { activeV
     enabled: !isTextPost && hasShowcasePreviewMedia(item),
   });
   const open = () => zoomSource.capture(onPress);
+  // The stream the reel plays of this post, when its tile is one poster of a
+  // clip: what a closing reel hands back (components/returned-video-preview.tsx).
+  const cover = tileMediaItems[0];
+  const returnedVideoUrl = !isTextPost && tileMediaItems.length === 1
+    && cover?.mediaKind === 'video' && Boolean(getShowcaseMediaPreviewUrl(cover))
+    ? getShowcasePlaybackUrl(cover)
+    : null;
   // The post's views, bottom left on the picture (post view counts): none at 0.
   const viewLabels = postViewCountLabels(item);
   // Clear of a written post's last line at any text size, and above a
@@ -1020,6 +1033,12 @@ function CreatorPostTile({ activeVideoPreview, item, onPress, width }: { activeV
           ) : (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ImageIcon size={appTheme.icon.hero} color={theme.colors.faint} /></View>
           )}
+          {/* A reel closing into this tile hands it the clip it was playing, and
+              the tile carries on with it over its poster, as a Saved tile on
+              Profile does: the poster is the clip's first frame, and the reel
+              shrank into it from a later one. A tile with no poster plays the
+              clip itself (`when-poster-missing`) and takes its own player back. */}
+          {returnedVideoUrl ? <ReturnedVideoPreview key={item.id} url={returnedVideoUrl} /> : null}
           {hasVideo ? (
             <View style={{ position: 'absolute', top: 8, right: 8, width: 30, height: 30, borderRadius: appTheme.radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: themes.dark.colors.overlay }}>
               <Play size={appTheme.icon.sm} color={mediaColors.onMedia} fill={mediaColors.onMedia} />

@@ -1,5 +1,6 @@
 import { videoPlaybackSurfaceOf, type VideoPlaybackAllowance } from '@/lib/media-performance';
 import { getShowcaseFeedStreamUrl, getShowcasePreviewMediaItems } from '@/lib/showcase-media';
+import { orderVideoTilesByPlacement, type VideoTilePlacement } from '@/lib/showcase-video-placement';
 import type { ShowcaseFeedItem } from '@/lib/types';
 
 export function isTextOnlyShowcasePost(item: ShowcaseFeedItem) {
@@ -52,6 +53,19 @@ export function isShowcaseCoverVideoStreaming(item: ShowcaseFeedItem, active: bo
  * viewability is thresholded, "still qualified" means "still substantially on
  * screen" rather than "not yet completely gone".
  *
+ * A screen that does measure its tiles passes `placementOf`, and the slots are
+ * then offered in the order `orderVideoTilesByPlacement` gives: a playing clip
+ * keeps its slot while most of it is in view, a clip an edge has cut off gives
+ * it to one in full view, and the clip in full view nearest the middle of the
+ * screen is promoted ahead of the topmost. A tile it cannot measure (null) is
+ * placed as the feed orders it, so with none measured this is the rule above.
+ *
+ * `openedId` is the video whose post the reader opened from its tile and has
+ * not scrolled away from since (`opened`, lib/showcase-feed-activation.ts). It
+ * is offered its surface's slot before any other, in the report or not, cut
+ * off or whole: the reel closes into that tile, and it is the one the reader
+ * is looking at when the grid is back.
+ *
  * Each surface spends its own allowance (`VideoPlaybackAllowance`), which is
  * what lets Home's shelf and its feed play at the same time instead of one
  * silencing the other: the shelf's cards come first in `items`, but they draw
@@ -63,11 +77,15 @@ export function selectActiveShowcaseVideoIds(
   items: ShowcaseFeedItem[],
   allowance: VideoPlaybackAllowance,
   currentActiveIds: string[] = [],
+  placementOf?: (item: ShowcaseFeedItem) => VideoTilePlacement | null,
+  openedId: string | null = null,
 ) {
   const qualified: string[] = [];
+  const qualifiedItems = new Map<string, ShowcaseFeedItem>();
   for (const item of items) {
     if (!isShowcaseVideoPreviewCandidate(item)) continue;
     qualified.push(item.id);
+    qualifiedItems.set(item.id, item);
   }
 
   // Spent per surface, held ids first: a clip that is playing keeps its slot,
@@ -80,9 +98,18 @@ export function selectActiveShowcaseVideoIds(
     return true;
   };
 
-  const held = currentActiveIds.filter((id) => qualified.includes(id)).filter(take);
-  const promoted = qualified.filter((id) => !held.includes(id)).filter(take);
-  return [...held, ...promoted];
+  const order = placementOf
+    ? orderVideoTilesByPlacement(qualified, currentActiveIds, (id) => placementOf(qualifiedItems.get(id)!))
+    : [
+      ...currentActiveIds.filter((id) => qualified.includes(id)),
+      ...qualified.filter((id) => !currentActiveIds.includes(id)),
+    ];
+  const offered = openedId ? [openedId, ...order.filter((id) => id !== openedId)] : order;
+  const won = offered.filter(take);
+  // The clips that keep their slot first and in their own order, so an
+  // election that changes nothing returns the list it was given.
+  const kept = currentActiveIds.filter((id) => won.includes(id));
+  return [...kept, ...won.filter((id) => !kept.includes(id))];
 }
 
 /**

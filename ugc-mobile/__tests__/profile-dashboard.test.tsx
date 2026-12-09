@@ -153,7 +153,7 @@ vi.mock('@/components/media-preview', () => ({
 // The grid's scroll handlers that hold the loading sketches still; the clock's
 // own rule is media-sketch-clock.test.ts's.
 const sketchHold = vi.hoisted(() => ({
-  onScrollBeginDrag: () => {},
+  onScrollBeginDrag: vi.fn(),
   onScrollEndDrag: () => {},
   onMomentumScrollBegin: () => {},
   onMomentumScrollEnd: () => {},
@@ -444,6 +444,7 @@ import { Reveal } from '../components/reveal';
 import { haptic } from '../lib/haptics';
 import { resetMediaZoomTransitions } from '../lib/media-zoom-transition';
 import { DEFAULT_PROFILE_MEDIA_TAB, PROFILE_MEDIA_TABS } from '../lib/profile-view-model';
+import { getReturnedVideoRests } from '../lib/returned-video-rest';
 import { PROFILE_MEDIA_LOAD_MORE_COOLDOWN_MS, PROFILE_MEDIA_MIN_FILL_COUNT } from '../lib/profile-media-query';
 
 // A tile's open holds every other tile off until the screen it opened can be
@@ -1353,10 +1354,30 @@ describe('ProfileDashboard media tiles routing', () => {
       tree = renderer.create(<ProfileDashboard initialTab="Creations" />);
     });
     const list = tree!.root.find((node) => String(node.type) === 'flash-list');
-    expect(list.props.onScrollBeginDrag).toBe(sketchHold.onScrollBeginDrag);
+    // The drag's start also rests a clip a reel handed back to a Saved tile.
+    sketchHold.onScrollBeginDrag.mockClear();
+    list.props.onScrollBeginDrag();
+    expect(sketchHold.onScrollBeginDrag).toHaveBeenCalledTimes(1);
     expect(list.props.onScrollEndDrag).toBe(sketchHold.onScrollEndDrag);
     expect(list.props.onMomentumScrollBegin).toBe(sketchHold.onMomentumScrollBegin);
     expect(list.props.onMomentumScrollEnd).toBe(sketchHold.onMomentumScrollEnd);
+    renderer.act(() => tree!.unmount());
+  });
+
+  // The owner, 2026-12-09: "opned one video and the press back and the video
+  // resumes in small preview". The clip a reel hands back to a Saved tile plays
+  // on there until the reader moves the grid (lib/returned-video-rest.ts).
+  it('rests a clip handed back to a Saved tile when the grid is dragged', () => {
+    let tree: renderer.ReactTestRenderer | undefined;
+    renderer.act(() => {
+      tree = renderer.create(<ProfileDashboard initialTab="Saved" />);
+    });
+    const list = tree!.root.find((node) => String(node.type) === 'flash-list');
+    const before = getReturnedVideoRests();
+
+    list.props.onScrollBeginDrag();
+
+    expect(getReturnedVideoRests()).toBe(before + 1);
     renderer.act(() => tree!.unmount());
   });
 

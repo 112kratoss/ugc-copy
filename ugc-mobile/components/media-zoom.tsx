@@ -1874,18 +1874,20 @@ export function useMediaZoomStage({
   useEffect(() => setZoomReelClosing(false), []);
 
   /**
-   * The player to hand back to the tile a close lands in. On iOS this can be a
-   * viewer-created player if the tile accepts that exact stream. Android keeps
-   * returning only the player that the opening tile lent.
+   * The player to hand back to the tile a close lands in: the one the opening
+   * tile lent, or one the reel created, if the tile accepts that exact stream.
    */
   const returnableVideo = useCallback((): (ZoomVideo & { tileKey: string }) | null => {
     const adopted = adoptedVideoRef.current;
-    // iOS can also return a player created in the reel to a poster-only tile:
-    // the tile the close lands in, when that is the post on screen
-    // (`zoomCloseItemId`). Another post's tile is somewhere the reel is not going.
+    // A player created in the reel goes to the tile the close lands in, when
+    // that is the post on screen (`zoomCloseItemId`): a tile that was not
+    // playing when it was tapped, or a poster-only one. Another post's tile is
+    // somewhere the reel is not going. Android handed back only a lent player
+    // until 2026-12-09, and a tile tapped while it was not playing started its
+    // clip over once the reel had dissolved into it (filmed on the emulator).
     const itemId = activeItemRef.current;
     if (
-      nativeZoom && origin && activeVideoUrlRef.current
+      origin && activeVideoUrlRef.current
       && zoomCloseItemId(origin.itemId, itemId, Boolean(getZoomSource(origin.surfaceId, origin.itemId))) === itemId
     ) {
       const url = activeVideoUrlRef.current;
@@ -1901,7 +1903,7 @@ export function useMediaZoomStage({
     const tileKey = zoomTileKey(origin.surfaceId, origin.itemId);
     if (!tileAcceptsVideoReturn(tileKey, lentVideo.url)) return null;
     return { player: adopted, url: lentVideo.url, tileKey };
-  }, [lentVideo, nativeZoom, origin]);
+  }, [lentVideo, origin]);
 
   // Under iOS's own zoom the reel is the thing on screen from its first frame,
   // so a lent player is taken at once: the reel's slide draws it while the

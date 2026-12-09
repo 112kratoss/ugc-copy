@@ -33,6 +33,7 @@ import { PostViewCountChip, withSpokenViewCount } from '@/components/post-view-c
 import { StableMediaImage } from '@/components/media-preview';
 import { useSketchesStillWhileScrolling } from '@/components/media-sketch';
 import { ReturnedVideoPreview } from '@/components/returned-video-preview';
+import { restReturnedVideos } from '@/lib/returned-video-rest';
 import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
 import { getShowcasePlaybackUrl } from '@/lib/showcase-media';
 import { shareLinkContent } from '@/lib/share-sheet-content';
@@ -942,7 +943,11 @@ function ProfileMediaList({
         ref={attachList}
         data={isLoading ? [] : cards}
         viewabilityConfigCallbackPairs={viewabilityConfigCallbackPairs}
-        onScrollBeginDrag={sketchesStill.onScrollBeginDrag}
+        onScrollBeginDrag={() => {
+          sketchesStill.onScrollBeginDrag();
+          // The clip a reel handed back to a Saved tile rests where it is.
+          restReturnedVideos();
+        }}
         onScrollEndDrag={sketchesStill.onScrollEndDrag}
         onMomentumScrollBegin={sketchesStill.onMomentumScrollBegin}
         onMomentumScrollEnd={sketchesStill.onMomentumScrollEnd}
@@ -2164,7 +2169,7 @@ function ProfileGalleryPreview({
           loadingSketch
           style={{ position: 'absolute', inset: 0 }}
         />
-        {item.label === 'Saved' && item.post?.mediaItems[0]?.mediaKind === 'video' && isAppleZoomAvailable() ? (
+        {item.label === 'Saved' && item.post?.mediaItems[0]?.mediaKind === 'video' ? (
           <ReturnedVideoPreview key={item.sourceId} url={getShowcasePlaybackUrl(item.post.mediaItems[0])} />
         ) : null}
       </View>

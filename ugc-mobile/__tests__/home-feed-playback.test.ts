@@ -283,6 +283,78 @@ describe('Home feed playback', () => {
     disconnect();
   });
 
+  describe('a post opened from its card', () => {
+    // Home loses the focus to the reel: `stop`, then the open.
+    const openUnderReel = (controller: ReturnType<typeof setup>['controller'], id: string, video = true) => {
+      controller.dispatch({ type: 'stop' });
+      controller.dispatch({ type: 'opened', item: item(id, video) });
+    };
+
+    it('gives that card the playing slot and keeps the card that was playing prepared', () => {
+      const { store, controller, disconnect, publishes } = restingOnB();
+      expect(store.snapshot().activeIds).toEqual(['b']);
+      expect(mounted(store.snapshot())).toEqual(new Set(['a', 'b', 'c']));
+      openUnderReel(controller, 'c');
+      const snapshot = store.snapshot();
+      expect(snapshot.activeIds).toEqual(['c']);
+      // One commit, and it builds and drops no player: the cards only trade places.
+      expect(publishes).toHaveLength(1);
+      expect(mounted(snapshot)).toEqual(new Set(['a', 'b', 'c']));
+      expect(withinBudget(publishes)).toBe(true);
+      disconnect();
+    });
+
+    it('keeps the slot through what the feed reports under the reel', () => {
+      const { store, controller, disconnect } = restingOnB();
+      openUnderReel(controller, 'c');
+      // The list reports a scroll's end as the zoom lands, the app leaving is
+      // another `stop`, and a report under the reel still names the old card.
+      controller.dispatch({ type: 'momentumEnd' });
+      controller.dispatch({ type: 'stop' });
+      controller.dispatch(see('b'));
+      expect(store.snapshot().activeIds).toEqual(['c']);
+      disconnect();
+    });
+
+    it('goes back to the usual rule once the reader moves the feed', () => {
+      const { store, controller, disconnect } = restingOnB();
+      openUnderReel(controller, 'c');
+      controller.dispatch({ type: 'dragBegin' });
+      // Still playing: a finger on the feed takes nothing away by itself.
+      expect(store.snapshot().activeIds).toEqual(['c']);
+      // The opened card is not in the report any more, and the drawn one is.
+      controller.dispatch(see('b'));
+      expect(store.snapshot().activeIds).toEqual(['b']);
+      disconnect();
+    });
+
+    it('builds a player for an opened card that had none, within the budget', () => {
+      const { store, controller, disconnect, publishes, settle } = restingOnB();
+      openUnderReel(controller, 'e');
+      settle();
+      expect(store.snapshot().activeIds).toEqual(['e']);
+      expect(withinBudget(publishes)).toBe(true);
+      disconnect();
+    });
+
+    it('lets the slot go when the opened post leaves the feed', () => {
+      const { store, controller, disconnect } = restingOnB();
+      openUnderReel(controller, 'c');
+      // Hidden or blocked from its reel: Home's list no longer holds it.
+      controller.dispatch({ type: 'itemsChanged', items: feed.filter((entry) => entry.id !== 'c') });
+      expect(store.snapshot().activeIds).toEqual(['b']);
+      disconnect();
+    });
+
+    it('leaves the slot where it is for a picture', () => {
+      const { store, controller, disconnect, publishes } = restingOnB();
+      openUnderReel(controller, 'p', false);
+      expect(store.snapshot().activeIds).toEqual(['b']);
+      expect(publishes).toHaveLength(0);
+      disconnect();
+    });
+  });
+
   it('stops acting on readiness once disconnected and works again after reconnecting', () => {
     const { store, controller, disconnect } = restingOnB(['b']);
     controller.dispatch({ type: 'dragBegin' });
