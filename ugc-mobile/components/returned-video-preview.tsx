@@ -5,6 +5,7 @@ import { AppState, Platform, StyleSheet, View } from 'react-native';
 
 import { FEED_VIDEO_VIEW_PROPS } from '@/lib/feed-video-view-props';
 import { useMediaZoomTileKey, useMediaZoomVideoOffer } from '@/lib/media-zoom-video-offer';
+import { useInModalWindow } from '@/lib/modal-window';
 import {
   getReturnedVideoRests, restReturnedVideos, restsHeldByReturnedVideo, returnedVideoPlaysOn, subscribeToReturnedVideoRests,
 } from '@/lib/returned-video-rest';
@@ -83,6 +84,7 @@ function ReturnedVideoLayer({ player, tileKey, url, returning }: {
   player: VideoPlayer; tileKey: string; url: string; returning: boolean;
 }) {
   const offer = useMediaZoomVideoOffer();
+  const inModalWindow = useInModalWindow();
   const previewsAllowed = usePreviewPlaybackAllowed();
   const rests = useSyncExternalStore(subscribeToReturnedVideoRests, getReturnedVideoRests);
   const [restsHeld, setRestsHeld] = useState(rests);
@@ -136,17 +138,20 @@ function ReturnedVideoLayer({ player, tileKey, url, returning }: {
   // dialog, a Modal: `blur` is the activity's window losing the focus): the
   // clip rests, as the feeds' previews stop there
   // (lib/use-native-preview-playback.ts). It stays at rest when the app is
-  // back, as after a drag.
+  // back, as after a drag. A grid drawn inside a Modal is in the window that
+  // took the focus, so `blur` there is its own Modal opening, not a cover.
   useEffect(() => {
     const left = AppState.addEventListener('change', (state) => {
       if (state !== 'active') restReturnedVideos();
     });
-    const covered = Platform.OS === 'android' ? AppState.addEventListener('blur', restReturnedVideos) : null;
+    const covered = Platform.OS === 'android' && !inModalWindow
+      ? AppState.addEventListener('blur', restReturnedVideos)
+      : null;
     return () => {
       left.remove();
       covered?.remove();
     };
-  }, []);
+  }, [inModalWindow]);
   useEffect(() => offer?.({ player, url, hasFrame: () => drawn.current, reattach: () => {} }), [offer, player, url]);
   return (
     // On Android expo-video's view answers every touch that reaches it

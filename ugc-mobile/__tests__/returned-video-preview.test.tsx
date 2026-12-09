@@ -35,6 +35,7 @@ vi.mock('@/lib/feed-video-view-props', () => ({ FEED_VIDEO_VIEW_PROPS: {} }));
 
 import { ReturnedVideoPreview } from '../components/returned-video-preview';
 import { MediaZoomTileKeyContext } from '../lib/media-zoom-video-offer';
+import { ModalWindowScope } from '../lib/modal-window';
 import { restReturnedVideos } from '../lib/returned-video-rest';
 import {
   adoptVideoPlayer, endVideoReturn, handBackVideoPlayer, lendVideoPlayer, ownViewerVideoPlayer, resetVideoPlayerLoans,
@@ -70,14 +71,15 @@ function clipPlayer(duration: number, currentTime: number) {
   return { player: player as FakePlayer & { duration: number; currentTime: number }, listeners };
 }
 
-function mount() {
+function mount({ inModal = false }: { inModal?: boolean } = {}) {
   let tree!: renderer.ReactTestRenderer;
+  const tile = (
+    <MediaZoomTileKeyContext.Provider value={TILE}>
+      <ReturnedVideoPreview url={URL} />
+    </MediaZoomTileKeyContext.Provider>
+  );
   act(() => {
-    tree = renderer.create(
-      <MediaZoomTileKeyContext.Provider value={TILE}>
-        <ReturnedVideoPreview url={URL} />
-      </MediaZoomTileKeyContext.Provider>,
-    );
+    tree = renderer.create(inModal ? <ModalWindowScope>{tile}</ModalWindowScope> : tile);
   });
   return tree;
 }
@@ -366,6 +368,23 @@ describe('the clip a closing reel hands back to a poster tile', () => {
     appSays('blur');
 
     expect(player.pause).toHaveBeenCalledTimes(1);
+    act(() => tree.unmount());
+  });
+
+  // .claude/rules/mobile-runtime.md: anything that reads `blur` as "covered"
+  // asks `useInModalWindow` first. A grid drawn in a Modal is in the window
+  // that took the focus, and its own Modal opening is the `blur` it would hear.
+  it('does not read the window as covered on Android when the grid is drawn inside a Modal', () => {
+    state.os = 'android';
+    const tree = mount({ inModal: true });
+    const player = fakePlayer();
+    handBack(tree, player);
+    land(player);
+    expect(player.play).toHaveBeenCalledTimes(1);
+
+    expect(appListenerCount('blur')).toBe(0);
+    // The app leaving still rests it.
+    expect(appListenerCount('change')).toBe(1);
     act(() => tree.unmount());
   });
 

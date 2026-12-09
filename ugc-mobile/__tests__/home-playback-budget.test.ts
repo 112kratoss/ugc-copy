@@ -49,7 +49,9 @@ const video = (id: string): ShowcaseFeedItem => ({
   mediaUrl: `https://example.com/${id}`,
   category: 'video',
   mediaKind: 'video',
-}) as ShowcaseFeedItem;
+  // What a feed plays in the card: a card the server left a poster is not given the slot for being opened.
+  mediaItems: [{ id: `${id}:cover`, url: `https://example.com/${id}`, mediaKind: 'video', feedStreamUrl: `https://example.com/${id}-feed` }],
+}) as unknown as ShowcaseFeedItem;
 
 /** A shelf card, under the id the shelf plays it by. */
 const shelfCard = (postId: string) => ({

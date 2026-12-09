@@ -10,6 +10,7 @@ import {
   isShowcaseVideoPreviewCandidate,
   selectActiveShowcaseVideoIds,
   selectPreparedShowcaseVideoIds,
+  showcaseCoverStreamsInFeed,
 } from '@/lib/showcase-display';
 import type { VideoTilePlacement } from '@/lib/showcase-video-placement';
 import type { ShowcaseFeedItem } from '@/lib/types';
@@ -184,7 +185,9 @@ export function getVisibleCardItems<Card extends { item: ShowcaseFeedItem }>(
  * player back and carry on with it (`takesReturn`,
  * components/feed-video-preview.tsx). The tile keeps the slot, whatever its
  * place, until the reader drags the feed (`openedId`); from then on it is held
- * as any slot is.
+ * as any slot is. A tile with nothing to play in a feed (a poster the server
+ * left it, `showcaseCoverStreamsInFeed`) is never given the slot this way: the
+ * grid would stand still under it, so the clip playing before keeps its slot.
  *
  * A drag is not the only way a feed moves: the tab pressed again or the status
  * bar tapped takes the list to the top, and a refresh deals its posts afresh,
@@ -206,6 +209,10 @@ export function reduceShowcaseActivation(
   switch (event.type) {
     case 'opened': {
       if (!isShowcaseVideoPreviewCandidate(event.item)) return state;
+      // A tile the server left a poster plays nothing and takes no player
+      // back. Given the slot it would hold it over a still grid until the
+      // next drag, so the clip that was playing keeps it instead.
+      if (!showcaseCoverStreamsInFeed(event.item)) return state;
       // Elected at once, in motion or not: the feed is under a reel now.
       return elect({ ...state, openedId: event.item.id }, at);
     }

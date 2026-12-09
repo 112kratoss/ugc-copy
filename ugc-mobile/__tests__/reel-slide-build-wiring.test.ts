@@ -33,7 +33,9 @@ describe('the reel builds a slide entering its window in steps', () => {
   // S24, 2026-12-09: a zoom that landed on a clip its tile was already playing built some 500 views under
   // it in frames of up to 65 ms, about 300 of them the two neighbours', and the clip stood still for 80 ms.
   it('leaves the neighbours shells under a clip that plays through the landing, by the rule its own slide plays it by', () => {
-    expect(viewer).toContain('const underPlayingClip = mediaZoomLentVideoFor(zoom.lentVideo, activeMedia.playbackUrl) !== null;');
+    // Held from the reel's first render (review of PR 1057, F6): a loan that ends before the reel
+    // has opened would have had the neighbours drawn whole, and a build is never lowered.
+    expect(viewer).toContain('const [underPlayingClip] = useState(() => mediaZoomLentVideoFor(zoom.lentVideo, activeMedia.playbackUrl) !== null);');
     expect(zoomSource).toContain('return mediaZoomLentVideoFor(useContext(MediaZoomLentVideoContext), url);');
     // A shell still reports its layout: the zoom uncovers the reel once its neighbours are drawn.
     expect(viewer.match(/onLayoutAsNeighbour=\{index === activeIndex \? undefined : zoom\.reportNeighbourDrawn\}/g)).toHaveLength(2);

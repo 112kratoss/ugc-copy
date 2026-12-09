@@ -1,5 +1,6 @@
 import { estimateWrappedLineCount } from './home-feed-view-model';
 import type { ImmersivePreviewAudio, ImmersivePreviewItem } from './immersive-preview-view-model';
+import { getShowcaseFeedStreamUrl } from './showcase-media';
 import { formatRelativeTime } from './home-view-model';
 import type { ToolAccent } from './theme';
 import { getViewerStateChip, type ViewerStateTone } from './viewer-actions';
@@ -156,12 +157,48 @@ export function feedLandingCardPlace(targetIndex: number, cardCount: number): Fe
 
 /**
  * The card whose clip plays in the card feed: the one whose post the reader
- * opened from it, until they move the feed again, else the first video card in
- * view. An opened card keeps the slot whatever the list reports under its reel,
+ * opened from it, until they move the feed again or it leaves the screen
+ * (`profileFeedKeepsOpened`), else the first card in view that has a clip to
+ * play (`profileFeedItemPlays`). An opened card keeps the slot whatever the list reports under its reel,
  * so the reel has a card to hand its player back to when it closes into it.
  */
 export function profileFeedActiveVideoId(viewable: ProfileFeedCard[], openedId: string | null): string | null {
-  return openedId ?? viewable.find((card) => card.item.mediaKind === 'video')?.id ?? null;
+  return openedId ?? viewable.find((card) => profileFeedItemPlays(card.item))?.id ?? null;
+}
+
+/**
+ * Whether a card of this item has a clip to play in the card feed. Some clips
+ * are a poster there: the server gives them no feed stream
+ * (`getShowcaseFeedStreamUrl` null), as it does for a creation with no small
+ * copy and for a post whose small copy is not ready. Such a card neither
+ * streams nor takes a reel's player back. Given the playing slot for being
+ * first in view, or for having been opened, it would hold it while a card
+ * that can play stands beside it as a still: the grids' fault of review
+ * finding F1 (PR 1057), in this feed's election.
+ */
+export function profileFeedItemPlays(item: ImmersivePreviewItem): boolean {
+  const cover = item.mediaItems[0];
+  return item.mediaKind === 'video' && Boolean(cover && cover.mediaKind === 'video' && getShowcaseFeedStreamUrl(cover));
+}
+
+/**
+ * Whether the card opened still holds the playing slot: its id, or null once
+ * it has let go. A drag ends the hold, and so does the card leaving the screen
+ * with no drag: the status bar's tap takes the list to the top, and a card
+ * deleted above shifts it. The slot then stayed with a card nobody could see,
+ * and every card in view showed its poster until the next drag.
+ *
+ * So the card lets go once the feed is the reader's again (`focused`) and the
+ * list says no part of it is on screen (`onScreen` false). Under its reel it
+ * keeps the slot whatever the list says, and where the list cannot say (null)
+ * it keeps it too: a reel may be about to close into it.
+ */
+export function profileFeedKeepsOpened(
+  openedId: string | null,
+  feed: { focused: boolean; onScreen: boolean | null },
+): string | null {
+  if (openedId === null) return null;
+  return feed.focused && feed.onScreen === false ? null : openedId;
 }
 
 export interface ProfileFeedCard {

@@ -743,12 +743,17 @@ function FeedVideoPlayerLayer({
     spentRef.current = onReturnedClipSpent;
   }, [onReturnedClipSpent]);
   useEffect(() => {
-    if (!carried) return undefined;
+    // Not during a hand-back. A close held under the finger can be let go back
+    // into the reel, which then takes this player again: ending the carry at
+    // the clip's end would have released it under the reel. A clip that ended
+    // in that window has started over by the time the hand-back is done, and
+    // the clock below reads that as spent.
+    if (!carried || returning) return undefined;
     const ended = player.addListener('playToEnd', () => {
       if (!isVideoPlayerOnLoan(player)) spentRef.current();
     });
     return () => ended.remove();
-  }, [carried, player]);
+  }, [carried, player, returning]);
   useEffect(() => {
     if (!carried || !playing || returning) return undefined;
     const timer = setInterval(() => {

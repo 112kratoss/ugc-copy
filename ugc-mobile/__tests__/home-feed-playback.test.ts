@@ -10,10 +10,12 @@ import { FEED_PREPARED_WINDOW_STEP_MS, SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS } fr
 import { SHOWCASE_SETTLE_CONFIRM_MS } from '../lib/showcase-feed-activation';
 import type { ShowcaseFeedItem } from '../lib/types';
 
-const item = (id: string, video = true) => ({
+const item = (id: string, video = true, feedStreamUrl: string | null = `https://example.com/${id}-feed`) => ({
   id, mediaUrl: `https://example.com/${id}`, category: video ? 'video' : 'image',
   mediaKind: video ? 'video' : 'image',
-}) as ShowcaseFeedItem;
+  // What a feed plays in the card. With null the server left the card a poster.
+  mediaItems: [{ id: `${id}:cover`, url: `https://example.com/${id}`, mediaKind: video ? 'video' : 'image', feedStreamUrl: video ? feedStreamUrl : null }],
+}) as unknown as ShowcaseFeedItem;
 const feed = ['a', 'b', 'c', 'd', 'e'].map((id) => item(id));
 const see = (...ids: string[]) => ({ type: 'viewableItemsChanged' as const, items: ids.map((id) => item(id)) });
 
@@ -289,6 +291,17 @@ describe('Home feed playback', () => {
       controller.dispatch({ type: 'stop' });
       controller.dispatch({ type: 'opened', item: item(id, video) });
     };
+
+    it('leaves the slot with the card playing when the card opened has nothing to play in a feed', () => {
+      // Review of PR 1057, F1: the server leaves a clip a poster until its small
+      // copy is ready, and such a card would hold the slot over a still feed.
+      const { store, controller, disconnect } = restingOnB();
+      expect(store.snapshot().activeIds).toEqual(['b']);
+      controller.dispatch({ type: 'stop' });
+      controller.dispatch({ type: 'opened', item: item('c', true, null) });
+      expect(store.snapshot().activeIds).toEqual(['b']);
+      disconnect();
+    });
 
     it('gives that card the playing slot and keeps the card that was playing prepared', () => {
       const { store, controller, disconnect, publishes } = restingOnB();

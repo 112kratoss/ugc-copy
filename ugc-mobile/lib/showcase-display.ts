@@ -33,8 +33,16 @@ export function isShowcaseVideoPreviewCandidate(item: ShowcaseFeedItem) {
  * resolved against the motion preference.
  */
 export function isShowcaseCoverVideoStreaming(item: ShowcaseFeedItem, active: boolean) {
-  if (!active) return false;
+  return active && showcaseCoverStreamsInFeed(item);
+}
 
+/**
+ * Whether a feed has anything to play in this tile. The server leaves some
+ * clips a poster (`feedStreamUrl` null: a clip just posted whose small copy is
+ * not ready, one over the length ceiling with no teaser), and such a tile
+ * neither streams nor takes a reel's player back.
+ */
+export function showcaseCoverStreamsInFeed(item: ShowcaseFeedItem) {
   const cover = getShowcasePreviewMediaItems(item)[0];
   return Boolean(cover && cover.mediaKind === 'video' && getShowcaseFeedStreamUrl(cover));
 }
@@ -62,7 +70,8 @@ export function isShowcaseCoverVideoStreaming(item: ShowcaseFeedItem, active: bo
  *
  * `openedId` is the video whose post the reader opened from its tile and has
  * not scrolled away from since (`opened`, lib/showcase-feed-activation.ts,
- * which lets it go at a drag or once the tile is off screen). It is offered
+ * which takes only a tile that has something to play, and lets it go at a
+ * drag or once the tile is off screen). It is offered
  * its surface's slot before any other, in the report or not, cut off or
  * whole: the reel closes into that tile, and it is the one the reader is
  * looking at when the grid is back.

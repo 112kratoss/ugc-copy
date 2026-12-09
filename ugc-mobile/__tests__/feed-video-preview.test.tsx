@@ -120,6 +120,7 @@ import {
   lendVideoPlayer,
   lenderUnmounting,
   ownViewerVideoPlayer,
+  reclaimVideoPlayer,
   resetVideoPlayerLoans,
   returnVideoPlayer,
   tileAcceptsVideoReturn,
@@ -1819,6 +1820,47 @@ describe('FeedVideoPreview on a long clip, taking the whole clip back from the r
         vi.advanceTimersByTime(100);
       });
       expect(player.release).toHaveBeenCalledTimes(1);
+      renderer.act(() => tree.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not end the carry when the clip ends during the hand-back, where the reel may still take it back', () => {
+    // Review of PR 1057, F4: an interactive close held under the finger while
+    // the clip played to its end. The tile dropped the reel's player, the
+    // finger let go back into the reel, and the reel was given a released one.
+    vi.useFakeTimers();
+    try {
+      focusState.focused = false;
+      const tree = renderTile();
+      const reel = reelOwnPlayer(37);
+      renderer.act(() => {
+        handBackVideoPlayer(reel.asPlayer, TILE, whole);
+      });
+      renderer.act(() => tree.root.findByType('video-view' as never).props.onFirstFrameRender());
+      expect(tree.root.findByType('video-view' as never).props.player).toBe(reel.player);
+
+      // The clip reaches its end while the close is still under the finger.
+      renderer.act(() => reel.listeners.get('playToEnd')?.());
+      renderer.act(() => {
+        vi.advanceTimersByTime(500);
+      });
+
+      expect(videoState.createVideoPlayer).not.toHaveBeenCalled();
+      expect(tree.root.findByType('video-view' as never).props.player).toBe(reel.player);
+      expect(reel.player.release).not.toHaveBeenCalled();
+
+      // Let go back into the reel: it takes its player back alive.
+      let reclaimed = false;
+      renderer.act(() => {
+        reclaimed = reclaimVideoPlayer(reel.asPlayer);
+      });
+      renderer.act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(reclaimed).toBe(true);
+      expect(reel.player.release).not.toHaveBeenCalled();
       renderer.act(() => tree.unmount());
     } finally {
       vi.useRealTimers();

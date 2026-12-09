@@ -1028,7 +1028,10 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // plays on in the landed picture, and stood still for 80 ms on the S24 as
   // the reel was built under it): the neighbours, most of that work, land as
   // shells and are built by the steps at rest below, once the reel has opened.
-  const underPlayingClip = mediaZoomLentVideoFor(zoom.lentVideo, activeMedia.playbackUrl) !== null;
+  // Read once, as the reel is first drawn: a loan can end before the reel has
+  // opened (a hand-off that failed), a neighbour drawn whole in that render is
+  // never made a shell again, and the landing would do the work after all.
+  const [underPlayingClip] = useState(() => mediaZoomLentVideoFor(zoom.lentVideo, activeMedia.playbackUrl) !== null);
   const builds = slidesStaged
     ? reelSlideBuildsDrawn({ builds: slideBuilds, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened, underPlayingClip })
     : slideBuilds;

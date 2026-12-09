@@ -24,6 +24,7 @@ const feedOnly = (feed: number) => ({ feed, shelf: 0 });
 
 
 function item(id: string, overrides: Partial<ShowcaseFeedItem> = {}) {
+  const mediaUrl = `https://cdn.example.com/${id}.mp4`;
   return {
     id,
     title: id,
@@ -31,11 +32,18 @@ function item(id: string, overrides: Partial<ShowcaseFeedItem> = {}) {
     prompt: '',
     category: 'video',
     mediaKind: 'video',
-    mediaUrl: `https://cdn.example.com/${id}.mp4`,
+    mediaUrl,
+    // What a feed plays in the tile. Without it the server left the tile a poster.
+    mediaItems: [{ id: `${id}:cover`, url: mediaUrl, mediaKind: 'video', feedStreamUrl: `https://cdn.example.com/${id}-feed.mp4` }],
     creator: { username: id },
     ...overrides,
   } as unknown as ShowcaseFeedItem;
 }
+
+/** A clip the server left a poster in feeds: its small copy is not ready, so nothing streams there. */
+const posterOnlyItem = (id: string) => item(id, {
+  mediaItems: [{ id: `${id}:cover`, url: `https://cdn.example.com/${id}.mp4`, mediaKind: 'video', feedStreamUrl: null }],
+} as unknown as Partial<ShowcaseFeedItem>);
 
 const imageItem = (id: string) => item(id, { category: 'image', mediaKind: 'image' });
 
@@ -269,6 +277,21 @@ describe('reduceShowcaseActivation', () => {
       const state = run([sawVideos([item('playing'), imageItem('picture')])]);
 
       expect(reduceShowcaseActivation(state, { type: 'opened', item: imageItem('picture') }, feedOnly(1))).toBe(state);
+    });
+
+    it('leaves the slot with the clip playing when the tile opened has nothing to play in a feed', () => {
+      // Review of PR 1057, F1: a clip just posted is a poster in feeds until its
+      // small copy is ready. Given the slot it played nothing and took no player
+      // back, and every tile stood still until the next drag.
+      const state = run([sawVideos([item('playing'), posterOnlyItem('poster')])]);
+      expect(state.activeIds).toEqual(['playing']);
+
+      const opened = reduceShowcaseActivation(state, { type: 'opened', item: posterOnlyItem('poster') }, feedOnly(1));
+
+      expect(opened).toBe(state);
+      expect(opened.openedId).toBeNull();
+      // Back on the grid, the clip that was playing is still the one elected.
+      expect(run([sawVideos([item('playing'), posterOnlyItem('poster')])], opened).activeIds).toEqual(['playing']);
     });
 
     it('keeps the playing list as it is when the tile opened is the one playing', () => {

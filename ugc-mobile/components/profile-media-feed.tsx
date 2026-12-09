@@ -46,6 +46,8 @@ import {
   feedLandingScrollArrived,
   initialFeedLanding,
   profileFeedActiveVideoId,
+  profileFeedItemPlays,
+  profileFeedKeepsOpened,
   reduceFeedLanding,
   shouldScrollToFeedTarget,
   type FeedLandingCardPlace,
@@ -56,6 +58,7 @@ import { PROFILE_MEDIA_LOAD_MORE_COOLDOWN_MS } from '@/lib/profile-media-query';
 import { getProfileHandle } from '@/lib/profile-view-model';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
 import { OPENED_POST_BLUR_WINDOW_MS } from '@/lib/showcase-feed-activation';
+import { listCellOnScreen } from '@/lib/showcase-video-placement';
 import { shareLinkContent } from '@/lib/share-sheet-content';
 import { MotionView, useReducedMotion } from '@/lib/motion';
 import { BackGlyph } from '@/lib/platform-glyphs';
@@ -188,6 +191,27 @@ export function ProfileMediaFeedScreen() {
     openedVideoIdRef.current = tap.id;
     setActiveVideoId(tap.id);
   }, [isFocused]);
+  // What the list's callbacks read of the screen: FlashList keeps the pairs it
+  // is first handed, so their closure sees refs and nothing newer.
+  const isFocusedRef = useRef(isFocused);
+  const viewableCardsRef = useRef<ProfileFeedCard[]>([]);
+  // The card opened lets the playing slot go once the feed is the reader's
+  // again and no part of the card is on screen (`profileFeedKeepsOpened`): the
+  // status bar's tap and a card deleted above move the feed with no drag. The
+  // first card in view with a clip to play then plays, as it would have.
+  const letOpenedCardGo = useCallback((onScreen: (cardId: string) => boolean | null) => {
+    const opened = openedVideoIdRef.current;
+    if (opened === null) return;
+    if (profileFeedKeepsOpened(opened, { focused: isFocusedRef.current, onScreen: onScreen(opened) }) !== null) return;
+    openedVideoIdRef.current = null;
+    setActiveVideoId(profileFeedActiveVideoId(viewableCardsRef.current, null));
+  }, []);
+  useEffect(() => {
+    isFocusedRef.current = isFocused;
+    // Back from the reel: a card that left the screen under it (a post above it
+    // deleted there) holds nothing.
+    if (isFocused) letOpenedCardGo((cardId) => listCellOnScreen(listRef.current, (card) => card.id === cardId));
+  }, [isFocused, letOpenedCardGo]);
   // An audio creation scrolled right off the screen has no control left to stop
   // it with. Left alone it played on until the list reused its row, at no point
   // a person could predict, and lost its place when it did; so its sound stops
@@ -200,6 +224,9 @@ export function ProfileMediaFeedScreen() {
       for (const token of changed) {
         if (!token.isViewable && token.item?.audio) audioCreationPlayback.pause(token.item.id);
       }
+      // The same report is the list saying a card has no part left on screen.
+      const gone = new Set(changed.flatMap((token) => (!token.isViewable && token.item ? [token.item.id] : [])));
+      if (gone.size) letOpenedCardGo((cardId) => (gone.has(cardId) ? false : null));
     },
   }]);
 
@@ -455,7 +482,8 @@ export function ProfileMediaFeedScreen() {
     item: ImmersivePreviewItem,
     options: { comments?: boolean; initialPage?: 'details'; initialSection?: 'story' | 'prompt'; zoom?: AppleZoomOpen | null } = {}
   ) => {
-    if (item.mediaKind === 'video') openedTapRef.current = { id: item.id, at: Date.now() };
+    // Only a card with a clip to play: one the server left a poster would hold the slot over a still feed.
+    if (profileFeedItemPlays(item)) openedTapRef.current = { id: item.id, at: Date.now() };
     router.push(immersivePreviewOpenHref(item, options) as never);
   }, []);
 
@@ -738,10 +766,10 @@ export function ProfileMediaFeedScreen() {
           openedVideoIdRef.current = null;
         }}
         onViewableItemsChanged={({ viewableItems }: { viewableItems: Array<ViewToken<ProfileFeedCard>> }) => {
-          setActiveVideoId(profileFeedActiveVideoId(
-            viewableItems.flatMap((token) => (token.item ? [token.item] : [])),
-            openedVideoIdRef.current,
-          ));
+          const viewable = viewableItems.flatMap((token) => (token.item ? [token.item] : []));
+          viewableCardsRef.current = viewable;
+          letOpenedCardGo((cardId) => listCellOnScreen(listRef.current, (card) => card.id === cardId));
+          setActiveVideoId(profileFeedActiveVideoId(viewable, openedVideoIdRef.current));
 
           if (initialId) {
             const targetVisible = viewableItems.some((token) => token.item?.id === initialId);

@@ -61,9 +61,10 @@ const CREATOR_ROW_HEIGHT = REEL_CREATOR_ROW_HEIGHT;
 const CAPTION_SCRIM = 'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 42%, rgba(0,0,0,0.84) 100%)';
 
 /**
- * The size of a rail glyph that carries a word under it (Details, an owner's
- * Visibility and Recipe): the share glyph's and the •••'s, so the column reads
- * as one set. They were 26 inside a dark disc until 2026-12-09.
+ * The size of every glyph that stands bare in the rail, so the column reads as
+ * one set. Save and Comment were 30 beside the 28 of Share and the ••• until
+ * 2026-12-09, and Details and an owner's Visibility and Recipe 26 inside a
+ * dark disc.
  */
 const RAIL_GLYPH_SIZE = 28;
 
@@ -206,7 +207,7 @@ export function ReelSlideChrome({
               ? `Save, ${item.saveCount} ${item.saveCount === 1 ? 'save' : 'saves'}`
               : 'Save'}
           disabled={!item.canSave}
-          icon={<Heart size={30} {...getSaveHeartIconProps({ isSaved: item.isSaved, enabled: item.canSave })} />}
+          icon={<Heart size={RAIL_GLYPH_SIZE} {...getSaveHeartIconProps({ isSaved: item.isSaved, enabled: item.canSave })} />}
           label={saveCountLabel}
           loading={saveLoading}
           onPress={() => onSave(item)}
@@ -224,7 +225,7 @@ export function ReelSlideChrome({
           accessibilityLabel={item.commentCount > 0
             ? `${item.commentCount} ${item.commentCount === 1 ? 'comment' : 'comments'}`
             : 'Comment'}
-          icon={<MessageCircle size={30} color="#ffffff" fill="transparent" />}
+          icon={<MessageCircle size={RAIL_GLYPH_SIZE} color="#ffffff" fill="transparent" />}
           label={getRailCountLabel(item.commentCount, formatCompactCount)}
           onPress={onComments}
         />
@@ -235,7 +236,7 @@ export function ReelSlideChrome({
         <RailActionButton
           key={slot.id}
           accessibilityLabel="Share"
-          icon={<ShareGlyph size={28} color="#ffffff" />}
+          icon={<ShareGlyph size={RAIL_GLYPH_SIZE} color="#ffffff" />}
           label={null}
           onPress={() => void onShare(item)}
         />
@@ -273,14 +274,18 @@ export function ReelSlideChrome({
     // Ownership slots — publish, visibility, unlock — all delegate to the
     // same action ids the More sheet uses, so there is one code path per action.
     // Shared by link is neither locked nor on show: it gets the link's own mark.
+    // The marks are white like the rest of the column, and the shape and the
+    // word under it say the state. They were amber and green on a dark disc;
+    // bare on a pale picture those stood at 2.7:1 against their halo, under
+    // the 4.5:1 the white glyphs hold (reel-glyph-contrast.test.ts).
     const ownerVisibility = item.visibility ?? item.linkedPostVisibility;
     const NotPublicMark = ownerVisibility === 'unlisted' ? Link2 : LockKeyhole;
     const ownerIcon = slot.id === 'publish'
       ? <Globe size={26} color="#050505" />
       : slot.id === 'unlock'
-        ? <Wand2 size={RAIL_GLYPH_SIZE} color={theme.colors.success} />
+        ? <Wand2 size={RAIL_GLYPH_SIZE} color="#ffffff" />
         : ownerVisibility === 'private' || ownerVisibility === 'unlisted'
-          ? <NotPublicMark size={RAIL_GLYPH_SIZE} color={theme.colors.warning} />
+          ? <NotPublicMark size={RAIL_GLYPH_SIZE} color="#ffffff" />
           : <Globe size={RAIL_GLYPH_SIZE} color="#ffffff" />;
 
     return (
@@ -312,7 +317,7 @@ export function ReelSlideChrome({
       renderButton={(onPress) => (
         <RailActionButton
           accessibilityLabel="More options"
-          icon={<MoreHorizontal size={28} color="#ffffff" />}
+          icon={<MoreHorizontal size={RAIL_GLYPH_SIZE} color="#ffffff" />}
           label={null}
           onPress={onPress}
         />
@@ -563,7 +568,7 @@ function ViewerCreatorAvatar({
   );
 }
 
-type ShadowableIconProps = { color?: string; fill?: string; strokeWidth?: number };
+type ShadowableIconProps = { color?: string; fill?: string; size?: number; strokeWidth?: number };
 
 /**
  * A bare icon over a photograph needs an edge. Native shadows cannot follow a
@@ -598,7 +603,9 @@ export function IconShadow({ children }: { children: ReactElement<ShadowableIcon
   const shadow = cloneElement(children, {
     color: 'rgba(0,0,0,0.55)',
     fill: hasFill ? 'rgba(0,0,0,0.55)' : children.props.fill,
-    strokeWidth: (children.props.strokeWidth ?? appTheme.icon.stroke) + GLYPH_HALO_WIDTH,
+    // Lucide scales a stroke with its glyph: divided by that scale, the halo
+    // stands the same 1.2 pt out at every size, as the rasters' does.
+    strokeWidth: (children.props.strokeWidth ?? appTheme.icon.stroke) + GLYPH_HALO_WIDTH / ((children.props.size ?? 24) / 24),
   });
 
   // Centred, not dropped: the same halo `scripts/generate-reel-icons.mjs` bakes
