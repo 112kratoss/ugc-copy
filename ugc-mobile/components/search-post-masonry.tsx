@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 
+import { MediaZoomSourceView, useMediaZoomSource } from '@/components/media-zoom';
+import { ReturnedVideoPreview } from '@/components/returned-video-preview';
 import { PinBadge, VideoCornerPlay, VideoPinPreview, VisualFallbackPreview } from '@/components/showcase-pin-marks';
 import { ShowcaseMediaPreview } from '@/components/showcase-media-preview';
 import { TextPostPlate } from '@/components/text-post-plate';
@@ -12,13 +14,22 @@ import {
   splitSearchPostColumns,
   type SearchPostPin,
 } from '@/lib/search-post-masonry';
+import type { AppleZoomOpen } from '@/lib/apple-zoom';
+import { buildImmersiveShowcaseItems } from '@/lib/immersive-preview-view-model';
+import { mediaItemAspectRatio, showcaseMediaZoomPreview } from '@/lib/media-zoom-transition';
 import { searchPostMaxMediaHeight } from '@/lib/search-post-grid';
-import { getShowcasePreviewMediaItems, hasShowcasePreviewMedia } from '@/lib/showcase-media';
+import { getShowcaseMediaPreviewUrl, getShowcasePlaybackUrl, getShowcasePreviewMediaItems, hasShowcasePreviewMedia } from '@/lib/showcase-media';
 import { buildTextPostPlate } from '@/lib/text-post-plate-view-model';
 import { accentColor, appTheme, themes } from '@/lib/theme';
 import { useAppTheme } from '@/lib/theme-context';
-import type { ShowcaseFeedItem } from '@/lib/types';
+import type { ShowcaseFeedItem, ShowcaseMediaItem } from '@/lib/types';
 import { useContentFrame } from '@/lib/use-content-frame';
+
+/** What a search's post opens with: the post, and the zoom its tile hands the push on iOS 18 (null under none). */
+export type OpenSearchPost = (item: ShowcaseFeedItem, zoom: AppleZoomOpen | null) => void;
+
+/** A pin with no picture has no media to list; never written to. */
+const NO_MEDIA: ShowcaseMediaItem[] = [];
 
 // As Explore's grid spaces its pins (`getShowcaseGridLayout`), less a little:
 // the search's results sit inside the screen's margins.
@@ -34,18 +45,44 @@ function SearchPostPinCard({
   pin: SearchPostPin;
   width: number;
   height: number;
-  onOpen: (item: ShowcaseFeedItem) => void;
+  onOpen: OpenSearchPost;
 }) {
   const theme = useAppTheme();
   const { card, item } = pin;
   const accent = card ? accentColor(card.accent, theme.colors) : theme.colors.primary;
-  const open = () => onOpen(item);
+  const pictured = Boolean(card) && hasShowcasePreviewMedia(item);
+  const mediaItems = pictured ? getShowcasePreviewMediaItems(item) : NO_MEDIA;
+  const cover = mediaItems[0];
+  // The picture is what opens: the reel grows out of this rectangle and comes
+  // back into it, as from a pin of Explore's. A result used to open the post's
+  // own page first, which drew its empty ground for the length of its read and
+  // then put the reel in its place (2026-12-09: three frames of the app's
+  // light ground before the dark reel on the Pixel 9a emulator, and no way
+  // back into the pin).
+  const zoomSource = useMediaZoomSource({
+    itemId: item.id,
+    radius: appTheme.radii.md,
+    // The media's own shape, not the pin's crop of it.
+    aspectRatio: mediaItemAspectRatio(cover),
+    preview: showcaseMediaZoomPreview(cover),
+    // The post as the reel lists it, so the window it grows in carries its rail
+    // and caption from the first frame.
+    post: pictured ? buildImmersiveShowcaseItems('showcase-feed', [item])[0] ?? null : null,
+    enabled: pictured,
+  });
+  const open = () => zoomSource.capture((zoom) => onOpen(item, zoom));
+  // The stream the reel plays of this post, when its pin is one poster of a
+  // clip: what a closing reel hands back (components/returned-video-preview.tsx).
+  const returnedVideoUrl = mediaItems.length === 1 && cover?.mediaKind === 'video' && Boolean(getShowcaseMediaPreviewUrl(cover))
+    ? getShowcasePlaybackUrl(cover)
+    : null;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={pin.label}
       testID="search-post-pin"
       onPress={open}
+      onPressIn={zoomSource.prepare}
       style={({ pressed }) => ({ gap: 6, opacity: pressed ? appTheme.opacity.pressed : 1 })}
     >
       <View
@@ -58,38 +95,45 @@ function SearchPostPinCard({
           backgroundColor: theme.colors.mediaPlaceholder,
         }}
       >
-        {!card ? (
-          // A post with no picture has its writing to show, as on the reel,
-          // its title with it: no caption under the pin names it.
-          <TextPostPlate
-            testID="search-text-post-plate"
-            content={buildTextPostPlate(item)}
-            size="feature"
-            bodyLines={5}
-          />
-        ) : hasShowcasePreviewMedia(item) ? (
-          <ShowcaseMediaPreview
-            mediaItems={getShowcasePreviewMediaItems(item)}
-            height={height}
-            width={width}
-            accent={accent}
-            radius={appTheme.radii.md}
-            recyclingKey={`search:${item.id}`}
-            // Still in search: a list of results plays nothing of its own accord.
-            videoActivation="never"
-            videoBackdrop="none"
-            videoContentFit="cover"
-            onPress={open}
-          />
-        ) : pin.video ? (
-          // No poster yet: Explore's video plate, not a picture's (review of #793).
-          <VideoPinPreview accent={accent} height={height} radius={appTheme.radii.md} />
-        ) : (
-          <VisualFallbackPreview accent={accent} height={height} radius={appTheme.radii.md} />
-        )}
-        {/* Explore's marks, on dark glass over the picture in both schemes. */}
-        {pin.badge && card?.unlock ? <PinBadge label={pin.badge} accent={accentColor(card.unlock.accent, themes.dark.colors)} /> : null}
-        {pin.video ? <VideoCornerPlay /> : null}
+        <MediaZoomSourceView source={zoomSource} style={{ width, height }}>
+          {!card ? (
+            // A post with no picture has its writing to show, as on the reel,
+            // its title with it: no caption under the pin names it.
+            <TextPostPlate
+              testID="search-text-post-plate"
+              content={buildTextPostPlate(item)}
+              size="feature"
+              bodyLines={5}
+            />
+          ) : pictured ? (
+            <ShowcaseMediaPreview
+              mediaItems={mediaItems}
+              height={height}
+              width={width}
+              accent={accent}
+              radius={appTheme.radii.md}
+              recyclingKey={`search:${item.id}`}
+              // Still in search: a list of results plays nothing of its own accord.
+              videoActivation="never"
+              videoBackdrop="none"
+              videoContentFit="cover"
+              onPress={open}
+            />
+          ) : pin.video ? (
+            // No poster yet: Explore's video plate, not a picture's (review of #793).
+            <VideoPinPreview accent={accent} height={height} radius={appTheme.radii.md} />
+          ) : (
+            <VisualFallbackPreview accent={accent} height={height} radius={appTheme.radii.md} />
+          )}
+          {/* A reel closing into this pin hands it the clip it was playing, and
+              the pin carries on with it over its poster until the results are
+              next dragged, as a Saved tile on Profile does. Nothing here starts
+              a clip of its own accord. */}
+          {returnedVideoUrl ? <ReturnedVideoPreview key={item.id} url={returnedVideoUrl} /> : null}
+          {/* Explore's marks, on dark glass over the picture in both schemes. */}
+          {pin.badge && card?.unlock ? <PinBadge label={pin.badge} accent={accentColor(card.unlock.accent, themes.dark.colors)} /> : null}
+          {pin.video ? <VideoCornerPlay /> : null}
+        </MediaZoomSourceView>
       </View>
       <View style={{ gap: 2, paddingHorizontal: 2 }}>
         {/* Who and when on one line, as the feed's cards say it ("@luna · 3d ago"):
@@ -133,7 +177,7 @@ export function SearchPostMasonry({
   items: readonly ShowcaseFeedItem[];
   columns: number;
   narrowedTo?: { id: string; label: string } | null;
-  onOpen: (item: ShowcaseFeedItem) => void;
+  onOpen: OpenSearchPost;
   testID?: string;
 }) {
   const { width: windowWidth, fontScale } = useWindowDimensions();

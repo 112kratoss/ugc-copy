@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { BookOpen, Box, Clock3, Search, Wrench, X } from 'lucide-react-native';
@@ -22,12 +23,16 @@ import { Reveal } from '@/components/reveal';
 import { useSearchEntrance } from '@/components/search-entrance';
 import { SearchCreatorHandleLine } from '@/components/search-creator-handle-line';
 import { SearchFollowButton, SearchFollowFailedLine } from '@/components/search-follow-button';
-import { SearchPostMasonry } from '@/components/search-post-masonry';
+import { SearchPostMasonry, type OpenSearchPost } from '@/components/search-post-masonry';
 import { SearchRowPicture } from '@/components/search-row-picture';
 import { SearchStarterSections } from '@/components/search-starter-sections';
 import { SearchTypeaheadList } from '@/components/search-typeahead-list';
 import { ChoiceChip, CreatorAvatar, SecondaryButton, SegmentedControl, StatusBlock } from '@/components/ui';
 import { BackGlyph } from '@/lib/platform-glyphs';
+import { showcaseFeedItemOpenHref } from '@/lib/immersive-preview-view-model';
+import { restReturnedVideos } from '@/lib/returned-video-rest';
+import { isTextOnlyShowcasePost } from '@/lib/showcase-display';
+import { createShowcasePostQueryKey } from '@/lib/showcase-feed-query';
 import { creatorProfilePress } from '@/lib/creator-profile-opening';
 import { ApiError, type MagicbookletApiClient } from '@/lib/api-client';
 import { useAuth } from '@/lib/auth';
@@ -151,6 +156,7 @@ import type {
   PublicSearchType,
   RecipeSearchResult,
   ShowcaseFeedItem,
+  ShowcasePostResponse,
 } from '@/lib/types';
 import { useSearchTypeahead } from '@/lib/use-search-typeahead';
 import { formatUnlockCreditPrice } from '@/lib/pricing';
@@ -664,7 +670,7 @@ const NO_RELATED_SEARCHES: readonly SearchRelatedSearch[] = [];
 
 // Posts that mean what the query says without holding its words: the cards
 // the search's own posts are, under everything the search itself found.
-function RelatedPosts({ posts, columns, onOpen }: { posts: readonly ShowcaseFeedItem[]; columns: number; onOpen: (item: ShowcaseFeedItem) => void }) {
+function RelatedPosts({ posts, columns, onOpen }: { posts: readonly ShowcaseFeedItem[]; columns: number; onOpen: OpenSearchPost }) {
   if (posts.length === 0) return null;
   return (
     <View testID="search-related-posts" style={{ gap: 10 }}>
@@ -725,6 +731,7 @@ export function ExploreSearchOverlay({
   // The registered account, null for a visitor and for a guest session: the
   // only viewer "from creators I follow" means anything for.
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const canFollow = Boolean(user);
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
@@ -1182,15 +1189,25 @@ export function ExploreSearchOverlay({
     reportOpened('creator', creator.id, position);
     openResult('creator');
   };
-  // A post opens on its own page, over the search, which stays as it is under it.
-  const openPost = (item: ShowcaseFeedItem) => {
+  // A post opens over the search, which stays as it is under it: a picture or
+  // a clip in the reel, out of its pin (`zoom`, on iOS 18; the flight on
+  // Android), and a written post on its own page.
+  const openPost: OpenSearchPost = (item, zoom) => {
     // Its place among the search's posts; a related post's follows them.
     const own = shownResponse?.posts.items ?? [];
     const place = own.findIndex((post) => post.id === item.id);
     const relatedPlace = place < 0 ? relatedPosts.findIndex((post) => post.id === item.id) : -1;
     reportOpened('post', item.id, place >= 0 ? place + 1 : relatedPlace >= 0 ? own.length + relatedPlace + 1 : 0);
     openResult('post');
-    router.push(`/post/${encodeURIComponent(item.id)}` as never);
+    const href = showcaseFeedItemOpenHref({ item, source: 'showcase-feed', zoom });
+    // The reel opens on the post as the search read it, as it does on a card of
+    // Home's (`components/home-dashboard.tsx`): the read the post's page would
+    // make is the one the search has just made. A written post's page reads its
+    // own, as it always has.
+    if (!isTextOnlyShowcasePost(item)) {
+      queryClient.setQueryData<ShowcasePostResponse>(createShowcasePostQueryKey(item.id, user?.id), { success: true, item });
+    }
+    router.push(href as never);
   };
   const openRecipe = (recipe: RecipeSearchResult, position: number) => {
     reportOpened('recipe', recipe.id, position);
@@ -1533,6 +1550,8 @@ export function ExploreSearchOverlay({
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
+        // A clip a closed reel left playing in its pin rests once the results move.
+        onScrollBeginDrag={restReturnedVideos}
         contentContainerStyle={{
           flexGrow: 1,
           gap: 22,

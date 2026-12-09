@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 
 import { ExploreSearchOverlay } from '@/components/explore-search-overlay';
+import { MediaZoomSurface } from '@/components/media-zoom';
 import { useAuth } from '@/lib/auth';
 import { searchScreenOpener } from '@/lib/open-search-screen';
 import { listenForRouteRemoval } from '@/lib/route-removal';
@@ -47,22 +48,26 @@ export default function SearchRoute() {
     closing.current = true;
   }), [navigation]);
   return (
-    <ExploreSearchOverlay
-      api={api}
-      visible
-      initialQuery={params.query}
-      initialType={params.type}
-      initialSort={params.sort}
-      initialFilters={params.filters}
-      initialExact={params.exact}
-      entranceFrom={origin}
-      onClose={() => {
-        if (closing.current || navigation.isFocused?.() === false) return;
-        closing.current = true;
-        // Opened from a link with nothing under it: Back lands on Home.
-        if (router.canGoBack()) router.back();
-        else router.replace('/');
-      }}
-    />
+    // The search's posts are tiles a reel grows out of and returns to, as
+    // Explore's are: this screen is their surface.
+    <MediaZoomSurface>
+      <ExploreSearchOverlay
+        api={api}
+        visible
+        initialQuery={params.query}
+        initialType={params.type}
+        initialSort={params.sort}
+        initialFilters={params.filters}
+        initialExact={params.exact}
+        entranceFrom={origin}
+        onClose={() => {
+          if (closing.current || navigation.isFocused?.() === false) return;
+          closing.current = true;
+          // Opened from a link with nothing under it: Back lands on Home.
+          if (router.canGoBack()) router.back();
+          else router.replace('/');
+        }}
+      />
+    </MediaZoomSurface>
   );
 }

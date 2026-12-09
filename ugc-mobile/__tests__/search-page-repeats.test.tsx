@@ -132,6 +132,16 @@ vi.mock('@/components/showcase-media-preview', () => ({
   ShowcaseMediaPreview: (props: MockProps) => React.createElement('showcase-media-preview', props),
 }));
 
+// A pin's zoom into the reel and the clip a closing reel hands back to it: both tested on their own.
+vi.mock('@/components/media-zoom', () => ({
+  MediaZoomSourceView: ({ children }: MockProps) => React.createElement('zoom-source', null, children),
+  useMediaZoomSource: () => ({ capture: (open: (zoom: null) => void) => open(null), prepare: () => undefined }),
+}));
+
+vi.mock('@/components/returned-video-preview', () => ({
+  ReturnedVideoPreview: (props: MockProps) => React.createElement('returned-video-preview', props),
+}));
+
 vi.mock('@/components/keyboard-aware', () => ({
   KeyboardAvoidingArea: ({ children, ...props }: MockProps) =>
     React.createElement('keyboard-avoiding-area', props, children),

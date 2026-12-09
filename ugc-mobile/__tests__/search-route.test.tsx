@@ -45,6 +45,10 @@ vi.mock('expo-router', () => ({
 }));
 vi.mock('react-native', () => ({ useWindowDimensions: () => ({ width: 402, height: 874, scale: 3, fontScale: 1 }) }));
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ api: { name: 'api' } }) }));
+// The surface a reel grows out of and returns to (components/media-zoom.tsx, tested on its own).
+vi.mock('@/components/media-zoom', () => ({
+  MediaZoomSurface: ({ children }: { children?: React.ReactNode }) => React.createElement('zoom-surface', null, children),
+}));
 vi.mock('@/components/explore-search-overlay', () => ({
   ExploreSearchOverlay: (props: Record<string, unknown>) => {
     mocks.overlayProps.value = props;
@@ -74,6 +78,17 @@ describe('the search route', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  // The search's posts are tiles a reel grows out of and closes into, as
+  // Explore's are (owner, 2026-12-09): without a surface around them a pin is no
+  // zoom source and its post opens with no zoom.
+  it('is a zoom surface for the results it shows', async () => {
+    const tree = await render();
+    const surface = tree.root.findAll((node) => (node.type as unknown as string) === 'zoom-surface');
+    expect(surface).toHaveLength(1);
+    expect(surface[0].findAll((node) => (node.type as unknown as string) === 'explore-search-overlay')).toHaveLength(1);
+    await act(async () => tree.unmount());
   });
 
   it('opens on a link\'s search: its text, clamped, and its tab', async () => {
