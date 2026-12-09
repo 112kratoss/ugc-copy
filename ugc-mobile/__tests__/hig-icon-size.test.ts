@@ -100,7 +100,8 @@ const LEGACY_SIZES: Record<string, number> = {
   'components/post-resource-references.tsx': 0,
   'components/profile-dashboard.tsx': 0,
   'components/profile-feed-card.tsx': 0,
-  'components/reel-chrome.tsx': 9,
+  // 2 since the rail's glyphs took RAIL_GLYPH_SIZE (max review of PR 1057).
+  'components/reel-chrome.tsx': 2,
   'components/showcase-media-preview.tsx': 0,
   'components/unlock-remix-prompt.tsx': 0,
 };

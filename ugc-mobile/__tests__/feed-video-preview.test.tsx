@@ -1508,6 +1508,11 @@ describe('FeedVideoPreview taking back the player of a reel closing into it', ()
     // reel's say while the reel is up: a dismissal begun with a gesture hands
     // the player over as the gesture begins, and may yet be let go of.
     expect(player).toMatchObject({ muted: true, volume: 0, loop: true, timeUpdateEventInterval: 0 });
+    // Its buffer is left as it is: on iOS a new target is applied to the item
+    // playing, which stalled the main thread for 40–80 ms on the iPhone 16e
+    // (lib/media-performance.ts), here at the end of the close (max review of
+    // PR 1057, finding 13).
+    expect(player.bufferOptions).toBeUndefined();
     expect(player.play).not.toHaveBeenCalled();
     expect(player.pause).not.toHaveBeenCalled();
 

@@ -2,7 +2,7 @@ import { createVideoPlayer, type VideoPlayer, type VideoSource } from 'expo-vide
 import { useEffect, useRef } from 'react';
 
 import { MEDIA_PLAYER_OPTIONS } from './video-player-options';
-import { endVideoReturn, isVideoPlayerHandedBack, ownViewerVideoPlayer, releaseAdoptedVideoPlayer } from './video-player-loans';
+import { endVideoReturn, isVideoPlayerHandedBack, isVideoPlayerOnLoan, ownViewerVideoPlayer, releaseAdoptedVideoPlayer } from './video-player-loans';
 
 /**
  * Like useVideoPlayer, but ownership may pass to a tile on close. The standard
@@ -18,7 +18,6 @@ export function useViewerVideoPlayer(source: VideoSource, setup: (player: VideoP
   const create = () => {
     const player = createVideoPlayer(source, MEDIA_PLAYER_OPTIONS);
     player.audioMixingMode = 'auto';
-    ownViewerVideoPlayer(player);
     setup(player);
     return { key, player };
   };
@@ -29,6 +28,14 @@ export function useViewerVideoPlayer(source: VideoSource, setup: (player: VideoP
   const { player } = slot.current;
   const releases = useRef(new Map<VideoPlayer, ReturnType<typeof setTimeout>>());
   useEffect(() => {
+    // The reel's own from here: registered once the render that made it has
+    // committed. Android builds a reel's neighbours in deferred renders, which
+    // React may throw away, and a thrown-away render runs no effect: a player
+    // registered as it was made was held by the loans for the app's life,
+    // never released (max review of PR 1057, finding 6). Unregistered, it is
+    // collected, as Expo's own hook left it. A player already the reel's
+    // (Strict Mode's second effect, Fast Refresh) or handed back stays as is.
+    if (!isVideoPlayerOnLoan(player) && !isVideoPlayerHandedBack(player)) ownViewerVideoPlayer(player);
     const timers = releases.current;
     const pending = timers.get(player);
     if (pending) clearTimeout(pending);

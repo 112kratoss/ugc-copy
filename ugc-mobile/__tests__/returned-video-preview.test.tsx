@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   focused: true,
   previewsAllowed: true,
   os: 'ios',
+  appState: 'active',
   appListeners: new Map<string, Set<(next: string) => void>>(),
 }));
 
@@ -18,6 +19,7 @@ vi.mock('react-native', () => ({
   View: 'view',
   Platform: { get OS() { return state.os; } },
   AppState: {
+    get currentState() { return state.appState; },
     addEventListener: (type: string, listener: (next: string) => void) => {
       const listeners = state.appListeners.get(type) ?? new Set();
       listeners.add(listener);
@@ -34,11 +36,11 @@ vi.mock('@/lib/use-preview-playback-allowed', () => ({ usePreviewPlaybackAllowed
 vi.mock('@/lib/feed-video-view-props', () => ({ FEED_VIDEO_VIEW_PROPS: {} }));
 
 import { ReturnedVideoPreview } from '../components/returned-video-preview';
-import { MediaZoomTileKeyContext } from '../lib/media-zoom-video-offer';
+import { MediaZoomTileKeyContext, MediaZoomVideoOfferContext, type MediaZoomVideoOffer } from '../lib/media-zoom-video-offer';
 import { ModalWindowScope } from '../lib/modal-window';
-import { restReturnedVideos } from '../lib/returned-video-rest';
+import { isAnyReturnedVideoPlaying, isReturnedVideoPlaying, restReturnedVideos } from '../lib/returned-video-rest';
 import {
-  adoptVideoPlayer, endVideoReturn, handBackVideoPlayer, lendVideoPlayer, ownViewerVideoPlayer, resetVideoPlayerLoans,
+  adoptVideoPlayer, endVideoReturn, handBackVideoPlayer, lendVideoPlayer, ownViewerVideoPlayer, resetVideoPlayerLoans, returnVideoPlayer,
 } from '../lib/video-player-loans';
 
 const TILE = 'profile:saved-1';
@@ -71,12 +73,19 @@ function clipPlayer(duration: number, currentTime: number) {
   return { player: player as FakePlayer & { duration: number; currentTime: number }, listeners };
 }
 
-function mount({ inModal = false }: { inModal?: boolean } = {}) {
+function mount({ inModal = false, offers }: { inModal?: boolean; offers?: MediaZoomVideoOffer[] } = {}) {
   let tree!: renderer.ReactTestRenderer;
+  // The zoom source the tile sits in, keeping what the layer offers it.
+  const offer = (made: MediaZoomVideoOffer) => {
+    offers?.push(made);
+    return () => {};
+  };
   const tile = (
-    <MediaZoomTileKeyContext.Provider value={TILE}>
-      <ReturnedVideoPreview url={URL} />
-    </MediaZoomTileKeyContext.Provider>
+    <MediaZoomVideoOfferContext.Provider value={offer}>
+      <MediaZoomTileKeyContext.Provider value={TILE}>
+        <ReturnedVideoPreview url={URL} />
+      </MediaZoomTileKeyContext.Provider>
+    </MediaZoomVideoOfferContext.Provider>
   );
   act(() => {
     tree = renderer.create(inModal ? <ModalWindowScope>{tile}</ModalWindowScope> : tile);
@@ -104,8 +113,9 @@ function land(player: FakePlayer) {
   });
 }
 
-/** React Native's AppState saying `type`: `change` with the new state, or Android's `blur`. */
-function appSays(type: 'change' | 'blur', next = '') {
+/** React Native's AppState saying `type`: `change` with the new state, or Android's `blur` and `focus`. */
+function appSays(type: 'change' | 'blur' | 'focus', next = '') {
+  if (type === 'change') state.appState = next;
   act(() => {
     state.appListeners.get(type)?.forEach((listener) => listener(next));
   });
@@ -118,6 +128,7 @@ beforeEach(() => {
   state.focused = true;
   state.previewsAllowed = true;
   state.os = 'ios';
+  state.appState = 'active';
   state.appListeners.clear();
 });
 
@@ -213,6 +224,10 @@ describe('the clip a closing reel hands back to a poster tile', () => {
     handBack(tree, player);
     land(player);
 
+    // The reel loops what it plays: looping on, the end was heard only once the
+    // clip had gone back to its first frame, and the tile rested there (max
+    // review of PR 1057, finding 10).
+    expect((player as unknown as { loop: boolean }).loop).toBe(false);
     act(() => listeners.get('playToEnd')?.());
     expect(player.pause).toHaveBeenCalledTimes(1);
     act(() => tree.unmount());
@@ -265,8 +280,10 @@ describe('the clip a closing reel hands back to a poster tile', () => {
   it('lets a short clip loop for as long as the grid stands still', () => {
     const tree = mount();
     const { player, listeners } = clipPlayer(12, 6);
+    (player as unknown as { loop: boolean }).loop = true;
     handBack(tree, player);
     land(player);
+    expect((player as unknown as { loop: boolean }).loop).toBe(true);
 
     act(() => listeners.get('playToEnd')?.());
     player.currentTime = 2;
@@ -340,24 +357,57 @@ describe('the clip a closing reel hands back to a poster tile', () => {
     act(() => tree.unmount());
   });
 
-  // The feeds' previews stop when the app is left (lib/use-native-preview-playback.ts).
-  it('rests when the app is left, and stays at rest once it is back', () => {
+  // The feeds' previews pause when the app is left and play on when it is back
+  // (lib/use-native-preview-playback.ts, components/feed-video-preview.tsx).
+  it('pauses while the app is away and plays on once it is back', () => {
+    const tree = mount();
+    const player = fakePlayer();
+    handBack(tree, player);
+    land(player);
+    expect(player.play).toHaveBeenCalledTimes(1);
+
+    appSays('change', 'background');
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    expect(isReturnedVideoPlaying(TILE)).toBe(false);
+
+    appSays('change', 'active');
+    expect(player.play).toHaveBeenCalledTimes(2);
+    expect(isReturnedVideoPlaying(TILE)).toBe(true);
+    act(() => tree.unmount());
+  });
+
+  // Max review of PR 1057, finding 9: a glance at Control Center or the
+  // notification centre (`inactive` and back) rested the clip for good.
+  it('plays on after a glance at Control Center', () => {
     const tree = mount();
     const player = fakePlayer();
     handBack(tree, player);
     land(player);
 
     appSays('change', 'inactive');
-    expect(player.pause).toHaveBeenCalledTimes(1);
-
     appSays('change', 'active');
+
+    expect(player.play).toHaveBeenCalledTimes(2);
+    act(() => tree.unmount());
+  });
+
+  it('stays at rest when the app is back if the grid was dragged before it left', () => {
+    const tree = mount();
+    const player = fakePlayer();
+    handBack(tree, player);
+    land(player);
+    act(() => restReturnedVideos());
+
+    appSays('change', 'background');
+    appSays('change', 'active');
+
     expect(player.play).toHaveBeenCalledTimes(1);
     act(() => tree.unmount());
   });
 
   // Android: the notification shade, a system dialog or a Modal over the page
   // is the activity's window losing the focus, and no change of state.
-  it('rests on Android when something comes over the page', () => {
+  it('pauses on Android while something is over the page, and plays on once it has gone', () => {
     state.os = 'android';
     const tree = mount();
     const player = fakePlayer();
@@ -366,8 +416,10 @@ describe('the clip a closing reel hands back to a poster tile', () => {
     expect(player.play).toHaveBeenCalledTimes(1);
 
     appSays('blur');
-
     expect(player.pause).toHaveBeenCalledTimes(1);
+
+    appSays('focus');
+    expect(player.play).toHaveBeenCalledTimes(2);
     act(() => tree.unmount());
   });
 
@@ -410,6 +462,83 @@ describe('the clip a closing reel hands back to a poster tile', () => {
     handBack(tree, player);
 
     expect(() => land(player)).not.toThrow();
+    act(() => tree.unmount());
+  });
+
+  // Max review of PR 1057, findings 3 and 11: the tile's ▶ stands aside while
+  // the clip moves, and so does a grid's own clip (lib/returned-video-rest.ts).
+  // It moves from the hand-back on, the reel playing it into the tile: said only
+  // once the reel had gone, the ▶ stood on the moving clip for 0.7 s after the
+  // close had landed, then faded (iPhone 17 Pro simulator, 2026-12-10).
+  it('says while its clip is moving, from the hand-back on, and stops saying so at rest and once it has gone', () => {
+    const tree = mount();
+    const player = fakePlayer();
+    handBack(tree, player);
+    expect(isReturnedVideoPlaying(TILE)).toBe(true);
+
+    land(player);
+    expect(isReturnedVideoPlaying(TILE)).toBe(true);
+    expect(isAnyReturnedVideoPlaying()).toBe(true);
+
+    act(() => restReturnedVideos());
+    expect(isReturnedVideoPlaying(TILE)).toBe(false);
+
+    act(() => tree.unmount());
+    expect(isAnyReturnedVideoPlaying()).toBe(false);
+  });
+
+  it('says nothing of a clip handed back where previews may not play, which rests once the reel has gone', () => {
+    state.previewsAllowed = false;
+    const tree = mount();
+    const player = fakePlayer();
+    handBack(tree, player);
+    expect(isReturnedVideoPlaying(TILE)).toBe(false);
+
+    land(player);
+    expect(isReturnedVideoPlaying(TILE)).toBe(false);
+    act(() => tree.unmount());
+  });
+
+  it('stops saying so when its screen loses the focus', () => {
+    const tree = mount();
+    const player = fakePlayer();
+    handBack(tree, player);
+    land(player);
+
+    state.focused = false;
+    act(() => tree.update(
+      <MediaZoomTileKeyContext.Provider value={TILE}>
+        <ReturnedVideoPreview url={URL} />
+      </MediaZoomTileKeyContext.Provider>,
+    ));
+
+    expect(isAnyReturnedVideoPlaying()).toBe(false);
+    act(() => tree.unmount());
+  });
+
+  // Max review of PR 1057, finding 12: lent to a reel that never took it up
+  // (Back during the opening flight), the player left the tile's view, and
+  // Android draws a player in one view at a time: the tile stood on a frozen
+  // frame until the next drag.
+  it('takes its player up in a new view when a loan ends unadopted, and plays on', () => {
+    const offers: MediaZoomVideoOffer[] = [];
+    const tree = mount({ offers });
+    const player = fakePlayer();
+    handBack(tree, player);
+    land(player);
+    const made = offers.at(-1);
+    expect(made?.player).toBe(player);
+    const viewBefore = videoViews(tree)[0];
+
+    act(() => {
+      expect(lendVideoPlayer(player, made!.reattach)).toBe(true);
+    });
+    act(() => returnVideoPlayer(player));
+
+    const viewAfter = videoViews(tree)[0];
+    expect(viewAfter).not.toBe(viewBefore);
+    expect(viewAfter.props.player).toBe(player);
+    expect(player.play).toHaveBeenCalledTimes(2);
     act(() => tree.unmount());
   });
 

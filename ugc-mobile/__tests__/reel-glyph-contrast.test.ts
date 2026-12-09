@@ -65,7 +65,7 @@ describe('the reel glyphs read on pale media', () => {
   const HALO_OVERHANG = Number(generator.match(/const HALO_OVERHANG = ([\d.]+);/)![1]);
 
   it('draws the raster halo centred on the glyph, never dropped below it', () => {
-    const call = generator.match(/group\('rgba\(0,0,0,0\.55\)',[^)]*\)[^,]*,\s*haloWeight,\s*([\d.]+)\)/);
+    const call = generator.match(/<g opacity="[\d.]+">\$\{group\('#000000', [^,]+, haloWeight, ([\d.]+)\)\}<\/g>/);
     expect(call, 'the halo group in generate-reel-icons.mjs').not.toBeNull();
     // Dropped by any amount and the top edge loses that much of its halo.
     expect(Number(call![1])).toBe(0);
@@ -89,6 +89,17 @@ describe('the reel glyphs read on pale media', () => {
     expect(chrome).toContain("strokeWidth: (children.props.strokeWidth ?? appTheme.icon.stroke) + GLYPH_HALO_WIDTH / ((children.props.size ?? 24) / 24),");
     // `IconShadow` positions its dark copy; anything but 0 reintroduces the bug.
     expect(chrome).toMatch(/position: 'absolute', top: 0, left: 0/);
+  });
+
+  // Max review of PR 1057, finding 17: at 0.55 on each stroke, two strokes
+  // crossing were dark twice over (#343434 blots in a #737373 rim over white,
+  // at the globe's lines, the wand's sparkles, the arrowheads).
+  it('lays the halo down as one layer, so strokes that cross are no darker', () => {
+    expect(generator).toMatch(/<g opacity="0\.55">\$\{group\('#000000', fill === 'none' \? 'none' : '#000000', haloWeight, 0\)\}<\/g>/);
+    expect(generator).not.toContain("group('rgba(");
+    // The fallback: a solid copy in a view whose alpha Android composites whole.
+    expect(chrome).toContain("color: '#000000',");
+    expect(chrome).toMatch(/needsOffscreenAlphaCompositing\n\s+style=\{\{ position: 'absolute', top: 0, left: 0, opacity: 0\.55 \}\}/);
   });
 
   it('keys the rasters by the theme stroke they were drawn at', () => {
@@ -139,7 +150,7 @@ describe('the reel glyphs read on pale media', () => {
     // bare, they were 2.7:1 against the halo over a white picture, and read
     // faint beside the white glyphs of the same column. Any colour a bare
     // glyph is drawn in has to clear what white clears.
-    const haloAlpha = Number(generator.match(/group\('rgba\(0,0,0,([\d.]+)\)'/)![1]);
+    const haloAlpha = Number(generator.match(/<g opacity="([\d.]+)">\$\{group\('#000000'/)![1]);
     const haloOverWhite = opaqueOver(`rgba(0, 0, 0, ${haloAlpha})`, '#ffffff');
     // A filled mark (the saved heart) reads as a shape, not by its edge, and
     // the half-white heart is the one that cannot be pressed.

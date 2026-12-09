@@ -72,7 +72,11 @@ for (const [file, name, size, color, fill, shadow] of variants) {
   // geometry was wrong. On dark media the halo is invisible either way, so
   // nothing there changes.
   const haloWeight = 2.2 + (HALO_OVERHANG * 2) / (size / 24);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}">${shadow ? group('rgba(0,0,0,0.55)', fill === 'none' ? 'none' : 'rgba(0,0,0,0.55)', haloWeight, 0) : ''}${group(color, fill, 2.2, 0)}</svg>`;
+  // The halo's alpha is the group's, not each stroke's: stroked at 0.55 each,
+  // two strokes crossing (the globe's lines, the wand's sparkles, an arrowhead)
+  // were dark twice over, blots in an even rim (max review of PR 1057, finding 17).
+  const halo = shadow ? `<g opacity="0.55">${group('#000000', fill === 'none' ? 'none' : '#000000', haloWeight, 0)}</g>` : '';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}">${halo}${group(color, fill, 2.2, 0)}</svg>`;
   const id = `${file}-${color.replace(/[^a-z0-9]/gi, '')}-${shadow ? 'shadow' : 'plain'}`;
   for (const scale of [1, 2, 3, 4]) {
     await sharp(Buffer.from(svg), { density: 72 * scale }).png().toFile(path.join(output, `${id}${scale === 1 ? '' : `@${scale}x`}.png`));

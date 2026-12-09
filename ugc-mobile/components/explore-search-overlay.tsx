@@ -164,7 +164,9 @@ import { formatUnlockCreditPrice } from '@/lib/pricing';
 // `scope` is the query and tab an answer was asked for, whatever the order.
 // `relatedAsked`: the answer was asked for with related posts, or has been
 // asked about them since. They are asked about once per answer.
-type SearchAnswer = { key: string; scope: string; response: PublicSearchResponse; relatedAsked: boolean };
+// `readAt`: when its first page came, the age a post read from it is given
+// where the reel takes it up (`openPost`).
+type SearchAnswer = { key: string; scope: string; response: PublicSearchResponse; relatedAsked: boolean; readAt: number };
 type SearchFailure = { key: string; message: string; retryAfterSeconds: number | null };
 
 function isContentType(type: PublicSearchType) {
@@ -1080,6 +1082,8 @@ export function ExploreSearchOverlay({
           key,
           scope,
           relatedAsked: current.relatedAsked,
+          // The older read stands for the whole answer.
+          readAt: current.readAt,
           response: {
             ...next,
             // Asked with the first page only: kept over the pages after it.
@@ -1092,7 +1096,7 @@ export function ExploreSearchOverlay({
         } : current);
         return;
       }
-      setAnswer({ key, scope, response: next, relatedAsked: askRelated });
+      setAnswer({ key, scope, response: next, relatedAsked: askRelated, readAt: Date.now() });
       if (type === 'top') setTopCounts({ key: topCountsKey(normalizedQuery, exact), top: topSectionsOf(next) });
       if (rememberOnAnswer.current === key) {
         rememberOnAnswer.current = null;
@@ -1202,10 +1206,15 @@ export function ExploreSearchOverlay({
     const href = showcaseFeedItemOpenHref({ item, source: 'showcase-feed', zoom });
     // The reel opens on the post as the search read it, as it does on a card of
     // Home's (`components/home-dashboard.tsx`): the read the post's page would
-    // make is the one the search has just made. A written post's page reads its
-    // own, as it always has.
-    if (!isTextOnlyShowcasePost(item)) {
-      queryClient.setQueryData<ShowcasePostResponse>(createShowcasePostQueryKey(item.id, user?.id), { success: true, item });
+    // make is the one the search has made. With the search's age, not as new:
+    // the search's posts are never patched by a save, an unlock or a removal,
+    // and as new the reel held an old state for its 45 s of freshness. Never
+    // over a newer read of the post (max review of PR 1057, finding 14). A
+    // written post's page reads its own, as it always has.
+    const postKey = createShowcasePostQueryKey(item.id, user?.id);
+    const readAt = answer?.readAt ?? 0;
+    if (!isTextOnlyShowcasePost(item) && readAt > (queryClient.getQueryState(postKey)?.dataUpdatedAt ?? 0)) {
+      queryClient.setQueryData<ShowcasePostResponse>(postKey, { success: true, item }, { updatedAt: readAt });
     }
     router.push(href as never);
   };

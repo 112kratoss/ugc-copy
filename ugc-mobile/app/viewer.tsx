@@ -45,6 +45,7 @@ import { watchVideoLoadFailure } from '@/lib/video-load-failure-watch';
 import { useVideoLoadRecovery } from '@/lib/use-video-load-recovery';
 import { createViewerPlaybackHandoff } from '@/lib/viewer-playback-handoff';
 import { isRemovedFromViewer, reconcileViewerSessionItems, removeViewerSessionItems } from '@/lib/viewer-session-items';
+import { markVideoPlayerDrawn } from '@/lib/video-player-drawn';
 import { isVideoPlayerHandedBack } from '@/lib/video-player-loans';
 import { FeedMediaFrame } from '@/components/feed-media-frame';
 import { MediaLoadingSparkle } from '@/components/media-loading-sparkle';
@@ -4098,6 +4099,10 @@ function ActiveVideoAttempt({
     if (!lentAttached || !lentPlayer) return;
     lentPlayer.volume = 1.0;
     lentPlayer.timeUpdateEventInterval = 0.25;
+    // The reel loops what it plays. A poster grid that took a long clip back
+    // stopped its looping, to rest at the end rather than on the first frame
+    // (components/returned-video-preview.tsx).
+    lentPlayer.loop = true;
     setHasFrame(true);
     hasFrameRef.current = true;
     setHasError(false);
@@ -4112,6 +4117,7 @@ function ActiveVideoAttempt({
     if (!lentReclaimed || !lentAttached || !lentPlayer) return;
     lentPlayer.volume = 1.0;
     lentPlayer.timeUpdateEventInterval = 0.25;
+    lentPlayer.loop = true;
   }, [lentAttached, lentPlayer, lentReclaimed]);
   // iOS also hands the reel's own player to a poster-only tile as a close
   // begins (`returnableVideo` in components/media-zoom.tsx), and takes it back
@@ -4300,6 +4306,8 @@ function ActiveVideoAttempt({
               backgroundColor="transparent"
               videoBackdrop="none"
               onFirstFrameRender={() => {
+                // A close may hand this player to its tile from now on (components/media-zoom.tsx).
+                markVideoPlayerDrawn(player);
                 setHasFrame(true);
                 hasFrameRef.current = true;
                 completePlaybackStart(metricsKey);

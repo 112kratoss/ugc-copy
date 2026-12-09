@@ -32,6 +32,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PostViewCountChip, withSpokenViewCount } from '@/components/post-view-count';
 import { StableMediaImage } from '@/components/media-preview';
 import { useSketchesStillWhileScrolling } from '@/components/media-sketch';
+import { ReturnedVideoCornerMark } from '@/components/returned-video-corner-mark';
 import { ReturnedVideoPreview } from '@/components/returned-video-preview';
 import { restReturnedVideos } from '@/lib/returned-video-rest';
 import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
@@ -1875,9 +1876,11 @@ function ProfileMediaTile({
           />
         )}
         {item.mediaKind === 'video' ? (
-          <View style={{ position: 'absolute', top: 8, right: 8, width: 28, height: 28, borderRadius: appTheme.radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: mediaColors.mediaScrim }}>
-            <Play size={appTheme.icon.sm} color={mediaColors.onMedia} fill={mediaColors.onMedia} />
-          </View>
+          <ReturnedVideoCornerMark>
+            <View style={{ position: 'absolute', top: 8, right: 8, width: 28, height: 28, borderRadius: appTheme.radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: mediaColors.mediaScrim }}>
+              <Play size={appTheme.icon.sm} color={mediaColors.onMedia} fill={mediaColors.onMedia} />
+            </View>
+          </ReturnedVideoCornerMark>
         ) : null}
         {isSavedTile ? (
           <ProfileSavedFeedOverlay

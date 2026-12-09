@@ -22,6 +22,7 @@ import {
   subscribeToVideoLoanHolds,
   subscribeToVideoReturns,
 } from '@/lib/video-player-loans';
+import { markVideoPlayerDrawn } from '@/lib/video-player-drawn';
 import { isAppForeground, subscribeToAppForeground, useAppForeground } from '@/lib/app-foreground';
 import { recordMediaDiagnostic } from '@/lib/media-diagnostics';
 import {
@@ -681,8 +682,10 @@ function FeedVideoPlayerLayer({
     instance.audioMixingMode = 'auto';
     // Assigned as a whole object: the individual fields are readonly. Once, for
     // the player's whole life: changing it on a handoff stalls iOS scrolling
-    // (see FEED_PREVIEW_FORWARD_BUFFER_SECONDS).
-    instance.bufferOptions = { preferredForwardBufferDuration: FEED_PREVIEW_FORWARD_BUFFER_SECONDS };
+    // (see FEED_PREVIEW_FORWARD_BUFFER_SECONDS). So never on a player a reel
+    // hands back, the reel's own included, whose item is playing as the close
+    // lands (max review of PR 1057, finding 13).
+    if (!taken) instance.bufferOptions = { preferredForwardBufferDuration: FEED_PREVIEW_FORWARD_BUFFER_SECONDS };
     const onAnotherFile = taken !== null && returnUrl !== lendableUrl;
     return { player: instance, returned: taken !== null, carried: onAnotherFile, takenAtSeconds: onAnotherFile ? playerSeconds(instance) : 0 };
   });
@@ -765,6 +768,7 @@ function FeedVideoPlayerLayer({
 
   const handleFirstFrameRender = useCallback(() => {
     hasFrameRef.current = true;
+    markVideoPlayerDrawn(player);
     completePlaybackStart(metricsKey);
     onFirstFrame();
     // What the closing reel waits on before it lets the tile be seen.

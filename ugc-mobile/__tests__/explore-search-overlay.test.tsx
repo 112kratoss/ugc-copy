@@ -226,6 +226,12 @@ vi.mock('@/lib/use-search-creator-follow', () => ({
 vi.mock('@/lib/motion', () => ({
   MotionView: ({ children, ...props }: MockProps) => React.createElement('motion-view', props, children),
   useOverlayPresence: (visible: boolean) => ({ mounted: visible, animatedStyle: {} }),
+  // A pin's press, as Explore's: what a test reads is whether it was asked for.
+  usePressMotion: (disabled = false) => ({
+    animatedStyle: { pressMotion: disabled ? 'off' : 'on' },
+    onPressIn: () => undefined,
+    onPressOut: () => undefined,
+  }),
   // Reduce Motion on unless a test of the entrance turns it off: the field is
   // where it rests, taps are taken at once and Close pops at once.
   useReducedMotion: () => mocks.reducedMotion.value,
@@ -1653,6 +1659,12 @@ describe('ExploreSearchOverlay search', () => {
       const tree = await render({ visible: true, onClose: vi.fn() });
       await typeQuery(tree, 'harbour');
 
+      // Pressed as Explore's pin: no dimming of the whole pin, and a spring of
+      // the picture only where the app flies the zoom (max review of PR 1057, P7).
+      const pin = pressableLabelled(tree, 'Open post Post v1 by Ana');
+      expect(typeof pin.props.style === 'function' ? pin.props.style({ pressed: true }) : pin.props.style).toEqual({ gap: 6 });
+      expect(pin.findAll((node) => String(node.type) === 'motion-view')[0]?.props.style).toEqual({ pressMotion: 'on' });
+
       // The pin is a zoom source for its post: the picture it draws, at its media's shape.
       expect(zoomSourceOf('v1')).toMatchObject({
         itemId: 'v1',
@@ -1669,6 +1681,32 @@ describe('ExploreSearchOverlay search', () => {
       // The reel's own read of the post is answered before it mounts, as it is
       // for a card of Home: it draws at once and asks for nothing first.
       expect(queryClient.getQueryData(createShowcasePostQueryKey('v1', 'viewer-1'))).toEqual({ success: true, item: clip });
+      await act(async () => tree.unmount());
+    });
+
+    // Max review of PR 1057, finding 14: as new, the search's copy held the
+    // reel on an old state for 45 s, a save or an unlock made since, or a post
+    // removed since; the search's posts are never patched.
+    it('hands the reel the post at the search\'s age, and never over a newer read of it', async () => {
+      mocks.user.value = { id: 'viewer-1' };
+      const clip = clipPost('v1', 'https://cdn.example.test/v1.jpg');
+      searchPublicContent.mockResolvedValueOnce(searchAnswer('harbour', 'top', { posts: [clip] }));
+      const tree = await render({ visible: true, onClose: vi.fn() });
+      await typeQuery(tree, 'harbour');
+      const readBy = Date.now();
+      await advance(60_000);
+
+      await press(pressableLabelled(tree, 'Open post Post v1 by Ana'));
+      const seeded = queryClient.getQueryState(createShowcasePostQueryKey('v1', 'viewer-1'));
+      expect(seeded?.dataUpdatedAt).toBeLessThanOrEqual(readBy);
+      expect(seeded?.dataUpdatedAt).toBeGreaterThan(0);
+
+      // The reel read the post since (a save in it, say): a second open from
+      // the search leaves that read as it is.
+      const saved = { ...clip, isSaved: true };
+      queryClient.setQueryData(createShowcasePostQueryKey('v1', 'viewer-1'), { success: true, item: saved });
+      await press(pressableLabelled(tree, 'Open post Post v1 by Ana'));
+      expect(queryClient.getQueryData(createShowcasePostQueryKey('v1', 'viewer-1'))).toEqual({ success: true, item: saved });
       await act(async () => tree.unmount());
     });
 

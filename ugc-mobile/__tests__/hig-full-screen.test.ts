@@ -91,7 +91,7 @@ describe('S6 — the status bar over full-bleed media', () => {
   // contrast at every row a control covers. (The shade alone does not: under
   // the control row it has faded to 1.4:1 against white.)
   it.each(insets)('keeps a bare Back and sound glyph readable on a white photo at inset %i', (inset) => {
-    const halo = Number(read('scripts/generate-reel-icons.mjs').match(/group\('rgba\(0,0,0,([\d.]+)\)'/)![1]);
+    const halo = Number(read('scripts/generate-reel-icons.mjs').match(/<g opacity="([\d.]+)">\$\{group\('#000000'/)![1]);
     const haloOver = (ground: string) => `#${[1, 3, 5]
       .map((offset) => Math.round((1 - halo) * Number.parseInt(ground.slice(offset, offset + 2), 16)).toString(16).padStart(2, '0'))
       .join('')}`;

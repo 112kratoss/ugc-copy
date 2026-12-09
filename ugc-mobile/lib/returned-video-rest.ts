@@ -45,6 +45,40 @@ export function restsHeldByReturnedVideo(held: number, current: number, returnin
 }
 
 /**
+ * The poster tiles whose returned clip is playing now, by tile key
+ * (`zoomTileKey`, lib/video-player-loans.ts). Read by the tile's corner mark,
+ * which keeps its ▶ off a moving clip (components/returned-video-corner-mark.tsx),
+ * and by a grid that plays a clip of its own: a creator's grid plays one with
+ * no poster, and stands aside while a returned clip plays, so one clip moves at
+ * a time (max review of PR 1057, findings 3 and 11). A screen that loses the
+ * focus lets its returned clip go, so at most one plays anywhere.
+ */
+const playingTiles = new Set<string>();
+const playingListeners = new Set<() => void>();
+
+export function setReturnedVideoPlaying(tileKey: string, playing: boolean) {
+  if (playingTiles.has(tileKey) === playing) return;
+  if (playing) playingTiles.add(tileKey);
+  else playingTiles.delete(tileKey);
+  playingListeners.forEach((listener) => listener());
+}
+
+export function subscribeToReturnedVideoPlaying(listener: () => void) {
+  playingListeners.add(listener);
+  return () => {
+    playingListeners.delete(listener);
+  };
+}
+
+export function isReturnedVideoPlaying(tileKey: string | null) {
+  return tileKey !== null && playingTiles.has(tileKey);
+}
+
+export function isAnyReturnedVideoPlaying() {
+  return playingTiles.size > 0;
+}
+
+/**
  * Whether the clip handed back to a poster tile plays on there: where preview
  * clips may play at all (Settings → Playback, Reduce Motion), until the grid is
  * next dragged.

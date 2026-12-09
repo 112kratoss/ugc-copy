@@ -6,7 +6,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Stack, router } from 'expo-router';
 import { ChevronRight, ExternalLink, Globe, Heart, ImageIcon, Layers3, Lock, MapPin, MoreVertical, Pencil, Play, Repeat2 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Linking, Platform, Pressable, Share, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -63,8 +63,9 @@ import { isAppleZoomAvailable } from '@/lib/apple-zoom-available';
 import { BackGlyph, ShareGlyph } from '@/lib/platform-glyphs';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
 import { getShowcaseMediaPreviewUrl, getShowcasePlaybackUrl, getShowcasePreviewMediaItems, hasShowcasePreviewMedia, hasShowcaseVideoWithoutPreview } from '@/lib/showcase-media';
+import { ReturnedVideoCornerMark } from '@/components/returned-video-corner-mark';
 import { ReturnedVideoPreview } from '@/components/returned-video-preview';
-import { restReturnedVideos } from '@/lib/returned-video-rest';
+import { isAnyReturnedVideoPlaying, restReturnedVideos, subscribeToReturnedVideoPlaying } from '@/lib/returned-video-rest';
 import { SHOWCASE_MEDIA_DOTS_BOTTOM, SHOWCASE_MEDIA_DOTS_HEIGHT } from '@/lib/showcase-media-dots';
 import { shareLinkContent } from '@/lib/share-sheet-content';
 import { getShowcasePostDisplayText, isTextOnlyShowcasePost } from '@/lib/showcase-display';
@@ -159,6 +160,11 @@ export function CreatorProfileScreen({
   const { width, windowClass } = useContentFrame();
   const [activeTab, setActiveTab] = useState<CreatorProfileTab>(initialTab);
   const [activeVideoItemId, setActiveVideoItemId] = useState<string | null>(null);
+  // One clip moves on the grid at a time: while a clip a closing reel handed
+  // back plays on in its tile, a tile with no poster does not start its own
+  // (max review of PR 1057, finding 11; lib/returned-video-rest.ts).
+  const returnedClipPlaying = useSyncExternalStore(subscribeToReturnedVideoPlaying, isAnyReturnedVideoPlaying);
+  const gridClipItemId = isFocused && !returnedClipPlaying ? activeVideoItemId : null;
   const [followError, setFollowError] = useState<string | null>(null);
   const [unblocking, setUnblocking] = useState(false);
   const loadingMoreRef = useRef(false);
@@ -677,7 +683,7 @@ export function CreatorProfileScreen({
     return (
       <View style={{ paddingHorizontal: CREATOR_GRID_GAP / 2, paddingBottom: CREATOR_GRID_GAP }}>
         <CreatorPostTile
-          activeVideoPreview={isFocused && activeVideoItemId === item.item.id}
+          activeVideoPreview={gridClipItemId === item.item.id}
           item={item.item}
           onPress={(zoom) => openProfileItem(item.item, zoom)}
           width={tileWidth}
@@ -700,7 +706,7 @@ export function CreatorProfileScreen({
         ref={listRef}
         data={gridItems}
         drawDistance={900}
-        extraData={`${activeTab}:${activeVideoItemId ?? ''}:${isFocused}`}
+        extraData={`${activeTab}:${gridClipItemId ?? ''}`}
         getItemType={(item) => item.kind}
         keyExtractor={(item) => item.key}
         // The place is the page's to keep (`gridItems`): FlashList's own
@@ -1037,12 +1043,17 @@ function CreatorPostTile({ activeVideoPreview, item, onPress, width }: { activeV
               the tile carries on with it over its poster, as a Saved tile on
               Profile does: the poster is the clip's first frame, and the reel
               shrank into it from a later one. A tile with no poster plays the
-              clip itself (`when-poster-missing`) and takes its own player back. */}
+              clip itself while it is the grid's clip (`when-poster-missing`),
+              and takes nothing back: the reel's screen took the grid's focus,
+              so its player had stopped and builds anew after the close (max
+              review of PR 1057, finding 16; rare, left for a follow-up). */}
           {returnedVideoUrl ? <ReturnedVideoPreview key={item.id} url={returnedVideoUrl} /> : null}
           {hasVideo ? (
-            <View style={{ position: 'absolute', top: 8, right: 8, width: 30, height: 30, borderRadius: appTheme.radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: themes.dark.colors.overlay }}>
-              <Play size={appTheme.icon.sm} color={mediaColors.onMedia} fill={mediaColors.onMedia} />
-            </View>
+            <ReturnedVideoCornerMark>
+              <View style={{ position: 'absolute', top: 8, right: 8, width: 30, height: 30, borderRadius: appTheme.radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: themes.dark.colors.overlay }}>
+                <Play size={appTheme.icon.sm} color={mediaColors.onMedia} fill={mediaColors.onMedia} />
+              </View>
+            </ReturnedVideoCornerMark>
           ) : null}
           {/* The badges sit on the picture, so they keep the dark scheme's chip and accent whatever the phone uses. */}
           {item.asset ? (

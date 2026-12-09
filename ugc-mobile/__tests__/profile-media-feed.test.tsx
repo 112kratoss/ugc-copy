@@ -118,6 +118,10 @@ const listState = vi.hoisted(() => {
       // Every card 500 tall, under the list's 12 of padding.
       getLayout: (index: number) => (state.landedTop === null ? undefined : { x: 0, y: index * 500, width: 362, height: 500 }),
       getFirstItemOffset: () => 12,
+      getWindowSize: () => ({ width: 362, height: 844 }),
+      // Asked to report the cards in view again, which a deletion that leaves
+      // the same indices in view does not make it do by itself.
+      recomputeViewableItems: vi.fn(),
       getAbsoluteLastScrollOffset: () => {
         if (state.landedTop === null) return 0;
         return (state.scrolledTo.at(-1) ?? 0) * 500 + 12 - state.landedTop;
@@ -653,6 +657,39 @@ describe('the card whose post was opened', () => {
     inView('clip-1', 'clip-2');
 
     expect([...feedState.playing]).toEqual(['clip-1']);
+  });
+
+  // Max review of PR 1057, finding 4: FlashList reports the cards in view only
+  // when the indices in view change, which a deletion leaves the same.
+  it('plays a card in view when the card opened is deleted from its reel', () => {
+    renderFeed();
+    inView('clip-1', 'clip-2');
+    openUnderReel('clip-2');
+
+    libraryState.items = [clip('clip-1')];
+    rerenderFeed();
+    closeReel();
+
+    expect(feedState.playing.has('clip-1')).toBe(true);
+    expect(listState.handle.recomputeViewableItems).toHaveBeenCalled();
+  });
+
+  it('lets a card that a deletion above moved off the screen go, and plays one now in view', () => {
+    libraryState.items = [clip('clip-0'), clip('clip-1'), clip('clip-2'), clip('clip-3')];
+    // The list scrolled so that clip-1 stands at the window's top.
+    listState.landedTop = 0;
+    listState.scrolledTo.push(1);
+    renderFeed();
+    inView('clip-1', 'clip-2');
+    openUnderReel('clip-1');
+
+    // In the reel the reader went to the post above and deleted it: the cards
+    // move up a place, clip-1 off the top, and the list reports nothing.
+    libraryState.items = [clip('clip-1'), clip('clip-2'), clip('clip-3')];
+    rerenderFeed();
+    closeReel();
+
+    expect([...feedState.playing]).toEqual(['clip-2']);
   });
 });
 

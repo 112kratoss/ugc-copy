@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 
 import { MediaZoomSourceView, useMediaZoomSource } from '@/components/media-zoom';
+import { ReturnedVideoCornerMark } from '@/components/returned-video-corner-mark';
 import { ReturnedVideoPreview } from '@/components/returned-video-preview';
 import { PinBadge, VideoCornerPlay, VideoPinPreview, VisualFallbackPreview } from '@/components/showcase-pin-marks';
 import { ShowcaseMediaPreview } from '@/components/showcase-media-preview';
@@ -21,6 +22,7 @@ import { searchPostMaxMediaHeight } from '@/lib/search-post-grid';
 import { getShowcaseMediaPreviewUrl, getShowcasePlaybackUrl, getShowcasePreviewMediaItems, hasShowcasePreviewMedia } from '@/lib/showcase-media';
 import { buildTextPostPlate } from '@/lib/text-post-plate-view-model';
 import { accentColor, appTheme, themes } from '@/lib/theme';
+import { MotionView, usePressMotion } from '@/lib/motion';
 import { useAppTheme } from '@/lib/theme-context';
 import type { ShowcaseFeedItem, ShowcaseMediaItem } from '@/lib/types';
 import { useContentFrame } from '@/lib/use-content-frame';
@@ -71,6 +73,11 @@ function SearchPostPinCard({
     enabled: pictured,
   });
   const open = () => zoomSource.capture((zoom) => onOpen(item, zoom));
+  // Pressed as Explore's pin is (app/(tabs)/showcase.tsx): the picture springs
+  // in where the app flies the zoom itself, and stands still where UIKit's zoom
+  // takes it, which grows the reel out of the pin as it stands at the tap. It
+  // dimmed, whole, caption and all (max review of PR 1057, P7).
+  const pressMotion = usePressMotion(Boolean(zoomSource.appleZoomId), { scale: appTheme.motion.scale.pressed });
   // The stream the reel plays of this post, when its pin is one poster of a
   // clip: what a closing reel hands back (components/returned-video-preview.tsx).
   const returnedVideoUrl = mediaItems.length === 1 && cover?.mediaKind === 'video' && Boolean(getShowcaseMediaPreviewUrl(cover))
@@ -82,9 +89,14 @@ function SearchPostPinCard({
       accessibilityLabel={pin.label}
       testID="search-post-pin"
       onPress={open}
-      onPressIn={zoomSource.prepare}
-      style={({ pressed }) => ({ gap: 6, opacity: pressed ? appTheme.opacity.pressed : 1 })}
+      onPressIn={() => {
+        pressMotion.onPressIn();
+        zoomSource.prepare();
+      }}
+      onPressOut={pressMotion.onPressOut}
+      style={{ gap: 6 }}
     >
+      <MotionView style={pressMotion.animatedStyle}>
       <View
         style={{
           width,
@@ -92,7 +104,11 @@ function SearchPostPinCard({
           overflow: 'hidden',
           borderRadius: appTheme.radii.md,
           borderCurve: 'continuous',
-          backgroundColor: theme.colors.mediaPlaceholder,
+          // No ground while a reel's close is to land its picture here, as on
+          // Explore's pins (app/(tabs)/showcase.tsx): the pin is empty until it
+          // does, and the ground showed as an empty box the picture arrived in
+          // (max review of PR 1057, finding 2).
+          backgroundColor: zoomSource.returnPicture?.covers ? undefined : theme.colors.mediaPlaceholder,
         }}
       >
         <MediaZoomSourceView source={zoomSource} style={{ width, height }}>
@@ -132,9 +148,10 @@ function SearchPostPinCard({
           {returnedVideoUrl ? <ReturnedVideoPreview key={item.id} url={returnedVideoUrl} /> : null}
           {/* Explore's marks, on dark glass over the picture in both schemes. */}
           {pin.badge && card?.unlock ? <PinBadge label={pin.badge} accent={accentColor(card.unlock.accent, themes.dark.colors)} /> : null}
-          {pin.video ? <VideoCornerPlay /> : null}
+          {pin.video ? <ReturnedVideoCornerMark><VideoCornerPlay /></ReturnedVideoCornerMark> : null}
         </MediaZoomSourceView>
       </View>
+      </MotionView>
       <View style={{ gap: 2, paddingHorizontal: 2 }}>
         {/* Who and when on one line, as the feed's cards say it ("@luna · 3d ago"):
             the handle gives way, the date stays whole. */}

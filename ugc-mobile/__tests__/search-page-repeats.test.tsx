@@ -158,6 +158,8 @@ vi.mock('@/components/ui', () => ({
 vi.mock('@/lib/motion', () => ({
   MotionView: ({ children, ...props }: MockProps) => React.createElement('motion-view', props, children),
   useOverlayPresence: (visible: boolean) => ({ mounted: visible, animatedStyle: {} }),
+  // A pin's press, as Explore's (components/search-post-masonry.tsx).
+  usePressMotion: () => ({ animatedStyle: {}, onPressIn: () => undefined, onPressOut: () => undefined }),
   // Reduce Motion on unless a test of the entrance turns it off: the field is
   // where it rests, taps are taken at once and Close pops at once.
   useReducedMotion: () => mocks.reducedMotion.value,

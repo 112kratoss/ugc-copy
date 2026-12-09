@@ -209,6 +209,7 @@ export function ReelSlideChrome({
           disabled={!item.canSave}
           icon={<Heart size={RAIL_GLYPH_SIZE} {...getSaveHeartIconProps({ isSaved: item.isSaved, enabled: item.canSave })} />}
           label={saveCountLabel}
+          keepsCountLine
           loading={saveLoading}
           onPress={() => onSave(item)}
           preserveIconWhileLoading
@@ -227,6 +228,7 @@ export function ReelSlideChrome({
             : 'Comment'}
           icon={<MessageCircle size={RAIL_GLYPH_SIZE} color="#ffffff" fill="transparent" />}
           label={getRailCountLabel(item.commentCount, formatCompactCount)}
+          keepsCountLine
           onPress={onComments}
         />
       ) : null;
@@ -295,6 +297,10 @@ export function ReelSlideChrome({
         icon={ownerIcon}
         label={slot.label}
         loading={ownerActionPending === slot.action}
+        // The glyph stays, whole, while the change is saved, as Save's heart
+        // does. A white spinner in its place, the button at 42%, all but
+        // vanished bare over a pale picture (max review of PR 1057, finding 5).
+        preserveIconWhileLoading
         primary={slot.tone === 'primary'}
         onPress={() => slot.action && onOwnerAction?.(slot.action)}
       />
@@ -601,8 +607,8 @@ export function IconShadow({ children }: { children: ReactElement<ShadowableIcon
   if (raster) return raster;
   const hasFill = Boolean(children.props.fill) && children.props.fill !== 'none' && children.props.fill !== 'transparent';
   const shadow = cloneElement(children, {
-    color: 'rgba(0,0,0,0.55)',
-    fill: hasFill ? 'rgba(0,0,0,0.55)' : children.props.fill,
+    color: '#000000',
+    fill: hasFill ? '#000000' : children.props.fill,
     // Lucide scales a stroke with its glyph: divided by that scale, the halo
     // stands the same 1.2 pt out at every size, as the rasters' does.
     strokeWidth: (children.props.strokeWidth ?? appTheme.icon.stroke) + GLYPH_HALO_WIDTH / ((children.props.size ?? 24) / 24),
@@ -612,9 +618,18 @@ export function IconShadow({ children }: { children: ReactElement<ShadowableIcon
   // into the rasters, for the glyphs that have none. Offsetting it left the top
   // of every stroke bare, which is where a white glyph over a pale picture
   // disappeared.
+  // The halo's 0.55 is the layer's, as the rasters' is the group's: on each
+  // stroke, two crossing were dark twice over (max review of PR 1057, finding
+  // 17). Android composites a view's alpha per draw unless told to as a whole.
   return (
     <View>
-      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0 }}>{shadow}</View>
+      <View
+        pointerEvents="none"
+        needsOffscreenAlphaCompositing
+        style={{ position: 'absolute', top: 0, left: 0, opacity: 0.55 }}
+      >
+        {shadow}
+      </View>
       {children}
     </View>
   );
@@ -652,6 +667,7 @@ function RailActionButton({
   disabled,
   externalPopTrigger,
   icon,
+  keepsCountLine,
   label,
   loading,
   onPress,
@@ -666,6 +682,13 @@ function RailActionButton({
   icon: ReactElement<ShadowableIconProps>;
   /** Under the icon: a word for app-specific actions, a count for the rest, or nothing. */
   label: string | null;
+  /**
+   * A count's line is kept, empty, while there is no count: the rail stands on
+   * its bottom, so a first save or comment drew its "1" by lifting the glyph,
+   * and every glyph above it, 18pt, and an unsave dropped them back (max review
+   * of PR 1057, finding 15).
+   */
+  keepsCountLine?: boolean;
   loading?: boolean;
   onPress: () => void;
   /**
@@ -852,6 +875,14 @@ function RailActionButton({
         >
           {label}
         </Text>
+      ) : keepsCountLine ? (
+        // The line's own height and the word's pull-up, with nothing in it for a
+        // screen reader.
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{ height: 15, marginTop: bare ? -2 : 0 }}
+        />
       ) : null}
     </Pressable>
   );

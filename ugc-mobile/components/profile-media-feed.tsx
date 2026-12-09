@@ -204,13 +204,19 @@ export function ProfileMediaFeedScreen() {
     if (opened === null) return;
     if (profileFeedKeepsOpened(opened, { focused: isFocusedRef.current, onScreen: onScreen(opened) }) !== null) return;
     openedVideoIdRef.current = null;
-    setActiveVideoId(profileFeedActiveVideoId(viewableCardsRef.current, null));
+    // The list's last report can still hold the card let go: a deletion above
+    // it moves the cards with the same indices in view, and FlashList reports
+    // only when those change (max review of PR 1057, finding 4).
+    setActiveVideoId(profileFeedActiveVideoId(viewableCardsRef.current.filter((card) => card.id !== opened), null));
   }, []);
   useEffect(() => {
     isFocusedRef.current = isFocused;
+    if (!isFocused) return;
     // Back from the reel: a card that left the screen under it (a post above it
-    // deleted there) holds nothing.
-    if (isFocused) letOpenedCardGo((cardId) => listCellOnScreen(listRef.current, (card) => card.id === cardId));
+    // deleted there) holds nothing, and the list says again which cards are in
+    // view, which a deletion under the reel does not make it do.
+    letOpenedCardGo((cardId) => listCellOnScreen(listRef.current, (card) => card.id === cardId));
+    listRef.current?.recomputeViewableItems();
   }, [isFocused, letOpenedCardGo]);
   // An audio creation scrolled right off the screen has no control left to stop
   // it with. Left alone it played on until the list reused its row, at no point
@@ -267,11 +273,20 @@ export function ProfileMediaFeedScreen() {
   } = library;
   const selection = openedItemDeleted ? 'found' : library.selection;
   const cards = useMemo(() => buildProfileFeedCards(items), [items]);
-  // The card the reader opened has gone (deleted from its reel): it holds the
-  // playing slot no longer, and the list's next report elects as usual.
+  // A card deleted (from its reel, or its •••) leaves the list's last report,
+  // and the card the reader opened, if it was that one, holds the playing slot
+  // no longer: a card in view takes it. FlashList reports by index, and a
+  // deletion leaves the same indices in view, so it is asked to report the
+  // cards now there, as Home and Explore ask (max review of PR 1057, finding 4).
   useEffect(() => {
+    const present = new Set(cards.map((card) => card.id));
+    viewableCardsRef.current = viewableCardsRef.current.filter((card) => present.has(card.id));
     const opened = openedVideoIdRef.current;
-    if (opened && !cards.some((card) => card.id === opened)) openedVideoIdRef.current = null;
+    if (opened && !present.has(opened)) {
+      openedVideoIdRef.current = null;
+      setActiveVideoId(profileFeedActiveVideoId(viewableCardsRef.current, null));
+    }
+    if (cards.length) listRef.current?.recomputeViewableItems();
   }, [cards]);
   const activeItem = useMemo(
     () => items.find((item) => item.id === actionsOpenItemId) ?? null,
