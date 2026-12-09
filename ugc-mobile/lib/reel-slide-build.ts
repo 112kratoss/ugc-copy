@@ -216,20 +216,33 @@ export function createReelMotion(): ReelMotion {
  * uncovers the reel once those are drawn (`reportNeighbourDrawn`), so they are
  * built unseen under the landed picture, as they were before staging; built
  * in steps once it had opened, they would land in its video's first second.
+ *
+ * Not so under a clip that plays through the landing (`underPlayingClip`: the
+ * tile lent the reel its playing video). Nothing there is built unseen: the
+ * clip draws on the thread that builds the views, and it has no first second
+ * to keep clear. Traced on the S24 (store app 0.1.11, 2026-12-09,
+ * archive/media-open-close-2026-12/android-smoothness.md): the landing built
+ * some 500 views in frames of up to 65 ms, about 300 of them the two
+ * neighbours', and the clip stood still for 80 ms as it arrived. So those
+ * neighbours stay shells, drawn all the same (the zoom still waits for them),
+ * and are built by the steps at rest once the reel has opened, as after any
+ * swipe.
  */
 export function reelSlideBuildsDrawn({
   builds,
   activeItemId,
   neighbourIds,
   opened,
+  underPlayingClip = false,
 }: {
   builds: ReelSlideBuilds;
   activeItemId: string | null;
   neighbourIds: readonly string[];
   opened: boolean;
+  underPlayingClip?: boolean;
 }): ReelSlideBuilds {
   const withActive = activeItemId ? withReelSlideBuild(builds, activeItemId, 'full') : builds;
-  return opened ? withActive : withReelSlidesBuilt(withActive, neighbourIds, 'full');
+  return opened || underPlayingClip ? withActive : withReelSlidesBuilt(withActive, neighbourIds, 'full');
 }
 
 /**

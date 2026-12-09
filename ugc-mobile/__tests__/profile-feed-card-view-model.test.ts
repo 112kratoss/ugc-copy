@@ -4,6 +4,9 @@ import type { ImmersivePreviewItem } from '../lib/immersive-preview-view-model';
 import {
   buildProfileFeedCards,
   getProfileFeedMediaHeight,
+  profileFeedActiveVideoId,
+  profileFeedItemPlays,
+  profileFeedKeepsOpened,
   toProfileFeedCard,
 } from '../lib/profile-feed-card-view-model';
 
@@ -59,6 +62,58 @@ function item(overrides: Partial<ImmersivePreviewItem> = {}): ImmersivePreviewIt
 }
 
 describe('profile feed card view model', () => {
+  describe('the card whose clip plays', () => {
+    /** A clip as the server sends one a feed may play: its cover has a feed stream. */
+    const clip = (id: string, feedStreamUrl: string | null = `https://cdn.test/${id}-feed.mp4`) => item({
+      id,
+      mediaKind: 'video',
+      mediaItems: [media({ id: `${id}:cover`, url: `https://cdn.test/${id}.mp4`, mediaKind: 'video', feedStreamUrl })],
+    });
+    const cards = buildProfileFeedCards([
+      item({ id: 'picture' }),
+      clip('clip-1'),
+      clip('clip-2'),
+    ], NOW);
+
+    it('passes over a clip the server left a poster, which has nothing to play in the feed', () => {
+      // First in view, a poster took the slot and played nothing, and a clip
+      // under it that could play was left a still.
+      const withPoster = buildProfileFeedCards([clip('poster', null), clip('clip-1')], NOW);
+      expect(profileFeedItemPlays(withPoster[0].item)).toBe(false);
+      expect(profileFeedItemPlays(withPoster[1].item)).toBe(true);
+      expect(profileFeedActiveVideoId(withPoster, null)).toBe('clip-1');
+      expect(profileFeedActiveVideoId(withPoster.slice(0, 1), null)).toBeNull();
+      // A picture, and a video item whose cover is one, play nothing either.
+      expect(profileFeedItemPlays(cards[0].item)).toBe(false);
+      expect(profileFeedItemPlays(item({ id: 'odd', mediaKind: 'video' }))).toBe(false);
+    });
+
+    it('is the first video card in view', () => {
+      expect(profileFeedActiveVideoId(cards, null)).toBe('clip-1');
+      expect(profileFeedActiveVideoId(cards.slice(0, 1), null)).toBeNull();
+      expect(profileFeedActiveVideoId([], null)).toBeNull();
+    });
+
+    it('is the card the reader opened, whatever is in view, until they move the feed', () => {
+      expect(profileFeedActiveVideoId(cards, 'clip-2')).toBe('clip-2');
+      // Under the reel the list may report another card, or none.
+      expect(profileFeedActiveVideoId(cards.slice(0, 2), 'clip-2')).toBe('clip-2');
+      expect(profileFeedActiveVideoId([], 'clip-2')).toBe('clip-2');
+    });
+
+    it('lets the opened card go once the feed is back and no part of the card is on screen', () => {
+      // Review of PR 1057, F2: the status bar's tap takes the list to the top
+      // with no drag, and the slot stayed with a card nobody could see.
+      expect(profileFeedKeepsOpened('clip-2', { focused: true, onScreen: false })).toBeNull();
+      // Still on screen, or the list cannot say: the reel has just closed into it.
+      expect(profileFeedKeepsOpened('clip-2', { focused: true, onScreen: true })).toBe('clip-2');
+      expect(profileFeedKeepsOpened('clip-2', { focused: true, onScreen: null })).toBe('clip-2');
+      // Under its reel the card keeps the slot whatever the list says.
+      expect(profileFeedKeepsOpened('clip-2', { focused: false, onScreen: false })).toBe('clip-2');
+      expect(profileFeedKeepsOpened(null, { focused: true, onScreen: false })).toBeNull();
+    });
+  });
+
   it('drops a body that only repeats the title', () => {
     // The card would otherwise print the same sentence twice, once as the
     // headline and once as the caption.

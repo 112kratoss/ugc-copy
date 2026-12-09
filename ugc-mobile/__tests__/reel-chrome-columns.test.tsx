@@ -157,7 +157,9 @@ describe('the rail in columns', () => {
     expect(columns).toHaveLength(2);
     expect(labelsIn(columns[0])).toEqual(['Save, 3 saves', 'Comment', 'Share']);
     expect(labelsIn(columns[1])).toEqual(['Details', 'Remix', 'More options']);
-    for (const column of columns) expect(styleOf(column)).toMatchObject({ alignItems: 'center', gap: 4 });
+    // At the rail's full gap since 2026-12-09: Details lost its disc and 8pt of
+    // height with it, and the two columns no longer need closing up to fit.
+    for (const column of columns) expect(styleOf(column)).toMatchObject({ alignItems: 'center', gap: 12 });
   });
 
   it('puts the first column at the frame\'s edge, the others inward, inside a wide picture', () => {
@@ -175,5 +177,89 @@ describe('the rail in columns', () => {
     expect(styleOf(rail)).toEqual({ position: 'absolute', right: 14, bottom: 34 + 96, alignItems: 'center', gap: 12 });
     expect(columnsOf(rail)).toHaveLength(0);
     expect(labelsIn(rail)).toEqual(['Save, 3 saves', 'Comment', 'Share', 'Details', 'Remix', 'More options']);
+  });
+});
+
+// Max review of PR 1057, finding 5: while an owner's change of visibility was
+// saved, a white spinner took the glyph's place and the button dropped to 42%,
+// bare over the picture: on a pale one the control all but vanished.
+describe("an owner's control while its change is saved", () => {
+  it('keeps its glyph, whole, in place of a spinner', () => {
+    const item = reelItem({
+      sourceType: 'owner-post',
+      visibility: 'public',
+      availableActions: ['change-visibility', 'comment', 'share', 'view-details'],
+    } as Partial<ImmersivePreviewItem>);
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(
+        <ReelSlideChrome
+          item={item}
+          width={390}
+          height={844}
+          topInset={59}
+          bottomInset={34}
+          pageIndex={0}
+          follow={null}
+          captionExpanded={false}
+          onToggleCaption={vi.fn()}
+          saveLoading={false}
+          remixLoading={false}
+          onSave={vi.fn()}
+          onComments={vi.fn()}
+          onShare={vi.fn()}
+          onOpenDetails={vi.fn()}
+          onUnlockRemix={vi.fn()}
+          onRecreate={vi.fn()}
+          onActionsOpen={vi.fn()}
+          onCreatorOpen={vi.fn()}
+          onOwnerAction={vi.fn()}
+          ownerActionPending="change-visibility"
+        />,
+      );
+    });
+    const button = tree.root.find((node) => String(node.type) === 'pressable' && node.props.accessibilityLabel === 'Change who can see this post');
+    expect(button.findAll((node) => String(node.type) === 'activity-indicator')).toHaveLength(0);
+    expect(button.findAll((node) => String(node.type).endsWith('-icon') || /globe/i.test(String(node.type))).length).toBeGreaterThan(0);
+    const style = typeof button.props.style === 'function' ? button.props.style({ pressed: false }) : button.props.style;
+    expect(style.opacity).toBe(1);
+    expect(button.props.accessibilityState).toEqual({ disabled: true, busy: true });
+    renderer.act(() => tree.unmount());
+  });
+});
+
+// Max review of PR 1057, finding 15: the rail stands on its bottom, so a first
+// save or comment drew its "1" by lifting the glyph, and every glyph above it,
+// 18pt; an unsave dropped them back.
+describe('the line a count is drawn on under Save and Comment', () => {
+  const phone = { width: 390, height: 844, topInset: 59, bottomInset: 34 };
+  const buttonLabelled = (tree: renderer.ReactTestRenderer, label: RegExp) =>
+    tree.root.find((node) => String(node.type) === 'pressable' && label.test(String(node.props.accessibilityLabel)));
+  /** The height the line under a button's glyph takes in the column, empty or holding its count. */
+  function lineUnder(button: Node) {
+    const [count] = button.findAll((node) => String(node.type) === 'text');
+    if (count) {
+      const style = count.props.style as { lineHeight: number; padding: number; margin: number; marginTop: number };
+      return style.lineHeight + 2 * style.padding + style.marginTop + style.margin;
+    }
+    const [kept] = button.findAll((node) => String(node.type) === 'view' && node.props.accessibilityElementsHidden === true);
+    return kept ? (kept.props.style.height as number) + (kept.props.style.marginTop as number) : 0;
+  }
+
+  it('is kept, empty, while there is no count, at the height a count takes', () => {
+    const none = renderChrome(reelItem({ saveCount: 0, commentCount: 0 }), phone);
+    const some = renderChrome(reelItem({ saveCount: 1, commentCount: 1, commentLabel: '1' }), phone);
+    for (const [empty, counted] of [[/^Save$/, /^Save, 1 save$/], [/^Comment$/, /^1 comment$/]] as const) {
+      const emptyLine = lineUnder(buttonLabelled(none, empty));
+      expect(emptyLine).toBeGreaterThan(0);
+      expect(emptyLine).toBe(lineUnder(buttonLabelled(some, counted)));
+    }
+    // Nothing for a screen reader in the empty line.
+    const [kept] = buttonLabelled(none, /^Save$/).findAll((node) => node.props.accessibilityElementsHidden === true);
+    expect(kept.props.importantForAccessibility).toBe('no-hide-descendants');
+    renderer.act(() => {
+      none.unmount();
+      some.unmount();
+    });
   });
 });

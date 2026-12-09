@@ -30,7 +30,7 @@ describe('the reel\'s Back on iOS is the navigation bar\'s own', () => {
     expect(viewerNativeBackOptions({ hidden: true }).headerShown).toBe(false);
   });
 
-  it('puts Mute beside Back, saying and showing which way it goes', () => {
+  it('puts Mute beside Back, saying and showing which way it goes, on the same glass either way', () => {
     const onPress = vi.fn();
     const items = (muted: boolean) => viewerNativeBarSoundOptions({ muted, onPress })
       .unstable_headerRightItems?.({ tintColor: '#ffffff', canGoBack: true });
@@ -38,20 +38,27 @@ describe('the reel\'s Back on iOS is the navigation bar\'s own', () => {
       type: 'button',
       accessibilityLabel: 'Mute video',
       icon: { type: 'sfSymbol', name: 'speaker.wave.2.fill' },
-      selected: false,
     })]);
     const [unmute] = items(true) ?? [];
     expect(unmute).toEqual(expect.objectContaining({
       accessibilityLabel: 'Unmute video',
       icon: { type: 'sfSymbol', name: 'speaker.slash.fill' },
-      selected: true,
     }));
+    // Never the bar's selected look: with the reel's white tint that is a white
+    // disc, and a reel opens muted (2026-12-09).
+    for (const muted of [true, false]) expect(items(muted)?.[0]).not.toHaveProperty('selected');
     if (unmute?.type === 'button') unmute.onPress();
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
   it('is used on iOS 26 only, and only when there is a screen to go back to', () => {
-    expect(viewer).toContain("const [nativeBack] = useState(() => Platform.OS === 'ios' && isLiquidGlassAvailable() && router.canGoBack());");
+    expect(viewer).toContain("const [nativeBack] = useState(() => Platform.OS === 'ios' && isLiquidGlassAvailable() && canGoBack);");
+    // From the hook, which reads the state being rendered: asked of the
+    // router during the reel's first render, the container's ref answered for
+    // the state before the push, and the first reel of a session got our own
+    // Back (2026-12-09).
+    expect(viewer).toContain('const canGoBack = useCanGoBack();');
+    expect(viewer).not.toMatch(/useState\(\(\) => [^\n]*router\.canGoBack\(\)/);
     expect(viewer).toContain('...(barBack ? viewerNativeBackOptions({');
     // Our own Back and Mute stand aside for the bar's; elsewhere they stay.
     expect(viewer).toContain('{detailsOpenForActive || barBack ? null : (');

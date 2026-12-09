@@ -81,6 +81,12 @@ export function viewerNativeBackOptions({
  * follows the page a swipe hands playback to rather than the post the reel has
  * settled on (lib/reel-chrome-page.ts). React Navigation lays each screen's
  * options over the last, so the two sets stand side by side.
+ *
+ * The glyph and the label say which way it goes. It is never `selected`: UIKit
+ * fills a selected item with the bar's tint, the reel's is white, and a reel
+ * opens muted, so the control stood as a white disc brighter than anything in
+ * the picture until 2026-12-09 (the owner: the shapes around the reel's icons
+ * took the eye off the post). Now it is the same glass as Back.
  */
 export function viewerNativeBarSoundOptions(
   /** Present only while the post on the page that has the screen makes a sound. */
@@ -93,7 +99,6 @@ export function viewerNativeBarSoundOptions(
         label: mute.muted ? 'Unmute video' : 'Mute video',
         accessibilityLabel: mute.muted ? 'Unmute video' : 'Mute video',
         icon: { type: 'sfSymbol', name: mute.muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill' },
-        selected: mute.muted,
         onPress: mute.onPress,
       }]
       : () => [],

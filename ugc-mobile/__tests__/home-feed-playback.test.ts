@@ -10,10 +10,12 @@ import { FEED_PREPARED_WINDOW_STEP_MS, SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS } fr
 import { SHOWCASE_SETTLE_CONFIRM_MS } from '../lib/showcase-feed-activation';
 import type { ShowcaseFeedItem } from '../lib/types';
 
-const item = (id: string, video = true) => ({
+const item = (id: string, video = true, feedStreamUrl: string | null = `https://example.com/${id}-feed`) => ({
   id, mediaUrl: `https://example.com/${id}`, category: video ? 'video' : 'image',
   mediaKind: video ? 'video' : 'image',
-}) as ShowcaseFeedItem;
+  // What a feed plays in the card. With null the server left the card a poster.
+  mediaItems: [{ id: `${id}:cover`, url: `https://example.com/${id}`, mediaKind: video ? 'video' : 'image', feedStreamUrl: video ? feedStreamUrl : null }],
+}) as unknown as ShowcaseFeedItem;
 const feed = ['a', 'b', 'c', 'd', 'e'].map((id) => item(id));
 const see = (...ids: string[]) => ({ type: 'viewableItemsChanged' as const, items: ids.map((id) => item(id)) });
 
@@ -281,6 +283,119 @@ describe('Home feed playback', () => {
     settle();
     expect(store.snapshot()).toEqual({ activeIds: [], preparedIds: [] });
     disconnect();
+  });
+
+  describe('a post opened from its card', () => {
+    // Home loses the focus to the reel: `stop`, then the open.
+    const openUnderReel = (controller: ReturnType<typeof setup>['controller'], id: string, video = true) => {
+      controller.dispatch({ type: 'stop' });
+      controller.dispatch({ type: 'opened', item: item(id, video) });
+    };
+
+    it('leaves the slot with the card playing when the card opened has nothing to play in a feed', () => {
+      // Review of PR 1057, F1: the server leaves a clip a poster until its small
+      // copy is ready, and such a card would hold the slot over a still feed.
+      const { store, controller, disconnect } = restingOnB();
+      expect(store.snapshot().activeIds).toEqual(['b']);
+      controller.dispatch({ type: 'stop' });
+      controller.dispatch({ type: 'opened', item: item('c', true, null) });
+      expect(store.snapshot().activeIds).toEqual(['b']);
+      disconnect();
+    });
+
+    it('gives that card the playing slot and keeps the card that was playing prepared', () => {
+      const { store, controller, disconnect, publishes } = restingOnB();
+      expect(store.snapshot().activeIds).toEqual(['b']);
+      expect(mounted(store.snapshot())).toEqual(new Set(['a', 'b', 'c']));
+      openUnderReel(controller, 'c');
+      const snapshot = store.snapshot();
+      expect(snapshot.activeIds).toEqual(['c']);
+      // One commit, and it builds and drops no player: the cards only trade places.
+      expect(publishes).toHaveLength(1);
+      expect(mounted(snapshot)).toEqual(new Set(['a', 'b', 'c']));
+      expect(withinBudget(publishes)).toBe(true);
+      disconnect();
+    });
+
+    it('keeps the slot through what the feed reports under the reel', () => {
+      const { store, controller, disconnect } = restingOnB();
+      openUnderReel(controller, 'c');
+      // The list reports a scroll's end as the zoom lands, the app leaving is
+      // another `stop`, and a report under the reel still names the old card.
+      controller.dispatch({ type: 'momentumEnd' });
+      controller.dispatch({ type: 'stop' });
+      controller.dispatch(see('b'));
+      expect(store.snapshot().activeIds).toEqual(['c']);
+      disconnect();
+    });
+
+    it('goes back to the usual rule once the reader moves the feed', () => {
+      const { store, controller, disconnect } = restingOnB();
+      openUnderReel(controller, 'c');
+      controller.dispatch({ type: 'dragBegin' });
+      // Still playing: a finger on the feed takes nothing away by itself.
+      expect(store.snapshot().activeIds).toEqual(['c']);
+      // The opened card is not in the report any more, and the drawn one is.
+      controller.dispatch(see('b'));
+      expect(store.snapshot().activeIds).toEqual(['b']);
+      disconnect();
+    });
+
+    it('lets the slot go once the opened card has left the screen with no drag', () => {
+      const { store, controller, disconnect } = restingOnB();
+      disconnect();
+      // The screen says where the card is. The Home tab pressed again takes
+      // the list to the top with no drag, and the card opened further down is
+      // off screen: it held the slot there, and no clip played at the top.
+      let onScreen: boolean | null = true;
+      const disconnectScreen = controller.connect({ openedOnScreen: () => onScreen });
+      openUnderReel(controller, 'c');
+      controller.dispatch(see('a'));
+      expect(store.snapshot().activeIds).toEqual(['c']);
+
+      onScreen = false;
+      controller.dispatch(see('a'));
+      expect(store.snapshot().activeIds).toEqual(['a']);
+      disconnectScreen();
+    });
+
+    it('asks a screen nothing once it has disconnected', () => {
+      const { store, controller, disconnect } = restingOnB();
+      disconnect();
+      const openedOnScreen = vi.fn(() => false);
+      controller.connect({ openedOnScreen })();
+      controller.connect();
+      openUnderReel(controller, 'c');
+      controller.dispatch(see('a'));
+      expect(openedOnScreen).not.toHaveBeenCalled();
+      expect(store.snapshot().activeIds).toEqual(['c']);
+    });
+
+    it('builds a player for an opened card that had none, within the budget', () => {
+      const { store, controller, disconnect, publishes, settle } = restingOnB();
+      openUnderReel(controller, 'e');
+      settle();
+      expect(store.snapshot().activeIds).toEqual(['e']);
+      expect(withinBudget(publishes)).toBe(true);
+      disconnect();
+    });
+
+    it('lets the slot go when the opened post leaves the feed', () => {
+      const { store, controller, disconnect } = restingOnB();
+      openUnderReel(controller, 'c');
+      // Hidden or blocked from its reel: Home's list no longer holds it.
+      controller.dispatch({ type: 'itemsChanged', items: feed.filter((entry) => entry.id !== 'c') });
+      expect(store.snapshot().activeIds).toEqual(['b']);
+      disconnect();
+    });
+
+    it('leaves the slot where it is for a picture', () => {
+      const { store, controller, disconnect, publishes } = restingOnB();
+      openUnderReel(controller, 'p', false);
+      expect(store.snapshot().activeIds).toEqual(['b']);
+      expect(publishes).toHaveLength(0);
+      disconnect();
+    });
   });
 
   it('stops acting on readiness once disconnected and works again after reconnecting', () => {

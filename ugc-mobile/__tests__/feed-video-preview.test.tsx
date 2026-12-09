@@ -119,6 +119,8 @@ import {
   isVideoReturnPending,
   lendVideoPlayer,
   lenderUnmounting,
+  ownViewerVideoPlayer,
+  reclaimVideoPlayer,
   resetVideoPlayerLoans,
   returnVideoPlayer,
   tileAcceptsVideoReturn,
@@ -1506,6 +1508,11 @@ describe('FeedVideoPreview taking back the player of a reel closing into it', ()
     // reel's say while the reel is up: a dismissal begun with a gesture hands
     // the player over as the gesture begins, and may yet be let go of.
     expect(player).toMatchObject({ muted: true, volume: 0, loop: true, timeUpdateEventInterval: 0 });
+    // Its buffer is left as it is: on iOS a new target is applied to the item
+    // playing, which stalled the main thread for 40–80 ms on the iPhone 16e
+    // (lib/media-performance.ts), here at the end of the close (max review of
+    // PR 1057, finding 13).
+    expect(player.bufferOptions).toBeUndefined();
     expect(player.play).not.toHaveBeenCalled();
     expect(player.pause).not.toHaveBeenCalled();
 
@@ -1618,6 +1625,347 @@ describe('FeedVideoPreview taking back the player of a reel closing into it', ()
     expect(videoState.createVideoPlayer).toHaveBeenCalledTimes(1);
     const [video] = tree.root.findAll((node) => String(node.type) === 'video-view');
     expect(video.props.player).toBe(videoState.player);
+  });
+});
+
+// A clip over thirty seconds plays an eight-second teaser in a feed, another
+// file than the reel's, so its tile lends nothing. It still takes the reel's
+// own player back (owner, 2026-12-09: "this particular video is restarting
+// itself"), and the whole clip carries on in the tile from the reel's frame.
+describe('FeedVideoPreview on a long clip, taking the whole clip back from the reel', () => {
+  const TILE = 'home-surface\u0000post-9';
+  const teaser = 'https://cdn.example.com/video.teaser.abc.mp4';
+  const whole = 'https://cdn.example.com/video.feed.abc.mp4';
+  const props = {
+    url: 'https://cdn.example.com/video.mp4',
+    streamUrl: teaser,
+    lendableStreamUrl: null,
+    returnStreamUrl: whole,
+    previewUrl: 'https://cdn.example.com/video-poster.jpg',
+    height: 260,
+    radius: 8,
+    accent: '#d946ef',
+    videoBackdrop: 'none' as const,
+  };
+  type TileProps = Partial<React.ComponentProps<typeof FeedVideoPreview>>;
+
+  /** A player the reel built on the whole clip, some way into it: what its close hands back. */
+  function reelOwnPlayer(currentTime = 12) {
+    const listeners = new Map<string, () => void>();
+    const player = {
+      addListener: vi.fn((name: string, listener: () => void) => {
+        listeners.set(name, listener);
+        return { remove: vi.fn(() => { if (listeners.get(name) === listener) listeners.delete(name); }) };
+      }),
+      play: vi.fn(),
+      pause: vi.fn(),
+      release: vi.fn(),
+      loop: true,
+      muted: false,
+      volume: 1,
+      timeUpdateEventInterval: 0.25,
+      showNowPlayingNotification: false,
+      staysActiveInBackground: false,
+      bufferOptions: undefined as { preferredForwardBufferDuration?: number } | undefined,
+      status: 'readyToPlay',
+      currentTime,
+    };
+    const asPlayer = player as unknown as Parameters<typeof lendVideoPlayer>[0];
+    ownViewerVideoPlayer(asPlayer);
+    return { player, asPlayer, listeners };
+  }
+
+  let offered: MediaZoomVideoOffer | null = null;
+  const offerVideo = (next: MediaZoomVideoOffer) => {
+    offered = next;
+    return () => {
+      if (offered === next) offered = null;
+    };
+  };
+
+  function tile(extra: TileProps = {}) {
+    return (
+      <MediaZoomVideoOfferContext.Provider value={offerVideo}>
+        <MediaZoomTileKeyContext.Provider value={TILE}>
+          <FeedVideoPreview {...props} active {...extra} />
+        </MediaZoomTileKeyContext.Provider>
+      </MediaZoomVideoOfferContext.Provider>
+    );
+  }
+
+  function renderTile(extra: TileProps = {}) {
+    let tree!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tree = renderer.create(tile(extra));
+    });
+    return tree;
+  }
+
+  function posterOpacity(tree: renderer.ReactTestRenderer) {
+    const [poster] = tree.root.findAll((node) => String(node.type) === 'image');
+    const style = [poster.props.style].flat(2) as Array<Record<string, unknown> | undefined>;
+    return style.reduce<number | undefined>(
+      (found, entry) => (entry && 'opacity' in entry ? (entry.opacity as number) : found),
+      undefined
+    );
+  }
+
+  /** The reel closes into the tile and goes: the tile holds the reel's player, on its own screen again. */
+  function closeInto(tree: renderer.ReactTestRenderer, currentTime = 12) {
+    const reel = reelOwnPlayer(currentTime);
+    renderer.act(() => {
+      handBackVideoPlayer(reel.asPlayer, TILE, whole);
+    });
+    renderer.act(() => tree.root.findByType('video-view' as never).props.onFirstFrameRender());
+    focusState.focused = true;
+    renderer.act(() => {
+      endVideoReturn(reel.asPlayer);
+    });
+    renderer.act(() => tree.update(tile()));
+    return reel;
+  }
+
+  beforeEach(() => {
+    focusState.focused = true;
+    offered = null;
+    videoState.createVideoPlayer.mockClear();
+    videoState.player.play.mockClear();
+    videoState.player.pause.mockClear();
+    videoState.player.release.mockClear();
+    appState.currentState = 'active';
+    appState.listeners = [];
+  });
+
+  afterEach(() => {
+    resetVideoPlayerLoans();
+    resetVideoPlayerFailures();
+  });
+
+  it('says it would take the reel\'s file back while it would hold a player, and its teaser never', () => {
+    focusState.focused = false;
+    const tree = renderTile();
+    expect(tileAcceptsVideoReturn(TILE, whole)).toBe(true);
+    expect(tileAcceptsVideoReturn(TILE, teaser)).toBe(false);
+
+    renderer.act(() => tree.update(tile({ active: false })));
+    expect(tileAcceptsVideoReturn(TILE, whole)).toBe(false);
+    renderer.act(() => tree.update(tile({ active: false, prepared: true })));
+    expect(tileAcceptsVideoReturn(TILE, whole)).toBe(true);
+    renderer.act(() => tree.unmount());
+    expect(tileAcceptsVideoReturn(TILE, whole)).toBe(false);
+  });
+
+  it('offers its teaser to no reel: the reel plays another file', () => {
+    const tree = renderTile();
+    renderer.act(() => tree.root.findByType('video-view' as never).props.onFirstFrameRender());
+    expect(offered).toBeNull();
+    renderer.act(() => tree.unmount());
+  });
+
+  it('carries on with the reel\'s player on the whole clip: no new player, no poster, and it is the reel\'s to open again', () => {
+    // Under the reel the tile's screen has no focus, and its teaser's player is gone.
+    focusState.focused = false;
+    const tree = renderTile();
+    expect(tree.root.findAll((node) => String(node.type) === 'video-view')).toHaveLength(0);
+
+    const { player, asPlayer } = reelOwnPlayer();
+    const drawn = vi.fn();
+    renderer.act(() => {
+      handBackVideoPlayer(asPlayer, TILE, whole);
+      whenReturnedVideoDrawn(asPlayer, drawn);
+    });
+
+    expect(videoState.createVideoPlayer).not.toHaveBeenCalled();
+    const [video] = tree.root.findAll((node) => String(node.type) === 'video-view');
+    expect(video.props.player).toBe(player);
+    expect(posterOpacity(tree)).toBe(0);
+    expect(player).toMatchObject({ muted: true, volume: 0, timeUpdateEventInterval: 0 });
+    expect(player.play).not.toHaveBeenCalled();
+    expect(player.pause).not.toHaveBeenCalled();
+
+    renderer.act(() => video.props.onFirstFrameRender());
+    expect(drawn).toHaveBeenCalledTimes(1);
+
+    focusState.focused = true;
+    renderer.act(() => {
+      endVideoReturn(asPlayer);
+    });
+    renderer.act(() => tree.update(tile()));
+    expect(isVideoReturnPending(TILE, whole)).toBe(false);
+    expect(tree.root.findByType('video-view' as never).props.player).toBe(player);
+    expect(videoState.createVideoPlayer).not.toHaveBeenCalled();
+    expect(player.play).toHaveBeenCalled();
+    expect(player.release).not.toHaveBeenCalled();
+    // Tapped again, the tile lends this player under the reel's file, and the
+    // reel carries on with it as it does with a short clip's.
+    expect(offered).toMatchObject({ player, url: whole });
+    expect(offered!.hasFrame()).toBe(true);
+    renderer.act(() => tree.unmount());
+  });
+
+  it('goes back to its teaser when the whole clip ends: a long file never loops in a feed', () => {
+    vi.useFakeTimers();
+    try {
+      focusState.focused = false;
+      const tree = renderTile();
+      const { player, listeners } = closeInto(tree);
+      expect(videoState.createVideoPlayer).not.toHaveBeenCalled();
+
+      renderer.act(() => listeners.get('playToEnd')!());
+
+      // The reel's player is let go as any tile's is, and the teaser's is built.
+      expect(player.pause).toHaveBeenCalled();
+      expect(videoState.createVideoPlayer).toHaveBeenCalledTimes(1);
+      expect(videoState.createVideoPlayer.mock.calls[0][0]).toMatchObject({ uri: teaser });
+      expect(tree.root.findByType('video-view' as never).props.player).toBe(videoState.player);
+      // The poster, the clip's first frame, until the teaser has drawn.
+      expect(posterOpacity(tree)).toBe(1);
+      expect(offered).toBeNull();
+      renderer.act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(player.release).toHaveBeenCalledTimes(1);
+      renderer.act(() => tree.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not end the carry when the clip ends during the hand-back, where the reel may still take it back', () => {
+    // Review of PR 1057, F4: an interactive close held under the finger while
+    // the clip played to its end. The tile dropped the reel's player, the
+    // finger let go back into the reel, and the reel was given a released one.
+    vi.useFakeTimers();
+    try {
+      focusState.focused = false;
+      const tree = renderTile();
+      const reel = reelOwnPlayer(37);
+      renderer.act(() => {
+        handBackVideoPlayer(reel.asPlayer, TILE, whole);
+      });
+      renderer.act(() => tree.root.findByType('video-view' as never).props.onFirstFrameRender());
+      expect(tree.root.findByType('video-view' as never).props.player).toBe(reel.player);
+
+      // The clip reaches its end while the close is still under the finger.
+      renderer.act(() => reel.listeners.get('playToEnd')?.());
+      renderer.act(() => {
+        vi.advanceTimersByTime(500);
+      });
+
+      expect(videoState.createVideoPlayer).not.toHaveBeenCalled();
+      expect(tree.root.findByType('video-view' as never).props.player).toBe(reel.player);
+      expect(reel.player.release).not.toHaveBeenCalled();
+
+      // Let go back into the reel: it takes its player back alive.
+      let reclaimed = false;
+      renderer.act(() => {
+        reclaimed = reclaimVideoPlayer(reel.asPlayer);
+      });
+      renderer.act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(reclaimed).toBe(true);
+      expect(reel.player.release).not.toHaveBeenCalled();
+      renderer.act(() => tree.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('goes back to its teaser after thirty seconds of the whole clip', () => {
+    vi.useFakeTimers();
+    try {
+      focusState.focused = false;
+      const tree = renderTile();
+      const { player } = closeInto(tree, 12);
+
+      player.currentTime = 41.5;
+      renderer.act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(tree.root.findByType('video-view' as never).props.player).toBe(player);
+      expect(videoState.createVideoPlayer).not.toHaveBeenCalled();
+
+      player.currentTime = 42.2;
+      renderer.act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(videoState.createVideoPlayer).toHaveBeenCalledTimes(1);
+      expect(tree.root.findByType('video-view' as never).props.player).toBe(videoState.player);
+      expect(player.pause).toHaveBeenCalled();
+      renderer.act(() => tree.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Opened again inside its thirty seconds and closed again: the tile's layer
+  // went with its screen's focus, so the second hand-back is a new layer's, and
+  // counts from the frame the second reel left.
+  it('gives a clip a second reel hands back thirty seconds of its own', () => {
+    vi.useFakeTimers();
+    try {
+      focusState.focused = false;
+      const tree = renderTile();
+      const { player, asPlayer } = closeInto(tree, 12);
+      const lent = offered!;
+
+      renderer.act(() => {
+        expect(lendVideoPlayer(asPlayer, lent.reattach)).toBe(true);
+        expect(adoptVideoPlayer(asPlayer)).toBe(true);
+      });
+      focusState.focused = false;
+      renderer.act(() => tree.update(tile()));
+      expect(player.release).not.toHaveBeenCalled();
+
+      player.currentTime = 50;
+      renderer.act(() => {
+        handBackVideoPlayer(asPlayer, TILE, whole);
+      });
+      renderer.act(() => tree.root.findByType('video-view' as never).props.onFirstFrameRender());
+      focusState.focused = true;
+      renderer.act(() => {
+        endVideoReturn(asPlayer);
+      });
+      renderer.act(() => tree.update(tile()));
+      expect(tree.root.findByType('video-view' as never).props.player).toBe(player);
+
+      player.currentTime = 55;
+      renderer.act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(tree.root.findByType('video-view' as never).props.player).toBe(player);
+      expect(videoState.createVideoPlayer).not.toHaveBeenCalled();
+
+      player.currentTime = 80.5;
+      renderer.act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(videoState.createVideoPlayer).toHaveBeenCalledTimes(1);
+      expect(videoState.createVideoPlayer.mock.calls[0][0]).toMatchObject({ uri: teaser });
+      renderer.act(() => tree.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts nothing against a clip it holds paused, only prepared', () => {
+    vi.useFakeTimers();
+    try {
+      focusState.focused = false;
+      const tree = renderTile();
+      const { player } = closeInto(tree, 12);
+      renderer.act(() => tree.update(tile({ active: false, prepared: true })));
+      player.currentTime = 80;
+      renderer.act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(tree.root.findByType('video-view' as never).props.player).toBe(player);
+      expect(videoState.createVideoPlayer).not.toHaveBeenCalled();
+      renderer.act(() => tree.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

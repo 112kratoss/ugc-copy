@@ -45,6 +45,9 @@ import {
   feedLandingCardPlace,
   feedLandingScrollArrived,
   initialFeedLanding,
+  profileFeedActiveVideoId,
+  profileFeedItemPlays,
+  profileFeedKeepsOpened,
   reduceFeedLanding,
   shouldScrollToFeedTarget,
   type FeedLandingCardPlace,
@@ -54,6 +57,8 @@ import { refreshProfileLibraryHead } from '@/lib/profile-library-head';
 import { PROFILE_MEDIA_LOAD_MORE_COOLDOWN_MS } from '@/lib/profile-media-query';
 import { getProfileHandle } from '@/lib/profile-view-model';
 import { resolvedBottomInset, resolvedTopInset } from '@/lib/safe-area';
+import { OPENED_POST_BLUR_WINDOW_MS } from '@/lib/showcase-feed-activation';
+import { listCellOnScreen } from '@/lib/showcase-video-placement';
 import { shareLinkContent } from '@/lib/share-sheet-content';
 import { MotionView, useReducedMotion } from '@/lib/motion';
 import { BackGlyph } from '@/lib/platform-glyphs';
@@ -169,6 +174,50 @@ export function ProfileMediaFeedScreen() {
   const [linkPendingIds, setLinkPendingIds] = useState<readonly string[]>([]);
   const feedPendingAction = pendingAction ?? (linkPendingIds.length ? 'share-link' : null);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  // The video card whose post the reader has just opened, until the feed loses
+  // the focus to its reel; and the card that holds the playing slot for having
+  // been opened, until the reader moves the feed. The reel closes into that
+  // card, which takes the clip back and carries on with it (the owner,
+  // 2026-12-09: "the video resumes in small preview"). Not at the tap, where
+  // the feed still has the focus and the card would build a player of its own
+  // under the opening reel.
+  const openedTapRef = useRef<{ id: string; at: number } | null>(null);
+  const openedVideoIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (isFocused) return;
+    const tap = openedTapRef.current;
+    openedTapRef.current = null;
+    if (!tap || Date.now() - tap.at > OPENED_POST_BLUR_WINDOW_MS) return;
+    openedVideoIdRef.current = tap.id;
+    setActiveVideoId(tap.id);
+  }, [isFocused]);
+  // What the list's callbacks read of the screen: FlashList keeps the pairs it
+  // is first handed, so their closure sees refs and nothing newer.
+  const isFocusedRef = useRef(isFocused);
+  const viewableCardsRef = useRef<ProfileFeedCard[]>([]);
+  // The card opened lets the playing slot go once the feed is the reader's
+  // again and no part of the card is on screen (`profileFeedKeepsOpened`): the
+  // status bar's tap and a card deleted above move the feed with no drag. The
+  // first card in view with a clip to play then plays, as it would have.
+  const letOpenedCardGo = useCallback((onScreen: (cardId: string) => boolean | null) => {
+    const opened = openedVideoIdRef.current;
+    if (opened === null) return;
+    if (profileFeedKeepsOpened(opened, { focused: isFocusedRef.current, onScreen: onScreen(opened) }) !== null) return;
+    openedVideoIdRef.current = null;
+    // The list's last report can still hold the card let go: a deletion above
+    // it moves the cards with the same indices in view, and FlashList reports
+    // only when those change (max review of PR 1057, finding 4).
+    setActiveVideoId(profileFeedActiveVideoId(viewableCardsRef.current.filter((card) => card.id !== opened), null));
+  }, []);
+  useEffect(() => {
+    isFocusedRef.current = isFocused;
+    if (!isFocused) return;
+    // Back from the reel: a card that left the screen under it (a post above it
+    // deleted there) holds nothing, and the list says again which cards are in
+    // view, which a deletion under the reel does not make it do.
+    letOpenedCardGo((cardId) => listCellOnScreen(listRef.current, (card) => card.id === cardId));
+    listRef.current?.recomputeViewableItems();
+  }, [isFocused, letOpenedCardGo]);
   // An audio creation scrolled right off the screen has no control left to stop
   // it with. Left alone it played on until the list reused its row, at no point
   // a person could predict, and lost its place when it did; so its sound stops
@@ -181,6 +230,9 @@ export function ProfileMediaFeedScreen() {
       for (const token of changed) {
         if (!token.isViewable && token.item?.audio) audioCreationPlayback.pause(token.item.id);
       }
+      // The same report is the list saying a card has no part left on screen.
+      const gone = new Set(changed.flatMap((token) => (!token.isViewable && token.item ? [token.item.id] : [])));
+      if (gone.size) letOpenedCardGo((cardId) => (gone.has(cardId) ? false : null));
     },
   }]);
 
@@ -221,6 +273,21 @@ export function ProfileMediaFeedScreen() {
   } = library;
   const selection = openedItemDeleted ? 'found' : library.selection;
   const cards = useMemo(() => buildProfileFeedCards(items), [items]);
+  // A card deleted (from its reel, or its •••) leaves the list's last report,
+  // and the card the reader opened, if it was that one, holds the playing slot
+  // no longer: a card in view takes it. FlashList reports by index, and a
+  // deletion leaves the same indices in view, so it is asked to report the
+  // cards now there, as Home and Explore ask (max review of PR 1057, finding 4).
+  useEffect(() => {
+    const present = new Set(cards.map((card) => card.id));
+    viewableCardsRef.current = viewableCardsRef.current.filter((card) => present.has(card.id));
+    const opened = openedVideoIdRef.current;
+    if (opened && !present.has(opened)) {
+      openedVideoIdRef.current = null;
+      setActiveVideoId(profileFeedActiveVideoId(viewableCardsRef.current, null));
+    }
+    if (cards.length) listRef.current?.recomputeViewableItems();
+  }, [cards]);
   const activeItem = useMemo(
     () => items.find((item) => item.id === actionsOpenItemId) ?? null,
     [items, actionsOpenItemId]
@@ -430,6 +497,8 @@ export function ProfileMediaFeedScreen() {
     item: ImmersivePreviewItem,
     options: { comments?: boolean; initialPage?: 'details'; initialSection?: 'story' | 'prompt'; zoom?: AppleZoomOpen | null } = {}
   ) => {
+    // Only a card with a clip to play: one the server left a poster would hold the slot over a still feed.
+    if (profileFeedItemPlays(item)) openedTapRef.current = { id: item.id, at: Date.now() };
     router.push(immersivePreviewOpenHref(item, options) as never);
   }, []);
 
@@ -708,10 +777,14 @@ export function ProfileMediaFeedScreen() {
         onScrollBeginDrag={() => {
           // The reader's own scroll outranks the landing: never yank them back.
           dispatchLanding({ type: 'reader-scrolled' });
+          // And they are moving on from the card they opened.
+          openedVideoIdRef.current = null;
         }}
         onViewableItemsChanged={({ viewableItems }: { viewableItems: Array<ViewToken<ProfileFeedCard>> }) => {
-          const firstVideo = viewableItems.find((token) => token.item?.item.mediaKind === 'video');
-          setActiveVideoId(firstVideo?.item?.id ?? null);
+          const viewable = viewableItems.flatMap((token) => (token.item ? [token.item] : []));
+          viewableCardsRef.current = viewable;
+          letOpenedCardGo((cardId) => listCellOnScreen(listRef.current, (card) => card.id === cardId));
+          setActiveVideoId(profileFeedActiveVideoId(viewable, openedVideoIdRef.current));
 
           if (initialId) {
             const targetVisible = viewableItems.some((token) => token.item?.id === initialId);
@@ -742,7 +815,10 @@ export function ProfileMediaFeedScreen() {
           <ProfileFeedCardView
             card={card}
             contentWidth={cardWidth}
-            showActiveVideo={isFocused && activeVideoId === card.id}
+            // Under a reel too: the tile streams only on a focused screen by
+            // itself (`FeedVideoPreview`), and one still holding the slot is the
+            // one a closing reel hands its player back to.
+            showActiveVideo={activeVideoId === card.id}
             screenFocused={isFocused}
             mediaWatchdog={isFocused}
             pendingAction={feedPendingAction}

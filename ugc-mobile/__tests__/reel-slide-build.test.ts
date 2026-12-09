@@ -230,6 +230,54 @@ describe('what the slides draw as the reel opens', () => {
   });
 });
 
+// S24, store app 0.1.11, 2026-12-09: a zoom that landed on a clip its tile was already playing built some
+// 500 views under it in frames of up to 65 ms, about 300 of them the two neighbours', and the clip stood
+// still for 80 ms as it arrived.
+describe('what the slides draw as the reel opens on a clip that is already playing', () => {
+  it('draws the slide in view whole and leaves its neighbours shells', () => {
+    const drawn = reelSlideBuildsDrawn({ builds: builds(), activeItemId: 'a', neighbourIds: ['b', 'c'], opened: false, underPlayingClip: true });
+    expect([...drawn]).toEqual([['a', 'full']]);
+    expect(reelSlideBuild({ itemId: 'a', active: true, builds: drawn })).toBe('full');
+    expect(reelSlideBuild({ itemId: 'b', active: false, builds: drawn })).toBe('shell');
+    expect(reelSlideBuild({ itemId: 'c', active: false, builds: drawn })).toBe('shell');
+  });
+
+  it('records nothing more once the reel has opened', () => {
+    const start = builds([['a', 'full']]);
+    expect(reelSlideBuildsDrawn({ builds: start, activeItemId: 'a', neighbourIds: ['b', 'c'], opened: false, underPlayingClip: true })).toBe(start);
+    expect(reelSlideBuildsDrawn({ builds: start, activeItemId: 'a', neighbourIds: ['b', 'c'], opened: true, underPlayingClip: true })).toBe(start);
+  });
+
+  it('builds those neighbours by the steps at rest, the one after first', () => {
+    let current: ReadonlyMap<string, ReelSlideBuild> = reelSlideBuildsDrawn({
+      builds: builds(), activeItemId: 'a', neighbourIds: ['b', 'c'], opened: false, underPlayingClip: true,
+    });
+    const seen: string[] = [];
+    for (let step = 0; step < 9; step += 1) {
+      const next = reelSlideRestBuilds({ builds: current, activeItemId: 'a', neighbourIds: ['b', 'c'] });
+      if (next === current) break;
+      current = next;
+      seen.push(`${current.get('b') ?? 'shell'}/${current.get('c') ?? 'shell'}`);
+    }
+    expect(seen).toEqual([
+      'chrome/shell', 'chrome/chrome',
+      'details1/chrome', 'details1/details1',
+      'details2/details1', 'details2/details2',
+      'full/details2', 'full/full',
+    ]);
+  });
+
+  it('keeps what a neighbour had built before', () => {
+    const drawn = reelSlideBuildsDrawn({ builds: builds([['b', 'chrome']]), activeItemId: 'a', neighbourIds: ['b', 'c'], opened: false, underPlayingClip: true });
+    expect([...drawn]).toEqual([['b', 'chrome'], ['a', 'full']]);
+  });
+
+  it('builds the neighbours whole under a picture that stands still, as before', () => {
+    const drawn = reelSlideBuildsDrawn({ builds: builds(), activeItemId: 'a', neighbourIds: ['b', 'c'], opened: false, underPlayingClip: false });
+    expect([...drawn]).toEqual([['a', 'full'], ['b', 'full'], ['c', 'full']]);
+  });
+});
+
 describe('the steps built at rest', () => {
   it('builds every neighbour chrome before any details part, each part on every neighbour before the next', () => {
     let current: ReadonlyMap<string, ReelSlideBuild> = builds([['active', 'full']]);

@@ -49,7 +49,9 @@ const video = (id: string): ShowcaseFeedItem => ({
   mediaUrl: `https://example.com/${id}`,
   category: 'video',
   mediaKind: 'video',
-}) as ShowcaseFeedItem;
+  // What a feed plays in the card: a card the server left a poster is not given the slot for being opened.
+  mediaItems: [{ id: `${id}:cover`, url: `https://example.com/${id}`, mediaKind: 'video', feedStreamUrl: `https://example.com/${id}-feed` }],
+}) as unknown as ShowcaseFeedItem;
 
 /** A shelf card, under the id the shelf plays it by. */
 const shelfCard = (postId: string) => ({
@@ -133,6 +135,27 @@ afterEach(() => {
 });
 
 describe("Home's playback budget", () => {
+  it('gives an opened feed card the feed\'s slot and leaves the shelf\'s clips playing', () => {
+    const lab = setup();
+    lab.controller.dispatch({ type: 'itemsChanged', items: [...shelf, ...feed] });
+    lab.controller.dispatch({ type: 'viewableItemsChanged', items: [...shelf, feed[0], feed[1]] });
+    lab.ready([...shelf.map((card) => card.id), 'a']);
+    lab.settle();
+    expect(onSurface(lab.store.snapshot().activeIds, 'feed')).toEqual(['a']);
+
+    // Home loses the focus to the reel of the second card.
+    lab.controller.dispatch({ type: 'stop' });
+    lab.controller.dispatch({ type: 'opened', item: feed[1] });
+    lab.settle();
+
+    const snapshot = lab.store.snapshot();
+    expect(onSurface(snapshot.activeIds, 'feed')).toEqual(['b']);
+    expect(onSurface(snapshot.activeIds, 'shelf')).toHaveLength(HOME_SHELF_MAX_ACTIVE_VIDEO_PREVIEWS);
+    expect(Math.max(...lab.publishes.map((state) => live(state).size))).toBeLessThanOrEqual(HOME_MAX_LIVE_VIDEO_PLAYERS);
+    expect(peakDecoders(lab.publishes, lab.publishedAt)).toBeLessThanOrEqual(HOME_MAX_LIVE_VIDEO_PLAYERS + 1);
+    lab.disconnect();
+  });
+
   it('plays the shelf and the feed together, and prepares with what is left', () => {
     const lab = setup();
     lab.controller.dispatch({ type: 'itemsChanged', items: [...shelf, ...feed] });

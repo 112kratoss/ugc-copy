@@ -48,6 +48,25 @@ describe('a video post closing into its tile', () => {
     expect(letGo).toContain('runOnJS(leave)();');
   });
 
+  // Max review of PR 1057, finding 1: Back before the reel's clip appeared
+  // handed the tile a player with nothing drawn. The tile lifts its poster for
+  // a player handed back, and stood bare, no poster and no spinner, until that
+  // player's first frame, for good on a stalled load.
+  it('hands back only a reel player that has drawn, and fades into a tile that has not drawn it in time', () => {
+    const zoom = read('components/media-zoom.tsx');
+    expect(zoom).toContain('hasVideoPlayerDrawn(player) && tileAcceptsVideoReturn(tileKey, url)) return { player, url, tileKey };');
+    const leaveIntoTile = zoom.slice(zoom.indexOf('const leaveIntoTile = useCallback('));
+    const letGo = leaveIntoTile.slice(0, leaveIntoTile.indexOf('}, [leave, returnableVideo, stageOpacity]);'));
+    expect(letGo).toMatch(
+      /if \(!drawn\) \{\n(?:\s+\/\/.*\n)*\s+stageOpacity\.set\(withTiming\(0, \{ duration: RETURN_MISSED_DISSOLVE_MS, easing: Easing\.out\(Easing\.quad\) \}, \(\) => \{/
+    );
+    // Every view that draws a player says so: the reel's slide, a feed's tile,
+    // a poster grid's returned clip.
+    expect(read('app/viewer.tsx')).toMatch(/onFirstFrameRender=\{\(\) => \{\n(?:\s+\/\/.*\n)*\s+markVideoPlayerDrawn\(player\);/);
+    expect(read('components/feed-video-preview.tsx')).toMatch(/const handleFirstFrameRender = useCallback\(\(\) => \{\n\s+hasFrameRef\.current = true;\n\s+markVideoPlayerDrawn\(player\);/);
+    expect(read('components/returned-video-preview.tsx')).toMatch(/drawn\.current = true;\n\s+markVideoPlayerDrawn\(player\);/);
+  });
+
   it('dissolves a video the tile will not take back into the tile as the close lands', () => {
     // A long clip's tile plays a teaser, and a tile that never lent its player
     // builds a new one: either shows its poster, the clip's first frame, and

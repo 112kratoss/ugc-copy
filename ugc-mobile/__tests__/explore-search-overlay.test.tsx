@@ -13,6 +13,9 @@ import { SEARCH_ENTRANCE } from '../lib/search-entrance';
 import { SEARCH_STARTER_KEPT_MS } from '../lib/public-search-policy/search-starter';
 import { forgetKeptSearchStarters, searchStarterQueryKey } from '../lib/use-search-starter';
 import { themes } from '../lib/theme';
+import { APPLE_ZOOM_SOURCE_PARAM } from '../lib/apple-zoom';
+import { subscribeToReturnedVideoRests } from '../lib/returned-video-rest';
+import { createShowcasePostQueryKey } from '../lib/showcase-feed-query';
 import { Reveal } from '../components/reveal';
 import { CREATOR_PROFILE_PRESS_DELAY_MS, setCreatorProfilePreparer } from '../lib/creator-profile-opening';
 import {
@@ -88,6 +91,10 @@ const mocks = vi.hoisted(() => {
     followFailed: { value: false },
     // Where each creator's Follow brings a visitor back after sign-up, by creator id.
     followReturnTo: { value: {} as Record<string, string> },
+    // The zoom a pin's tile hands its open: null on Android and before iOS 18.
+    zoom: { value: null as { sourceId: string } | null },
+    // What each pin gave the zoom (components/media-zoom.tsx), newest last.
+    zoomSources: [] as Array<Record<string, unknown>>,
   };
 });
 
@@ -104,6 +111,8 @@ function pressBack() {
 let queryClient = new QueryClient();
 beforeEach(() => {
   queryClient = new QueryClient();
+  mocks.zoom.value = null;
+  mocks.zoomSources.length = 0;
 });
 function overlay(props: React.ComponentProps<typeof ExploreSearchOverlay>) {
   return React.createElement(QueryClientProvider, { client: queryClient }, React.createElement(ExploreSearchOverlay, props));
@@ -169,6 +178,24 @@ vi.mock('@/components/showcase-media-preview', () => ({
   ShowcaseMediaPreview: (props: MockProps) => React.createElement('showcase-media-preview', props),
 }));
 
+// A pin's zoom into the reel (components/media-zoom.tsx, tested on its own): the
+// press opens with whatever zoom the tile hands it.
+vi.mock('@/components/media-zoom', () => ({
+  MediaZoomSourceView: ({ children }: MockProps) => React.createElement('zoom-source', null, children),
+  useMediaZoomSource: (options: Record<string, unknown>) => {
+    mocks.zoomSources.push(options);
+    return {
+      capture: (open: (zoom: { sourceId: string } | null) => void) => open(mocks.zoom.value),
+      prepare: () => undefined,
+    };
+  },
+}));
+
+// The clip a closing reel hands back to a pin (components/returned-video-preview.tsx, tested on its own).
+vi.mock('@/components/returned-video-preview', () => ({
+  ReturnedVideoPreview: (props: MockProps) => React.createElement('returned-video-preview', props),
+}));
+
 vi.mock('@/components/keyboard-aware', () => ({
   KeyboardAvoidingArea: ({ children, ...props }: MockProps) =>
     React.createElement('keyboard-avoiding-area', props, children),
@@ -199,6 +226,12 @@ vi.mock('@/lib/use-search-creator-follow', () => ({
 vi.mock('@/lib/motion', () => ({
   MotionView: ({ children, ...props }: MockProps) => React.createElement('motion-view', props, children),
   useOverlayPresence: (visible: boolean) => ({ mounted: visible, animatedStyle: {} }),
+  // A pin's press, as Explore's: what a test reads is whether it was asked for.
+  usePressMotion: (disabled = false) => ({
+    animatedStyle: { pressMotion: disabled ? 'off' : 'on' },
+    onPressIn: () => undefined,
+    onPressOut: () => undefined,
+  }),
   // Reduce Motion on unless a test of the entrance turns it off: the field is
   // where it rests, taps are taken at once and Close pops at once.
   useReducedMotion: () => mocks.reducedMotion.value,
@@ -395,10 +428,12 @@ function creator(
 }
 
 function post(id: string, counts: { saveCount?: number; commentCount?: number } = {}): ShowcaseFeedItem {
-  // Only what a result card reads.
+  // Only what a result card reads, and what the reel's first drawing of a pictured post is built from.
   return {
     id,
     title: `Post ${id}`,
+    body: '',
+    prompt: '',
     creator: { name: 'Ana' },
     mediaItems: [],
     mediaKind: 'image',
@@ -406,6 +441,19 @@ function post(id: string, counts: { saveCount?: number; commentCount?: number } 
     saveCount: counts.saveCount ?? 0,
     commentCount: counts.commentCount ?? 0,
   } as unknown as ShowcaseFeedItem;
+}
+
+// Where a picture or a clip opens: the reel, on that post, with the zoom its pin handed the push.
+function reelLink(id: string, zoomSourceId?: string) {
+  return {
+    pathname: '/viewer',
+    params: { source: 'showcase-feed', initialId: id, ...(zoomSourceId ? { [APPLE_ZOOM_SOURCE_PARAM]: zoomSourceId } : {}) },
+  };
+}
+
+// What the newest render of a post's pin gave the zoom.
+function zoomSourceOf(id: string) {
+  return [...mocks.zoomSources].reverse().find((options) => options.itemId === id);
 }
 
 function recipe(id: string, access: { accessMode: 'free' | 'paid'; priceUsdCents: number }, sellerName: string): RecipeSearchResult {
@@ -1496,7 +1544,7 @@ describe('ExploreSearchOverlay search', () => {
       mediaKind: 'video',
       mediaUrl: 'https://cdn.example.test/v1.mp4',
       createdAt: new Date(Date.now() - 3 * day).toISOString(),
-      asset: { accessMode: 'free', priceUsdCents: 0, resourceKinds: ['prompt'], allowRemix: false },
+      asset: { id: 'a1', postId: 'v1', title: 'Neon portrait', accessMode: 'free', priceUsdCents: 0, resourceKinds: ['prompt'], allowRemix: false },
       mediaItems: [{ id: 'm1', sortOrder: 0, mediaKind: 'video', url: 'https://cdn.example.test/v1.mp4', previewUrl: 'https://cdn.example.test/v1.jpg', width: 1080, height: 1920 }],
     } as unknown as ShowcaseFeedItem;
     const still = {
@@ -1523,7 +1571,7 @@ describe('ExploreSearchOverlay search', () => {
     expect(exactLabel(tree, 'Open post Harbour by @noor')).toMatch(/^Open post Harbour by @noor, [A-Z][a-z]{2} \d{1,2}, 0 saves, 0 comments$/);
 
     await press(pressableLabelled(tree, label));
-    expect(mocks.router.push).toHaveBeenCalledWith('/post/v1');
+    expect(mocks.router.push).toHaveBeenCalledWith(reelLink('v1'));
     await act(async () => tree.unmount());
   });
 
@@ -1540,8 +1588,8 @@ describe('ExploreSearchOverlay search', () => {
     mocks.scrollTo.mockClear();
 
     await press(pressableLabelled(tree, 'Open post Post v2 by Ana'));
-    expect(mocks.router.push).toHaveBeenCalledWith('/post/v2');
-    // The post's page covers the search, which stays mounted under it; then Back.
+    expect(mocks.router.push).toHaveBeenCalledWith(reelLink('v2'));
+    // The reel covers the search, which stays mounted under it; then Back.
     mocks.focused.value = false;
     await update(tree, { visible: true, onClose });
     mocks.focused.value = true;
@@ -1571,6 +1619,157 @@ describe('ExploreSearchOverlay search', () => {
     await press(pressableLabelled(tree, 'Luma Ray 2, model, 1 post. Show posts made with it'));
     expect(exactLabel(tree, 'Open post Post p1 by Ana')).toContain('made with Luma Ray 2');
     await act(async () => tree.unmount());
+  });
+
+  // A result opens as a tile of Explore does (owner, 2026-12-09: the opening and
+  // closing of media in every section). Until then a result pushed the post's
+  // resolver page, which drew an empty page, read the post again and replaced
+  // itself with the reel: no zoom on the way in or out (Pixel 9a emulator,
+  // 2026-12-09).
+  describe('a result opens out of its pin', () => {
+    const clipPost = (id: string, previewUrl: string | null) => ({
+      ...post(id),
+      mediaKind: 'video',
+      mediaUrl: `https://cdn.example.test/${id}.mp4`,
+      mediaItems: [{ id: `${id}-m1`, sortOrder: 0, mediaKind: 'video', url: `https://cdn.example.test/${id}.mp4`, previewUrl, width: 1080, height: 1920 }],
+    }) as unknown as ShowcaseFeedItem;
+    const picturePost = (id: string) => ({
+      ...post(id),
+      mediaUrl: `https://cdn.example.test/${id}.webp`,
+      mediaItems: [{ id: `${id}-m1`, sortOrder: 0, mediaKind: 'image', url: `https://cdn.example.test/${id}.webp`, previewUrl: `https://cdn.example.test/${id}.preview.webp`, width: 1200, height: 900 }],
+    }) as unknown as ShowcaseFeedItem;
+    const notePost = (id: string) => ({
+      ...post(id),
+      title: 'Creative Idea',
+      category: 'text',
+      postFormat: 'text',
+      mediaKind: null,
+      body: 'Exploring the app features.',
+      prompt: '',
+    }) as unknown as ShowcaseFeedItem;
+
+    afterEach(() => {
+      mocks.user.value = null;
+    });
+
+    it('opens a picture or a clip in the reel, on the post as the search read it', async () => {
+      mocks.user.value = { id: 'viewer-1' };
+      const clip = clipPost('v1', 'https://cdn.example.test/v1.jpg');
+      searchPublicContent.mockResolvedValueOnce(searchAnswer('harbour', 'top', { posts: [clip] }));
+      const tree = await render({ visible: true, onClose: vi.fn() });
+      await typeQuery(tree, 'harbour');
+
+      // Pressed as Explore's pin: no dimming of the whole pin, and a spring of
+      // the picture only where the app flies the zoom (max review of PR 1057, P7).
+      const pin = pressableLabelled(tree, 'Open post Post v1 by Ana');
+      expect(typeof pin.props.style === 'function' ? pin.props.style({ pressed: true }) : pin.props.style).toEqual({ gap: 6 });
+      expect(pin.findAll((node) => String(node.type) === 'motion-view')[0]?.props.style).toEqual({ pressMotion: 'on' });
+
+      // The pin is a zoom source for its post: the picture it draws, at its media's shape.
+      expect(zoomSourceOf('v1')).toMatchObject({
+        itemId: 'v1',
+        enabled: true,
+        aspectRatio: 1080 / 1920,
+        preview: { url: 'https://cdn.example.test/v1.jpg' },
+        post: { id: 'v1' },
+      });
+
+      // iOS 18: the pin hands the push its zoom.
+      mocks.zoom.value = { sourceId: 'pin-v1' };
+      await press(pressableLabelled(tree, 'Open post Post v1 by Ana'));
+      expect(mocks.router.push).toHaveBeenLastCalledWith(reelLink('v1', 'pin-v1'));
+      // The reel's own read of the post is answered before it mounts, as it is
+      // for a card of Home: it draws at once and asks for nothing first.
+      expect(queryClient.getQueryData(createShowcasePostQueryKey('v1', 'viewer-1'))).toEqual({ success: true, item: clip });
+      await act(async () => tree.unmount());
+    });
+
+    // Max review of PR 1057, finding 14: as new, the search's copy held the
+    // reel on an old state for 45 s, a save or an unlock made since, or a post
+    // removed since; the search's posts are never patched.
+    it('hands the reel the post at the search\'s age, and never over a newer read of it', async () => {
+      mocks.user.value = { id: 'viewer-1' };
+      const clip = clipPost('v1', 'https://cdn.example.test/v1.jpg');
+      searchPublicContent.mockResolvedValueOnce(searchAnswer('harbour', 'top', { posts: [clip] }));
+      const tree = await render({ visible: true, onClose: vi.fn() });
+      await typeQuery(tree, 'harbour');
+      const readBy = Date.now();
+      await advance(60_000);
+
+      await press(pressableLabelled(tree, 'Open post Post v1 by Ana'));
+      const seeded = queryClient.getQueryState(createShowcasePostQueryKey('v1', 'viewer-1'));
+      expect(seeded?.dataUpdatedAt).toBeLessThanOrEqual(readBy);
+      expect(seeded?.dataUpdatedAt).toBeGreaterThan(0);
+
+      // The reel read the post since (a save in it, say): a second open from
+      // the search leaves that read as it is.
+      const saved = { ...clip, isSaved: true };
+      queryClient.setQueryData(createShowcasePostQueryKey('v1', 'viewer-1'), { success: true, item: saved });
+      await press(pressableLabelled(tree, 'Open post Post v1 by Ana'));
+      expect(queryClient.getQueryData(createShowcasePostQueryKey('v1', 'viewer-1'))).toEqual({ success: true, item: saved });
+      await act(async () => tree.unmount());
+    });
+
+    it('opens a related post the same way', async () => {
+      const relatedPicture = picturePost('r1');
+      searchPublicContent.mockResolvedValueOnce({
+        ...searchAnswer('harbour', 'top', { posts: [picturePost('p1')] }),
+        related: { posts: [relatedPicture] },
+      } as PublicSearchResponse);
+      const tree = await render({ visible: true, onClose: vi.fn() });
+      await typeQuery(tree, 'harbour');
+      await advance(SEARCH_RELATED_SETTLE_MS + 400);
+
+      await press(pressableLabelled(tree, 'Open post Post r1 by Ana'));
+      expect(mocks.router.push).toHaveBeenLastCalledWith(reelLink('r1'));
+      expect(queryClient.getQueryData(createShowcasePostQueryKey('r1', undefined))).toEqual({ success: true, item: relatedPicture });
+      await act(async () => tree.unmount());
+    });
+
+    it('opens a written post on its own page, which reads the post itself', async () => {
+      searchPublicContent.mockResolvedValueOnce(searchAnswer('creative', 'top', { posts: [notePost('n1')] }));
+      const tree = await render({ visible: true, onClose: vi.fn() });
+      await typeQuery(tree, 'creative');
+
+      // Nothing to grow out of: its pin is no zoom source.
+      expect(zoomSourceOf('n1')).toMatchObject({ enabled: false, post: null, preview: null });
+      mocks.zoom.value = { sourceId: 'pin-n1' };
+      await press(pressableLabelled(tree, 'Open post Creative Idea by Ana'));
+      expect(mocks.router.push).toHaveBeenLastCalledWith('/post/n1');
+      expect(queryClient.getQueryData(createShowcasePostQueryKey('n1', undefined))).toBeUndefined();
+      await act(async () => tree.unmount());
+    });
+
+    // The reel closes into the pin it grew out of, and the clip carries on
+    // there (components/returned-video-preview.tsx) until the results are
+    // dragged, as it does in a creator's posts and in Saved.
+    it('takes back the stream the reel plays, in a pin that is one poster of a clip', async () => {
+      // A clip with no poster has nothing to stand under the stream; a picture has no clip.
+      searchPublicContent.mockResolvedValueOnce(searchAnswer('harbour', 'top', {
+        posts: [clipPost('v1', 'https://cdn.example.test/v1.jpg'), clipPost('v2', null), picturePost('p1')],
+      }));
+      const tree = await render({ visible: true, onClose: vi.fn() });
+      await typeQuery(tree, 'harbour');
+
+      expect(hostNodes(tree, 'returned-video-preview').map((node) => node.props.url)).toEqual(['https://cdn.example.test/v1.mp4']);
+      await act(async () => tree.unmount());
+    });
+
+    it('rests that clip once the results are dragged', async () => {
+      const rested = vi.fn();
+      const stop = subscribeToReturnedVideoRests(rested);
+      searchPublicContent.mockResolvedValueOnce(searchAnswer('harbour', 'top', { posts: [clipPost('v1', 'https://cdn.example.test/v1.jpg')] }));
+      const tree = await render({ visible: true, onClose: vi.fn() });
+      await typeQuery(tree, 'harbour');
+
+      const results = hostNodes(tree, 'scroll-view').find((node) => node.findAll((inner) => (inner.type as unknown as string) === 'returned-video-preview').length > 0)!;
+      await act(async () => {
+        results.props.onScrollBeginDrag();
+      });
+      expect(rested).toHaveBeenCalledTimes(1);
+      stop();
+      await act(async () => tree.unmount());
+    });
   });
 
   it('draws a text post as its writing, title and all, at a fixed shape', async () => {
@@ -3569,7 +3768,7 @@ describe('ExploreSearchOverlay and the search log (search-open-log.ts)', () => {
     ]);
     // The presses went where they always went.
     expect(mocks.router.push).toHaveBeenCalledWith('/creators/wren');
-    expect(mocks.router.push).toHaveBeenCalledWith(`/post/${POST_IDS[1]}`);
+    expect(mocks.router.push).toHaveBeenCalledWith(reelLink(POST_IDS[1]));
     await act(async () => tree.unmount());
   });
 
@@ -3599,7 +3798,7 @@ describe('ExploreSearchOverlay and the search log (search-open-log.ts)', () => {
     await advance(300);
     await press(pressableLabelled(tree, `Open post Post ${POST_IDS[0]} by Ana`));
     await press(pressableLabelled(tree, `Open post Post ${POST_IDS[1]} by Ana`));
-    expect(mocks.router.push.mock.calls.map(([path]) => path)).toEqual([`/post/${POST_IDS[0]}`, `/post/${POST_IDS[1]}`]);
+    expect(mocks.router.push.mock.calls.map(([path]) => path)).toEqual([reelLink(POST_IDS[0]), reelLink(POST_IDS[1])]);
     await act(async () => tree.unmount());
   });
 });

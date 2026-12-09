@@ -6,8 +6,24 @@ import {
   SHOWCASE_PLAYBACK_ALLOWANCE,
   type VideoPlaybackAllowance,
 } from '@/lib/media-performance';
-import { selectActiveShowcaseVideoIds, selectPreparedShowcaseVideoIds } from '@/lib/showcase-display';
+import {
+  isShowcaseVideoPreviewCandidate,
+  selectActiveShowcaseVideoIds,
+  selectPreparedShowcaseVideoIds,
+  showcaseCoverStreamsInFeed,
+} from '@/lib/showcase-display';
+import type { VideoTilePlacement } from '@/lib/showcase-video-placement';
 import type { ShowcaseFeedItem } from '@/lib/types';
+
+/** How a screen that measures its tiles says where one sits; null for a tile it cannot measure. */
+export type ShowcaseVideoPlacementOf = (item: ShowcaseFeedItem) => VideoTilePlacement | null;
+
+/**
+ * How a screen says whether the tile of the post the reader opened still has
+ * any part on screen (`listCellOnScreen`, lib/showcase-video-placement.ts);
+ * null where it cannot tell, which changes nothing.
+ */
+export type ShowcaseOpenedOnScreen = (itemId: string) => boolean | null;
 
 /**
  * How long to wait after a drag ends before concluding that momentum will
@@ -40,6 +56,14 @@ export interface ShowcaseActivationState {
   electOnlyAtRest: boolean;
   /** How many neighbour players the feed may prepare: `selectPreparedActivationIds`. */
   preparedLimit: number;
+  /**
+   * The video whose post the reader opened from its tile (`opened`), until the
+   * reader drags the feed again or the tile has left the screen. Offered its
+   * slot first at every election meanwhile, and some run under the reel: the
+   * list reports a scroll's end as the reel's zoom lands (iPhone simulator,
+   * 2026-12-09).
+   */
+  openedId: string | null;
 }
 
 export type ShowcaseActivationEvent =
@@ -50,6 +74,15 @@ export type ShowcaseActivationEvent =
   | { type: 'settleTimeout' }
   | { type: 'viewableItemsChanged'; items: ShowcaseFeedItem[] }
   /**
+   * The reader opened this post from its tile. Sent once the screen has lost
+   * the focus to the reel, so the tile is given the slot without a player to
+   * build under an opening reel (`components/feed-video-preview.tsx` streams
+   * only on a focused screen).
+   */
+  | { type: 'opened'; item: ShowcaseFeedItem }
+  /** The post opened has left the feed (hidden or blocked from its reel): its tile holds nothing any more. */
+  | { type: 'openedGone' }
+  /**
    * `shelfActiveLimit` is Home's alone, and the reducer does not keep it: the
    * allowance is a parameter, so Home's controller reads it off this event and
    * passes it in. Explore sends no policy at all.
@@ -57,12 +90,44 @@ export type ShowcaseActivationEvent =
   | { type: 'policyChanged'; electOnlyAtRest: boolean; preparedLimit: number; shelfActiveLimit?: number }
   | { type: 'reset' };
 
+/** A tile's tap that opened its post: the post, and when (`Date.now()`). */
+export interface OpenedPostTap {
+  item: ShowcaseFeedItem;
+  at: number;
+}
+
+/**
+ * How long after a tile opens its post the feed's losing the focus is still
+ * that open's doing. Expo Router pushes from a queue, a render or two after the
+ * tap; an open the navigator never answers must not hand the playing slot over
+ * at some later tab switch.
+ */
+export const OPENED_POST_BLUR_WINDOW_MS = 2000;
+
+/**
+ * The tap a tile has just opened its post with, timed here. A feed's open
+ * handler that read the clock itself was one React Compiler could not tell
+ * from a render (Home's, 2026-12-09), and it skipped the whole screen.
+ */
+export function openedPostTap(item: ShowcaseFeedItem, now = Date.now()): OpenedPostTap {
+  return { item, at: now };
+}
+
+/**
+ * What a feed sends as it loses the focus, for the post one of its tiles has
+ * just opened (`opened`): null when none has, or none recently enough.
+ */
+export function openedEventAtBlur(tap: OpenedPostTap | null, now: number): ShowcaseActivationEvent | null {
+  return tap && now - tap.at <= OPENED_POST_BLUR_WINDOW_MS ? { type: 'opened', item: tap.item } : null;
+}
+
 export const INITIAL_SHOWCASE_ACTIVATION_STATE: ShowcaseActivationState = {
   scroll: 'idle',
   candidates: [],
   activeIds: [],
   electOnlyAtRest: false,
   preparedLimit: SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS,
+  openedId: null,
 };
 
 export function sameStringList(left: string[], right: string[]) {
@@ -105,14 +170,56 @@ export function getVisibleCardItems<Card extends { item: ShowcaseFeedItem }>(
  * `electOnlyAtRest` (on mobile data, under the Wi-Fi only preference) sets
  * readiness aside: a feed that prepares nothing waits for rest, as one without
  * readiness does.
+ *
+ * A screen that can measure its tiles passes `placementOf`, read at each
+ * election and never at a report buffered while the feed moved: the winner is
+ * then the clip best in view where the feed came to rest
+ * (`lib/showcase-video-placement.ts`).
+ *
+ * And a post opened from its tile takes the slot for that tile (`opened`),
+ * whatever was playing: the reel closes into the tile that was tapped
+ * (`zoomCloseItemId`), so that is where the reader is looking when the grid is
+ * back, and the clip playing there used to be another one (the owner's
+ * recording, 2026-12-09: "the video which auto play is not the one i
+ * clicked"). Holding the slot is also what lets the tile take the reel's
+ * player back and carry on with it (`takesReturn`,
+ * components/feed-video-preview.tsx). The tile keeps the slot, whatever its
+ * place, until the reader drags the feed (`openedId`); from then on it is held
+ * as any slot is. A tile with nothing to play in a feed (a poster the server
+ * left it, `showcaseCoverStreamsInFeed`) is never given the slot this way: the
+ * grid would stand still under it, so the clip playing before keeps its slot.
+ *
+ * A drag is not the only way a feed moves: the tab pressed again or the status
+ * bar tapped takes the list to the top, and a refresh deals its posts afresh,
+ * with no drag in any of them. The tile opened then kept the slot where nobody
+ * could see it, and no clip played on screen until the next drag. So a screen
+ * passes `openedOnScreen`, asked at each election that still holds a tile: one
+ * with no part left on screen lets go, and that election hands the slot on.
+ * Never anywhere else, where the slot would stay with the tile that has gone.
  */
 export function reduceShowcaseActivation(
   state: ShowcaseActivationState,
   event: ShowcaseActivationEvent,
   allowance: VideoPlaybackAllowance = SHOWCASE_PLAYBACK_ALLOWANCE,
   readyWhileMoving?: (item: ShowcaseFeedItem) => boolean,
+  placementOf?: ShowcaseVideoPlacementOf,
+  openedOnScreen?: ShowcaseOpenedOnScreen,
 ): ShowcaseActivationState {
+  const at: ElectionReadings = { allowance, placementOf, openedOnScreen };
   switch (event.type) {
+    case 'opened': {
+      if (!isShowcaseVideoPreviewCandidate(event.item)) return state;
+      // A tile the server left a poster plays nothing and takes no player
+      // back. Given the slot it would hold it over a still grid until the
+      // next drag, so the clip that was playing keeps it instead.
+      if (!showcaseCoverStreamsInFeed(event.item)) return state;
+      // Elected at once, in motion or not: the feed is under a reel now.
+      return elect({ ...state, openedId: event.item.id }, at);
+    }
+
+    case 'openedGone':
+      return state.openedId === null ? state : elect({ ...state, openedId: null }, at);
+
     case 'reset': {
       // The policy belongs to the phone, not to the list a refetch replaces.
       const { electOnlyAtRest, preparedLimit } = state;
@@ -136,17 +243,20 @@ export function reduceShowcaseActivation(
       // An idle report is not just the initial mount: layout shifts, refetches
       // and non-animated jumps all land here, and nothing else would re-fire
       // on a resting screen. Skipping them strands a stale winner.
-      if (state.scroll === 'idle') return elect(next, allowance);
+      if (state.scroll === 'idle') return elect(next, at);
       if (!readyWhileMoving || state.electOnlyAtRest) return next;
       return electAmong(
         next,
         next.candidates.filter((item) => readyWhileMoving(item) || state.activeIds.includes(item.id)),
-        allowance,
+        at,
       );
     }
 
     case 'dragBegin':
-      return state.scroll === 'dragging' ? state : { ...state, scroll: 'dragging' };
+      // The reader is moving on from the tile they opened: the usual rule from here.
+      return state.scroll === 'dragging' && state.openedId === null
+        ? state
+        : { ...state, scroll: 'dragging', openedId: null };
 
     case 'dragEnd': {
       // Defensive: the bridge can deliver a stray end without a matching begin.
@@ -157,7 +267,7 @@ export function reduceShowcaseActivation(
       // An unknown velocity is treated as a fling: waiting one confirm window
       // costs nothing, while electing into a fling is the bug being fixed.
       return restedUnderFinger
-        ? elect({ ...state, scroll: 'idle' }, allowance)
+        ? elect({ ...state, scroll: 'idle' }, at)
         : { ...state, scroll: 'settling' };
     }
 
@@ -167,11 +277,11 @@ export function reduceShowcaseActivation(
     case 'momentumEnd':
       // A finger is already back down, so this is the previous fling expiring
       // underneath it. That finger's release owns the next election.
-      return state.scroll === 'dragging' ? state : elect({ ...state, scroll: 'idle' }, allowance);
+      return state.scroll === 'dragging' ? state : elect({ ...state, scroll: 'idle' }, at);
 
     case 'settleTimeout':
       // Stale timer from a settle that momentum already resolved.
-      return state.scroll === 'settling' ? elect({ ...state, scroll: 'idle' }, allowance) : state;
+      return state.scroll === 'settling' ? elect({ ...state, scroll: 'idle' }, at) : state;
 
     default:
       return state;
@@ -201,13 +311,28 @@ export function selectPreparedActivationIds(
   return selectPreparedShowcaseVideoIds(items, around, limit);
 }
 
-function elect(state: ShowcaseActivationState, allowance: VideoPlaybackAllowance): ShowcaseActivationState {
-  return electAmong(state, state.candidates, allowance);
+/** What an election reads beside the state: how many may play, and what the screen says of its tiles. */
+interface ElectionReadings {
+  allowance: VideoPlaybackAllowance;
+  placementOf?: ShowcaseVideoPlacementOf;
+  openedOnScreen?: ShowcaseOpenedOnScreen;
 }
 
-function electAmong(state: ShowcaseActivationState, eligible: ShowcaseFeedItem[], allowance: VideoPlaybackAllowance): ShowcaseActivationState {
-  const activeIds = selectActiveShowcaseVideoIds(eligible, allowance, state.activeIds);
+function elect(state: ShowcaseActivationState, at: ElectionReadings): ShowcaseActivationState {
+  return electAmong(state, state.candidates, at);
+}
+
+function electAmong(
+  state: ShowcaseActivationState,
+  eligible: ShowcaseFeedItem[],
+  at: ElectionReadings,
+): ShowcaseActivationState {
+  // The tile opened has left the screen with no drag: it holds nothing from here.
+  const held = state.openedId !== null && at.openedOnScreen?.(state.openedId) === false
+    ? { ...state, openedId: null }
+    : state;
+  const activeIds = selectActiveShowcaseVideoIds(eligible, at.allowance, held.activeIds, at.placementOf, held.openedId);
   // Keep the previous array when the winner is unchanged, so the screen can
   // skip its setState on a pointer comparison.
-  return sameStringList(activeIds, state.activeIds) ? state : { ...state, activeIds };
+  return sameStringList(activeIds, held.activeIds) ? held : { ...held, activeIds };
 }

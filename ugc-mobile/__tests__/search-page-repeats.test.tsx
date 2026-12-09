@@ -132,6 +132,16 @@ vi.mock('@/components/showcase-media-preview', () => ({
   ShowcaseMediaPreview: (props: MockProps) => React.createElement('showcase-media-preview', props),
 }));
 
+// A pin's zoom into the reel and the clip a closing reel hands back to it: both tested on their own.
+vi.mock('@/components/media-zoom', () => ({
+  MediaZoomSourceView: ({ children }: MockProps) => React.createElement('zoom-source', null, children),
+  useMediaZoomSource: () => ({ capture: (open: (zoom: null) => void) => open(null), prepare: () => undefined }),
+}));
+
+vi.mock('@/components/returned-video-preview', () => ({
+  ReturnedVideoPreview: (props: MockProps) => React.createElement('returned-video-preview', props),
+}));
+
 vi.mock('@/components/keyboard-aware', () => ({
   KeyboardAvoidingArea: ({ children, ...props }: MockProps) =>
     React.createElement('keyboard-avoiding-area', props, children),
@@ -148,6 +158,8 @@ vi.mock('@/components/ui', () => ({
 vi.mock('@/lib/motion', () => ({
   MotionView: ({ children, ...props }: MockProps) => React.createElement('motion-view', props, children),
   useOverlayPresence: (visible: boolean) => ({ mounted: visible, animatedStyle: {} }),
+  // A pin's press, as Explore's (components/search-post-masonry.tsx).
+  usePressMotion: () => ({ animatedStyle: {}, onPressIn: () => undefined, onPressOut: () => undefined }),
   // Reduce Motion on unless a test of the entrance turns it off: the field is
   // where it rests, taps are taken at once and Close pops at once.
   useReducedMotion: () => mocks.reducedMotion.value,

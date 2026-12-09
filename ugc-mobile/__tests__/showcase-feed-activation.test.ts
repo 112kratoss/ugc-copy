@@ -7,7 +7,10 @@ import { resolveAutoplayPolicy } from '../lib/autoplay-preference';
 import { SHOWCASE_MAX_PREPARED_VIDEO_PREVIEWS } from '../lib/media-performance';
 import {
   INITIAL_SHOWCASE_ACTIVATION_STATE,
+  OPENED_POST_BLUR_WINDOW_MS,
   getVisibleCardItems,
+  openedEventAtBlur,
+  openedPostTap,
   reduceShowcaseActivation,
   sameStringList,
   selectPreparedActivationIds,
@@ -21,6 +24,7 @@ const feedOnly = (feed: number) => ({ feed, shelf: 0 });
 
 
 function item(id: string, overrides: Partial<ShowcaseFeedItem> = {}) {
+  const mediaUrl = `https://cdn.example.com/${id}.mp4`;
   return {
     id,
     title: id,
@@ -28,11 +32,18 @@ function item(id: string, overrides: Partial<ShowcaseFeedItem> = {}) {
     prompt: '',
     category: 'video',
     mediaKind: 'video',
-    mediaUrl: `https://cdn.example.com/${id}.mp4`,
+    mediaUrl,
+    // What a feed plays in the tile. Without it the server left the tile a poster.
+    mediaItems: [{ id: `${id}:cover`, url: mediaUrl, mediaKind: 'video', feedStreamUrl: `https://cdn.example.com/${id}-feed.mp4` }],
     creator: { username: id },
     ...overrides,
   } as unknown as ShowcaseFeedItem;
 }
+
+/** A clip the server left a poster in feeds: its small copy is not ready, so nothing streams there. */
+const posterOnlyItem = (id: string) => item(id, {
+  mediaItems: [{ id: `${id}:cover`, url: `https://cdn.example.com/${id}.mp4`, mediaKind: 'video', feedStreamUrl: null }],
+} as unknown as Partial<ShowcaseFeedItem>);
 
 const imageItem = (id: string) => item(id, { category: 'image', mediaKind: 'image' });
 
@@ -225,6 +236,243 @@ describe('reduceShowcaseActivation', () => {
   it('still buffers in motion for a feed that passes no readiness', () => {
     const moving = run([sawVideos([item('a')]), { type: 'dragBegin' }, sawVideos([item('b')])]);
     expect(moving.activeIds).toEqual(['a']);
+  });
+
+  describe('a feed losing the focus after a tile opened its post', () => {
+    const tap = { item: item('tapped'), at: 1_000 };
+
+    it('sends that post as opened while the open is recent', () => {
+      expect(openedEventAtBlur(tap, 1_100)).toEqual({ type: 'opened', item: tap.item });
+      expect(openedEventAtBlur(tap, 1_000 + OPENED_POST_BLUR_WINDOW_MS)).toEqual({ type: 'opened', item: tap.item });
+    });
+
+    it('times a tap as it is made', () => {
+      expect(openedPostTap(tap.item, 1_000)).toEqual(tap);
+      const before = Date.now();
+      const made = openedPostTap(tap.item);
+      expect(made.item).toBe(tap.item);
+      expect(made.at).toBeGreaterThanOrEqual(before);
+      expect(made.at).toBeLessThanOrEqual(Date.now());
+    });
+
+    it('sends nothing with no open, or one the navigator never answered', () => {
+      expect(openedEventAtBlur(null, 1_100)).toBeNull();
+      // A tab switch much later is not that open's doing.
+      expect(openedEventAtBlur(tap, 1_001 + OPENED_POST_BLUR_WINDOW_MS)).toBeNull();
+    });
+  });
+
+  describe('a post opened from its tile', () => {
+    it('hands the slot to that tile, and holds it there when the reader comes back', () => {
+      // The owner's recording, 2026-12-09: a clip opened from Explore and closed
+      // again, and the clip playing in the grid was another one.
+      const opened = run([sawVideos([item('playing'), item('tapped')]), { type: 'opened', item: item('tapped') }]);
+
+      expect(opened.activeIds).toEqual(['tapped']);
+      // Back on the grid, a report of the same tiles changes nothing.
+      expect(run([sawVideos([item('playing'), item('tapped')])], opened).activeIds).toEqual(['tapped']);
+    });
+
+    it('leaves the slot where it is when the post is a picture', () => {
+      const state = run([sawVideos([item('playing'), imageItem('picture')])]);
+
+      expect(reduceShowcaseActivation(state, { type: 'opened', item: imageItem('picture') }, feedOnly(1))).toBe(state);
+    });
+
+    it('leaves the slot with the clip playing when the tile opened has nothing to play in a feed', () => {
+      // Review of PR 1057, F1: a clip just posted is a poster in feeds until its
+      // small copy is ready. Given the slot it played nothing and took no player
+      // back, and every tile stood still until the next drag.
+      const state = run([sawVideos([item('playing'), posterOnlyItem('poster')])]);
+      expect(state.activeIds).toEqual(['playing']);
+
+      const opened = reduceShowcaseActivation(state, { type: 'opened', item: posterOnlyItem('poster') }, feedOnly(1));
+
+      expect(opened).toBe(state);
+      expect(opened.openedId).toBeNull();
+      // Back on the grid, the clip that was playing is still the one elected.
+      expect(run([sawVideos([item('playing'), posterOnlyItem('poster')])], opened).activeIds).toEqual(['playing']);
+    });
+
+    it('keeps the playing list as it is when the tile opened is the one playing', () => {
+      const state = run([sawVideos([item('playing'), item('other')])]);
+
+      const opened = reduceShowcaseActivation(state, { type: 'opened', item: item('playing') }, feedOnly(1));
+
+      expect(opened.activeIds).toBe(state.activeIds);
+      expect(opened.openedId).toBe('playing');
+    });
+
+    it('gives the slot to a tile too far off the edge to have been a candidate', () => {
+      const opened = run([sawVideos([item('playing')]), { type: 'opened', item: item('cut-off') }]);
+
+      expect(opened.activeIds).toEqual(['cut-off']);
+      // A report that still leaves it out does not take the slot away.
+      expect(run([sawVideos([item('playing'), item('another')])], opened).activeIds).toEqual(['cut-off']);
+    });
+
+    it('keeps the slot through an election under the reel, whatever the tile\'s place', () => {
+      // iPhone simulator, 2026-12-09: the list reported a scroll's end as the
+      // reel's zoom landed, a second after the open, and the election it ran
+      // gave the slot back to the clip in full view.
+      const placementOf = (placed: ShowcaseFeedItem) => (
+        placed.id === 'tapped' ? { visible: 0.47, offCentre: 0.5 } : { visible: 1, offCentre: 0.03 }
+      );
+      const reduce = (state: ShowcaseActivationState, event: ShowcaseActivationEvent) => (
+        reduceShowcaseActivation(state, event, feedOnly(1), undefined, placementOf)
+      );
+      let state = reduce(INITIAL_SHOWCASE_ACTIVATION_STATE, sawVideos([item('tapped'), item('whole')]));
+      expect(state.activeIds).toEqual(['whole']);
+
+      state = reduce(state, { type: 'opened', item: item('tapped') });
+      state = reduce(state, { type: 'momentumEnd' });
+
+      expect(state.activeIds).toEqual(['tapped']);
+    });
+
+    it('goes back to the usual rule once the reader moves the feed', () => {
+      const placementOf = (placed: ShowcaseFeedItem) => (
+        placed.id === 'tapped' ? { visible: 0.47, offCentre: 0.5 } : { visible: 1, offCentre: 0.03 }
+      );
+      const reduce = (state: ShowcaseActivationState, event: ShowcaseActivationEvent) => (
+        reduceShowcaseActivation(state, event, feedOnly(1), undefined, placementOf)
+      );
+      let state = reduce(INITIAL_SHOWCASE_ACTIVATION_STATE, sawVideos([item('tapped'), item('whole')]));
+      state = reduce(state, { type: 'opened', item: item('tapped') });
+
+      state = reduce(state, { type: 'dragBegin' });
+      expect(state.openedId).toBeNull();
+      // Still playing while the feed moves, as any clip is.
+      expect(state.activeIds).toEqual(['tapped']);
+
+      state = reduce(state, { type: 'dragEnd', velocityY: 0 });
+      expect(state.activeIds).toEqual(['whole']);
+    });
+
+    it('lets the slot go once the opened tile has left the screen with no drag', () => {
+      // The tab pressed again, or the status bar tapped: the list goes to the
+      // top with no drag, and the tile opened further down kept the slot
+      // there, off screen, with no clip playing at the top.
+      let onScreen: boolean | null = true;
+      const reduce = (state: ShowcaseActivationState, event: ShowcaseActivationEvent) => (
+        reduceShowcaseActivation(state, event, feedOnly(1), undefined, undefined, () => onScreen)
+      );
+      let state = reduce(INITIAL_SHOWCASE_ACTIVATION_STATE, sawVideos([item('playing'), item('tapped')]));
+      state = reduce(state, { type: 'opened', item: item('tapped') });
+
+      // On screen, or under a screen that cannot say: the tile keeps its slot.
+      expect(reduce(state, sawVideos([item('top')])).activeIds).toEqual(['tapped']);
+      onScreen = null;
+      expect(reduce(state, sawVideos([item('top')])).activeIds).toEqual(['tapped']);
+
+      onScreen = false;
+      state = reduce(state, sawVideos([item('top')]));
+      expect(state.openedId).toBeNull();
+      expect(state.activeIds).toEqual(['top']);
+    });
+
+    it('lets go of a tile off screen only at an election, which hands the slot on', () => {
+      const openedOnScreen = vi.fn((_id: string) => false as boolean | null);
+      const reduce = (state: ShowcaseActivationState, event: ShowcaseActivationEvent) => (
+        reduceShowcaseActivation(state, event, feedOnly(1), undefined, undefined, openedOnScreen)
+      );
+      let state = reduce(INITIAL_SHOWCASE_ACTIVATION_STATE, sawVideos([item('playing'), item('tapped')]));
+      // No tile is held: nothing to ask.
+      state = reduce(state, { type: 'momentumEnd' });
+      expect(openedOnScreen).not.toHaveBeenCalled();
+
+      openedOnScreen.mockReturnValue(true);
+      state = reduce(state, { type: 'opened', item: item('tapped') });
+      expect(openedOnScreen).toHaveBeenLastCalledWith('tapped');
+
+      // A change of policy and the start of a coast elect nothing: a hold let
+      // go there would leave the slot with a tile nobody can see.
+      openedOnScreen.mockReturnValue(false);
+      state = reduce(state, { type: 'policyChanged', electOnlyAtRest: true, preparedLimit: 0 });
+      state = reduce(state, { type: 'momentumBegin' });
+      state = reduce(state, sawVideos([item('top')]));
+      expect(state.openedId).toBe('tapped');
+      expect(state.activeIds).toEqual(['tapped']);
+
+      state = reduce(state, { type: 'momentumEnd' });
+      expect(state.openedId).toBeNull();
+      expect(state.activeIds).toEqual(['top']);
+    });
+
+    it('lets the slot go when the opened post has left the feed', () => {
+      const opened = run([sawVideos([item('playing')]), { type: 'opened', item: item('hidden-from-the-reel') }]);
+
+      const state = reduceShowcaseActivation(opened, { type: 'openedGone' }, feedOnly(1));
+
+      expect(state.openedId).toBeNull();
+      expect(state.activeIds).toEqual(['playing']);
+      // And says nothing where no post is held open.
+      expect(reduceShowcaseActivation(state, { type: 'openedGone' }, feedOnly(1))).toBe(state);
+    });
+
+    it('takes a slot of its own surface only', () => {
+      const shelfCard = item('home-shelf:clip');
+      const allowance = { feed: 1, shelf: 1 };
+      const state = reduceShowcaseActivation(
+        INITIAL_SHOWCASE_ACTIVATION_STATE,
+        sawVideos([shelfCard, item('feed-playing'), item('feed-tapped')]),
+        allowance,
+      );
+      expect(state.activeIds).toEqual(['home-shelf:clip', 'feed-playing']);
+
+      const opened = reduceShowcaseActivation(state, { type: 'opened', item: item('feed-tapped') }, allowance);
+
+      expect(opened.activeIds).toEqual(['home-shelf:clip', 'feed-tapped']);
+    });
+
+    it('leaves the others playing where the opened tile\'s surface has no allowance', () => {
+      const state = run([sawVideos([item('playing')])]);
+
+      const opened = reduceShowcaseActivation(state, { type: 'opened', item: item('home-shelf:clip') }, feedOnly(1));
+
+      expect(opened.activeIds).toBe(state.activeIds);
+    });
+  });
+
+  describe('a screen that can say how each tile sits', () => {
+    const places = (table: Record<string, { visible: number; offCentre: number }>) => (
+      (placed: ShowcaseFeedItem) => table[placed.id] ?? null
+    );
+
+    it('moves the slot, once the feed rests, off a clip an edge has cut to one in full view', () => {
+      const placementOf = places({ top: { visible: 0.6, offCentre: 0.45 }, middle: { visible: 1, offCentre: 0.05 } });
+      const events: ShowcaseActivationEvent[] = [
+        sawVideos([item('top')]),
+        { type: 'dragBegin' },
+        sawVideos([item('top'), item('middle')]),
+        { type: 'dragEnd', velocityY: 0 },
+      ];
+
+      const state = events.reduce(
+        (current, event) => reduceShowcaseActivation(current, event, feedOnly(1), undefined, placementOf),
+        INITIAL_SHOWCASE_ACTIVATION_STATE,
+      );
+
+      expect(state.activeIds).toEqual(['middle']);
+    });
+
+    it('measures at the election, not at the report it buffered while the feed moved', () => {
+      const measured: string[] = [];
+      const placementOf = (placed: ShowcaseFeedItem) => {
+        measured.push(placed.id);
+        return null;
+      };
+      const reduce = (state: ShowcaseActivationState, event: ShowcaseActivationEvent) => (
+        reduceShowcaseActivation(state, event, feedOnly(1), undefined, placementOf)
+      );
+
+      let state = reduce(INITIAL_SHOWCASE_ACTIVATION_STATE, { type: 'dragBegin' });
+      state = reduce(state, sawVideos([item('a'), item('b')]));
+      expect(measured).toEqual([]);
+
+      reduce(state, { type: 'dragEnd', velocityY: 0 });
+      expect(measured.sort()).toEqual(['a', 'b']);
+    });
   });
 
   it('clears everything on reset', () => {

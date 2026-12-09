@@ -55,6 +55,8 @@ import { createHomeShelfInView } from '@/lib/home-shelf-auto-advance';
 import { takeOffHomeShelf } from '@/lib/home-shelf-cache';
 import { homeShelfGuestReturnTo, isHomeShelfInView, readHomeShelfItems } from '@/lib/home-shelf-view-model';
 import { createHomeFeedPlaybackController } from '@/lib/home-feed-playback';
+import { openedEventAtBlur, openedPostTap, type OpenedPostTap } from '@/lib/showcase-feed-activation';
+import { listCellOnScreen } from '@/lib/showcase-video-placement';
 import { feedMediaMaxHeight, homeColumnPlace, homeFeedColumn, homePanes } from '@/lib/readable-column';
 import { homeCommentsPlace, homeFeedSnapshot, homeThreadPostLeftFeed, type HomeFeedSnapshot } from '@/lib/home-comments-pane';
 import { useTabSelected } from '@/lib/use-tab-selected';
@@ -267,7 +269,12 @@ export function HomeDashboard() {
   const [activationStore] = useState(() => createFeedVideoActivationStore());
   const [playbackController] = useState(() => createHomeFeedPlaybackController(activationStore));
   const foreground = useAppForeground();
-  useEffect(() => playbackController.connect(), [playbackController]);
+  // Connected with how to tell whether the card a reel opened from is still
+  // on screen: off it with no drag (the tab pressed again, the status bar
+  // tapped), the card lets the playing slot go (lib/showcase-feed-activation.ts).
+  useEffect(() => playbackController.connect({
+    openedOnScreen: (itemId) => listCellOnScreen(feedRef.current, (card) => card.item.id === itemId),
+  }), [playbackController]);
   // Autoplay previews (Settings → Playback): on mobile data under Wi-Fi only
   // the feed prepares no neighbour and hands the playing slot over only at rest.
   const autoplayPolicy = useAutoplayPolicy();
@@ -284,8 +291,18 @@ export function HomeDashboard() {
     autoplayPolicy.shelfActiveLimit,
     playbackController,
   ]);
+  // The post a card has just opened, until Home loses the focus to its reel.
+  const openedPostRef = useRef<OpenedPostTap | null>(null);
   useEffect(() => {
     if (!isFocused || !foreground) playbackController.dispatch({ type: 'stop' });
+    if (isFocused) return;
+    // The card the reader opened takes the playing slot now that its reel has
+    // the focus: the reel closes into that card, and the clip carries on there
+    // (`opened`, lib/showcase-feed-activation.ts). Not at the tap, where Home
+    // still has the focus and the card would build a player under the reel.
+    const opened = openedEventAtBlur(openedPostRef.current, Date.now());
+    openedPostRef.current = null;
+    if (opened) playbackController.dispatch(opened);
   }, [foreground, isFocused, playbackController]);
   // Home's shelf and its feed play at the same time. While the shelf is mostly
   // on screen, every clip card in the row's view (HomeShelf reports them) joins
@@ -955,6 +972,7 @@ export function HomeDashboard() {
     // which would otherwise be the card's seconds before the tap, filed as
     // Home blurs.
     attention.handOff(item);
+    openedPostRef.current = openedPostTap(item);
     queryClient.setQueryData<ShowcasePostResponse>(createShowcasePostQueryKey(item.id, user?.id), {
       success: true,
       item,

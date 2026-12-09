@@ -116,6 +116,8 @@ vi.mock('expo-router', () => ({
   // Its options are what the tests read of the navigation bar.
   Stack: { Screen: (props: MockProps) => React.createElement('stack-screen', props) },
   useLocalSearchParams: () => routerState.params,
+  // What the reel decides the bar's Back by: the navigator's own answer.
+  useCanGoBack: () => routerState.canGoBack(),
   // The reel listens to its own transitions (its iOS ground), and its close
   // reads the stack it is in and takes its own route out of it.
   useNavigation: () => ({
@@ -187,6 +189,7 @@ vi.mock('@/components/media-zoom', () => ({
   MediaZoomCarriedPicture: nothing,
   MediaZoomChrome: passThrough,
   MediaZoomStage: passThrough,
+  mediaZoomLentVideoFor: () => null,
   peekOpeningPost: () => null,
   peekOpeningPreview: () => null,
   useMediaZoomLanded: () => true,

@@ -19,6 +19,7 @@ import { useNavigation } from 'expo-router';
 import { VideoView, type VideoPlayer } from 'expo-video';
 import { Platform, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
+  Easing,
   Extrapolation,
   interpolate,
   makeMutable,
@@ -100,6 +101,7 @@ import {
   whenReturnedVideoDrawn,
   zoomTileKey,
 } from '@/lib/video-player-loans';
+import { hasVideoPlayerDrawn } from '@/lib/video-player-drawn';
 import { FEED_VIDEO_VIEW_PROPS } from '@/lib/feed-video-view-props';
 import type { ImmersivePreviewItem } from '@/lib/immersive-preview-view-model';
 import { setZoomReelClosing, setZoomUnderlayHidden, useZoomReelRoute } from '@/lib/zoom-underlay';
@@ -291,6 +293,12 @@ const DISMISS_SAFETY_MS = CLOSE_MS + 220;
  * a frame or two of a video. A tile that never says so is uncovered after this.
  */
 const RETURN_DRAWN_DEADLINE_MS = 250;
+/**
+ * A close whose tile has not drawn the clip handed back by that deadline fades
+ * into it rather than cutting: the tile is showing that clip's frame or about
+ * to, and a cut read as the picture jumping (max review of PR 1057, P8).
+ */
+const RETURN_MISSED_DISSOLVE_MS = 160;
 /**
  * How many frames a close asks again for a tile that measured at nothing.
  * Written for a screen that was out of layout beneath a resting reel and came
@@ -1030,8 +1038,12 @@ const MediaZoomCarriedContext = createContext<MediaZoomCarried | null>(null);
  * the lent player for one of the slide's own, and the clip started over.
  */
 export function useMediaZoomLentVideo(url: string) {
-  const lent = useContext(MediaZoomLentVideoContext);
-  if (!lent) return null;
+  return mediaZoomLentVideoFor(useContext(MediaZoomLentVideoContext), url);
+}
+
+/** The same rule for a caller that holds the stage itself: the reel, which builds less under a clip that plays as it lands. */
+export function mediaZoomLentVideoFor(lent: MediaZoomLentVideo | null, url: string | null | undefined) {
+  if (!lent || !url) return null;
   return lent.video.url === url || signedMediaIdentity(lent.video.url) === signedMediaIdentity(url) ? lent : null;
 }
 
@@ -1874,26 +1886,33 @@ export function useMediaZoomStage({
   useEffect(() => setZoomReelClosing(false), []);
 
   /**
-   * The player to hand back to the tile a close lands in. On iOS this can be a
-   * viewer-created player if the tile accepts that exact stream. Android keeps
-   * returning only the player that the opening tile lent.
+   * The player to hand back to the tile a close lands in: the one the opening
+   * tile lent, or one the reel created, if the tile accepts that exact stream.
    */
   const returnableVideo = useCallback((): (ZoomVideo & { tileKey: string }) | null => {
     const adopted = adoptedVideoRef.current;
-    // iOS can also return a player created in the reel to a poster-only tile:
-    // the tile the close lands in, when that is the post on screen
-    // (`zoomCloseItemId`). Another post's tile is somewhere the reel is not going.
+    // A player created in the reel goes to the tile the close lands in, when
+    // that is the post on screen (`zoomCloseItemId`): a tile that was not
+    // playing when it was tapped, or a poster-only one. Another post's tile is
+    // somewhere the reel is not going. Android handed back only a lent player
+    // until 2026-12-09, and a tile tapped while it was not playing started its
+    // clip over once the reel had dissolved into it (filmed on the emulator).
     const itemId = activeItemRef.current;
     if (
-      nativeZoom && origin && activeVideoUrlRef.current
+      origin && activeVideoUrlRef.current
       && zoomCloseItemId(origin.itemId, itemId, Boolean(getZoomSource(origin.surfaceId, origin.itemId))) === itemId
     ) {
       const url = activeVideoUrlRef.current;
       const tileKey = zoomTileKey(origin.surfaceId, itemId);
       const player = playerForRef.current?.(itemId, url);
       // A player that failed is not handed back: its tile would lift its poster
-      // off a surface that never draws (lib/use-video-load-recovery.ts).
-      if (player && !isVideoPlayerUnusable(player) && tileAcceptsVideoReturn(tileKey, url)) return { player, url, tileKey };
+      // off a surface that never draws (lib/use-video-load-recovery.ts). Nor
+      // one that has not drawn yet (Back before the clip appeared): the tile
+      // lifts its poster for a player handed back, and stood bare until that
+      // player's first frame, for good on a stalled load. It keeps its own
+      // player and poster, and the close dissolves into it
+      // (lib/video-player-drawn.ts).
+      if (player && !isVideoPlayerUnusable(player) && hasVideoPlayerDrawn(player) && tileAcceptsVideoReturn(tileKey, url)) return { player, url, tileKey };
     }
     if (!origin || !lentVideo || adopted !== lentVideo.player || isVideoPlayerUnusable(adopted)) return null;
     if (activeItemRef.current !== origin.itemId || activeVideoUrlRef.current !== lentVideo.url) return null;
@@ -1901,7 +1920,7 @@ export function useMediaZoomStage({
     const tileKey = zoomTileKey(origin.surfaceId, origin.itemId);
     if (!tileAcceptsVideoReturn(tileKey, lentVideo.url)) return null;
     return { player: adopted, url: lentVideo.url, tileKey };
-  }, [lentVideo, nativeZoom, origin]);
+  }, [lentVideo, origin]);
 
   // Under iOS's own zoom the reel is the thing on screen from its first frame,
   // so a lent player is taken at once: the reel's slide draws it while the
@@ -2034,7 +2053,11 @@ export function useMediaZoomStage({
       done = true;
       stopWaiting();
       if (!drawn) {
-        leave();
+        // Not drawn in time: fade into the tile rather than cut to it.
+        stageOpacity.set(withTiming(0, { duration: RETURN_MISSED_DISSOLVE_MS, easing: Easing.out(Easing.quad) }, () => {
+          'worklet';
+          runOnJS(leave)();
+        }));
         return;
       }
       // Gone on the next frame, over a tile showing the same video, and popped

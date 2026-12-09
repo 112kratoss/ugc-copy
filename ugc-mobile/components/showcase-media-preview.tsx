@@ -18,6 +18,7 @@ import {
   getShowcaseFeedStreamUrl,
   getShowcaseMediaPreviewUrl,
   getShowcasePlaybackUrl,
+  getShowcaseReturnStreamUrl,
   getShowcasePreviewMediaItems,
   resolveShowcaseImageTileSource,
 } from '@/lib/showcase-media';
@@ -362,6 +363,9 @@ function ShowcaseMediaSlide({
           // file — anything too short to have a teaser — the tile's player can
           // carry on into the reel; a teaser is a different file and cannot.
           lendableStreamUrl={streamUrl && streamUrl === getShowcasePlaybackUrl(item) ? streamUrl : null}
+          // A teaser tile lends nothing, and still takes the reel's player back:
+          // the whole clip carries on in it from the reel's frame.
+          returnStreamUrl={getShowcaseReturnStreamUrl(item)}
           previewUrl={usablePreviewUrl}
           previewCacheKey={previewCacheKey}
           previewThumbhash={previewThumbhash}

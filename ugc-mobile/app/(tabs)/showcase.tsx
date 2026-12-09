@@ -55,9 +55,15 @@ import {
   INITIAL_SHOWCASE_ACTIVATION_STATE,
   SHOWCASE_SETTLE_CONFIRM_MS,
   getVisibleCardItems,
+  openedEventAtBlur,
+  openedPostTap,
   reduceShowcaseActivation,
+  type OpenedPostTap,
   type ShowcaseActivationEvent,
+  type ShowcaseOpenedOnScreen,
+  type ShowcaseVideoPlacementOf,
 } from '@/lib/showcase-feed-activation';
+import { listCellOnScreen, videoTilePlacement, type VideoTilePlacement } from '@/lib/showcase-video-placement';
 import {
   createShowcaseFeedViewerQueryKey,
   createShowcasePostQueryKey,
@@ -188,9 +194,11 @@ function runShowcaseActivation(
   },
   event: ShowcaseActivationEvent,
   setActiveVideoIds: (ids: string[]) => void,
+  placementOf: ShowcaseVideoPlacementOf,
+  openedOnScreen: ShowcaseOpenedOnScreen,
 ) {
   const previous = refs.activation.current;
-  const next = reduceShowcaseActivation(previous, event, SHOWCASE_PLAYBACK_ALLOWANCE);
+  const next = reduceShowcaseActivation(previous, event, SHOWCASE_PLAYBACK_ALLOWANCE, undefined, placementOf, openedOnScreen);
   refs.activation.current = next;
 
   if (refs.settleTimer.current) {
@@ -201,7 +209,7 @@ function runShowcaseActivation(
   // in `settling` forever, so arm a confirm timer whenever we enter it.
   if (next.scroll === 'settling') {
     refs.settleTimer.current = setTimeout(
-      () => runShowcaseActivation(refs, { type: 'settleTimeout' }, setActiveVideoIds),
+      () => runShowcaseActivation(refs, { type: 'settleTimeout' }, setActiveVideoIds, placementOf, openedOnScreen),
       SHOWCASE_SETTLE_CONFIRM_MS
     );
   }
@@ -209,6 +217,43 @@ function runShowcaseActivation(
   // `elect` reuses the previous array when nothing changed, so this is a
   // pointer comparison rather than a re-render on every scroll event.
   if (next.activeIds !== previous.activeIds) setActiveVideoIds(next.activeIds);
+}
+
+/** Under a pin's picture, inside its card: the gap, and the creator row's height. */
+const PIN_CAPTION_GAP = 5;
+const PIN_CAPTION_HEIGHT = 40;
+
+/** What a tile's place is measured against: what covers the list's window at each end, and what a cell holds under its picture. */
+interface ShowcaseTileRoom {
+  top: number;
+  bottom: number;
+  cellFooter: number;
+}
+
+/**
+ * Where the picture of the card at `index` sits in the room the reader can
+ * see, for the video election (`lib/showcase-video-placement.ts`). Read from
+ * the list's own layout and its last scroll offset, so it is as the list
+ * stands when it is asked: at the election, once a scroll has come to rest.
+ */
+function measureShowcaseVideoTile(
+  list: FlashListRef<ShowcaseMasonryCard> | null,
+  index: number | undefined,
+  itemId: string,
+  room: ShowcaseTileRoom,
+): VideoTilePlacement | null {
+  if (!list || index === undefined) return null;
+  // The index is the last viewability report's: a refresh or a removed post
+  // may have dealt another post onto it since.
+  if (list.props.data?.[index]?.item.id !== itemId) return null;
+  const cell = list.getLayout(index);
+  if (!cell) return null;
+  const offset = list.getAbsoluteLastScrollOffset();
+  return videoTilePlacement(
+    // A cell's place is counted from the first cell's, under the header.
+    { top: list.getFirstItemOffset() + cell.y, height: cell.height - room.cellFooter },
+    { top: offset + room.top, bottom: offset + list.getWindowSize().height - room.bottom },
+  );
 }
 
 /** Where the reader is in the list, as the last on-screen viewability report put it. */
@@ -355,6 +400,22 @@ export default function ShowcaseScreen() {
   // committed election needs to reach React.
   const activationRef = useRef(INITIAL_SHOWCASE_ACTIVATION_STATE);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // For measuring a video's tile at an election: the list index each viewable
+  // card was last reported at, and the room a tile can be seen in. The status
+  // bar's scrim covers the top of the list's window and the dock its foot.
+  const viewableIndexRef = useRef<Map<string, number>>(new Map());
+  const tileRoomRef = useRef<ShowcaseTileRoom>({ top: 0, bottom: 0, cellFooter: 0 });
+  const dockOverlap = tabBarRoom.contentBottomOverlapPadding;
+  useEffect(() => {
+    tileRoomRef.current = {
+      top: topInset,
+      bottom: dockOverlap,
+      cellFooter: PIN_CAPTION_GAP + PIN_CAPTION_HEIGHT + gridLayout.pinGap,
+    };
+  }, [dockOverlap, gridLayout.pinGap, topInset]);
+  // The post a tile of this grid has just opened, until the grid loses the
+  // focus to its reel (`opened`, lib/showcase-feed-activation.ts).
+  const openedPostRef = useRef<OpenedPostTap | null>(null);
   const pendingAspectRatiosRef = useRef<Record<string, number>>({});
   const aspectRatioFlushRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const qualifiedImpressionsRef = useRef(new Set<string>());
@@ -396,8 +457,22 @@ export default function ShowcaseScreen() {
       { activation: activationRef, settleTimer: settleTimerRef },
       event,
       (activeIds) => activationStore.publish({ activeIds }),
+      (item) => measureShowcaseVideoTile(feedRef.current, viewableIndexRef.current.get(item.id), item.id, tileRoomRef.current),
+      // The tile opened lets its slot go once the grid has left it behind with
+      // no drag: the tab pressed again, the status bar tapped, a refresh.
+      (itemId) => listCellOnScreen(feedRef.current, (card) => card.item.id === itemId),
     );
   }, [activationStore]);
+  // The tile the reader opened takes the playing slot once its reel has the
+  // focus: the reel closes into that tile, and on iOS hands it the clip to
+  // carry on with. Not at the tap, where the grid still has the focus and the
+  // tile would build a player of its own under the opening reel.
+  useEffect(() => {
+    if (isFocused) return;
+    const opened = openedEventAtBlur(openedPostRef.current, Date.now());
+    openedPostRef.current = null;
+    if (opened) dispatchActivation(opened);
+  }, [dispatchActivation, isFocused]);
 
   useEffect(() => () => {
     if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
@@ -459,6 +534,11 @@ export default function ShowcaseScreen() {
 
   const onPlaybackViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: Array<ViewToken<ShowcaseMasonryCard>> }) => {
     reportAmbientMedia({ viewableItems });
+    const indices = new Map<string, number>();
+    for (const token of viewableItems) {
+      if (token.isViewable && token.item && typeof token.index === 'number') indices.set(token.item.item.id, token.index);
+    }
+    viewableIndexRef.current = indices;
     dispatchActivation({ type: 'viewableItemsChanged', items: getVisibleCardItems(viewableItems) });
   }, [dispatchActivation, reportAmbientMedia]);
   const onQualifiedViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: Array<ViewToken<ShowcaseMasonryCard>> }) => {
@@ -636,7 +716,11 @@ export default function ShowcaseScreen() {
   // gone, until the next scroll. Recomputing reports the posts now there.
   useEffect(() => {
     if (cards.length) feedRef.current?.recomputeViewableItems();
-  }, [cards]);
+    // The post a tile opened may have been hidden or blocked from its reel:
+    // its tile has gone, and the slot it was keeping is free again.
+    const openedId = activationRef.current.openedId;
+    if (openedId && !cards.some((card) => card.item.id === openedId)) dispatchActivation({ type: 'openedGone' });
+  }, [cards, dispatchActivation]);
 
   // Search is a screen of its own, pushed over the tabs (app/search.tsx); its
   // field grows out of the bar or the compact button pressed (lib/search-entrance.ts).
@@ -765,6 +849,7 @@ export default function ShowcaseScreen() {
 
   // No haptic: the tile's press and the zoom answer the tap (owner, 2026-11-27).
   const openPost = useCallback((item: ShowcaseFeedItem, zoom: AppleZoomOpen | null = null) => {
+    openedPostRef.current = openedPostTap(item);
     recordFeedEvent(item, 'open');
     queryClient.setQueryData<ShowcasePostResponse>(createShowcasePostQueryKey(item.id, user?.id), {
       success: true,
@@ -1547,7 +1632,7 @@ const MasonryPin = memo(function MasonryPin({
   const openPin = () => zoomSource.capture((zoom) => onOpenPost(card.item, zoom));
 
   return (
-    <View style={{ gap: 5 }}>
+    <View style={{ gap: PIN_CAPTION_GAP }}>
       <MotionView style={pressMotion.animatedStyle}>
       <Pressable
         accessibilityRole="button"
@@ -1604,7 +1689,7 @@ const MasonryPin = memo(function MasonryPin({
       </Pressable>
       </MotionView>
 
-      <View style={{ minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 2 }}>
+      <View style={{ minHeight: PIN_CAPTION_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 2 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Open ${creatorLabel} profile`}

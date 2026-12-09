@@ -1,7 +1,7 @@
 import { useDecodedImageAspectRatio } from '@/lib/use-decoded-image-aspect-ratio';
 import { hashKey, useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { router, Stack, useLocalSearchParams, useNavigation } from 'expo-router';
+import { router, Stack, useCanGoBack, useLocalSearchParams, useNavigation } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { type VideoPlayer, type VideoPlayerStatus } from 'expo-video';
 import { useViewerVideoPlayer } from '@/lib/use-viewer-video-player';
@@ -22,7 +22,7 @@ import { parseAppleZoomSourceId } from '@/lib/apple-zoom';
 import type { SideInsets } from '@/lib/app-shell-layout';
 import { createReelTouches } from '@/lib/reel-touches';
 import { popToRemixCreator, remixCreatorBelowReel, removeRemixCreator, type RemixStackState } from '@/lib/remix-creator-under-reel';
-import { MediaZoomCarriedPicture, MediaZoomChrome, MediaZoomStage, peekOpeningPost, peekOpeningPreview, useMediaZoomLanded, useMediaZoomLentVideo, useMediaZoomOpened, useMediaZoomPaintReport, useMediaZoomReclaims, useMediaZoomStage, useMediaZoomUncovering, type MediaZoomLentVideo } from '@/components/media-zoom';
+import { MediaZoomCarriedPicture, MediaZoomChrome, MediaZoomStage, mediaZoomLentVideoFor, peekOpeningPost, peekOpeningPreview, useMediaZoomLanded, useMediaZoomLentVideo, useMediaZoomOpened, useMediaZoomPaintReport, useMediaZoomReclaims, useMediaZoomStage, useMediaZoomUncovering, type MediaZoomLentVideo } from '@/components/media-zoom';
 import { closesPictureAlone, IOS_BACK_FLIES_PICTURE, mediaItemAspectRatio, mediaRectInScreen, showcaseMediaZoomPreview, showcaseViewerMediaPicture, zoomCloseItemId, type ZoomPreview } from '@/lib/media-zoom-transition';
 import { useMediaSource } from '@/lib/use-media-source';
 import { useVideoLoadDeadline } from '@/lib/use-video-load-deadline';
@@ -45,6 +45,7 @@ import { watchVideoLoadFailure } from '@/lib/video-load-failure-watch';
 import { useVideoLoadRecovery } from '@/lib/use-video-load-recovery';
 import { createViewerPlaybackHandoff } from '@/lib/viewer-playback-handoff';
 import { isRemovedFromViewer, reconcileViewerSessionItems, removeViewerSessionItems } from '@/lib/viewer-session-items';
+import { markVideoPlayerDrawn } from '@/lib/video-player-drawn';
 import { isVideoPlayerHandedBack } from '@/lib/video-player-loans';
 import { FeedMediaFrame } from '@/components/feed-media-frame';
 import { MediaLoadingSparkle } from '@/components/media-loading-sparkle';
@@ -473,7 +474,17 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // which replaces it with Explore. Only with Liquid Glass too: before iOS 26
   // the bar draws a bare chevron, where ours draws a disc that reads over any
   // picture.
-  const [nativeBack] = useState(() => Platform.OS === 'ios' && isLiquidGlassAvailable() && router.canGoBack());
+  //
+  // Asked of the hook, which reads the navigation state this render is drawn
+  // from. `router.canGoBack()` asks the navigation container's ref, and during
+  // the reel's first render that still answers for the state before the push:
+  // false until some other navigation had happened in the session, so the
+  // first post opened after a launch, from Home, kept the reel's own Back and
+  // its slower JS pop (measured on the simulator, 2026-12-09: 86 to 114 ms
+  // from the press to the zoom's start, against the bar's 15 to 43 ms on an
+  // iPhone 16e, `lib/viewer-native-back.ts`), and every later one had the bar's.
+  const canGoBack = useCanGoBack();
+  const [nativeBack] = useState(() => Platform.OS === 'ios' && isLiquidGlassAvailable() && canGoBack);
   // The states drawn instead of the reel keep their own Back and Mute: the bar
   // the loaded reel set up stays until it is told to go.
   const shellHidesBar = nativeBack ? <Stack.Screen options={{ headerShown: false }} /> : null;
@@ -1014,13 +1025,21 @@ function ImmersivePreviewViewer({ closing }: { closing: ReelClosing }) {
   // What the slides draw: the one in view whole and, until a tile's zoom has
   // uncovered the reel, its neighbours whole too, built under the landed
   // picture as they always were. Recorded, so a slide keeps what it drew.
+  // Under a clip the tile was already playing nothing is built unseen (it
+  // plays on in the landed picture, and stood still for 80 ms on the S24 as
+  // the reel was built under it): the neighbours, most of that work, land as
+  // shells and are built by the steps at rest below, once the reel has opened.
+  // Read once, as the reel is first drawn: a loan can end before the reel has
+  // opened (a hand-off that failed), a neighbour drawn whole in that render is
+  // never made a shell again, and the landing would do the work after all.
+  const [underPlayingClip] = useState(() => mediaZoomLentVideoFor(zoom.lentVideo, activeMedia.playbackUrl) !== null);
   const builds = slidesStaged
-    ? reelSlideBuildsDrawn({ builds: slideBuilds, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened })
+    ? reelSlideBuildsDrawn({ builds: slideBuilds, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened, underPlayingClip })
     : slideBuilds;
   useEffect(() => {
     if (!slidesStaged) return;
-    setSlideBuilds((current) => reelSlideBuildsDrawn({ builds: current, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened }));
-  }, [activeItemId, slideNeighbourIds, slidesStaged, zoom.opened]);
+    setSlideBuilds((current) => reelSlideBuildsDrawn({ builds: current, activeItemId, neighbourIds: slideNeighbourIds, opened: zoom.opened, underPlayingClip }));
+  }, [activeItemId, slideNeighbourIds, slidesStaged, underPlayingClip, zoom.opened]);
   // Whether the reel and its sideways lists are still (lib/reel-slide-build.ts):
   // a finger on the reel or on a slide's pages or a page of notes, and their
   // momentum (a snap after the let-go, Back from Details) each hold the steps.
@@ -4080,6 +4099,10 @@ function ActiveVideoAttempt({
     if (!lentAttached || !lentPlayer) return;
     lentPlayer.volume = 1.0;
     lentPlayer.timeUpdateEventInterval = 0.25;
+    // The reel loops what it plays. A poster grid that took a long clip back
+    // stopped its looping, to rest at the end rather than on the first frame
+    // (components/returned-video-preview.tsx).
+    lentPlayer.loop = true;
     setHasFrame(true);
     hasFrameRef.current = true;
     setHasError(false);
@@ -4094,6 +4117,7 @@ function ActiveVideoAttempt({
     if (!lentReclaimed || !lentAttached || !lentPlayer) return;
     lentPlayer.volume = 1.0;
     lentPlayer.timeUpdateEventInterval = 0.25;
+    lentPlayer.loop = true;
   }, [lentAttached, lentPlayer, lentReclaimed]);
   // iOS also hands the reel's own player to a poster-only tile as a close
   // begins (`returnableVideo` in components/media-zoom.tsx), and takes it back
@@ -4282,6 +4306,8 @@ function ActiveVideoAttempt({
               backgroundColor="transparent"
               videoBackdrop="none"
               onFirstFrameRender={() => {
+                // A close may hand this player to its tile from now on (components/media-zoom.tsx).
+                markVideoPlayerDrawn(player);
                 setHasFrame(true);
                 hasFrameRef.current = true;
                 completePlaybackStart(metricsKey);

@@ -70,6 +70,8 @@ const feedState = vi.hoisted(() => ({
   callbacksFor: null as null | ((item: unknown) => CardActions),
   // What each drawn card was handed, by card id.
   cards: new Map<string, { onAction: (action: string) => void; pendingAction: string | null; pendingItemAction?: string | null }>(),
+  // The cards last drawn with the playing slot, focused or under a reel.
+  playing: new Set<string>(),
   // What the comments sheet was last handed, while it is drawn.
   commentsSheet: null as null | CommentsSheetProps,
 }));
@@ -95,10 +97,16 @@ const listState = vi.hoisted(() => {
       onContentSizeChange?: (width: number, height: number) => void;
       onScrollBeginDrag?: () => void;
       onEndReached?: () => void;
+      onViewableItemsChanged?: (info: { viewableItems: Array<{ item: unknown; isViewable: boolean }> }) => void;
+      viewabilityConfigCallbackPairs?: Array<{
+        onViewableItemsChanged: (info: { changed: Array<{ item: unknown; isViewable: boolean }> }) => void;
+      }>;
     },
     scrolledTo: [] as number[],
     landedTop: null as number | null,
     handle: {
+      // The list's own props, as FlashList's handle carries them.
+      get props() { return { data: state.props?.data }; },
       scrollToIndex: ({ index }: { index: number }) => {
         state.scrolledTo.push(index);
         return Promise.resolve();
@@ -110,6 +118,10 @@ const listState = vi.hoisted(() => {
       // Every card 500 tall, under the list's 12 of padding.
       getLayout: (index: number) => (state.landedTop === null ? undefined : { x: 0, y: index * 500, width: 362, height: 500 }),
       getFirstItemOffset: () => 12,
+      getWindowSize: () => ({ width: 362, height: 844 }),
+      // Asked to report the cards in view again, which a deletion that leaves
+      // the same indices in view does not make it do by itself.
+      recomputeViewableItems: vi.fn(),
       getAbsoluteLastScrollOffset: () => {
         if (state.landedTop === null) return 0;
         return (state.scrolledTo.at(-1) ?? 0) * 500 + 12 - state.landedTop;
@@ -237,13 +249,16 @@ vi.mock('@/components/comments-sheet', () => ({
 vi.mock('@/components/feed-pagination-footer', () => ({ FeedLoadMoreErrorFooter: nothing }));
 vi.mock('@/components/media-zoom', () => ({ MediaZoomSurface: passThrough }));
 vi.mock('@/components/profile-feed-card', () => ({
-  ProfileFeedCardView: ({ card, onAction, screenFocused, pendingAction, pendingItemAction }: {
+  ProfileFeedCardView: ({ card, onAction, screenFocused, pendingAction, pendingItemAction, showActiveVideo }: {
     card: { id: string };
     onAction: (action: string) => void;
     screenFocused: boolean;
     pendingAction: string | null;
     pendingItemAction?: string | null;
+    showActiveVideo?: boolean;
   }) => {
+    if (showActiveVideo) feedState.playing.add(card.id);
+    else feedState.playing.delete(card.id);
     if (screenFocused) feedState.cards.set(card.id, { onAction, pendingAction, pendingItemAction });
     else drawLog.entries.push(`opened:${card.id}`);
     return null;
@@ -290,6 +305,10 @@ vi.mock('@/lib/profile-feed-card-view-model', async (importOriginal) => {
     feedLandingCardPlace: actual.feedLandingCardPlace,
     feedLandingScrollArrived: () => false,
     initialFeedLanding: (index: number) => (landingMode.real ? actual.initialFeedLanding(index) : idle),
+    // Which card's clip plays is the real rule: the suite of the opened card reads it.
+    profileFeedActiveVideoId: actual.profileFeedActiveVideoId,
+    profileFeedItemPlays: actual.profileFeedItemPlays,
+    profileFeedKeepsOpened: actual.profileFeedKeepsOpened,
     reduceFeedLanding: (state: Parameters<typeof actual.reduceFeedLanding>[0], event: Parameters<typeof actual.reduceFeedLanding>[1]) => (
       landingMode.real ? actual.reduceFeedLanding(state, event) : state
     ),
@@ -374,6 +393,7 @@ beforeEach(() => {
   revalidationState.options = null;
   feedState.callbacksFor = null;
   feedState.cards.clear();
+  feedState.playing.clear();
   feedState.commentsSheet = null;
   landingMode.real = false;
   listState.props = null;
@@ -535,6 +555,141 @@ describe('a creation whose link is being made', () => {
     act(() => { feedState.callbacksFor!(libraryState.items[1]).onPending?.(null); });
     expect(feedState.cards.get('gen-1')).toMatchObject({ pendingAction: null, pendingItemAction: null });
     expect(feedState.cards.get('gen-2')).toMatchObject({ pendingAction: null, pendingItemAction: null });
+  });
+});
+
+describe('the card whose post was opened', () => {
+  type DrawnCard = { id: string };
+  const cardOf = (id: string) => (listState.props!.data as DrawnCard[]).find((card) => card.id === id)!;
+  // The list's own report of the cards mostly in view.
+  const inView = (...ids: string[]) => act(() => {
+    listState.props!.onViewableItemsChanged!({ viewableItems: ids.map((id) => ({ item: cardOf(id), isViewable: true })) });
+  });
+  // And its report that a card has no part left on screen.
+  const leftTheScreen = (id: string) => act(() => {
+    listState.props!.viewabilityConfigCallbackPairs![0].onViewableItemsChanged({ changed: [{ item: cardOf(id), isViewable: false }] });
+  });
+  const openUnderReel = (id: string) => {
+    act(() => { feedState.cards.get(id)!.onAction('view-details'); });
+    navigationState.focused = false;
+    rerenderFeed();
+  };
+  const closeReel = () => {
+    navigationState.focused = true;
+    rerenderFeed();
+  };
+
+  /** A creation whose clip a feed may play: its cover has a feed stream (null: the server left it a poster). */
+  const clip = (id: string, feedStreamUrl: string | null = `https://cdn.example.com/${id}-feed.mp4`) => creation(id, {
+    mediaKind: 'video',
+    mediaItems: [{ id: `${id}:cover`, url: `https://cdn.example.com/${id}.mp4`, mediaKind: 'video', feedStreamUrl }],
+  });
+
+  beforeEach(() => {
+    routerState.params = { source: 'profile-creations' };
+    libraryState.items = [clip('clip-1'), clip('clip-2')];
+  });
+
+  it('leaves the slot where it is when the card opened has nothing to play in the feed', () => {
+    // A creation never posted is a poster in the card feed: opened, it took the
+    // slot, played nothing, and the card that was playing stood still.
+    libraryState.items = [clip('clip-1'), clip('poster', null)];
+    renderFeed();
+    inView('clip-1', 'poster');
+    expect([...feedState.playing]).toEqual(['clip-1']);
+
+    openUnderReel('poster');
+    closeReel();
+    inView('clip-1', 'poster');
+
+    expect([...feedState.playing]).toEqual(['clip-1']);
+  });
+
+  it('takes the playing slot under its reel and keeps it when the reel closes into it', () => {
+    renderFeed();
+    inView('clip-1', 'clip-2');
+    expect([...feedState.playing]).toEqual(['clip-1']);
+
+    openUnderReel('clip-2');
+    expect([...feedState.playing]).toEqual(['clip-2']);
+
+    closeReel();
+    inView('clip-1', 'clip-2');
+    expect([...feedState.playing]).toEqual(['clip-2']);
+  });
+
+  it('lets the slot go once the card has left the screen with no drag', () => {
+    // Review of PR 1057, F2: the status bar's tap takes the list to the top,
+    // and the slot stayed with the card opened, which nobody could see, while
+    // the card in view showed its poster until the next drag.
+    renderFeed();
+    inView('clip-1', 'clip-2');
+    openUnderReel('clip-2');
+    closeReel();
+
+    inView('clip-1');
+    leftTheScreen('clip-2');
+
+    expect([...feedState.playing]).toEqual(['clip-1']);
+    // And it is not taken back by a later report.
+    inView('clip-1', 'clip-2');
+    expect([...feedState.playing]).toEqual(['clip-1']);
+  });
+
+  it('keeps the slot under its reel whatever the list reports there', () => {
+    renderFeed();
+    inView('clip-1', 'clip-2');
+    openUnderReel('clip-2');
+
+    leftTheScreen('clip-2');
+    inView('clip-1');
+
+    expect([...feedState.playing]).toEqual(['clip-2']);
+  });
+
+  it('lets the slot go at a drag', () => {
+    renderFeed();
+    inView('clip-1', 'clip-2');
+    openUnderReel('clip-2');
+    closeReel();
+
+    act(() => { listState.props!.onScrollBeginDrag!(); });
+    inView('clip-1', 'clip-2');
+
+    expect([...feedState.playing]).toEqual(['clip-1']);
+  });
+
+  // Max review of PR 1057, finding 4: FlashList reports the cards in view only
+  // when the indices in view change, which a deletion leaves the same.
+  it('plays a card in view when the card opened is deleted from its reel', () => {
+    renderFeed();
+    inView('clip-1', 'clip-2');
+    openUnderReel('clip-2');
+
+    libraryState.items = [clip('clip-1')];
+    rerenderFeed();
+    closeReel();
+
+    expect(feedState.playing.has('clip-1')).toBe(true);
+    expect(listState.handle.recomputeViewableItems).toHaveBeenCalled();
+  });
+
+  it('lets a card that a deletion above moved off the screen go, and plays one now in view', () => {
+    libraryState.items = [clip('clip-0'), clip('clip-1'), clip('clip-2'), clip('clip-3')];
+    // The list scrolled so that clip-1 stands at the window's top.
+    listState.landedTop = 0;
+    listState.scrolledTo.push(1);
+    renderFeed();
+    inView('clip-1', 'clip-2');
+    openUnderReel('clip-1');
+
+    // In the reel the reader went to the post above and deleted it: the cards
+    // move up a place, clip-1 off the top, and the list reports nothing.
+    libraryState.items = [clip('clip-1'), clip('clip-2'), clip('clip-3')];
+    rerenderFeed();
+    closeReel();
+
+    expect([...feedState.playing]).toEqual(['clip-2']);
   });
 });
 

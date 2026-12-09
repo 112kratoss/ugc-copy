@@ -1,5 +1,8 @@
 (global as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import React from 'react';
 import renderer from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +19,8 @@ type MockProps = { children?: React.ReactNode; style?: unknown } & Record<string
 const glass = vi.hoisted(() => ({ available: true }));
 // What the platform answers when asked about Reduce Motion: nothing, unless a case says.
 const reduceMotion = vi.hoisted(() => ({ answer: new Promise<boolean>(() => {}) }));
+// And about Reduce Transparency: off, unless a case says.
+const reduceTransparency = vi.hoisted(() => ({ answer: Promise.resolve(false) }));
 
 vi.mock('expo-glass-effect', () => ({
   GlassView: ({ children, ...props }: MockProps) => React.createElement('glass-view', props, children),
@@ -50,7 +55,7 @@ vi.mock('react-native', () => ({
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: () => reduceMotion.answer,
-    isReduceTransparencyEnabled: () => Promise.resolve(false),
+    isReduceTransparencyEnabled: () => reduceTransparency.answer,
   },
   Animated: {
     View: ({ children, ...props }: MockProps) => React.createElement('animated-view', props, children),
@@ -81,6 +86,7 @@ const mounted: renderer.ReactTestRenderer[] = [];
 afterEach(() => {
   mounted.splice(0).forEach((tree) => renderer.act(() => tree.unmount()));
   glass.available = true;
+  reduceTransparency.answer = Promise.resolve(false);
   animated.timing.mockClear();
 });
 
@@ -146,8 +152,56 @@ describe('whether the reel\'s top controls show', () => {
   });
 });
 
-/** The control's own frame: the glass where there is glass, its plain backing otherwise. */
+/** The control's own frame: the glass where there is glass, a plain view otherwise. */
 const frameOf = (tree: renderer.ReactTestRenderer) => host(tree, glass.available ? 'glass-view' : 'animated-view');
+
+/** The control's frame as one style, whether it is drawn as one or as a list. */
+const flatFrame = (tree: renderer.ReactTestRenderer) => {
+  const style = frameOf(tree).props.style as Record<string, unknown> | Record<string, unknown>[];
+  return Array.isArray(style) ? Object.assign({}, ...style) : style;
+};
+
+// The owner, 2026-12-09: the dark shapes around the reel's icons took the eye
+// off the post. Where the system has glass the controls keep it, as the
+// navigation bar's own Back does there; everywhere else they are bare glyphs.
+describe('the surface a control stands on', () => {
+  const backing = (tree: renderer.ReactTestRenderer) => (host(tree, 'pressable').props.style as { backgroundColor?: string }).backgroundColor;
+
+  it('is glass where the system has it', () => {
+    const { tree } = mount(createViewerTopControls(true));
+    expect(material(tree)).toBe('regular');
+    expect(backing(tree)).toBeUndefined();
+  });
+
+  it('is nothing at all where it has none: the glyph stands on the reel\'s top shade', () => {
+    glass.available = false;
+    const { tree } = mount(createViewerTopControls(true));
+    expect(tree.root.findAll((node) => (node.type as unknown) === 'glass-view')).toHaveLength(0);
+    expect(backing(tree)).toBeUndefined();
+    // Still the whole 48pt target, and still a button by name.
+    expect(flatFrame(tree)).toMatchObject({ width: 48, height: 48 });
+    expect(host(tree, 'pressable').props).toMatchObject({ accessibilityRole: 'button', accessibilityLabel: 'Go back' });
+  });
+
+  it('is the same answer for the inert copies in the window a post grows in', () => {
+    // One function, read by both, so the copies cannot stand on a disc the
+    // reel's own controls do not have (or lose one they keep).
+    const read = (name: string) => readFileSync(path.join(__dirname, '..', name), 'utf8');
+    expect(read('components/viewer-top-control.tsx')).toContain('useState(viewerTopControlsHaveSurface)');
+    expect(read('components/zoom-post-chrome.tsx')).toContain("...(viewerTopControlsHaveSurface() ? { backgroundColor: 'rgba(0,0,0,0.3)' } : null),");
+    expect(read('lib/viewer-top-control-surface.ts')).toContain("return Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();");
+  });
+
+  it('is a dark disc under Reduce Transparency, where glass would have been', async () => {
+    reduceTransparency.answer = Promise.resolve(true);
+    const { tree } = mount(createViewerTopControls(true));
+    await renderer.act(async () => {
+      await reduceTransparency.answer;
+    });
+    expect(tree.root.findAll((node) => (node.type as unknown) === 'glass-view')).toHaveLength(0);
+    expect(backing(tree)).toBe('rgba(0,0,0,0.3)');
+  });
+});
 
 // Hidden for up to 700 ms of every zoom into the reel, and from the start of
 // every close: a tap in that corner acted on a control nobody could see, and
@@ -218,12 +272,6 @@ describe('coming in and going', () => {
     expect(host(tree, 'glass-view').props.glassEffectStyle).toMatchObject({ style: 'regular', animate: false });
   });
 });
-
-/** The control's frame as one style, whether it is drawn as one or as a list. */
-const flatFrame = (tree: renderer.ReactTestRenderer) => {
-  const style = frameOf(tree).props.style as Record<string, unknown> | Record<string, unknown>[];
-  return Array.isArray(style) ? Object.assign({}, ...style) : style;
-};
 
 function mountAt(side: 'left' | 'right', sides: SideInsets, stage: SideInsets | null = null) {
   const control = (

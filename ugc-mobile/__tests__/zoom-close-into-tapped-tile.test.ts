@@ -60,9 +60,13 @@ describe('the tile a close lands in', () => {
     expect(viewer).toContain('<AppleZoomReturnLandingCue surfaceId={zoomSurfaceId} itemId={zoomCloseId} touches={reelTouches} />');
   });
 
-  it('is the only tile an iOS close hands a player back to', () => {
+  it('is the only tile a close hands a player back to, on either platform', () => {
     const zoom = flat(read('components/media-zoom.tsx'));
     const returnable = zoom.slice(zoom.indexOf('const returnableVideo = useCallback'), zoom.indexOf('// Under iOS\'s own zoom the reel is the thing on screen'));
     expect(returnable).toContain('&& zoomCloseItemId(origin.itemId, itemId, Boolean(getZoomSource(origin.surfaceId, origin.itemId))) === itemId');
+    // Asked only under UIKit's zoom until 2026-12-09, Android's reel handed back nothing but a
+    // player its tile had lent it: a tile tapped while it was not playing started its clip over,
+    // from the poster, once the reel had dissolved into it (filmed on the Pixel 9a emulator).
+    expect(returnable).not.toContain('nativeZoom');
   });
 });

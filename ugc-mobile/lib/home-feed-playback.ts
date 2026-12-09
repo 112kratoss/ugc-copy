@@ -19,6 +19,7 @@ import {
   selectPreparedActivationIds,
   SHOWCASE_SETTLE_CONFIRM_MS,
   type ShowcaseActivationEvent,
+  type ShowcaseOpenedOnScreen,
 } from './showcase-feed-activation';
 import type { ShowcaseFeedItem } from './types';
 
@@ -82,6 +83,13 @@ export function fastCoastHoldMs(releaseVelocity: number | undefined) {
  * so neither silences the other, and what they play comes off the prepared
  * window's share of the ceiling.
  *
+ * A card whose post the reader opened takes its surface's slot as Home loses
+ * the focus to the reel (`opened`, lib/showcase-feed-activation.ts) and keeps
+ * it until the reader drags the feed, or the card has left the screen with no
+ * drag (the screen says so through `connect`): the reel closes into that card,
+ * which then carries on with the clip, where the card that had been playing
+ * used to start over beside it.
+ *
  * A handoff between two cards the window covers touches only the winner and
  * the video it takes over from: the outgoing video stays prepared until the
  * window moves, so that commit mounts and unmounts nothing. Two things an
@@ -126,6 +134,8 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
   let windowHoldUntil = 0;
   // The last two anchors the window was completed around, oldest first.
   let builtFor: string[] = [];
+  // How the connected screen says whether the card opened is still on screen.
+  let openedOnScreen: ShowcaseOpenedOnScreen | undefined;
 
   /**
    * Whether the decoder ceiling leaves the read-ahead whole beside `playing`
@@ -204,6 +214,10 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
 
   const readyWhileMoving = (item: ShowcaseFeedItem) => store.isReady(item.id);
 
+  /** One step of the election. `ready` is left out where the feed counts as at rest whatever it was doing. */
+  const reduce = (event: ShowcaseActivationEvent, ready?: typeof readyWhileMoving) =>
+    reduceShowcaseActivation(activation, event, allowance, ready, undefined, openedOnScreen);
+
   function clearSettleTimer() {
     if (settleTimer !== null) clearTimeout(settleTimer);
     settleTimer = null;
@@ -215,18 +229,21 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
   }
 
   function reelect() {
-    activation = reduceShowcaseActivation(
-      activation,
-      { type: 'viewableItemsChanged', items: activation.candidates },
-      allowance,
-      readyWhileMoving,
-    );
+    activation = reduce({ type: 'viewableItemsChanged', items: activation.candidates }, readyWhileMoving);
     publishElection();
   }
 
   function dispatch(event: HomeFeedPlaybackEvent) {
     if (event.type === 'itemsChanged') {
       items = event.items;
+      // The post a card opened has left the feed (hidden or blocked from its
+      // reel, or a refresh brought other posts): the slot it kept is free.
+      const { openedId } = activation;
+      if (openedId !== null && !items.some((item) => item.id === openedId)) {
+        activation = reduce({ type: 'openedGone' }, readyWhileMoving);
+        publishElection();
+        return;
+      }
       scheduleWindowStep();
       return;
     }
@@ -259,13 +276,9 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
       // Focus or background interruption may omit the native end event, so
       // the feed counts as resting and settles on what it holds.
       activation = { ...activation, scroll: 'idle' };
-      activation = reduceShowcaseActivation(
-        activation,
-        { type: 'viewableItemsChanged', items: activation.candidates },
-        allowance,
-      );
+      activation = reduce({ type: 'viewableItemsChanged', items: activation.candidates });
     } else {
-      activation = reduceShowcaseActivation(activation, event, allowance, readyWhileMoving);
+      activation = reduce(event, readyWhileMoving);
     }
 
     if (activation.scroll !== 'settling') clearSettleTimer();
@@ -294,7 +307,7 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
     const candidateIds = activation.candidates.map((item) => item.id);
     if (candidateIds.length) {
       if (!sameStringList(candidateIds, viewableIds)) viewableIds = candidateIds;
-      const anchors = selectActiveShowcaseVideoIds(activation.candidates, allowance, activation.activeIds);
+      const anchors = selectActiveShowcaseVideoIds(activation.candidates, allowance, activation.activeIds, undefined, activation.openedId);
       if (!sameStringList(anchors, anchorIds)) anchorIds = anchors;
     }
 
@@ -448,13 +461,20 @@ export function createHomeFeedPlaybackController(store: FeedVideoActivationStore
      * Listens for tiles' readiness until the returned disconnect runs, which
      * also cancels pending timers. Shaped for an effect: a remount or a Fast
      * Refresh that disconnects and connects again leaves a working controller.
+     *
+     * `screen.openedOnScreen` is how the mounted screen says whether the card
+     * the reader opened still has any part on screen: it reads the list, so it
+     * is given here, from an effect, and forgotten with the connection.
      */
-    connect() {
+    connect(screen: { openedOnScreen?: ShowcaseOpenedOnScreen } = {}) {
+      openedOnScreen = screen.openedOnScreen;
       // A neighbour's player drawing is what lets a card the reader has
       // reached start while the feed is still moving, so it re-runs the election.
       const unsubscribe = store.subscribeReady(() => reelect());
       return () => {
         unsubscribe();
+        // Only its own: a screen that connects again has given the next one already.
+        if (openedOnScreen === screen.openedOnScreen) openedOnScreen = undefined;
         clearSettleTimer();
         clearStepTimer();
       };

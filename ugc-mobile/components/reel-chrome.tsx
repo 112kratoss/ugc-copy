@@ -60,6 +60,32 @@ const CREATOR_ROW_HEIGHT = REEL_CREATOR_ROW_HEIGHT;
  */
 const CAPTION_SCRIM = 'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.42) 42%, rgba(0,0,0,0.84) 100%)';
 
+/**
+ * The size of every glyph that stands bare in the rail, so the column reads as
+ * one set. Save and Comment were 30 beside the 28 of Share and the ••• until
+ * 2026-12-09, and Details and an owner's Visibility and Recipe 26 inside a
+ * dark disc.
+ */
+const RAIL_GLYPH_SIZE = 28;
+
+/**
+ * The shadow of a word or a count under a rail glyph: close and dense, so it
+ * reads as the glyph's own halo does and holds on a pale picture. It was a
+ * wider, fainter one (radius 6 at 0.6, a point low) until 2026-12-09.
+ */
+const RAIL_LABEL_SHADOW = {
+  textShadowColor: 'rgba(0,0,0,0.9)',
+  textShadowOffset: { width: 0, height: 0 },
+  textShadowRadius: 3,
+} as const;
+
+/**
+ * iOS draws a text's shadow inside the text's own frame and cuts it off at the
+ * edge: with no room around the letters a rail label stood in a faint grey box
+ * on a pale picture. This much padding lets the shadow fade out first.
+ */
+const RAIL_LABEL_SHADOW_ROOM = 5;
+
 export const REEL_TEXT_SHADOW = {
   textShadowColor: 'rgba(0,0,0,0.55)',
   textShadowOffset: { width: 0, height: 1 },
@@ -181,15 +207,15 @@ export function ReelSlideChrome({
               ? `Save, ${item.saveCount} ${item.saveCount === 1 ? 'save' : 'saves'}`
               : 'Save'}
           disabled={!item.canSave}
-          icon={<Heart size={30} {...getSaveHeartIconProps({ isSaved: item.isSaved, enabled: item.canSave })} />}
+          icon={<Heart size={RAIL_GLYPH_SIZE} {...getSaveHeartIconProps({ isSaved: item.isSaved, enabled: item.canSave })} />}
           label={saveCountLabel}
+          keepsCountLine
           loading={saveLoading}
           onPress={() => onSave(item)}
           preserveIconWhileLoading
           showDisabledAsActive={item.isSaved && !item.canSave}
           tapAnimationSpec={getSaveHeartTapAnimationSpec({ willSave: !item.isSaved, enabled: item.canSave })}
           externalPopTrigger={saveHeartPopTrigger}
-          variant="bare"
         />
       );
     }
@@ -200,10 +226,10 @@ export function ReelSlideChrome({
           accessibilityLabel={item.commentCount > 0
             ? `${item.commentCount} ${item.commentCount === 1 ? 'comment' : 'comments'}`
             : 'Comment'}
-          icon={<MessageCircle size={30} color="#ffffff" fill="transparent" />}
+          icon={<MessageCircle size={RAIL_GLYPH_SIZE} color="#ffffff" fill="transparent" />}
           label={getRailCountLabel(item.commentCount, formatCompactCount)}
+          keepsCountLine
           onPress={onComments}
-          variant="bare"
         />
       ) : null;
     }
@@ -212,10 +238,9 @@ export function ReelSlideChrome({
         <RailActionButton
           key={slot.id}
           accessibilityLabel="Share"
-          icon={<ShareGlyph size={28} color="#ffffff" />}
+          icon={<ShareGlyph size={RAIL_GLYPH_SIZE} color="#ffffff" />}
           label={null}
           onPress={() => void onShare(item)}
-          variant="bare"
         />
       );
     }
@@ -223,7 +248,7 @@ export function ReelSlideChrome({
       return detailsPage && hasImmersiveDetailsPage(item) ? (
         <RailActionButton
           key={slot.id}
-          icon={<FileText size={26} color="#ffffff" />}
+          icon={<FileText size={RAIL_GLYPH_SIZE} color="#ffffff" />}
           label={slot.label}
           onPress={onOpenDetails}
         />
@@ -251,15 +276,19 @@ export function ReelSlideChrome({
     // Ownership slots — publish, visibility, unlock — all delegate to the
     // same action ids the More sheet uses, so there is one code path per action.
     // Shared by link is neither locked nor on show: it gets the link's own mark.
+    // The marks are white like the rest of the column, and the shape and the
+    // word under it say the state. They were amber and green on a dark disc;
+    // bare on a pale picture those stood at 2.7:1 against their halo, under
+    // the 4.5:1 the white glyphs hold (reel-glyph-contrast.test.ts).
     const ownerVisibility = item.visibility ?? item.linkedPostVisibility;
     const NotPublicMark = ownerVisibility === 'unlisted' ? Link2 : LockKeyhole;
     const ownerIcon = slot.id === 'publish'
       ? <Globe size={26} color="#050505" />
       : slot.id === 'unlock'
-        ? <Wand2 size={26} color={theme.colors.success} />
+        ? <Wand2 size={RAIL_GLYPH_SIZE} color="#ffffff" />
         : ownerVisibility === 'private' || ownerVisibility === 'unlisted'
-          ? <NotPublicMark size={26} color={theme.colors.warning} />
-          : <Globe size={26} color="#ffffff" />;
+          ? <NotPublicMark size={RAIL_GLYPH_SIZE} color="#ffffff" />
+          : <Globe size={RAIL_GLYPH_SIZE} color="#ffffff" />;
 
     return (
       <RailActionButton
@@ -268,6 +297,10 @@ export function ReelSlideChrome({
         icon={ownerIcon}
         label={slot.label}
         loading={ownerActionPending === slot.action}
+        // The glyph stays, whole, while the change is saved, as Save's heart
+        // does. A white spinner in its place, the button at 42%, all but
+        // vanished bare over a pale picture (max review of PR 1057, finding 5).
+        preserveIconWhileLoading
         primary={slot.tone === 'primary'}
         onPress={() => slot.action && onOwnerAction?.(slot.action)}
       />
@@ -290,10 +323,9 @@ export function ReelSlideChrome({
       renderButton={(onPress) => (
         <RailActionButton
           accessibilityLabel="More options"
-          icon={<MoreHorizontal size={28} color="#ffffff" />}
+          icon={<MoreHorizontal size={RAIL_GLYPH_SIZE} color="#ffffff" />}
           label={null}
           onPress={onPress}
-          variant="bare"
         />
       )}
     />
@@ -339,9 +371,14 @@ export function ReelSlideChrome({
         </View>
       ) : null}
 
-      {/* Right rail. The universal actions are bare icons with a count for a
-          label, the way every reel app draws them; only what is ours — Remix,
-          Details, the owner's publish controls — keeps a button and a word.
+      {/* Right rail. Every action is a bare glyph on the picture, with a count
+          or a word under it, the way every reel app draws them; only the
+          primary action (Remix or Recreate, and Publish on an owner's unposted
+          creation) is a button, on coral. Details and the owner's Visibility
+          and Recipe stood on dark discs with a ring until 2026-12-09: the
+          owner found the eye going to the disc instead of the post, and a rail
+          whose one filled control is the main action says so better than a
+          rail with three.
           On a phone one column 14pt in from the right edge, 96pt over the
           inset, 12pt apart (12 rather than 14: with the views gone to the
           details page the rail is short enough that the extra air no longer
@@ -537,7 +574,7 @@ function ViewerCreatorAvatar({
   );
 }
 
-type ShadowableIconProps = { color?: string; fill?: string; strokeWidth?: number };
+type ShadowableIconProps = { color?: string; fill?: string; size?: number; strokeWidth?: number };
 
 /**
  * A bare icon over a photograph needs an edge. Native shadows cannot follow a
@@ -554,13 +591,14 @@ type ShadowableIconProps = { color?: string; fill?: string; strokeWidth?: number
  * every stroke bare — on a pale picture the rail's icons lost their top edge
  * entirely. That test carries the measurements.
  *
- * The SVG path has no padding of its own, where the generator pads each raster
- * by 3, so on a glyph whose ink reaches the edge of lucide's 24-unit box (the
- * sound control's at x=2 and x=22) the outermost 0.3 of the halo falls outside
- * the viewBox and is clipped. It is immaterial: every glyph on this path —
- * Back and the sound control — is drawn inside `ViewerTopControl`'s own glass
- * or dark circle, so the halo is a second line of defence there rather than
- * the only one. The glyphs that sit straight on the media all have rasters.
+ * The SVG path is the fallback for a glyph with no raster, and nothing the
+ * reel draws on a picture takes it since 2026-12-09: the rail's glyphs, Back
+ * and the sound control all have rasters (`lib/reel-icon-assets.ts`). It has
+ * no padding of its own, where the generator pads each raster by 3, so on a
+ * glyph whose ink reaches the edge of lucide's 24-unit box (the sound
+ * control's at x=2 and x=22) the outermost 0.3 of the halo falls outside the
+ * viewBox and is clipped. A glyph that is to stand bare on a picture gets a
+ * raster, in the generator's list.
  */
 export const GLYPH_HALO_WIDTH = 2.4;
 
@@ -569,18 +607,29 @@ export function IconShadow({ children }: { children: ReactElement<ShadowableIcon
   if (raster) return raster;
   const hasFill = Boolean(children.props.fill) && children.props.fill !== 'none' && children.props.fill !== 'transparent';
   const shadow = cloneElement(children, {
-    color: 'rgba(0,0,0,0.55)',
-    fill: hasFill ? 'rgba(0,0,0,0.55)' : children.props.fill,
-    strokeWidth: (children.props.strokeWidth ?? appTheme.icon.stroke) + GLYPH_HALO_WIDTH,
+    color: '#000000',
+    fill: hasFill ? '#000000' : children.props.fill,
+    // Lucide scales a stroke with its glyph: divided by that scale, the halo
+    // stands the same 1.2 pt out at every size, as the rasters' does.
+    strokeWidth: (children.props.strokeWidth ?? appTheme.icon.stroke) + GLYPH_HALO_WIDTH / ((children.props.size ?? 24) / 24),
   });
 
   // Centred, not dropped: the same halo `scripts/generate-reel-icons.mjs` bakes
   // into the rasters, for the glyphs that have none. Offsetting it left the top
   // of every stroke bare, which is where a white glyph over a pale picture
   // disappeared.
+  // The halo's 0.55 is the layer's, as the rasters' is the group's: on each
+  // stroke, two crossing were dark twice over (max review of PR 1057, finding
+  // 17). Android composites a view's alpha per draw unless told to as a whole.
   return (
     <View>
-      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0 }}>{shadow}</View>
+      <View
+        pointerEvents="none"
+        needsOffscreenAlphaCompositing
+        style={{ position: 'absolute', top: 0, left: 0, opacity: 0.55 }}
+      >
+        {shadow}
+      </View>
       {children}
     </View>
   );
@@ -618,7 +667,7 @@ function RailActionButton({
   disabled,
   externalPopTrigger,
   icon,
-  iconShadow = true,
+  keepsCountLine,
   label,
   loading,
   onPress,
@@ -626,24 +675,30 @@ function RailActionButton({
   preserveIconWhileLoading,
   showDisabledAsActive,
   tapAnimationSpec,
-  variant = 'circle',
 }: {
   accessibilityLabel?: string;
   disabled?: boolean;
   externalPopTrigger?: number;
   icon: ReactElement<ShadowableIconProps>;
-  /** Bare icons use the shared contrast halo unless a glyph should remain flat. */
-  iconShadow?: boolean;
   /** Under the icon: a word for app-specific actions, a count for the rest, or nothing. */
   label: string | null;
+  /**
+   * A count's line is kept, empty, while there is no count: the rail stands on
+   * its bottom, so a first save or comment drew its "1" by lifting the glyph,
+   * and every glyph above it, 18pt, and an unsave dropped them back (max review
+   * of PR 1057, finding 15).
+   */
+  keepsCountLine?: boolean;
   loading?: boolean;
   onPress: () => void;
+  /**
+   * The rail's filled control: the glyph on a coral disc. Every other button
+   * draws its glyph straight on the picture, in its halo.
+   */
   primary?: boolean;
   preserveIconWhileLoading?: boolean;
   showDisabledAsActive?: boolean;
   tapAnimationSpec?: SaveHeartTapAnimationSpec;
-  /** `bare` draws the icon straight on the picture; `circle` gives it a button. */
-  variant?: 'circle' | 'bare';
 }) {
   const theme = useAppTheme();
   const [tapProgress] = useState(() => new Animated.Value(0));
@@ -652,7 +707,7 @@ function RailActionButton({
   const reducedMotion = useReducedMotion();
   const [activeTapAnimationSpec, setActiveTapAnimationSpec] = useState(tapAnimationSpec);
   const animationSpec = activeTapAnimationSpec ?? tapAnimationSpec;
-  const bare = variant === 'bare';
+  const bare = !primary;
   const accessibilityLabel = providedAccessibilityLabel ?? label ?? 'Action';
   const iconScale = tapProgress.interpolate({
     inputRange: [0, 0.32, 0.66, 1],
@@ -743,7 +798,8 @@ function RailActionButton({
   // keeps a view out of Fabric's flattening, and two idle wrappers on every
   // button were 11 of a slide rail's ~51 views, built with each slide.
   const animatesIcon = Boolean(tapAnimationSpec) || externalPopTrigger !== undefined;
-  const glyph = bare && iconShadow ? <IconShadow>{icon}</IconShadow> : (renderReelIcon(icon, false) ?? icon);
+  // On the picture a glyph carries its own halo; on the disc, coral is its ground.
+  const glyph = bare ? <IconShadow>{icon}</IconShadow> : (renderReelIcon(icon, false) ?? icon);
 
   return (
     <Pressable
@@ -768,16 +824,14 @@ function RailActionButton({
     >
       <View
         style={{
-          // The touch target keeps its size either way; only the button drawing
-          // comes and goes with the variant.
+          // A 48pt target for a bare glyph; the primary's disc is the
+          // button itself, a little larger.
           width: bare ? 48 : 54,
           height: bare ? 48 : 54,
           alignItems: 'center',
           justifyContent: 'center',
           borderRadius: appTheme.radii.pill,
-          borderWidth: primary || bare ? 0 : 1,
-          borderColor: 'rgba(255,255,255,0.16)',
-          backgroundColor: bare ? 'transparent' : primary ? theme.colors.primaryFill : 'rgba(12,12,16,0.42)',
+          backgroundColor: bare ? 'transparent' : theme.colors.primaryFill,
         }}
       >
         {tapAnimationSpec && animationSpec ? (
@@ -810,15 +864,25 @@ function RailActionButton({
             fontSize: 12,
             lineHeight: 15,
             fontWeight: bare ? '700' : '800',
-            marginTop: bare ? -2 : 0,
-            textShadowColor: 'rgba(0,0,0,0.6)',
-            textShadowOffset: { width: 0, height: 1 },
-            textShadowRadius: 6,
+            // The padding is room for the shadow, taken back by the margin so
+            // the word stands where it did.
+            padding: RAIL_LABEL_SHADOW_ROOM,
+            margin: -RAIL_LABEL_SHADOW_ROOM,
+            marginTop: (bare ? -2 : 0) - RAIL_LABEL_SHADOW_ROOM,
+            ...RAIL_LABEL_SHADOW,
             fontVariant: ['tabular-nums'],
           }}
         >
           {label}
         </Text>
+      ) : keepsCountLine ? (
+        // The line's own height and the word's pull-up, with nothing in it for a
+        // screen reader.
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{ height: 15, marginTop: bare ? -2 : 0 }}
+        />
       ) : null}
     </Pressable>
   );
