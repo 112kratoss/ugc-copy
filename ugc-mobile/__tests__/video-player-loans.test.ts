@@ -484,9 +484,69 @@ describe('a player the reel hands back to the tile it came from', () => {
     handBackVideoPlayer(player, TILE, STREAM);
     expect(isVideoPlayerHandedBack(player)).toBe(true);
     claimReturnedVideoPlayer(TILE, STREAM);
+    endVideoReturn(player);
 
-    lendVideoPlayer(player, vi.fn());
+    expect(lendVideoPlayer(player, vi.fn())).toBe(true);
     expect(isVideoPlayerHandedBack(player)).toBe(false);
+  });
+});
+
+// A tile tapped again while the reel it was handed its player by was still
+// closing (iOS simulator, 2026-12-09): the tile lent that player to the new
+// reel, the closing reel's route removal handed it back a second time, from
+// the new reel, and it was released two seconds after the closing reel had
+// gone. The new reel's next render read the released player and threw, and
+// the app showed its error page.
+describe('a player its tile took back from a reel that is still closing', () => {
+  it('is not lent again until that reel has gone', () => {
+    const player = adoptedPlayer();
+    handBackVideoPlayer(player, TILE, STREAM);
+    expect(claimReturnedVideoPlayer(TILE, STREAM)).toBe(player);
+
+    // The new reel opens without it, as it does from a tile that is not playing.
+    expect(lendVideoPlayer(player, vi.fn())).toBe(false);
+    expect(isVideoPlayerOnLoan(player)).toBe(false);
+    expect(isVideoPlayerHandedBack(player)).toBe(true);
+
+    endVideoReturn(player);
+    expect(lendVideoPlayer(player, vi.fn())).toBe(true);
+  });
+
+  it('is never released under a reel that opened during the close', () => {
+    const player = adoptedPlayer();
+    handBackVideoPlayer(player, TILE, STREAM);
+    claimReturnedVideoPlayer(TILE, STREAM);
+    // Tapped again: the tile lends what it may, and the new reel adopts it.
+    if (lendVideoPlayer(player, vi.fn())) {
+      lenderUnmounting(player);
+      adoptVideoPlayer(player);
+    }
+
+    // The closing reel's route removal, then its unmount (components/media-zoom.tsx).
+    handBackVideoPlayer(player, TILE, STREAM, true);
+    releaseAdoptedVideoPlayer(player);
+    endVideoReturn(player);
+    vi.advanceTimersByTime(VIDEO_RETURN_TIMEOUT_MS * 2);
+    expect(player.release).not.toHaveBeenCalled();
+  });
+
+  it('made by that reel, is never released under a reel that opened during the close', () => {
+    const player = fakePlayer();
+    ownViewerVideoPlayer(player);
+    handBackVideoPlayer(player, TILE, STREAM);
+    claimReturnedVideoPlayer(TILE, STREAM);
+    if (lendVideoPlayer(player, vi.fn())) {
+      lenderUnmounting(player);
+      adoptVideoPlayer(player);
+    }
+
+    // The closing reel's route removal, then its player's unmount
+    // (lib/use-viewer-video-player.ios.ts).
+    handBackVideoPlayer(player, TILE, STREAM, true);
+    if (isVideoPlayerHandedBack(player)) endVideoReturn(player);
+    else releaseAdoptedVideoPlayer(player);
+    vi.advanceTimersByTime(VIDEO_RETURN_TIMEOUT_MS * 2);
+    expect(player.release).not.toHaveBeenCalled();
   });
 });
 

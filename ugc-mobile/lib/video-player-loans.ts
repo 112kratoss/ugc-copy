@@ -18,7 +18,8 @@
  * - lent, then adopted by the reel: the reel releases it when it is done;
  * - lent, adopted, then handed back: a reel closing into the tile it came from
  *   gives the player to that tile, which carries on with it instead of starting
- *   a new player from the clip's poster (see `handBackVideoPlayer`);
+ *   a new player from the clip's poster (see `handBackVideoPlayer`), and lends
+ *   it out again only once that reel has gone;
  * - lent, never adopted (the reel opened on something else, the flight turned
  *   round, the push never came): it goes back to the tile if the tile is still
  *   mounted, or is released if the tile is gone.
@@ -205,10 +206,17 @@ export function isVideoPlayerUnusable(player: Pick<VideoPlayer, 'status'>): bool
 
 /**
  * The tile lends its player to a flight. Returns false when it is already out
- * on loan, so the same player is never flown twice, or when it has failed.
+ * on loan, so the same player is never flown twice, when it has failed, or
+ * while the reel that handed it back is still closing.
  */
 export function lendVideoPlayer(player: VideoPlayer, giveBack: () => void): boolean {
   if (loans.has(player) || isVideoPlayerUnusable(player)) return false;
+  // That reel still holds the player as its own until it has gone: its route
+  // removal hands back what it adopted, and its unmount releases it. Lent to
+  // a reel opened meanwhile (a tile tapped again during the close), the player
+  // was handed back from that new reel and released under it, which threw at
+  // its next render. A tap during the close opens the new reel without it.
+  if (pendingReturn?.player === player && !pendingReturn.reelGone) return false;
   // Lent again after coming back: the new reel owns it, as the last one did.
   handedBack.delete(player);
   const loan: Loan = { stage: 'lent', lenderMounted: true, giveBack, timeout: null };
