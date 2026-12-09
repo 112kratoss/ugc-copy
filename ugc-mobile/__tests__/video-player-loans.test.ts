@@ -550,6 +550,111 @@ describe('a player its tile took back from a reel that is still closing', () => 
   });
 });
 
+/**
+ * Lent by its tile and adopted by the reel, the tile still mounted: iOS's zoom
+ * holds the tile drawing the player until the push lands (`holdVideoLoan`), so
+ * a dismissal begun before that hands the player back to a tile that never let
+ * it go.
+ */
+function adoptedPlayerTileStillHolds() {
+  const player = fakePlayer();
+  const giveBack = vi.fn();
+  lendVideoPlayer(player, giveBack);
+  adoptVideoPlayer(player);
+  return { player, giveBack };
+}
+
+describe('a player handed back to the tile that lent it, before that tile let go of it', () => {
+  it('stays the tile’s: the return ends at once when the reel has gone, and releases nothing', () => {
+    const { player } = adoptedPlayerTileStillHolds();
+    expect(handBackVideoPlayer(player, TILE, STREAM)).toBe(true);
+    expect(isVideoReturnPending(TILE, STREAM)).toBe(true);
+    // No other tile takes it: it never left this one.
+    expect(claimReturnedVideoPlayer(TILE, STREAM)).toBeNull();
+
+    endVideoReturn(player);
+
+    expect(isVideoReturnPending(TILE, STREAM)).toBe(false);
+    expect(isVideoPlayerOnLoan(player)).toBe(false);
+    vi.advanceTimersByTime(VIDEO_RETURN_TIMEOUT_MS * 2);
+    expect(player.pause).not.toHaveBeenCalled();
+    expect(player.release).not.toHaveBeenCalled();
+    // The tile's own again: it pauses and releases it itself when it unmounts.
+    expect(lenderUnmounting(player)).toBe(false);
+  });
+
+  it('is never released when a reel opened during the close hands back its own player', () => {
+    // The owner's iPhone, 2026-12-09 (a82feacc): opened, closed within a second,
+    // tapped again during the close; the Explore tile threw at its next play().
+    const { player } = adoptedPlayerTileStillHolds();
+    handBackVideoPlayer(player, TILE, STREAM);
+    // Tapped again: the new reel opens without it and makes its own.
+    expect(lendVideoPlayer(player, vi.fn())).toBe(false);
+    const own = fakePlayer();
+    ownViewerVideoPlayer(own);
+    // The closing reel's route removal, then its unmount (components/media-zoom.tsx).
+    expect(handBackVideoPlayer(player, TILE, STREAM, true)).toBe(false);
+    releaseAdoptedVideoPlayer(player);
+    endVideoReturn(player);
+    // The new reel is dismissed in turn, its own player handed back to the
+    // same tile, which still holds the first.
+    expect(handBackVideoPlayer(own, TILE, STREAM)).toBe(true);
+    endVideoReturn(own);
+    vi.advanceTimersByTime(VIDEO_RETURN_TIMEOUT_MS * 2);
+
+    expect(player.pause).not.toHaveBeenCalled();
+    expect(player.release).not.toHaveBeenCalled();
+    // The new reel's player, which no tile took, is let go of instead.
+    expect(own.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('is drawn already, so nothing waits on its frame and a still close ends with the still', () => {
+    const { player } = adoptedPlayerTileStillHolds();
+    handBackVideoPlayer(player, TILE, STREAM, true);
+    const drawn = vi.fn();
+    whenReturnedVideoDrawn(player, drawn);
+    expect(drawn).toHaveBeenCalledTimes(1);
+
+    endVideoReturn(player);
+    expect(isVideoReturnPending(TILE, STREAM)).toBe(true);
+    vi.advanceTimersByTime(VIDEO_RETURN_STILL_MS);
+    expect(isVideoReturnPending(TILE, STREAM)).toBe(false);
+    vi.advanceTimersByTime(VIDEO_RETURN_TIMEOUT_MS * 2);
+    expect(player.release).not.toHaveBeenCalled();
+  });
+
+  it('is the reel’s again when the dismissal is let go of, and the tile lets it go untouched', () => {
+    const { player } = adoptedPlayerTileStillHolds();
+    handBackVideoPlayer(player, TILE, STREAM);
+    expect(reclaimVideoPlayer(player)).toBe(true);
+    expect(isVideoPlayerOnLoan(player)).toBe(true);
+    // No longer receiving it, the tile's layer goes without a pause or a release.
+    expect(lenderUnmounting(player)).toBe(true);
+
+    // Dismissed again: handed back as any return is, and the tile's new layer takes it.
+    expect(handBackVideoPlayer(player, TILE, STREAM)).toBe(true);
+    expect(claimReturnedVideoPlayer(TILE, STREAM)).toBe(player);
+    endVideoReturn(player);
+    vi.advanceTimersByTime(VIDEO_RETURN_TIMEOUT_MS * 2);
+    expect(player.pause).not.toHaveBeenCalled();
+    expect(player.release).not.toHaveBeenCalled();
+  });
+
+  it('is the reel’s to release when it ends after a dismissal let go of', () => {
+    const { player, giveBack } = adoptedPlayerTileStillHolds();
+    handBackVideoPlayer(player, TILE, STREAM);
+    reclaimVideoPlayer(player);
+    expect(lenderUnmounting(player)).toBe(true);
+    expect(player.pause).not.toHaveBeenCalled();
+
+    // The reel closes on another clip: no hand-back, and no tile holds this one.
+    releaseAdoptedVideoPlayer(player);
+    vi.advanceTimersByTime(RELEASED_LOAN_GRACE_MS);
+    expect(player.release).toHaveBeenCalledTimes(1);
+    expect(giveBack).not.toHaveBeenCalled();
+  });
+});
+
 describe('a tile saying it would take a player back', () => {
   it('holds for as long as the tile says so, per stream', () => {
     expect(tileAcceptsVideoReturn(TILE, STREAM)).toBe(false);

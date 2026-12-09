@@ -306,9 +306,9 @@ function returnKey(tileKey: string, url: string) {
 interface VideoReturn {
   player: VideoPlayer;
   key: string;
-  /** The tile has taken it. */
+  /** The tile has it: took it, or lent it and never let go of it. */
   claimed: boolean;
-  /** The tile's own view has drawn it. */
+  /** The tile's own view has drawn it, or never stopped drawing it. */
   drawn: boolean;
   /** The reel that handed it back has gone. */
   reelGone: boolean;
@@ -371,6 +371,15 @@ function dropReturn(pending: VideoReturn) {
  * zoom): the player stops on the frame it is showing and its tile leaves it
  * there for `VIDEO_RETURN_STILL_MS`, the hand-back staying pending meanwhile,
  * so the tile's own decision to play waits for it.
+ *
+ * The tile that lent the player may never have let go of it: iOS's zoom keeps
+ * that tile drawing the player until the push has landed (`holdVideoLoan`),
+ * and a dismissal begun before then hands it back to a tile still holding it.
+ * That tile takes up no return — it has the player already — so the return is
+ * claimed and drawn from the start, and the loan is over. Left waiting for a
+ * claim that could never come, the return ended in a release under the tile
+ * still playing the clip, which threw at its next play() and took the Explore
+ * screen down (the owner's iPhone, 2026-12-09).
  */
 export function handBackVideoPlayer(player: VideoPlayer, tileKey: string, url: string, still = false): boolean {
   const loan = loans.get(player);
@@ -379,11 +388,13 @@ export function handBackVideoPlayer(player: VideoPlayer, tileKey: string, url: s
   silence(player);
   loan.stage = 'returning';
   handedBack.add(player);
+  const tileStillHolds = loan.lenderMounted;
+  if (tileStillHolds) loans.delete(player);
   const pending: VideoReturn = {
     player,
     key: returnKey(tileKey, url),
-    claimed: false,
-    drawn: false,
+    claimed: tileStillHolds,
+    drawn: tileStillHolds,
     reelGone: false,
     drawnListeners: new Set(),
     // No clock runs while the reel is up: a dismissal begun with a gesture hands
