@@ -157,7 +157,9 @@ describe('the rail in columns', () => {
     expect(columns).toHaveLength(2);
     expect(labelsIn(columns[0])).toEqual(['Save, 3 saves', 'Comment', 'Share']);
     expect(labelsIn(columns[1])).toEqual(['Details', 'Remix', 'More options']);
-    for (const column of columns) expect(styleOf(column)).toMatchObject({ alignItems: 'center', gap: 4 });
+    // At the rail's full gap since 2026-12-09: Details lost its disc and 8pt of
+    // height with it, and the two columns no longer need closing up to fit.
+    for (const column of columns) expect(styleOf(column)).toMatchObject({ alignItems: 'center', gap: 12 });
   });
 
   it('puts the first column at the frame\'s edge, the others inward, inside a wide picture', () => {

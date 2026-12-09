@@ -19,12 +19,23 @@ const variants = [
   ['share', 'Share', 28, '#ffffff', 'none', true],
   ['share-2', 'Share2', 28, '#ffffff', 'none', true],
   ['ellipsis', 'Ellipsis', 28, '#ffffff', 'none', true],
-  ['file-text', 'FileText', 26, '#ffffff', 'none', false],
+  // Details and the owner's controls stand on the picture too since 2026-12-09
+  // (the dark disc behind them drew the eye off the post), so each carries the halo.
+  ['file-text', 'FileText', 28, '#ffffff', 'none', true],
+  ['globe', 'Globe', 28, '#ffffff', 'none', true],
+  ['wand-sparkles', 'WandSparkles', 28, '#67d6a7', 'none', true],
+  ['lock-keyhole', 'LockKeyhole', 28, '#f2b95e', 'none', true],
+  ['link-2', 'Link2', 28, '#f2b95e', 'none', true],
+  // On the coral disc, which is their ground: no halo.
   ['repeat-2', 'Repeat2', 26, '#050505', 'none', false],
   ['globe', 'Globe', 26, '#050505', 'none', false],
-  ['globe', 'Globe', 26, '#ffffff', 'none', false],
-  ['wand-sparkles', 'WandSparkles', 26, '#67d6a7', 'none', false],
-  ['lock-keyhole', 'LockKeyhole', 26, '#f2b95e', 'none', false],
+  ['lock', 'Lock', 26, '#050505', 'none', false],
+  // Back (each platform's shape) and the sound control, where they stand on the
+  // top shade with no surface of their own (`components/viewer-top-control.tsx`).
+  ['chevron-left', 'ChevronLeft', 24, '#ffffff', 'none', true],
+  ['arrow-left', 'ArrowLeft', 24, '#ffffff', 'none', true],
+  ['volume-2', 'Volume2', 24, '#ffffff', 'none', true],
+  ['volume-x', 'VolumeX', 24, '#ffffff', 'none', true],
 ];
 const lines = [];
 for (const [file, name, size, color, fill, shadow] of variants) {

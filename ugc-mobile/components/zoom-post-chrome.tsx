@@ -21,6 +21,7 @@ import { creatorFollowStateQueryKey, prefetchCreatorFollowState } from '@/lib/us
 import { creatorProfileGridQueryOptions } from '@/lib/use-creator-reel-source';
 import { useViewerAudioMuted } from '@/lib/viewer-audio';
 import { viewerTopControlTop, VIEWER_TOP_CONTROL_SIZE } from '@/lib/viewer-chrome';
+import { viewerTopControlsHaveSurface } from '@/lib/viewer-top-control-surface';
 
 const ignore = () => {};
 
@@ -155,7 +156,11 @@ export function ZoomPostChrome({ post, controls = true }: {
   );
 }
 
-/** The reel's round top control, as `app/viewer.tsx` places it. */
+/**
+ * The reel's top control, as `app/viewer.tsx` places it and as
+ * `ViewerTopControl` draws it: on a dark disc where the reel's own stands on
+ * glass, a bare glyph everywhere else (`lib/viewer-top-control-surface.ts`).
+ */
 function topControlStyle(topInset: number) {
   return {
     position: 'absolute' as const,
@@ -165,6 +170,6 @@ function topControlStyle(topInset: number) {
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
     borderRadius: VIEWER_TOP_CONTROL_SIZE / 2,
-    backgroundColor: 'rgba(0,0,0,0.3)',
+    ...(viewerTopControlsHaveSurface() ? { backgroundColor: 'rgba(0,0,0,0.3)' } : null),
   };
 }
