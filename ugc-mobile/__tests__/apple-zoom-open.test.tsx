@@ -57,6 +57,7 @@ import {
   isVideoPlayerHandedBack,
   isVideoPlayerOnLoan,
   isVideoReturnPending,
+  lenderUnmounting,
   resetVideoPlayerLoans,
 } from '../lib/video-player-loans';
 
@@ -208,6 +209,10 @@ describe('a tile opening under the native zoom', () => {
       renderer.create(<Reel onExit={() => {}} playerFor={() => player} report={(value) => { stage = value; }} />);
     });
     renderer.act(() => { fire('transitionEnd', { data: { closing: false } }); });
+    // Landed: the tile's own layer goes with its screen's focus and lets the
+    // lent player go (components/feed-video-preview.tsx). One still holding it
+    // has it back from the start (__tests__/video-player-loans.test.ts).
+    expect(lenderUnmounting(player)).toBe(true);
     const stopAccepting = acceptVideoReturn(tileKey, STREAM);
 
     // The edge swipe, a drag or a pinch: the reel is still the focused route.
