@@ -157,7 +157,7 @@ describe('Android large-screen activity', () => {
   });
 
   it(`is in every store build from ${FIRST_STORE_VERSION}`, () => {
-    // app.json says 0.1.11 since the plan's Track D bump, so this holds now: a
+    // app.json has been at 0.1.11 or later since the plan's Track D bump, so this holds now: a
     // build without the lock and `density` is a decision to take back, not an
     // accident of a merge that kept main's app.json.
     if (versionAtLeast(app.version, FIRST_STORE_VERSION)) {
