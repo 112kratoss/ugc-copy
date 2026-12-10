@@ -213,3 +213,51 @@ describe('home shelf ring: which copy of a card assistive technology reads', () 
     }
   });
 });
+
+describe('home shelf ring: a wide window, where the gutter holds the row in (`keepsToColumn`)', () => {
+  // Home's 430pt column less its two 18pt gutters: cards of 166, a step of
+  // 178, and no padding inside the row, which starts on the title's edge.
+  const WIDE = { viewportWidth: 394, cardWidth: 166, gap: 12, leading: 0 };
+  const WIDE_STEP = WIDE.cardWidth + WIDE.gap;
+  /** 8 × 166 + 7 × 12 = 1412 wide, in a 394pt view. */
+  const WIDE_END = CARDS * WIDE.cardWidth + (CARDS - 1) * WIDE.gap - WIDE.viewportWidth;
+  const wideTurnAt = (scrollX: number) => homeShelfRingTurn({ ...WIDE, cardCount: CARDS, scrollX });
+
+  it('turns past the middle of its track, as a phone\'s row does', () => {
+    expect(WIDE_END).toBe(1018);
+    for (const stop of [0, 1, 2, 3]) expect(wideTurnAt(stop * WIDE_STEP)).toEqual({ cards: 0, scrollX: stop * WIDE_STEP });
+    expect(wideTurnAt(4 * WIDE_STEP)).toEqual({ cards: 1, scrollX: 3 * WIDE_STEP });
+    expect(wideTurnAt(5 * WIDE_STEP)).toEqual({ cards: 2, scrollX: 3 * WIDE_STEP });
+  });
+
+  it("never turns a card still partly on screen, counted from the row's own edge", () => {
+    for (let scrollX = 0; scrollX <= WIDE_END; scrollX += 1) {
+      const turn = wideTurnAt(scrollX);
+      for (let index = 0; index < turn.cards; index++) {
+        const rightEdge = index * WIDE_STEP + WIDE.cardWidth;
+        expect(rightEdge, `card ${index} at ${scrollX}`).toBeLessThanOrEqual(scrollX - 1);
+      }
+      if (turn.cards > 0) expect(turn.scrollX).toBeGreaterThanOrEqual(WIDE_STEP);
+    }
+  });
+
+  it('reads every card of the lineup once, and every card mostly on screen, at every rest of the cycle', () => {
+    let turns = 0;
+    let scrollX = 0;
+    for (let i = 0; i < SLOTS * 6; i++) {
+      const cards = ring(turns);
+      const flags = homeShelfRingReadable({ ...WIDE, cards, scrollX });
+      for (let slot = 0; slot < SLOTS; slot++) {
+        expect(cards.filter((card, index) => card.slot === slot && flags[index])).toHaveLength(1);
+      }
+      cards.forEach((_, index) => {
+        const left = index * WIDE_STEP - scrollX;
+        const shown = Math.min(left + WIDE.cardWidth, WIDE.viewportWidth) - Math.max(left, 0);
+        if (shown >= WIDE.cardWidth / 2) expect(flags[index], `card ${index} at ${scrollX}`).toBe(true);
+      });
+      const turn = wideTurnAt(nextShelfScrollX({ scrollX, step: WIDE_STEP }));
+      turns += turn.cards;
+      scrollX = turn.scrollX;
+    }
+  });
+});

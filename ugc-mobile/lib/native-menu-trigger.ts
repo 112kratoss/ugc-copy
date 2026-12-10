@@ -13,12 +13,15 @@ import type { ViewProps } from 'react-native';
  * because with the Expo SDK of that time the closing tap also reached React
  * Native and pressed whatever was under the finger (iPhone 17 Pro simulator,
  * 2026-09-27 and 2026-11-05). With SDK 58 (since 2026-12-05) UIKit keeps that
- * tap on the iPhone 17 Pro simulator (iOS 26.4), the iPad Air (iPadOS 26.4)
- * and the iPhone Duo (iOS 27.2, open and folded), and nothing tells the app
- * that a menu has closed, so the shield stayed up and swallowed the next tap
- * instead: the reel's Back beside Details, or the card tapped next, did
- * nothing the first time (logged at the root on the simulators, 2026-12-11).
- * The shield was removed then. Before adding anything like it back, log
+ * tap, and nothing tells the app that a menu has closed, so the shield stayed
+ * up and swallowed the next tap instead. On the iPhone 17 Pro simulator
+ * (iOS 26.4) a log at the root view showed the menu raising the shield and the
+ * closing tap never arriving; a card tapped next needed two taps (2026-12-11).
+ * On the iPhone Duo (iOS 27.2) and the iPad Air (iPadOS 26.4) the reel's Back
+ * beside Details did nothing the first time after the panel's menu (C7,
+ * 2026-12-05): no log there, but a closing tap that reached the root view would
+ * have been claimed and brought the shield down, so they kept it too. The
+ * shield was removed on 2026-12-11. Before adding anything like it back, log
  * whether the closing tap reaches the root view on the binary in question.
  */
 export const nativeMenuTriggerTouchProps: Pick<ViewProps, 'onStartShouldSetResponder' | 'onResponderTerminationRequest'> = {
