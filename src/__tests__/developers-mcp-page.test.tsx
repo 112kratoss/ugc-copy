@@ -12,6 +12,7 @@ import {
   MCP_PLUGIN_INSTALL_COMMAND,
   MCP_PLUGIN_MARKETPLACE_ADD_COMMAND,
   MCP_PLUGIN_REPOSITORY,
+  MCP_PLUGIN_SERVER_LABEL,
   MCP_SERVER_URL,
   PENDING_CLIENT_ID_PREFIX,
   type McpClientIds,
@@ -176,12 +177,22 @@ describe('/developers/mcp', () => {
     expect(within(pluginSteps).getAllByRole('listitem')).toHaveLength(3);
     expect(within(pluginSteps).getAllByRole('region').map((code) => code.getAttribute('aria-label')))
       .toEqual(['the marketplace command', 'the plugin install command']);
-    expect(within(pluginSteps).getByText(/choose/).textContent).toMatch(/run \/mcp, pick the magicbooklet server and choose Authenticate\./);
+    expect(within(pluginSteps).getAllByText(/^\d$/).map((number) => number.textContent)).toEqual(['1', '2', '3']);
+    // /mcp lists the plugin's server under the plugin's name, so the step gives that label whole.
+    expect(MCP_PLUGIN_SERVER_LABEL).toBe('plugin:magicbooklet:magicbooklet');
+    expect(within(pluginSteps).getByText(/Open a new Claude Code session/).textContent)
+      .toMatch(/run \/mcp, pick plugin:magicbooklet:magicbooklet and\s+choose Authenticate\./);
     // The server alone is the other way in, under its own heading, with the same client.
     expect(within(claudeCode).getByRole('heading', { level: 4, name: 'Or add the server alone' })).toBeInTheDocument();
     // User scope: the server is there in every project, not only the folder the command ran in.
     expect(within(serverAlone).getByText(CLAUDE_CODE_COMMAND)).toBeInTheDocument();
-    expect(within(claudeCode).getByText(/Use the plugin or the command, not both/)).toBeInTheDocument();
+    // One step is not numbered.
+    expect(within(serverAlone).queryByText(/^\d$/)).toBeNull();
+    const alone = within(claudeCode).getByText(/One command adds the server without the skills/).textContent ?? '';
+    expect(alone).toMatch(/Sign in with \/mcp the same way, where it is listed as\s+magicbooklet\./);
+    // With both installed Claude Code keeps one server, so the page claims no second sign-in: it says the command is not needed.
+    expect(alone).toMatch(/Skip this if you installed the plugin, which already carries the server\./);
+    expect(within(claudeCode).queryByText(/not both|sign in again/)).toBeNull();
 
     for (const name of ['ChatGPT', 'Codex', 'Cursor']) {
       const waiting = block(name);
@@ -226,8 +237,11 @@ describe('/developers/mcp', () => {
     // Cursor has no plugin, so the skills are an addition to its steps, never another server.
     expect(within(cursor).getByRole('heading', { level: 4, name: 'Add the skills' })).toBeInTheDocument();
     expect(within(cursor).getByText(MCP_CURSOR_SKILLS_ADD_COMMAND)).toBeInTheDocument();
-    expect(MCP_CURSOR_SKILLS_ADD_COMMAND).toBe(`npx skills add ${MCP_PLUGIN_REPOSITORY} -a cursor`);
-    expect(within(cursor).getByText(/work with the server you added above/)).toBeInTheDocument();
+    // -y adds all five: a subset would leave one skill's hand-over to another with nothing to follow.
+    expect(MCP_CURSOR_SKILLS_ADD_COMMAND).toBe(`npx skills add ${MCP_PLUGIN_REPOSITORY} -a cursor -y`);
+    expect(within(cursor).getByText(/They use the server you added above\./)).toBeInTheDocument();
+    const skillsStep = within(cursor).getByText(/Run this in a project/).textContent ?? '';
+    expect(skillsStep).toMatch(/copies all five into that project’s \.agents\/skills folder,\s+where Cursor reads them; add -g to the command to have them in every project\./);
     expect(within(cursor).queryByText(/not both/)).toBeNull();
   });
 

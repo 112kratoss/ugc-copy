@@ -28,6 +28,7 @@ import {
   MCP_DEVELOPERS_PAGE_PATH,
   MCP_PLUGIN_INSTALL_COMMAND,
   MCP_PLUGIN_MARKETPLACE_ADD_COMMAND,
+  MCP_PLUGIN_SERVER_LABEL,
   MCP_PROTECTED_RESOURCE_METADATA_URL,
   MCP_SERVER_KEY,
   MCP_SERVER_URL,
@@ -138,7 +139,9 @@ const FAQS = [
 ];
 
 export function Code({ children }: { children: ReactNode }) {
-  return <Text as="code" variant="code" className="text-[var(--ui-text-primary)]">{children}</Text>;
+  // A value with no space in it (`plugin:magicbooklet:magicbooklet`) wraps inside a sentence
+  // rather than widen the page: at 320px it stood 19px past the screen.
+  return <Text as="code" variant="code" className="text-[var(--ui-text-primary)] [overflow-wrap:anywhere]">{children}</Text>;
 }
 
 export type SetupStep = { text: ReactNode; code?: { value: string; label: string } };
@@ -202,16 +205,23 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
         {
           text: (
             <>
-              In Claude Code, run <Code>/mcp</Code>, pick the <Code>{MCP_SERVER_KEY}</Code> server and choose{' '}
-              <strong>Authenticate</strong>. Your browser opens on Magic Booklet; once you allow it, Claude Code shows the
-              server as connected.
+              Open a new Claude Code session, run <Code>/mcp</Code>, pick <Code>{MCP_PLUGIN_SERVER_LABEL}</Code> and
+              choose <strong>Authenticate</strong>. Your browser opens on Magic Booklet; once you allow it, Claude Code
+              shows the server as connected.
             </>
           ),
         },
       ],
       more: {
         title: 'Or add the server alone',
-        text: 'One command adds the server without the skills. It is added for your user, so every project you open in Claude Code has it. Sign in with /mcp as above. Use the plugin or the command, not both: each would add its own magicbooklet server and ask you to sign in again.',
+        // With both, Claude Code 2.1.302 lists the one server, the command's: the plugin's copy of the same URL is dropped.
+        text: (
+          <>
+            One command adds the server without the skills. It is added for your user, so every project you open in
+            Claude Code has it. Sign in with <Code>/mcp</Code> the same way, where it is listed as{' '}
+            <Code>{MCP_SERVER_KEY}</Code>. Skip this if you installed the plugin, which already carries the server.
+          </>
+        ),
         steps: [
           {
             text: 'Add the server from any terminal:',
@@ -299,10 +309,15 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
       // Cursor has no plugin of ours, so the skills come by themselves and the server stays the one above.
       more: {
         title: 'Add the skills',
-        text: 'The five skills the Claude Code and Codex plugins carry also install on their own in Cursor, and work with the server you added above.',
+        text: 'The five skills the Claude Code and Codex plugins carry can be added to Cursor on their own. They use the server you added above.',
         steps: [
           {
-            text: 'Run this in a project. It lists the five skills for you to pick.',
+            text: (
+              <>
+                Run this in a project. It copies all five into that project’s <Code>.agents/skills</Code> folder,
+                where Cursor reads them; add <Code>-g</Code> to the command to have them in every project.
+              </>
+            ),
             code: { value: MCP_CURSOR_SKILLS_ADD_COMMAND, label: 'the Cursor skills command' },
           },
         ],
@@ -329,16 +344,21 @@ export function HighlightGrid({ items }: { items: Highlight[] }) {
 }
 
 export function StepList({ steps }: { steps: SetupStep[] }) {
+  // A step that stands alone is not counted: a lone "1" promises a "2".
+  const numbered = steps.length > 1;
+
   return (
     <ol className="space-y-5">
       {steps.map((step, index) => (
         <li key={index} className="flex gap-4">
-          <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ui-surface-3)]"
-            aria-hidden
-          >
-            <Text as="span" variant="label" className="text-[var(--ui-text-primary)]">{index + 1}</Text>
-          </span>
+          {numbered ? (
+            <span
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ui-surface-3)]"
+              aria-hidden
+            >
+              <Text as="span" variant="label" className="text-[var(--ui-text-primary)]">{index + 1}</Text>
+            </span>
+          ) : null}
           <div className="min-w-0 flex-1 space-y-3 pt-1">
             <Text variant="body">{step.text}</Text>
             {step.code ? <CopyableCode code={step.code.value} label={step.code.label} /> : null}

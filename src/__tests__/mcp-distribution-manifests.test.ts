@@ -446,17 +446,13 @@ describe('the Codex plugin', () => {
     }
   });
 
-  it('gives Cursor the same skills by themselves, from the published repository', () => {
-    // The `skills` CLI reads the repository the marketplaces are installed from, so the command
-    // names that one, and the skills it copies must stand without a plugin: the line above sends
-    // a client that is neither Claude Code nor Codex to the setup page for its server.
-    expect(MCP_CURSOR_SKILLS_ADD_COMMAND).toBe(`npx skills add ${MCP_PLUGIN_REPOSITORY} -a cursor`);
-    for (const skill of readdirSync(path.join(PLUGIN_ROOT, 'skills'))) {
-      // What the CLI lists a skill by, and shows a person to pick from.
-      const { fields } = readSkill(path.join(PLUGIN_ROOT, 'skills', skill, 'SKILL.md'));
-      expect(fields.name, skill).toBe(skill);
-      expect(fields.description?.length ?? 0, skill).toBeGreaterThan(0);
-    }
+  it('gives Cursor the skills from the repository the marketplaces are installed from, all five at once', () => {
+    // The `skills` CLI reads the published repository, so the command names that one. What Cursor
+    // asks of a skill (a name equal to its folder, a description) is held above for every skill.
+    expect(MCP_CURSOR_SKILLS_ADD_COMMAND).toBe(`npx skills add ${MCP_PLUGIN_REPOSITORY} -a cursor -y`);
+    // All five, never a picked subset: create-ugc-ad ends by following publish-creation.
+    const { body } = readSkill(path.join(PLUGIN_ROOT, 'skills', 'create-ugc-ad', 'SKILL.md'));
+    expect(body).toContain('follow the publish-creation skill');
   });
 });
 
