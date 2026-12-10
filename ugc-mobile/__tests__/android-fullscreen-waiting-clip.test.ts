@@ -20,6 +20,8 @@ const androidBuildsWithThePatch: string[] = [
   'bc8a8f2ad5963709ab0bd288d5d623ab7598fdc2',
   // 0.1.11 (83 alpha only, 84): cut from 9b8ce228e and d2b060da4 with the patch in patches/, 84 production 2026-12-06.
   'd31fc32219e5cb5c618c62361f3127d09d4bba0d',
+  // 0.2.0 (85): cut from 61fb9f8e7 with the patch in patches/, production 2026-12-10.
+  'cab12f41b5f156de74983c9c2693e355d13e0578',
 ];
 
 /**
