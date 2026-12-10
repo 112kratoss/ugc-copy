@@ -1530,8 +1530,8 @@ export function HomeDashboard() {
             {/* Not flattened on Android: measureInWindow needs a real view.
                 Held to the column on a wide window, as the web's shelf keeps
                 to its column's margins from 40rem: the row is a phone's row,
-                its cards scrolling within the column rather than out to the
-                window's edges. */}
+                its cards scrolling within the column's content edges rather
+                than out to the window's (`keepsToColumn`). */}
             <View ref={shelfRef} collapsable={false} onLayout={measureShelf} style={{ marginLeft: place.left, marginRight: place.right }}>
               <HomeShelf
                 items={shelfItems}
@@ -1540,6 +1540,7 @@ export function HomeDashboard() {
                 signsInFirst={!user}
                 horizontalPadding={horizontalPadding}
                 contentWidth={contentWidth}
+                keepsToColumn={windowClass !== 'compact'}
                 // Once the rail's running rows say this, the shelf keeps its subtitle.
                 activeRenders={railListsRuns ? 0 : activeGenerationCount}
                 pendingId={remixingItemId}
