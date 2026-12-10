@@ -17,9 +17,9 @@ import { MCP_POSTS_ROUTE_PATH, MCP_ROUTE_PATH } from '@/lib/agent-token';
  * A client id is public (every authorize URL carries it), so it lives in code. Until the operator
  * registers a surface's client (`npm run ops:oauth-clients -- create ... --apply`, with the
  * redirect URIs below), its id is a `CLIENT_ID_PENDING_<SURFACE>` placeholder and the page shows
- * that surface as coming soon rather than a command that cannot sign in. ChatGPT's stays a
- * placeholder after its client was registered, until its callback id is known to be the same for
- * every account (`MCP_CLIENT_IDS`).
+ * that surface as coming soon rather than a command that cannot sign in. Every surface has its
+ * client since 2026-12-10, when ChatGPT's, registered on 2026-11-26, was listed
+ * (`MCP_CLIENT_IDS`).
  */
 
 export const MCP_SERVER_ORIGIN = 'https://magicbooklet.com';
@@ -94,6 +94,19 @@ export const CODEX_CALLBACK_PORT = 8977;
  */
 export const CODEX_CALLBACK_ID = 'PPpoTd8EYBlz';
 
+/**
+ * The callback ID in ChatGPT's redirect URI for this server, which it sends because the
+ * authorization server returns no RFC 9207 `iss`. It is made from the server's origin alone (the
+ * first 9 bytes of the SHAKE-256 of `https://magicbooklet.com`, base64url with no padding), so by
+ * that rule every ChatGPT account sends the same redirect URI, for the full server and the posting
+ * one alike. OpenAI's pages do not give the rule: it is the reading of "Python connector callback
+ * IDs use SHAKE-256 over the origin" (openai/codex, `codex-rs/rmcp-client/src/oauth_callback.rs`)
+ * that reproduces the id the Add custom MCP server form shows. It is derived from one account's
+ * form: a second account's sign-in has not been watched (runbook, "Registered clients").
+ * `mcp-client-directory.test.ts` recomputes it from `MCP_SERVER_URL`.
+ */
+export const CHATGPT_CALLBACK_ID = 'R0qoU77QhExz';
+
 export const PENDING_CLIENT_ID_PREFIX = 'CLIENT_ID_PENDING_';
 
 export type McpClientSurface = 'claude' | 'claudeCode' | 'chatgpt' | 'codex' | 'cursor';
@@ -102,14 +115,14 @@ export type McpClientIds = Readonly<Record<McpClientSurface, string>>;
 
 /**
  * Each surface's production OAuth client id: a placeholder until its client is registered.
- * Registered 2026-11-09 (runbook, "Registered clients"). ChatGPT's client exists since 2026-11-26
- * (`9ac8b21e-…`, for the owner's own plugin) but stays a placeholder here: its redirect carries a
- * callback id that may differ per ChatGPT account, so the setup page keeps it "coming soon".
+ * Registered 2026-11-09 (runbook, "Registered clients"); ChatGPT's on 2026-11-26, and listed here
+ * since 2026-12-10, once its redirect was found to be made from the site's origin alone, with no
+ * account in it (`CHATGPT_CALLBACK_ID`; derived, one account seen).
  */
 export const MCP_CLIENT_IDS: McpClientIds = {
   claude: 'cf5743f9-c83c-4f6c-9afb-0803d5aee698',
   claudeCode: '0b968a27-4f37-4972-8d7a-f3c67b365a33',
-  chatgpt: 'CLIENT_ID_PENDING_CHATGPT',
+  chatgpt: '9ac8b21e-ac4c-4670-9227-1c0b84b2413c',
   codex: '6508034a-cdb9-4f23-9263-7bf332096acb',
   cursor: 'cd3b041d-a942-4917-b37f-735744ca4026',
 };
@@ -145,15 +158,16 @@ export function isPostingOnlyClientId(clientId: string | null | undefined): bool
 
 /**
  * The exact redirect URIs each client sends, which its OAuth client must be registered with
- * (the authorization server matches them exactly). ChatGPT's is `https://chatgpt.com/connector/oauth/{callback_id}`,
- * shown in the Add custom MCP server form before it is saved, with an id that may differ per
- * ChatGPT account, so it has no entry here: register what that form shows (runbook,
- * "Registered clients").
+ * (the authorization server matches them exactly). ChatGPT's is
+ * `https://chatgpt.com/connector/oauth/{callback_id}`, which the Add custom MCP server form shows
+ * before it is saved. If the authorization server ever returns `iss` and advertises it, ChatGPT
+ * sends `https://chatgpt.com/connector_platform_oauth_redirect` in its place and Codex drops its
+ * callback ID: register both before that goes live (runbook, "Registered clients").
  */
 export const MCP_CLIENT_REDIRECT_URIS: Readonly<Record<McpClientSurface, readonly string[]>> = {
   claude: ['https://claude.ai/api/mcp/auth_callback'],
   claudeCode: [`http://localhost:${CLAUDE_CODE_CALLBACK_PORT}/callback`],
-  chatgpt: [],
+  chatgpt: [`https://chatgpt.com/connector/oauth/${CHATGPT_CALLBACK_ID}`],
   // The first is the one Codex sends; production also carries the `localhost` form as a spare.
   codex: [
     `http://127.0.0.1:${CODEX_CALLBACK_PORT}/callback/${CODEX_CALLBACK_ID}`,

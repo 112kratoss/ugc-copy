@@ -37,10 +37,16 @@ checked with `list_models`. Its callback id did not change, so the id does not d
 authorization server. Whether another account gets the same id is still not known (runbook,
 "Registered clients").
 
+Update, 2026-12-10: it does. The id is a hash of the site's origin alone (the first 9 bytes of
+the SHAKE-256 of `https://magicbooklet.com`, base64url), recomputed to the registered
+`R0qoU77QhExz`, so every ChatGPT account sends the registered redirect. ChatGPT's client id is
+in `MCP_CLIENT_IDS` and the setup page shows its steps. A second account's sign-in has not
+been watched yet (runbook, "Registered clients").
+
 Still open:
-- before the setup page can offer ChatGPT, one of three (runbook, "Registered clients"): a
-  second ChatGPT account showing the same callback id, which is the one to try first; a listing
-  in ChatGPT's directory; or RFC 9207 support on the app's authorization server, untested here;
+- a second ChatGPT account watched adding the server and reaching the consent page: the setup
+  page offers ChatGPT since 2026-12-10 on the origin rule, read off one account's form (runbook,
+  "Registered clients");
 - the two directory submissions, held by the owner since 2026-11-11;
 - one real Codex sign-in;
 - retention for `agent_tool_calls`;
@@ -548,7 +554,7 @@ resource holds, listing posts that have no creation (`list_creations` lists crea
 |---|---|---|
 | Claude.ai, Claude Desktop | Customize → Connectors → Add custom connector → URL `https://magicbooklet.com/api/mcp`, client id under Advanced settings, no secret | public, redirect `https://claude.ai/api/mcp/auth_callback` |
 | Claude Code | `claude mcp add --transport http --scope user --client-id <id> --callback-port 8976 magicbooklet https://magicbooklet.com/api/mcp`, then `/mcp`; or the plugin, not both | public, redirect `http://localhost:8976/callback` |
-| ChatGPT | Plugins → Add → Add custom MCP server with the URL and, under Advanced OAuth settings, the client id, no secret and token method `none` | public (no secret), redirect `https://chatgpt.com/connector/oauth/{callback_id}` as ChatGPT's form shows it (the owner's account: `R0qoU77QhExz`, unchanged when the authorization server moved, so not per authorization server; whether another account gets the same id is not known) |
+| ChatGPT | Plugins → Add → Add custom MCP server with the URL and, under Advanced OAuth settings, the client id, no secret and token method `none` | public (no secret), redirect `https://chatgpt.com/connector/oauth/{callback_id}` as ChatGPT's form shows it (`R0qoU77QhExz`, a hash of the site's origin alone, so by that rule the same for every account; read off the owner's account, a second account's sign-in not yet watched) |
 | Codex | `codex mcp add magicbooklet --url https://magicbooklet.com/api/mcp --oauth-client-id <id>`, `callback_port = 8977` in `config.toml`, then `codex mcp login magicbooklet` | public, redirect `http://127.0.0.1:8977/callback/PPpoTd8EYBlz` (and its `localhost` spare) |
 | Cursor | `auth.CLIENT_ID` on the server's entry in `.cursor/mcp.json` | public, redirects `http://localhost:8787/callback` and `https://www.cursor.com/agents/mcp/oauth/callback` |
 
