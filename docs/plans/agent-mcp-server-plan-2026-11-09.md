@@ -37,6 +37,12 @@ checked with `list_models`. Its callback id did not change, so the id does not d
 authorization server. Whether another account gets the same id is still not known (runbook,
 "Registered clients").
 
+Update, 2026-12-10: it does. The id is a hash of the site's origin alone (the first 9 bytes of
+the SHAKE-256 of `https://magicbooklet.com`, base64url), recomputed to the registered
+`R0qoU77QhExz`, so every ChatGPT account sends the registered redirect. ChatGPT's client id is
+in `MCP_CLIENT_IDS` and the setup page shows its steps. A second account's sign-in has not
+been watched yet (runbook, "Registered clients").
+
 Still open:
 - before the setup page can offer ChatGPT, one of three (runbook, "Registered clients"): a
   second ChatGPT account showing the same callback id, which is the one to try first; a listing

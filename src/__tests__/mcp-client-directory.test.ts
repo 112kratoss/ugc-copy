@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
 import {
+  CHATGPT_CALLBACK_ID,
   CLAUDE_CODE_CALLBACK_PORT,
   CODEX_CALLBACK_ID,
   CODEX_CALLBACK_PORT,
@@ -39,6 +40,16 @@ function codexCallbackId(serverUrl: string): string {
   const url = new URL(serverUrl);
   url.hash = '';
   return createHash('sha256').update(url.href).digest().subarray(0, 9).toString('base64url');
+}
+
+/**
+ * ChatGPT's callback ID for an MCP server: SHAKE-256 of the server's origin (no trailing slash),
+ * its first 9 bytes, base64url with no padding. OpenAI's pages do not give the rule. The comment on
+ * `callback_id_from_server_url` in openai/codex says "Python connector callback IDs use SHAKE-256
+ * over the origin", and this is the reading of it that reproduces the id ChatGPT's form shows.
+ */
+function chatgptCallbackId(serverUrl: string): string {
+  return createHash('shake256', { outputLength: 9 }).update(new URL(serverUrl).origin).digest('base64url');
 }
 
 describe('the MCP client directory', () => {
@@ -83,11 +94,33 @@ describe('the MCP client directory', () => {
     for (const id of Object.values(MCP_CLIENT_IDS)) expect(id.trim()).not.toBe('');
   });
 
+  it('holds every surface’s registered client, ChatGPT’s included', () => {
+    expect(MCP_CLIENT_IDS.chatgpt).toBe('9ac8b21e-ac4c-4670-9227-1c0b84b2413c');
+    for (const [surface, id] of Object.entries(MCP_CLIENT_IDS)) {
+      expect(isPendingClientId(id), surface).toBe(false);
+      expect(id, surface).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+      // A surface with a client has the redirect that client is registered with.
+      expect(MCP_CLIENT_REDIRECT_URIS[surface as keyof typeof MCP_CLIENT_REDIRECT_URIS].length, surface).toBeGreaterThan(0);
+    }
+    expect(new Set(Object.values(MCP_CLIENT_IDS)).size).toBe(Object.keys(MCP_CLIENT_IDS).length);
+  });
+
   it('derives the Codex callback ID the way Codex does, from the server URL alone', () => {
     // Codex's own test vector first, so the derivation is Codex's and not a guess.
     expect(codexCallbackId('https://mcp.example.com/mcp?tenant=one')).toBe('XuuuHAzzHOni');
     expect(codexCallbackId('https://mcp.example.com/mcp?tenant=one#unused')).toBe('XuuuHAzzHOni');
     expect(CODEX_CALLBACK_ID).toBe(codexCallbackId(MCP_SERVER_URL));
+  });
+
+  it('derives the ChatGPT callback ID from the origin alone, so every account sends the same one', () => {
+    // What the Add custom MCP server form showed on 2026-11-26 and 2026-11-27, for both servers.
+    expect(chatgptCallbackId('https://magicbooklet.com/api/mcp')).toBe('R0qoU77QhExz');
+    expect(CHATGPT_CALLBACK_ID).toBe(chatgptCallbackId(MCP_SERVER_URL));
+    // The path plays no part: the posting server's form showed the same id.
+    expect(chatgptCallbackId(MCP_POSTS_SERVER_URL)).toBe(CHATGPT_CALLBACK_ID);
+    // The origin does, so a preview or local host would not be this client's redirect.
+    expect(chatgptCallbackId('https://www.magicbooklet.com/api/mcp')).not.toBe(CHATGPT_CALLBACK_ID);
+    expect(chatgptCallbackId('http://localhost:3000/api/mcp')).not.toBe(CHATGPT_CALLBACK_ID);
   });
 
   it('registers the redirect URIs each client sends, ports and paths exact', () => {
@@ -103,8 +136,10 @@ describe('the MCP client directory', () => {
       'http://localhost:8787/callback',
       'https://www.cursor.com/agents/mcp/oauth/callback',
     ]);
-    // ChatGPT's callback id may differ per account: register what its form shows (runbook, "Registered clients").
-    expect(MCP_CLIENT_REDIRECT_URIS.chatgpt).toEqual([]);
+    // No `iss` from the server, so ChatGPT sends its callback-ID redirect, the same for every account.
+    expect(MCP_CLIENT_REDIRECT_URIS.chatgpt).toEqual([
+      `https://chatgpt.com/connector/oauth/${chatgptCallbackId(MCP_SERVER_URL)}`,
+    ]);
   });
 
   it('builds each client’s setup from the same URL, name and ports', () => {
