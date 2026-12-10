@@ -1107,8 +1107,10 @@ section 9) has the sources.
   URL, and the client id under Advanced settings (a two-step dialog calls it "Use your own OAuth
   client"), secret blank. A connector added on claude.ai also appears in Claude Desktop and the
   mobile apps. The redirect is `https://claude.ai/api/mcp/auth_callback`.
-- **Claude Code**: `claude mcp add --transport http --scope user --client-id <id> --callback-port 8976 magicbooklet https://magicbooklet.com/api/mcp`,
-  then `/mcp` → Authenticate (or the plugin, below; one or the other, not both). `--scope user`
+- **Claude Code**: the plugin (below), which the setup page gives first since 2026-12-10, or
+  `claude mcp add --transport http --scope user --client-id <id> --callback-port 8976 magicbooklet https://magicbooklet.com/api/mcp`
+  for the server alone; then `/mcp` → Authenticate. One is enough: with both, Claude Code keeps
+  the command's server alone ("The setup page", below). `--scope user`
   matters: the default scope, `local`, ties the server to the folder the command ran in, so it
   would be missing from every other project. The redirect is `http://localhost:8976/callback`;
   the port must be free while the person signs in.
@@ -1159,6 +1161,38 @@ sign-in), and one block per client with a copy button on each command. It is pub
 indexable (`createMetadata`, in the sitemap), drawn with `globals.css` alone, and static. The
 protected-resource metadata names it as `resource_documentation`. `developers-mcp-page.test.tsx`
 draws both states of every block.
+
+A block may carry a second part under its steps (`more`). Claude Code's steps are the plugin
+(marketplace, install, `/mcp`), since it is the one install that brings the skills, and its
+second part is the server alone by `claude mcp add` (owner, 2026-12-10, after a look at how
+Pika, Higgsfield, HeyGen and Krea ship theirs). Codex's steps are the server and its second
+part the plugin. A part of one step carries no number.
+
+Measured on Claude Code 2.1.302 in a scratch home (2026-12-11), which the Claude Code block's
+words follow:
+
+- After the plugin's install, `claude mcp list` names the server `plugin:magicbooklet:magicbooklet`
+  (`MCP_PLUGIN_SERVER_LABEL`), so step 3 gives that label, not the bare key.
+- With the plugin installed and `claude mcp add` run as well, in either order, the list holds one
+  server, the command's `magicbooklet`: the plugin's copy of the same URL is dropped. Step 3 says
+  so for a person who had added the server by command before the plugin. So the page no longer
+  says that each adds a server and a second sign-in, which it said until this change; it says to
+  skip the command after the plugin. Not measured: whether the skills' pre-approved reads, named
+  for the plugin's server, still apply to the command's. Codex's block keeps its "not both"
+  sentence, which was not measured.
+
+Cursor has no plugin, so its second part adds the skills by themselves:
+`npx skills add 112kratoss/magicbooklet-claude-plugin -a cursor -y` (`MCP_CURSOR_SKILLS_ADD_COMMAND`),
+the `skills` CLI of npm reading `plugins/magicbooklet/skills/` from the public repository. `-y`
+adds all five with no picker, because `create-ugc-ad` ends by following `publish-creation` and a
+picked subset could leave that with nothing to follow. Run on 2026-12-11 with skills 1.10.1
+against plugin 1.2.0, in a plain terminal and a scratch home: five skills copied to the
+project's `.agents/skills/`, and with `-g` to `~/.agents/skills/`. Cursor's Agent Skills
+documentation lists both folders among those it loads skills from, and asks of a
+skill what `mcp-distribution-manifests.test.ts` already holds: a name equal to its folder and a
+description. It was not opened in Cursor itself, which is not installed on the dev Mac. The
+command adds no server and names nothing the published plugin lacks, so the page change needs
+no mirror push.
 
 ### The Claude Code plugin marketplace
 

@@ -24,9 +24,11 @@ import {
   CODEX_CALLBACK_PORT,
   MCP_CODEX_PLUGIN_INSTALL_COMMAND,
   MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND,
+  MCP_CURSOR_SKILLS_ADD_COMMAND,
   MCP_DEVELOPERS_PAGE_PATH,
   MCP_PLUGIN_INSTALL_COMMAND,
   MCP_PLUGIN_MARKETPLACE_ADD_COMMAND,
+  MCP_PLUGIN_SERVER_LABEL,
   MCP_PROTECTED_RESOURCE_METADATA_URL,
   MCP_SERVER_KEY,
   MCP_SERVER_URL,
@@ -137,7 +139,9 @@ const FAQS = [
 ];
 
 export function Code({ children }: { children: ReactNode }) {
-  return <Text as="code" variant="code" className="text-[var(--ui-text-primary)]">{children}</Text>;
+  // A value with no space in it (`plugin:magicbooklet:magicbooklet`) wraps inside a sentence
+  // rather than widen the page: at 320px it stood 19px past the screen.
+  return <Text as="code" variant="code" className="text-[var(--ui-text-primary)] [overflow-wrap:anywhere]">{children}</Text>;
 }
 
 export type SetupStep = { text: ReactNode; code?: { value: string; label: string } };
@@ -148,8 +152,11 @@ type ClientSetup = {
   anchor: string;
   name: string;
   steps: SetupStep[];
-  /** A second way in, under the steps: the plugin, in Claude Code and in Codex. */
-  alternative?: { title: string; text: ReactNode; steps: SetupStep[] };
+  /**
+   * A second block under the steps: another way in (the server alone in Claude Code, the plugin
+   * in Codex) or an addition to the steps (the skills in Cursor).
+   */
+  more?: { title: string; text: ReactNode; steps: SetupStep[] };
   note?: ReactNode;
 };
 
@@ -185,27 +192,42 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
       surface: 'claudeCode',
       anchor: 'claude-code',
       name: 'Claude Code',
+      // The plugin leads: it is the one install that brings the skills with the server.
       steps: [
         {
-          text: 'Add the server from any terminal. It is added for your user, so every project you open in Claude Code has it.',
-          code: { value: claudeCodeAddCommand(clientIds.claudeCode), label: 'the Claude Code command' },
+          text: 'Add the Magic Booklet marketplace from any terminal.',
+          code: { value: MCP_PLUGIN_MARKETPLACE_ADD_COMMAND, label: 'the marketplace command' },
+        },
+        {
+          text: 'Install the plugin. It adds the server and five skills: one that posts what you just made, one that takes a UGC ad from brief to post, one that publishes a creation, one that posts media made elsewhere, and one that shares a skill, a prompt or a guide.',
+          code: { value: MCP_PLUGIN_INSTALL_COMMAND, label: 'the plugin install command' },
         },
         {
           text: (
             <>
-              In Claude Code, run <Code>/mcp</Code>, pick <Code>{MCP_SERVER_KEY}</Code> and choose{' '}
-              <strong>Authenticate</strong>. Your browser opens on Magic Booklet; once you allow it, Claude Code shows the
-              server as connected.
+              Open a new Claude Code session, run <Code>/mcp</Code>, pick <Code>{MCP_PLUGIN_SERVER_LABEL}</Code> and
+              choose <strong>Authenticate</strong>. Your browser opens on Magic Booklet; once you allow it, Claude Code
+              shows the server as connected. If you added the server by command before, it is listed as{' '}
+              <Code>{MCP_SERVER_KEY}</Code> instead.
             </>
           ),
         },
       ],
-      alternative: {
-        title: 'Or install the plugin',
-        text: 'The Magic Booklet plugin adds the same server and five skills: one that posts what you just made, one that takes a UGC ad from brief to post, one that publishes a creation, one that posts media made elsewhere, and one that shares a skill, a prompt or a guide. Sign in with /mcp as above. Use the command or the plugin, not both: each would add its own magicbooklet server and ask you to sign in again.',
+      more: {
+        title: 'Or add the server alone',
+        // With both, Claude Code 2.1.302 lists the one server, the command's: the plugin's copy of the same URL is dropped.
+        text: (
+          <>
+            One command adds the server without the skills. It is added for your user, so every project you open in
+            Claude Code has it. Sign in with <Code>/mcp</Code> the same way, where it is listed as{' '}
+            <Code>{MCP_SERVER_KEY}</Code>. Skip this if you installed the plugin, which already carries the server.
+          </>
+        ),
         steps: [
-          { text: 'Add the marketplace:', code: { value: MCP_PLUGIN_MARKETPLACE_ADD_COMMAND, label: 'the marketplace command' } },
-          { text: 'Install the plugin:', code: { value: MCP_PLUGIN_INSTALL_COMMAND, label: 'the plugin install command' } },
+          {
+            text: 'Add the server from any terminal:',
+            code: { value: claudeCodeAddCommand(clientIds.claudeCode), label: 'the Claude Code command' },
+          },
         ],
       },
       note: `Signing in listens on port ${CLAUDE_CODE_CALLBACK_PORT}, so keep that port free while you sign in.`,
@@ -259,7 +281,7 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
           code: { value: codexLoginCommand(), label: 'the Codex sign-in command' },
         },
       ],
-      alternative: {
+      more: {
         title: 'Or install the plugin',
         text: 'The Magic Booklet plugin adds the same server, its port already pinned, and the same five skills as in Claude Code, the first of which posts what you just made with Codex or any other tool. Sign in with the last command above. Use the commands above or the plugin, not both: each would add its own magicbooklet server and ask you to sign in again.',
         steps: [
@@ -285,6 +307,22 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
         },
         { text: <>Cursor lists <Code>{MCP_SERVER_KEY}</Code> in its MCP settings. Sign in there when it asks, and allow Cursor on Magic Booklet.</> },
       ],
+      // Cursor has no plugin of ours, so the skills come by themselves and the server stays the one above.
+      more: {
+        title: 'Add the skills',
+        text: 'The five skills the Claude Code and Codex plugins carry can be added to Cursor on their own. They use the server you added above.',
+        steps: [
+          {
+            text: (
+              <>
+                Run this in a project. It copies all five into that project’s <Code>.agents/skills</Code> folder,
+                where Cursor reads them; add <Code>-g</Code> to the command to have them in every project.
+              </>
+            ),
+            code: { value: MCP_CURSOR_SKILLS_ADD_COMMAND, label: 'the Cursor skills command' },
+          },
+        ],
+      },
     },
   ];
 }
@@ -307,16 +345,21 @@ export function HighlightGrid({ items }: { items: Highlight[] }) {
 }
 
 export function StepList({ steps }: { steps: SetupStep[] }) {
+  // A step that stands alone is not counted: a lone "1" promises a "2".
+  const numbered = steps.length > 1;
+
   return (
     <ol className="space-y-5">
       {steps.map((step, index) => (
         <li key={index} className="flex gap-4">
-          <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ui-surface-3)]"
-            aria-hidden
-          >
-            <Text as="span" variant="label" className="text-[var(--ui-text-primary)]">{index + 1}</Text>
-          </span>
+          {numbered ? (
+            <span
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ui-surface-3)]"
+              aria-hidden
+            >
+              <Text as="span" variant="label" className="text-[var(--ui-text-primary)]">{index + 1}</Text>
+            </span>
+          ) : null}
           <div className="min-w-0 flex-1 space-y-3 pt-1">
             <Text variant="body">{step.text}</Text>
             {step.code ? <CopyableCode code={step.code.value} label={step.code.label} /> : null}
@@ -360,11 +403,11 @@ function ClientSetupBlock({
         {available ? (
           <>
             <StepList steps={setup.steps} />
-            {setup.alternative ? (
+            {setup.more ? (
               <div className="space-y-4 border-t border-[var(--ui-border-subtle)] pt-5">
-                <h4><Text as="span" variant="label">{setup.alternative.title}</Text></h4>
-                <Text variant="bodySm">{setup.alternative.text}</Text>
-                <StepList steps={setup.alternative.steps} />
+                <h4><Text as="span" variant="label">{setup.more.title}</Text></h4>
+                <Text variant="bodySm">{setup.more.text}</Text>
+                <StepList steps={setup.more.steps} />
               </div>
             ) : null}
             {setup.note ? <Text variant="bodySm">{setup.note}</Text> : null}

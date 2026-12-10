@@ -18,6 +18,7 @@ import {
   MCP_CLIENT_IDS,
   MCP_CODEX_PLUGIN_INSTALL_COMMAND,
   MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND,
+  MCP_CURSOR_SKILLS_ADD_COMMAND,
   MCP_DEVELOPERS_PAGE_URL,
   MCP_PLUGIN_INSTALL_COMMAND,
   MCP_PLUGIN_MARKETPLACE_ADD_COMMAND,
@@ -443,6 +444,15 @@ describe('the Codex plugin', () => {
       expect(body, skill).toContain(`In Codex, tell them to run \`${codexLoginCommand()}\``);
       expect(body, skill).toContain(MCP_DEVELOPERS_PAGE_URL.replace('https://', ''));
     }
+  });
+
+  it('gives Cursor the skills from the repository the marketplaces are installed from, all five at once', () => {
+    // The `skills` CLI reads the published repository, so the command names that one. What Cursor
+    // asks of a skill (a name equal to its folder, a description) is held above for every skill.
+    expect(MCP_CURSOR_SKILLS_ADD_COMMAND).toBe(`npx skills add ${MCP_PLUGIN_REPOSITORY} -a cursor -y`);
+    // All five, never a picked subset: create-ugc-ad ends by following publish-creation.
+    const { body } = readSkill(path.join(PLUGIN_ROOT, 'skills', 'create-ugc-ad', 'SKILL.md'));
+    expect(body).toContain('follow the publish-creation skill');
   });
 });
 
