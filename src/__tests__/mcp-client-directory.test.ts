@@ -94,15 +94,17 @@ describe('the MCP client directory', () => {
     for (const id of Object.values(MCP_CLIENT_IDS)) expect(id.trim()).not.toBe('');
   });
 
-  it('holds every surface’s registered client, ChatGPT’s included', () => {
+  it('lists ChatGPT’s registered client, and gives every listed surface a client id and a redirect', () => {
+    // ChatGPT's own line. The runbook's way back ("Registered clients": the placeholder returns if a
+    // ChatGPT form ever shows another callback id) changes this line and nothing else below.
     expect(MCP_CLIENT_IDS.chatgpt).toBe('9ac8b21e-ac4c-4670-9227-1c0b84b2413c');
-    for (const [surface, id] of Object.entries(MCP_CLIENT_IDS)) {
-      expect(isPendingClientId(id), surface).toBe(false);
+    const listed = Object.entries(MCP_CLIENT_IDS).filter(([, id]) => !isPendingClientId(id));
+    for (const [surface, id] of listed) {
       expect(id, surface).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
-      // A surface with a client has the redirect that client is registered with.
+      // A surface the page offers has the redirect its client is registered with.
       expect(MCP_CLIENT_REDIRECT_URIS[surface as keyof typeof MCP_CLIENT_REDIRECT_URIS].length, surface).toBeGreaterThan(0);
     }
-    expect(new Set(Object.values(MCP_CLIENT_IDS)).size).toBe(Object.keys(MCP_CLIENT_IDS).length);
+    expect(new Set(listed.map(([, id]) => id)).size).toBe(listed.length);
   });
 
   it('derives the Codex callback ID the way Codex does, from the server URL alone', () => {
@@ -112,7 +114,7 @@ describe('the MCP client directory', () => {
     expect(CODEX_CALLBACK_ID).toBe(codexCallbackId(MCP_SERVER_URL));
   });
 
-  it('derives the ChatGPT callback ID from the origin alone, so every account sends the same one', () => {
+  it('derives the ChatGPT callback ID from the origin alone, with no account in it', () => {
     // What the Add custom MCP server form showed on 2026-11-26 and 2026-11-27, for both servers.
     expect(chatgptCallbackId('https://magicbooklet.com/api/mcp')).toBe('R0qoU77QhExz');
     expect(CHATGPT_CALLBACK_ID).toBe(chatgptCallbackId(MCP_SERVER_URL));
@@ -136,7 +138,7 @@ describe('the MCP client directory', () => {
       'http://localhost:8787/callback',
       'https://www.cursor.com/agents/mcp/oauth/callback',
     ]);
-    // No `iss` from the server, so ChatGPT sends its callback-ID redirect, the same for every account.
+    // No `iss` from the server, so ChatGPT sends its callback-ID redirect, made from the origin alone.
     expect(MCP_CLIENT_REDIRECT_URIS.chatgpt).toEqual([
       `https://chatgpt.com/connector/oauth/${chatgptCallbackId(MCP_SERVER_URL)}`,
     ]);

@@ -222,7 +222,7 @@ connector form is one production has never heard of.
 |---|---|---|
 | Claude.ai, Claude Desktop, Claude mobile | `https://claude.ai/api/mcp/auth_callback` (exactly this) | Settings → Connectors → Add custom connector → URL `https://magicbooklet.com/api/mcp`; under Advanced ("Use your own OAuth client") the client id, no secret |
 | Claude Code | `http://localhost:8976/callback` (our documented port; the URI must match exactly, so the port is fixed) | `claude mcp add --transport http --scope user --client-id <id> --callback-port 8976 magicbooklet https://magicbooklet.com/api/mcp` (user scope: the default, `local`, ties the server to the folder the command ran in), then `/mcp` (or `claude mcp login magicbooklet`, which needs a terminal) |
-| ChatGPT (plugins, Apps SDK) | `https://chatgpt.com/connector/oauth/{callback_id}`, shown under Advanced OAuth settings in the Add custom MCP server form before anything is saved (the server sends no RFC 9207 `iss`, so ChatGPT's stable redirect does not apply). For this server the id is `R0qoU77QhExz`, made from the site's origin alone, so every ChatGPT account sends the same URI ("Registered clients") | Plugins → Add → Add custom MCP server: the URL, OAuth, and under Advanced OAuth settings the client id, no secret, token method `none`, the one default scope offered (`mcp`) left as it is; works on the Free plan |
+| ChatGPT (plugins, Apps SDK) | `https://chatgpt.com/connector/oauth/{callback_id}`, shown under Advanced OAuth settings in the Add custom MCP server form before anything is saved (the server sends no RFC 9207 `iss`, so ChatGPT's stable redirect does not apply). For this server the id is `R0qoU77QhExz`, made from the site's origin alone, so by that rule every ChatGPT account sends the same URI (derived from one account's form; "Registered clients") | Plugins → Add → Add custom MCP server: the URL, OAuth, and under Advanced OAuth settings the client id, no secret, token method `none`, the one default scope offered (`mcp`) left as it is; works on the Free plan |
 | Codex CLI | `http://127.0.0.1:8977/callback/PPpoTd8EYBlz` (exactly this: Codex appends a callback ID derived from the server URL and inserts the pinned port; a `callback_url` without that ID is ignored, see "Distribution") | `codex mcp add magicbooklet --url https://magicbooklet.com/api/mcp --oauth-client-id <id>`, `callback_port = 8977` under `[mcp_servers.magicbooklet.oauth]` in `~/.codex/config.toml`, then `codex mcp login magicbooklet` |
 | Cursor | `http://localhost:8787/callback` (desktop) and `https://www.cursor.com/agents/mcp/oauth/callback` (web and Cursor Agents) | `auth: { CLIENT_ID: "<id>" }` on the server entry in `.cursor/mcp.json`, or the deeplink |
 
@@ -246,7 +246,7 @@ posting-only ones in `MCP_POSTING_ONLY_CLIENT_IDS` beside it.
 | Claude Code | `0b968a27-4f37-4972-8d7a-f3c67b365a33` | `http://localhost:8976/callback` |
 | Cursor | `cd3b041d-a942-4917-b37f-735744ca4026` | `http://localhost:8787/callback`, `https://www.cursor.com/agents/mcp/oauth/callback` |
 | Codex | `6508034a-cdb9-4f23-9263-7bf332096acb` | `http://127.0.0.1:8977/callback/PPpoTd8EYBlz` and `http://localhost:8977/callback/PPpoTd8EYBlz` (the URI Codex derives from the server URL, below, and its `localhost` spare; registered 2026-11-10), plus the earlier `http://127.0.0.1:8977/callback/magicbooklet` and `http://localhost:8977/callback/magicbooklet` |
-| ChatGPT | `9ac8b21e-ac4c-4670-9227-1c0b84b2413c` (registered 2026-11-26) | `https://chatgpt.com/connector/oauth/R0qoU77QhExz` (the callback id ChatGPT makes from the site's origin, the same for every account) |
+| ChatGPT | `9ac8b21e-ac4c-4670-9227-1c0b84b2413c` (registered 2026-11-26) | `https://chatgpt.com/connector/oauth/R0qoU77QhExz` (the callback id ChatGPT makes from the site's origin; by that rule the same for every account, one account seen) |
 | Claude (posting), the directory listing's (confidential) | `1b4db392-2141-413b-be41-f833dfdcab42` | `https://claude.ai/api/mcp/auth_callback` |
 | Claude (posting), for a connector added by URL (public) | `1e2e3615-17a1-448f-9d4c-5cbcd2a572a7` | `https://claude.ai/api/mcp/auth_callback` |
 
@@ -265,21 +265,24 @@ URI the form shows. The lead was the comment on Codex's own `callback_id_from_se
 SHAKE-256 over the origin and are distinct." Twelve characters matching is 72 bits, so the
 reading is not a coincidence, and it explains everything seen before: the same id for
 `/api/mcp` and `/api/mcp/posts`, for a second unsaved form, and before and after the change of
-authorization server. No account, workspace, plugin or path goes into it, so every ChatGPT
-account sends the redirect already registered, and since 2026-12-10 `MCP_CLIENT_IDS.chatgpt`
+authorization server. No account, workspace, plugin or path goes into it, so by this rule every
+ChatGPT account sends the redirect already registered, and since 2026-12-10 `MCP_CLIENT_IDS.chatgpt`
 holds the client id, `MCP_CLIENT_REDIRECT_URIS.chatgpt` the redirect (`CHATGPT_CALLBACK_ID`),
 and the setup page shows ChatGPT's steps. `mcp-client-directory.test.ts` recomputes the id from
 `MCP_SERVER_URL`.
 
 What that leaves:
 
-- **A second account's sign-in has not been watched.** The derivation says it works; the proof
-  on the surface is another ChatGPT account adding the server and reaching the consent page.
-  Its form should show the same redirect under Advanced OAuth settings. If one ever shows a
-  different id, the rule has changed at OpenAI: put `CLIENT_ID_PENDING_CHATGPT` back in
-  `MCP_CLIENT_IDS` (the page then says coming soon) and add the new URI by an `update` of the
-  client's `redirect_uris` on `public.agent_oauth_clients`, the existing URI kept
-  (`ops:oauth-clients` has no update command).
+- **A second account's sign-in has not been watched.** The rule was read off one account's
+  form. That rules out an account going into the id, but not a different rule for another kind
+  of ChatGPT account, a business workspace say. The proof on the surface is another ChatGPT
+  account adding the server and reaching the consent page; its form should show the same
+  redirect under Advanced OAuth settings. If one ever shows a different id, put
+  `CLIENT_ID_PENDING_CHATGPT` back in `MCP_CLIENT_IDS` (the page then says coming soon; the
+  line of `mcp-client-directory.test.ts` that holds ChatGPT's id changes with it, and nothing
+  else in the test does) and add the new URI by an `update` of the client's `redirect_uris` on
+  `public.agent_oauth_clients`, the existing URI kept (`ops:oauth-clients` has no update
+  command).
 - **The id belongs to the origin.** A preview deployment, `www.` or a local host gets a
   different id, so ChatGPT signs in to production only.
 - **RFC 9207 is not needed for this, and is not free.** OpenAI's Apps SDK auth guide says that
@@ -1120,8 +1123,8 @@ section 9) has the sources.
   `https://chatgpt.com/connector/oauth/{callback_id}`, shown in that same section before
   anything is saved (the server sends no RFC 9207 `iss`, so ChatGPT's stable
   `https://chatgpt.com/connector_platform_oauth_redirect` does not apply). For this server it
-  is `https://chatgpt.com/connector/oauth/R0qoU77QhExz` on every account, and it is registered
-  ("Registered clients"). A plugin made before a change of authorization server is deleted and
+  is `https://chatgpt.com/connector/oauth/R0qoU77QhExz`, by the origin rule on every account
+  (one account seen), and it is registered ("Registered clients"). A plugin made before a change of authorization server is deleted and
   added again: it keeps the endpoints it discovered, so Reconnect cannot follow the change.
 - **Codex**: `codex mcp add magicbooklet --url https://magicbooklet.com/api/mcp --oauth-client-id <id>`
   writes `[mcp_servers.magicbooklet]` with `url`, and `[mcp_servers.magicbooklet.oauth]` with
@@ -1545,8 +1548,9 @@ the owner can send to mcp-review@anthropic.com:
 ### ChatGPT directory submission
 
 Anyone whose workspace allows custom servers can add the server as a plugin with the setup
-page's steps: the redirect ChatGPT sends is the same for every account and is registered
-("Registered clients"). A listing in ChatGPT's directory is a separate submission that OpenAI
+page's steps: the redirect ChatGPT sends is made from the site's origin, so by that rule the
+same for every account, and it is registered. A second account's sign-in has not been watched
+yet ("Registered clients"). A listing in ChatGPT's directory is a separate submission that OpenAI
 reviews. Before submitting:
 
 - No selling or upselling credits inside tool output. A short balance answers

@@ -97,12 +97,13 @@ export const CODEX_CALLBACK_ID = 'PPpoTd8EYBlz';
 /**
  * The callback ID in ChatGPT's redirect URI for this server, which it sends because the
  * authorization server returns no RFC 9207 `iss`. It is made from the server's origin alone (the
- * first 9 bytes of the SHAKE-256 of `https://magicbooklet.com`, base64url with no padding), so
- * every ChatGPT account sends the same redirect URI, for the full server and the posting one alike.
- * OpenAI's pages do not give the rule: it is the reading of "Python connector callback IDs use
- * SHAKE-256 over the origin" (openai/codex, `codex-rs/rmcp-client/src/oauth_callback.rs`) that
- * reproduces the id the Add custom MCP server form shows. `mcp-client-directory.test.ts`
- * recomputes it from `MCP_SERVER_URL`.
+ * first 9 bytes of the SHAKE-256 of `https://magicbooklet.com`, base64url with no padding), so by
+ * that rule every ChatGPT account sends the same redirect URI, for the full server and the posting
+ * one alike. OpenAI's pages do not give the rule: it is the reading of "Python connector callback
+ * IDs use SHAKE-256 over the origin" (openai/codex, `codex-rs/rmcp-client/src/oauth_callback.rs`)
+ * that reproduces the id the Add custom MCP server form shows. It is derived from one account's
+ * form: a second account's sign-in has not been watched (runbook, "Registered clients").
+ * `mcp-client-directory.test.ts` recomputes it from `MCP_SERVER_URL`.
  */
 export const CHATGPT_CALLBACK_ID = 'R0qoU77QhExz';
 
@@ -115,8 +116,8 @@ export type McpClientIds = Readonly<Record<McpClientSurface, string>>;
 /**
  * Each surface's production OAuth client id: a placeholder until its client is registered.
  * Registered 2026-11-09 (runbook, "Registered clients"); ChatGPT's on 2026-11-26, and listed here
- * since 2026-12-10, once its redirect was shown to be the same for every ChatGPT account
- * (`CHATGPT_CALLBACK_ID`).
+ * since 2026-12-10, once its redirect was found to be made from the site's origin alone, with no
+ * account in it (`CHATGPT_CALLBACK_ID`; derived, one account seen).
  */
 export const MCP_CLIENT_IDS: McpClientIds = {
   claude: 'cf5743f9-c83c-4f6c-9afb-0803d5aee698',
