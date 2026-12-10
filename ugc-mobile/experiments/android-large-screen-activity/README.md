@@ -138,7 +138,7 @@ After `npm ci` (whose `postinstall` applies the shipped patches):
 
 Graduated for an Android-only build, it would stop updates published from main from reaching the iOS build in users' hands (`ota-targets.json`; 0.1.10, runtime `b15a04bb`, when this was written) until the next iOS store build. The only way round that is publishing iOS updates from an older ref. It graduated for both platforms instead (#1039), and iOS 0.1.11 (66, `e5ef2b54`) has carried it since 2026-12-08.
 
-The Android 0.1.10 build (82, runtime `bc8a8f2a`, on Play production since 2026-12-02) was cut without it, so it stayed parked and graduated at the next release of both platforms (with `../ios-ipad-native/`), which keeps to the owner's rule that one store build carries all native changes. Android 0.1.11 (84, runtime `d31fc322`), on Play production since 2026-12-06, carries it.
+The Android 0.1.10 build (82, runtime `bc8a8f2a`, on Play production since 2026-12-02) was cut without it, so it stayed parked and graduated at the next release of both platforms (with `../ios-ipad-native/`), which keeps to the owner's rule that one store build carries all native changes. Android 0.1.11 (84, runtime `d31fc322`), on Play production since 2026-12-06, carries it, and so do the 0.2.0 builds (Android 85, `cab12f41`, since 2026-12-10; iOS 67, `a18c8bf8`, since 2026-12-11), the ones updates from main reach.
 
 `experiments/fingerprint-dev-only/README.md` describes the same trade-off for a one-platform release. The guard test cannot see an Android-only build at 0.1.10 (no version bump), so this README and the store-build notes carry the reminder.
 

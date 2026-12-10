@@ -57,7 +57,7 @@ const read = (relativePath: string) => readFileSync(join(projectRoot, relativePa
  * ships a patch release main should not take until a store build.
  */
 const DURABLE = ['react-native'];
-const HELD_FOR = '0.1.11';
+const HELD_FOR = '0.2.0';
 const HELD: Record<string, string> = {};
 
 /** Whether `version` (x.y.z, any pre-release ignored) comes after `than`. */
