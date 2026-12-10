@@ -10,7 +10,7 @@ import type { NativeMenuProps, NativeMenuTrigger } from '@/components/native-men
 import { useResolvedColorScheme } from '@/lib/appearance';
 import { compactNativeMenu, hasNativeMenuItems, type NativeMenuAction } from '@/lib/native-menu';
 import { isNativeMenuAvailable } from '@/lib/native-menu-available';
-import { lowerNativeMenuShield, nativeMenuTriggerTouchProps } from '@/lib/native-menu-shield';
+import { nativeMenuTriggerTouchProps } from '@/lib/native-menu-trigger';
 
 export type { NativeMenuProps, NativeMenuTrigger } from '@/components/native-menu-types';
 
@@ -55,10 +55,7 @@ function SwiftUIMenu({ accessibilityHint, accessibilityLabel, model, style, trig
   // second later on the simulator, 2026-09-27), so the rows grew under the
   // finger. `subtitle` is left to Android and the fallback sheet.
   const renderAction = (action: NativeMenuAction) => {
-    const choose = () => {
-      lowerNativeMenuShield();
-      action.onSelect();
-    };
+    const choose = () => action.onSelect();
     const actionModifiers = action.disabled ? [modifiers.disabled(true)] : undefined;
     if (action.checked !== undefined) {
       // A pick-one row: a toggle is what draws the leading checkmark.
@@ -80,8 +77,9 @@ function SwiftUIMenu({ accessibilityHint, accessibilityLabel, model, style, trig
 
   const slop = trigger.hitSlop ?? 0;
   return (
-    // The tap on the ••• raises the shield that keeps the tap closing the menu
-    // from reaching the app (`lib/native-menu-shield.ts` says why not onAppear).
+    // The ••• owns the tap that opens the menu, so the card under it does not
+    // open as well; the tap that closes the menu is UIKit's
+    // (`lib/native-menu-trigger.ts`).
     <View style={style} {...nativeMenuTriggerTouchProps}>
       <Host
         colorScheme={scheme}
