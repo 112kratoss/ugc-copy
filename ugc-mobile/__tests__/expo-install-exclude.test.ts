@@ -52,13 +52,12 @@ const read = (relativePath: string) => readFileSync(join(projectRoot, relativePa
  * expo-auth-session 55.0.19, expo-dev-client 55.0.41), and ota-targets.json
  * recorded those 0.1.9 builds. The 0.1.10 builds (iOS 63, Android 82) held
  * nothing, and neither did the 0.1.11 builds (Android 84, iOS 66) or the
- * 0.2.0 builds (Android 85, iOS 67). ota-targets.json records Android 85 and
- * iOS 66. Fill it
- * again, with HELD_FOR set to the version in users' hands, when Expo next
+ * 0.2.0 builds, which ota-targets.json now records (Android 85, iOS 67). Fill
+ * it again, with HELD_FOR set to the version in users' hands, when Expo next
  * ships a patch release main should not take until a store build.
  */
 const DURABLE = ['react-native'];
-const HELD_FOR = '0.1.11';
+const HELD_FOR = '0.2.0';
 const HELD: Record<string, string> = {};
 
 /** Whether `version` (x.y.z, any pre-release ignored) comes after `than`. */
