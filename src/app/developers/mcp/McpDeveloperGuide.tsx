@@ -24,6 +24,7 @@ import {
   CODEX_CALLBACK_PORT,
   MCP_CODEX_PLUGIN_INSTALL_COMMAND,
   MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND,
+  MCP_CURSOR_SKILLS_ADD_COMMAND,
   MCP_DEVELOPERS_PAGE_PATH,
   MCP_PLUGIN_INSTALL_COMMAND,
   MCP_PLUGIN_MARKETPLACE_ADD_COMMAND,
@@ -148,8 +149,11 @@ type ClientSetup = {
   anchor: string;
   name: string;
   steps: SetupStep[];
-  /** A second way in, under the steps: the plugin, in Claude Code and in Codex. */
-  alternative?: { title: string; text: ReactNode; steps: SetupStep[] };
+  /**
+   * A second block under the steps: another way in (the server alone in Claude Code, the plugin
+   * in Codex) or an addition to the steps (the skills in Cursor).
+   */
+  more?: { title: string; text: ReactNode; steps: SetupStep[] };
   note?: ReactNode;
 };
 
@@ -185,27 +189,34 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
       surface: 'claudeCode',
       anchor: 'claude-code',
       name: 'Claude Code',
+      // The plugin leads: it is the one install that brings the skills with the server.
       steps: [
         {
-          text: 'Add the server from any terminal. It is added for your user, so every project you open in Claude Code has it.',
-          code: { value: claudeCodeAddCommand(clientIds.claudeCode), label: 'the Claude Code command' },
+          text: 'Add the Magic Booklet marketplace from any terminal.',
+          code: { value: MCP_PLUGIN_MARKETPLACE_ADD_COMMAND, label: 'the marketplace command' },
+        },
+        {
+          text: 'Install the plugin. It adds the server and five skills: one that posts what you just made, one that takes a UGC ad from brief to post, one that publishes a creation, one that posts media made elsewhere, and one that shares a skill, a prompt or a guide.',
+          code: { value: MCP_PLUGIN_INSTALL_COMMAND, label: 'the plugin install command' },
         },
         {
           text: (
             <>
-              In Claude Code, run <Code>/mcp</Code>, pick <Code>{MCP_SERVER_KEY}</Code> and choose{' '}
+              In Claude Code, run <Code>/mcp</Code>, pick the <Code>{MCP_SERVER_KEY}</Code> server and choose{' '}
               <strong>Authenticate</strong>. Your browser opens on Magic Booklet; once you allow it, Claude Code shows the
               server as connected.
             </>
           ),
         },
       ],
-      alternative: {
-        title: 'Or install the plugin',
-        text: 'The Magic Booklet plugin adds the same server and five skills: one that posts what you just made, one that takes a UGC ad from brief to post, one that publishes a creation, one that posts media made elsewhere, and one that shares a skill, a prompt or a guide. Sign in with /mcp as above. Use the command or the plugin, not both: each would add its own magicbooklet server and ask you to sign in again.',
+      more: {
+        title: 'Or add the server alone',
+        text: 'One command adds the server without the skills. It is added for your user, so every project you open in Claude Code has it. Sign in with /mcp as above. Use the plugin or the command, not both: each would add its own magicbooklet server and ask you to sign in again.',
         steps: [
-          { text: 'Add the marketplace:', code: { value: MCP_PLUGIN_MARKETPLACE_ADD_COMMAND, label: 'the marketplace command' } },
-          { text: 'Install the plugin:', code: { value: MCP_PLUGIN_INSTALL_COMMAND, label: 'the plugin install command' } },
+          {
+            text: 'Add the server from any terminal:',
+            code: { value: claudeCodeAddCommand(clientIds.claudeCode), label: 'the Claude Code command' },
+          },
         ],
       },
       note: `Signing in listens on port ${CLAUDE_CODE_CALLBACK_PORT}, so keep that port free while you sign in.`,
@@ -259,7 +270,7 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
           code: { value: codexLoginCommand(), label: 'the Codex sign-in command' },
         },
       ],
-      alternative: {
+      more: {
         title: 'Or install the plugin',
         text: 'The Magic Booklet plugin adds the same server, its port already pinned, and the same five skills as in Claude Code, the first of which posts what you just made with Codex or any other tool. Sign in with the last command above. Use the commands above or the plugin, not both: each would add its own magicbooklet server and ask you to sign in again.',
         steps: [
@@ -285,6 +296,17 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
         },
         { text: <>Cursor lists <Code>{MCP_SERVER_KEY}</Code> in its MCP settings. Sign in there when it asks, and allow Cursor on Magic Booklet.</> },
       ],
+      // Cursor has no plugin of ours, so the skills come by themselves and the server stays the one above.
+      more: {
+        title: 'Add the skills',
+        text: 'The five skills the Claude Code and Codex plugins carry also install on their own in Cursor, and work with the server you added above.',
+        steps: [
+          {
+            text: 'Run this in a project. It lists the five skills for you to pick.',
+            code: { value: MCP_CURSOR_SKILLS_ADD_COMMAND, label: 'the Cursor skills command' },
+          },
+        ],
+      },
     },
   ];
 }
@@ -360,11 +382,11 @@ function ClientSetupBlock({
         {available ? (
           <>
             <StepList steps={setup.steps} />
-            {setup.alternative ? (
+            {setup.more ? (
               <div className="space-y-4 border-t border-[var(--ui-border-subtle)] pt-5">
-                <h4><Text as="span" variant="label">{setup.alternative.title}</Text></h4>
-                <Text variant="bodySm">{setup.alternative.text}</Text>
-                <StepList steps={setup.alternative.steps} />
+                <h4><Text as="span" variant="label">{setup.more.title}</Text></h4>
+                <Text variant="bodySm">{setup.more.text}</Text>
+                <StepList steps={setup.more.steps} />
               </div>
             ) : null}
             {setup.note ? <Text variant="bodySm">{setup.note}</Text> : null}

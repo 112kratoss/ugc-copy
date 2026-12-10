@@ -18,6 +18,7 @@ import {
   MCP_CLIENT_IDS,
   MCP_CODEX_PLUGIN_INSTALL_COMMAND,
   MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND,
+  MCP_CURSOR_SKILLS_ADD_COMMAND,
   MCP_DEVELOPERS_PAGE_URL,
   MCP_PLUGIN_INSTALL_COMMAND,
   MCP_PLUGIN_MARKETPLACE_ADD_COMMAND,
@@ -442,6 +443,19 @@ describe('the Codex plugin', () => {
       expect(body, skill).toContain('In Claude Code, tell the person to run `/mcp`');
       expect(body, skill).toContain(`In Codex, tell them to run \`${codexLoginCommand()}\``);
       expect(body, skill).toContain(MCP_DEVELOPERS_PAGE_URL.replace('https://', ''));
+    }
+  });
+
+  it('gives Cursor the same skills by themselves, from the published repository', () => {
+    // The `skills` CLI reads the repository the marketplaces are installed from, so the command
+    // names that one, and the skills it copies must stand without a plugin: the line above sends
+    // a client that is neither Claude Code nor Codex to the setup page for its server.
+    expect(MCP_CURSOR_SKILLS_ADD_COMMAND).toBe(`npx skills add ${MCP_PLUGIN_REPOSITORY} -a cursor`);
+    for (const skill of readdirSync(path.join(PLUGIN_ROOT, 'skills'))) {
+      // What the CLI lists a skill by, and shows a person to pick from.
+      const { fields } = readSkill(path.join(PLUGIN_ROOT, 'skills', skill, 'SKILL.md'));
+      expect(fields.name, skill).toBe(skill);
+      expect(fields.description?.length ?? 0, skill).toBeGreaterThan(0);
     }
   });
 });

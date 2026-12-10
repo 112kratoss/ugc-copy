@@ -8,8 +8,10 @@ import {
   MCP_CLIENT_IDS,
   MCP_CODEX_PLUGIN_INSTALL_COMMAND,
   MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND,
+  MCP_CURSOR_SKILLS_ADD_COMMAND,
   MCP_PLUGIN_INSTALL_COMMAND,
   MCP_PLUGIN_MARKETPLACE_ADD_COMMAND,
+  MCP_PLUGIN_REPOSITORY,
   MCP_SERVER_URL,
   PENDING_CLIENT_ID_PREFIX,
   type McpClientIds,
@@ -108,7 +110,7 @@ describe('/developers/mcp', () => {
     expect(controls).toHaveClass('md:grid-cols-3');
 
     // The plugin carries a skill for it.
-    expect(within(block('Claude Code')).getByText(/adds the same server and five skills: one that posts what you just made, .* one that posts media made elsewhere, and one that shares a skill, a prompt or a guide\./)).toBeInTheDocument();
+    expect(within(block('Claude Code')).getByText(/adds the server and five skills: one that posts what you just made, .* one that posts media made elsewhere, and one that shares a skill, a prompt or a guide\./)).toBeInTheDocument();
   });
 
   it('says an agent can write a text post and share prompts, guides and skills, free or at a price the person approves', () => {
@@ -167,12 +169,19 @@ describe('/developers/mcp', () => {
 
     const claudeCode = block('Claude Code');
     expect(claudeCode).toHaveAttribute('data-client-state', 'available');
-    // User scope: the server is there in every project, not only the folder the command ran in.
-    expect(within(claudeCode).getByText(CLAUDE_CODE_COMMAND)).toBeInTheDocument();
-    // The plugin carries the same client, so it is offered with it, as the other way in.
+    // The plugin leads: its two commands are steps 1 and 2, and signing in with /mcp is step 3.
     expect(within(claudeCode).getByText(MCP_PLUGIN_MARKETPLACE_ADD_COMMAND)).toBeInTheDocument();
     expect(within(claudeCode).getByText(MCP_PLUGIN_INSTALL_COMMAND)).toBeInTheDocument();
-    expect(within(claudeCode).getByText(/Use the command or the plugin, not both/)).toBeInTheDocument();
+    const [pluginSteps, serverAlone] = within(claudeCode).getAllByRole('list');
+    expect(within(pluginSteps).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(pluginSteps).getAllByRole('region').map((code) => code.getAttribute('aria-label')))
+      .toEqual(['the marketplace command', 'the plugin install command']);
+    expect(within(pluginSteps).getByText(/choose/).textContent).toMatch(/run \/mcp, pick the magicbooklet server and choose Authenticate\./);
+    // The server alone is the other way in, under its own heading, with the same client.
+    expect(within(claudeCode).getByRole('heading', { level: 4, name: 'Or add the server alone' })).toBeInTheDocument();
+    // User scope: the server is there in every project, not only the folder the command ran in.
+    expect(within(serverAlone).getByText(CLAUDE_CODE_COMMAND)).toBeInTheDocument();
+    expect(within(claudeCode).getByText(/Use the plugin or the command, not both/)).toBeInTheDocument();
 
     for (const name of ['ChatGPT', 'Codex', 'Cursor']) {
       const waiting = block(name);
@@ -210,10 +219,16 @@ describe('/developers/mcp', () => {
     expect(MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND).toBe(MCP_PLUGIN_MARKETPLACE_ADD_COMMAND.replace(/^claude /, 'codex '));
     expect(within(codex).getByText(/Use the commands above or the plugin, not both/)).toBeInTheDocument();
     expect(within(codex).getByText(/port 8977/)).toBeInTheDocument();
-    expect(within(block('Claude Code')).getByText(/the same server and five skills/)).toBeInTheDocument();
+    expect(within(block('Claude Code')).getByText(/adds the server and five skills/)).toBeInTheDocument();
 
     const cursor = block('Cursor');
     expect(within(cursor).getByText(/"CLIENT_ID": "cursor-client-id"/)).toBeInTheDocument();
+    // Cursor has no plugin, so the skills are an addition to its steps, never another server.
+    expect(within(cursor).getByRole('heading', { level: 4, name: 'Add the skills' })).toBeInTheDocument();
+    expect(within(cursor).getByText(MCP_CURSOR_SKILLS_ADD_COMMAND)).toBeInTheDocument();
+    expect(MCP_CURSOR_SKILLS_ADD_COMMAND).toBe(`npx skills add ${MCP_PLUGIN_REPOSITORY} -a cursor`);
+    expect(within(cursor).getByText(/work with the server you added above/)).toBeInTheDocument();
+    expect(within(cursor).queryByText(/not both/)).toBeNull();
   });
 
   it('names every copy button and code scroller apart, and lets the keyboard reach each scroller', () => {

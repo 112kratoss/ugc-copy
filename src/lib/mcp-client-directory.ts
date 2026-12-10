@@ -75,6 +75,15 @@ export const MCP_CODEX_PLUGIN_MARKETPLACE_ADD_COMMAND = `codex plugin marketplac
 export const MCP_CODEX_PLUGIN_INSTALL_COMMAND = `codex plugin add ${MCP_PLUGIN_NAME}@${MCP_PLUGIN_MARKETPLACE_NAME}`;
 
 /**
+ * The plugin's skills on their own, for Cursor, which has no plugin of ours: the `skills` CLI
+ * (npm `skills`, vercel-labs/skills) reads `plugins/magicbooklet/skills/` from the same public
+ * repository and writes the ones a person picks where Cursor looks. It adds no server: Cursor's
+ * comes from its `mcp.json`. Run against plugin 1.2.0 on 2026-12-10 with skills 1.10.1: five
+ * skills found, copied to `.agents/skills/`.
+ */
+export const MCP_CURSOR_SKILLS_ADD_COMMAND = `npx skills add ${MCP_PLUGIN_REPOSITORY} -a cursor`;
+
+/**
  * Claude Code's OAuth callback listener. GoTrue matches a redirect URI exactly (no
  * port-agnostic loopback), so the port is fixed and the client's redirect URI is
  * `http://localhost:8976/callback`.
