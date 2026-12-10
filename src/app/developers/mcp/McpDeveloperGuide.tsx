@@ -207,7 +207,8 @@ function clientSetups(clientIds: McpClientIds): ClientSetup[] {
             <>
               Open a new Claude Code session, run <Code>/mcp</Code>, pick <Code>{MCP_PLUGIN_SERVER_LABEL}</Code> and
               choose <strong>Authenticate</strong>. Your browser opens on Magic Booklet; once you allow it, Claude Code
-              shows the server as connected.
+              shows the server as connected. If you added the server by command before, it is listed as{' '}
+              <Code>{MCP_SERVER_KEY}</Code> instead.
             </>
           ),
         },

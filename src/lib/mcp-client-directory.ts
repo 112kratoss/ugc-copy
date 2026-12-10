@@ -87,8 +87,9 @@ export const MCP_CODEX_PLUGIN_INSTALL_COMMAND = `codex plugin add ${MCP_PLUGIN_N
 export const MCP_CURSOR_SKILLS_ADD_COMMAND = `npx skills add ${MCP_PLUGIN_REPOSITORY} -a cursor -y`;
 
 /**
- * What Claude Code's `/mcp` and `claude mcp list` call the plugin's server (2.1.302): the plugin
- * and the server key, behind `plugin:`. The server added by command is plain `MCP_SERVER_KEY`.
+ * What `claude mcp list` calls the plugin's server (2.1.302), which the page gives as its name in
+ * `/mcp` too: the plugin and the server key, behind `plugin:`. The server added by command is
+ * plain `MCP_SERVER_KEY`, and it is the one listed when both are there, in either order.
  */
 export const MCP_PLUGIN_SERVER_LABEL = `plugin:${MCP_PLUGIN_NAME}:${MCP_SERVER_KEY}`;
 

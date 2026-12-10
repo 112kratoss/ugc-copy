@@ -1173,8 +1173,9 @@ words follow:
 
 - After the plugin's install, `claude mcp list` names the server `plugin:magicbooklet:magicbooklet`
   (`MCP_PLUGIN_SERVER_LABEL`), so step 3 gives that label, not the bare key.
-- With the plugin installed and `claude mcp add` run as well, the list holds one server, the
-  command's `magicbooklet`: the plugin's copy of the same URL is dropped. So the page no longer
+- With the plugin installed and `claude mcp add` run as well, in either order, the list holds one
+  server, the command's `magicbooklet`: the plugin's copy of the same URL is dropped. Step 3 says
+  so for a person who had added the server by command before the plugin. So the page no longer
   says that each adds a server and a second sign-in, which it said until this change; it says to
   skip the command after the plugin. Not measured: whether the skills' pre-approved reads, named
   for the plugin's server, still apply to the command's. Codex's block keeps its "not both"

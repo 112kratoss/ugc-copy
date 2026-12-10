@@ -180,8 +180,10 @@ describe('/developers/mcp', () => {
     expect(within(pluginSteps).getAllByText(/^\d$/).map((number) => number.textContent)).toEqual(['1', '2', '3']);
     // /mcp lists the plugin's server under the plugin's name, so the step gives that label whole.
     expect(MCP_PLUGIN_SERVER_LABEL).toBe('plugin:magicbooklet:magicbooklet');
-    expect(within(pluginSteps).getByText(/Open a new Claude Code session/).textContent)
-      .toMatch(/run \/mcp, pick plugin:magicbooklet:magicbooklet and\s+choose Authenticate\./);
+    const signIn = within(pluginSteps).getByText(/Open a new Claude Code session/).textContent ?? '';
+    expect(signIn).toMatch(/run \/mcp, pick plugin:magicbooklet:magicbooklet and\s+choose Authenticate\./);
+    // Someone who added the server by command first keeps that one, under its plain name.
+    expect(signIn).toMatch(/If you added the server by command before, it is listed as\s+magicbooklet instead\.$/);
     // The server alone is the other way in, under its own heading, with the same client.
     expect(within(claudeCode).getByRole('heading', { level: 4, name: 'Or add the server alone' })).toBeInTheDocument();
     // User scope: the server is there in every project, not only the folder the command ran in.
