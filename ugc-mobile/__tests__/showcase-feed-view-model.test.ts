@@ -438,5 +438,29 @@ describe('Explore in wider windows (foldables and tablets plan, Phase 1)', () =>
     // Under the old fixed 320 the same pin showed far less of it.
     expect(getShowcaseMediaHeight(clip, 240, tall) / (240 / tall)).toBeLessThan(0.76);
   });
+
+  it('never draws a picture taller than half the frame in a grid wider than a phone, nor under 320', () => {
+    // #1037's review, note 3: a 960x600 tablet with its sidebar folded draws three
+    // pins of 280, and by shape alone a 9:16 clip in one was 472 tall.
+    const folded = getShowcaseGridLayout(880, 'medium', 744);
+    expect(folded.columns).toBe(3);
+    const pin = showcaseCardWidth(880, SHOWCASE_GRID_PADDING, folded.columnGap, folded.columns);
+    expect(showcaseMaxMediaHeight(pin, folded.columns)).toBeGreaterThan(460);
+    expect(showcaseMaxMediaHeight(pin, folded.columns, 600)).toBe(320);
+
+    for (let frameHeight = 480; frameHeight <= 1400; frameHeight += 20) {
+      for (let width = 600; width <= 1640; width += 7) {
+        const { columns, columnGap } = getShowcaseGridLayout(width, 'medium');
+        const across = showcaseCardWidth(width, SHOWCASE_GRID_PADDING, columnGap, columns);
+        const cap = showcaseMaxMediaHeight(across, columns, frameHeight);
+        expect(cap).toBeGreaterThanOrEqual(320);
+        expect(cap).toBeLessThanOrEqual(Math.max(320, Math.round(frameHeight / 2)));
+        // Never more than the shape allows, whatever the frame.
+        expect(cap).toBeLessThanOrEqual(showcaseMaxMediaHeight(across, columns));
+      }
+    }
+    // A phone's two columns stay at 320, however short the window.
+    expect(showcaseMaxMediaHeight(189.7, 2, 400)).toBe(320);
+  });
 });
 

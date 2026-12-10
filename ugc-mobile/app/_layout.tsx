@@ -32,7 +32,6 @@ import { PublicIdentitySheetHost } from '@/components/public-identity-sheet';
 import { SaverNoticeBar, SaverNoticeSync } from '@/components/saver-notice-bar';
 import { RecipeUnlockedNotice } from '@/components/recipe-unlocked-notice';
 import { menuArrivalAnimation, noteRootScreenShown } from '@/lib/menu-screen-arrival';
-import { nativeMenuTouchGuardProps } from '@/lib/native-menu-shield';
 import { SideInsetsProvider } from '@/lib/side-insets-provider';
 import { WindowControlsSafeArea } from '@/lib/window-controls-provider';
 import { createSideMenuStore, SideMenuHostContext } from '@/lib/side-menu-host';
@@ -364,9 +363,7 @@ function RootLayoutNav() {
                 accessibilityElementsHidden={introShowing}
                 importantForAccessibility={introShowing ? 'no-hide-descendants' : 'auto'}
               >
-              {/* Claims the touch that closes a native menu, so it closes the
-                  menu and nothing else (`lib/native-menu-shield.ts`). */}
-              <View style={{ flex: 1, backgroundColor: theme.colors.app }} {...nativeMenuTouchGuardProps}>
+              <View style={{ flex: 1, backgroundColor: theme.colors.app }}>
                 <ReelBackdrop />
                 {/* Light icons on the dark scheme, dark icons on paper. The reel
                     mounts its own light-content bar above this one while it is

@@ -1,4 +1,4 @@
-import { SHOWCASE_GRID, showcaseMediaShapeCap } from './showcase-feed-view-model';
+import { SHOWCASE_GRID, showcaseWideMediaCap } from './showcase-feed-view-model';
 import { adaptiveGridColumns, windowClassFor, type AdaptiveGrid } from './window-class';
 
 /**
@@ -49,11 +49,12 @@ const SEARCH_POST_PHONE_MAX_MEDIA_HEIGHT = 320;
 
 /**
  * The tallest a post's picture is drawn in a column this wide. A phone keeps
- * its 320. A wider window keeps the phone's tallest shape instead
- * (`showcaseMediaShapeCap`), as Explore's grid does: under a fixed 320 the wider
- * cards cut tall pictures into strips.
+ * its 320. A wider window keeps the phone's tallest shape instead, and never
+ * more than half its frame's height (`showcaseWideMediaCap`), as Explore's grid
+ * does: under a fixed 320 the wider cards cut tall pictures into strips, and by
+ * shape alone a short wide window drew a tall picture nearly as tall as itself.
  */
-export function searchPostMaxMediaHeight(columnWidth: number, windowWidth: number): number {
+export function searchPostMaxMediaHeight(columnWidth: number, windowWidth: number, frameHeight?: number): number {
   if (windowClassFor(windowWidth) === 'compact') return SEARCH_POST_PHONE_MAX_MEDIA_HEIGHT;
-  return showcaseMediaShapeCap(columnWidth);
+  return showcaseWideMediaCap(columnWidth, frameHeight);
 }

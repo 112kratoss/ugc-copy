@@ -200,11 +200,12 @@ export function SearchPostMasonry({
   const { width: windowWidth, fontScale } = useWindowDimensions();
   // Laid out in the search screen's room: the window less its side insets on a
   // phone, the room beside the rail or the sidebar on a wider one (W7).
-  const { width: frameWidth } = useContentFrame();
+  const { width: frameWidth, height: frameHeight } = useContentFrame();
   const count = Math.max(1, columns);
   const columnWidth = (frameWidth - appTheme.spacing.screen * 2 - COLUMN_GAP * (count - 1)) / count;
-  // A phone's 320; in a wider window the phone's tallest shape, as Explore's.
-  const maxMediaHeight = searchPostMaxMediaHeight(columnWidth, windowWidth);
+  // A phone's 320; in a wider window the phone's tallest shape, and never more
+  // than half the frame's height, as Explore's.
+  const maxMediaHeight = searchPostMaxMediaHeight(columnWidth, windowWidth, frameHeight);
   const narrowedId = narrowedTo?.id ?? null;
   const narrowedLabel = narrowedTo?.label ?? null;
   const pins = useMemo(

@@ -626,3 +626,54 @@ describe('the row as a ring', () => {
     expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0]).toMatchObject({ id: 'home-shelf:post-1' });
   });
 });
+
+describe('the row on a wide window', () => {
+  // Home's 430pt column less its two 18pt gutters, as a foldable or a tablet
+  // draws it: cards of 166, a step of 178.
+  const COLUMN_CONTENT = 394;
+  const items = () => shelf.responseVariants.member.response.items;
+  const rowOf = (tree: renderer.ReactTestRenderer) => tree.root.find((node) => String(node.type) === 'scrollview');
+
+  it("keeps to the column's content edges, where a phone's row runs to the screen's", () => {
+    const phone = renderShelf(items()).tree;
+    expect(rowOf(phone).props.style).toMatchObject({ marginHorizontal: 0 });
+    expect(rowOf(phone).props.contentContainerStyle).toMatchObject({ paddingHorizontal: 18 });
+
+    // The gutter holds the row itself in: its first card rests on the title's
+    // edge and nothing of the card before it shows left of that, in the middle
+    // of the screen where the column ends (the W6 sweep's finding 1).
+    const wide = renderShelf(items(), { contentWidth: COLUMN_CONTENT, keepsToColumn: true }).tree;
+    expect(rowOf(wide).props.style).toMatchObject({ marginHorizontal: 18 });
+    expect(rowOf(wide).props.contentContainerStyle).toMatchObject({ paddingHorizontal: 0 });
+  });
+
+  it("counts what is in view from the row's own edge", () => {
+    const onPlaybackCandidatesChange = vi.fn();
+    const tree = render(
+      <FeedVideoActivationContext.Provider value={createFeedVideoActivationStore()}>
+        <HomeShelf
+          items={items()}
+          isLoading={false}
+          offerFreeToTry={false}
+          horizontalPadding={18}
+          contentWidth={COLUMN_CONTENT}
+          keepsToColumn
+          activeRenders={0}
+          pendingId={null}
+          onMake={vi.fn()}
+          onPlaybackCandidatesChange={onPlaybackCandidatesChange}
+        />
+      </FeedVideoActivationContext.Provider>,
+    );
+    renderer.act(() => rowOf(tree).props.onLayout({ nativeEvent: { layout: { width: COLUMN_CONTENT } } }));
+    expect(onPlaybackCandidatesChange.mock.lastCall?.[0]?.[0]).toMatchObject({ id: 'home-shelf:post-1' });
+
+    // 90pt on, the first card (0 to 166 in the row) is mostly past the row's
+    // left edge, and no other clip card is in view. Counted from a phone's
+    // gutter (18 to 184) it would still be in view, and would go on playing.
+    renderer.act(() => rowOf(tree).props.onMomentumScrollEnd({
+      nativeEvent: { contentOffset: { x: 90 }, layoutMeasurement: { width: COLUMN_CONTENT } },
+    }));
+    expect(onPlaybackCandidatesChange).toHaveBeenLastCalledWith([]);
+  });
+});

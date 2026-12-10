@@ -163,11 +163,37 @@ export function showcaseCardWidth(
  * The tallest a pin's picture is drawn. In the phone's two columns it is 320,
  * which a 9:16 clip on the 189.7-wide pin just about fills. With more columns
  * it keeps that shape rather than that height: a pin wider than a phone's under
- * the same 320 would cut a tall picture to a wide strip.
+ * the same 320 would cut a tall picture to a wide strip. And with more columns
+ * it is never taller than half the frame (`showcaseWideMediaCap`), given the
+ * frame's height.
  */
-export function showcaseMaxMediaHeight(columnWidth: number, columns: number) {
+export function showcaseMaxMediaHeight(columnWidth: number, columns: number, frameHeight?: number) {
   if (columns <= SHOWCASE_GRID.compact) return MAX_SHOWCASE_MEDIA_HEIGHT;
-  return showcaseMediaShapeCap(columnWidth);
+  return showcaseWideMediaCap(columnWidth, frameHeight);
+}
+
+/**
+ * How much of the frame's height a picture may take in a grid wider than a
+ * phone's: half. A short wide window (a tablet held sideways with its sidebar
+ * folded, the Duo's open screen, a window in Stage Manager) widens the pins
+ * without making the window any taller, and by shape alone a 9:16 clip was
+ * drawn 470pt tall in a 600pt window, so no pin was ever seen whole (#1037's
+ * review, note 3: windows 852 to 987 with the sidebar folded). On a phone a
+ * pin's picture takes about two fifths of the screen.
+ */
+export const SHOWCASE_MEDIA_FRAME_HEIGHT_SHARE = 0.5;
+
+/**
+ * The tallest a picture is drawn in a grid wider than a phone's: the phone's
+ * tallest shape at this pin's width (`showcaseMediaShapeCap`), and never taller
+ * than half the frame, though never under the phone's own 320. Without the
+ * frame's height, the shape alone. Explore's grid and search's both take it.
+ */
+export function showcaseWideMediaCap(columnWidth: number, frameHeight?: number) {
+  const byShape = showcaseMediaShapeCap(columnWidth);
+  if (frameHeight === undefined || !(frameHeight > 0)) return byShape;
+  const byFrame = Math.max(MAX_SHOWCASE_MEDIA_HEIGHT, Math.round(frameHeight * SHOWCASE_MEDIA_FRAME_HEIGHT_SHARE));
+  return Math.min(byShape, byFrame);
 }
 
 /**

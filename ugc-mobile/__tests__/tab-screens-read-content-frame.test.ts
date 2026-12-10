@@ -448,6 +448,15 @@ describe('tab screens read the content frame', () => {
     expect(code).toContain('getShowcaseGridLayout(width, windowClass, countWidth)');
   });
 
+  it("has Explore's pins and search's posts hold their pictures to half the frame's height", () => {
+    const explore = withoutComments(read('app/(tabs)/showcase.tsx'));
+    expect(explore).toContain('showcaseMaxMediaHeight(columnWidth, layout.columns, frameHeight)');
+    expect(explore).toContain('const { width, height: frameHeight } = useContentFrame();');
+    const search = withoutComments(read('components/search-post-masonry.tsx'));
+    expect(search).toContain('searchPostMaxMediaHeight(columnWidth, windowWidth, frameHeight)');
+    expect(search).toContain('const { width: frameWidth, height: frameHeight } = useContentFrame();');
+  });
+
   it('keeps no stale exemption: each is read exactly as often as it allows', () => {
     for (const entry of EXEMPT) {
       expect(entry.why.length).toBeGreaterThan(40);

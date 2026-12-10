@@ -164,6 +164,7 @@ export function HomeShelf({
   signsInFirst = false,
   horizontalPadding,
   contentWidth,
+  keepsToColumn = false,
   activeRenders,
   pendingId,
   shelfInView,
@@ -179,6 +180,17 @@ export function HomeShelf({
   signsInFirst?: boolean;
   horizontalPadding: number;
   contentWidth: number;
+  /**
+   * A wide window (a foldable, a tablet): the row keeps to the column's content
+   * edges, as the web's track does from 40rem (`.home-shelf-track` in
+   * `src/app/globals.css`). Its first card rests on the title's edge and the
+   * sliver of the third ends on See all's, so no card is cut off in the middle
+   * of the screen where the column ends, and no sliver of the card before shows
+   * at its left (the W6 sweep's finding 1). Left out (a phone), the row runs to
+   * the screen's edges with the gutter as its padding, as it always has: there
+   * the edges it is cut at are the screen's.
+   */
+  keepsToColumn?: boolean;
   /** The viewer's renders in flight; the line that opens Creations shows while there are any. */
   activeRenders: number;
   /** The post whose remix is being opened: every card waits for it. */
@@ -260,16 +272,18 @@ export function HomeShelf({
         two are. The same lineup sent again keeps its row and its place. A new
         card width (a phone unfolded, a window resized) is a new row too, since
         every rest the old one recorded was measured in the old width; and so
-        is VoiceOver or TalkBack starting or stopping, which draws the lineup
-        once instead of the ring.
+        is the row's edges moving from the screen's to the column's, and
+        VoiceOver or TalkBack starting or stopping, which draws the lineup once
+        instead of the ring.
       */}
       <HomeShelfRow
-        key={isLoading ? 'loading' : empty ? 'empty' : `${items.map(shelfItemKey).join(' ')}|${card.width}${screenReader ? '|reader' : ''}`}
+        key={isLoading ? 'loading' : empty ? 'empty' : `${items.map(shelfItemKey).join(' ')}|${card.width}${keepsToColumn ? '|column' : ''}${screenReader ? '|reader' : ''}`}
         items={items}
         isLoading={isLoading}
         offerFreeToTry={offerFreeToTry}
         signsInFirst={signsInFirst}
         horizontalPadding={horizontalPadding}
+        keepsToColumn={keepsToColumn}
         card={card}
         pendingId={pendingId}
         shelfInView={shelfInView}
@@ -292,6 +306,7 @@ function HomeShelfRow({
   offerFreeToTry,
   signsInFirst,
   horizontalPadding,
+  keepsToColumn,
   card,
   pendingId,
   shelfInView,
@@ -304,6 +319,7 @@ function HomeShelfRow({
   offerFreeToTry: boolean;
   signsInFirst: boolean;
   horizontalPadding: number;
+  keepsToColumn: boolean;
   card: { width: number; height: number };
   pendingId: string | null;
   shelfInView?: HomeShelfInView;
@@ -317,6 +333,10 @@ function HomeShelfRow({
   onPlaybackCandidatesChange?: (candidates: ShowcaseFeedItem[]) => void;
 }) {
   const empty = !isLoading && items.length === 0;
+  // Where the first card stands in the row's content: after the gutter on a
+  // phone, whose row runs to the screen's edges, and at the row's own edge on
+  // a wide window, where the row itself is held in by the gutter (`keepsToColumn`).
+  const leading = keepsToColumn ? 0 : horizontalPadding;
 
   // Where the row rests, set when it comes to rest (after the snap) rather
   // than as it moves: one render per rest, none per scroll frame. With it, how
@@ -398,7 +418,7 @@ function HomeShelfRow({
     viewportWidth: rest.viewportWidth,
     cardWidth: card.width,
     gap: SHELF_GAP,
-    leading: horizontalPadding,
+    leading,
   });
 
   // The row has come to rest past the middle of its track: the cards gone off
@@ -417,7 +437,7 @@ function HomeShelfRow({
       cardCount: drawn.length,
       cardWidth: card.width,
       gap: SHELF_GAP,
-      leading: horizontalPadding,
+      leading,
     });
     if (turn.cards === 0) return;
     setRow((current) => {
@@ -428,7 +448,7 @@ function HomeShelfRow({
         turned: { rounds, cards: turns + turn.cards },
       };
     });
-  }, [card.width, cycles, drawn.length, horizontalPadding, rest.scrollX, rest.viewportWidth, rounds, turns]);
+  }, [card.width, cycles, drawn.length, leading, rest.scrollX, rest.viewportWidth, rounds, turns]);
 
   const autoAdvanceRuns = shelfAutoAdvanceRuns({
     reducedMotion,
@@ -465,13 +485,13 @@ function HomeShelfRow({
       ...rest,
       cardWidth: card.width,
       gap: SHELF_GAP,
-      leading: horizontalPadding,
+      leading,
     }, failedPostIds);
     const ids = candidates.map((candidate) => candidate.id).join('\n');
     if (ids === reportedIdsRef.current) return;
     reportedIdsRef.current = ids;
     onPlaybackCandidatesChange?.(candidates);
-  }, [card.width, drawn, failedPostIds, horizontalPadding, isLoading, onPlaybackCandidatesChange, rest]);
+  }, [card.width, drawn, failedPostIds, isLoading, leading, onPlaybackCandidatesChange, rest]);
 
   return (
     <ScrollView
@@ -482,8 +502,9 @@ function HomeShelfRow({
       keyboardShouldPersistTaps="handled"
       showsHorizontalScrollIndicator={false}
       // The row scrolls freely and comes to rest on a card's edge, which is
-      // what the gutter-wide padding below lines up with. A step of the
-      // auto-advance is one of these, so it rests on an edge too.
+      // what the gutter-wide padding below lines up with on a phone, and the
+      // row's own edge, the column's content edge, on a wide window. A step of
+      // the auto-advance is one of these, so it rests on an edge too.
       snapToInterval={step}
       snapToAlignment="start"
       decelerationRate="fast"
@@ -491,8 +512,9 @@ function HomeShelfRow({
       maintainVisibleContentPosition={HOLD_WHAT_IS_IN_VIEW}
       // Redraws the scroll view itself in the frame a turn lands in, so that
       // Android shows the cards' new places and the new offset together
-      // (`homeShelfRingRepaint`). Transparent: it never draws anything.
-      style={{ backgroundColor: homeShelfRingRepaint(turns) }}
+      // (`homeShelfRingRepaint`). Transparent: it never draws anything. On a
+      // wide window the gutter holds the row itself in (`keepsToColumn`).
+      style={{ backgroundColor: homeShelfRingRepaint(turns), marginHorizontal: keepsToColumn ? horizontalPadding : 0 }}
       onLayout={onRowLayout}
       // A finger on the row, and the coast after it — a step of our own
       // reaches these as momentum too, which is what holds the next step
@@ -515,7 +537,7 @@ function HomeShelfRow({
       // Each card is the shape's height at least, and the row stretches them
       // all to its tallest: an offer whose terms need more room (a 360dp
       // phone, larger text) makes the whole row taller instead of being cut.
-      contentContainerStyle={{ paddingHorizontal: horizontalPadding, gap: SHELF_GAP, alignItems: 'stretch' }}
+      contentContainerStyle={{ paddingHorizontal: leading, gap: SHELF_GAP, alignItems: 'stretch' }}
     >
       {isLoading ? (
         <View

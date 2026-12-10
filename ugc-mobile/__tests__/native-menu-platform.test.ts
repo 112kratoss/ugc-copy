@@ -1,160 +1,41 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-const appState = vi.hoisted(() => ({ listener: null as ((state: string) => void) | null }));
-const keyboard = vi.hoisted(() => ({ visible: false }));
-
-vi.mock('react-native', () => ({
-  AppState: {
-    addEventListener: (_event: string, listener: (state: string) => void) => {
-      appState.listener = listener;
-      return { remove: () => undefined };
-    },
-  },
-  Keyboard: { isVisible: () => keyboard.visible },
-}));
-
-import {
-  isNativeMenuShieldRaised,
-  lowerNativeMenuShield,
-  NATIVE_MENU_TRIGGER_TAP_SLOP,
-  nativeMenuTouchGuardProps,
-  nativeMenuTriggerTouchProps,
-  raiseNativeMenuShield,
-} from '../lib/native-menu-shield';
+import { nativeMenuTriggerTouchProps } from '../lib/native-menu-trigger';
 
 const mobileRoot = path.resolve(__dirname, '..');
 const read = (relative: string) => readFileSync(path.join(mobileRoot, relative), 'utf8');
 
-describe('the shield over an open native menu', () => {
-  beforeEach(() => lowerNativeMenuShield());
-
-  it('lets touches through until a menu opens', () => {
-    expect(nativeMenuTouchGuardProps.onStartShouldSetResponderCapture?.({} as never)).toBe(false);
-  });
-
-  it('claims the touch that closes the menu, and only that one', () => {
-    raiseNativeMenuShield();
-    expect(nativeMenuTouchGuardProps.onStartShouldSetResponderCapture?.({} as never)).toBe(true);
-    expect(nativeMenuTouchGuardProps.onResponderTerminationRequest?.({} as never)).toBe(false);
-
-    nativeMenuTouchGuardProps.onResponderRelease?.({} as never);
-    expect(isNativeMenuShieldRaised()).toBe(false);
-    expect(nativeMenuTouchGuardProps.onStartShouldSetResponderCapture?.({} as never)).toBe(false);
-  });
-
-  it('comes down when the app leaves the foreground, which closes the menu', () => {
-    raiseNativeMenuShield();
-    appState.listener?.('background');
-    expect(isNativeMenuShieldRaised()).toBe(false);
-  });
-});
-
-describe('the tap on an iOS menu\'s •••', () => {
-  // A card's second opening never raised the shield while it hung on the rows'
-  // onAppear, so the tap that closed the menu opened the post (2026-11-05).
-  const at = (pageX: number, pageY: number) => ({ nativeEvent: { pageX, pageY } }) as never;
-  const trigger = nativeMenuTriggerTouchProps;
-  /** A touch the ••• owns: no scroll view claimed it first, so it is granted. */
-  const press = (from: [number, number], to: [number, number] = from) => {
-    trigger.onTouchStart?.(at(...from));
-    if (trigger.onStartShouldSetResponder?.(at(...from))) trigger.onResponderGrant?.(at(...from));
-    trigger.onTouchEnd?.(at(...to));
-  };
-
-  beforeEach(() => {
-    lowerNativeMenuShield();
-    keyboard.visible = false;
-  });
-
-  it('raises the shield on every opening, not only the first', () => {
-    press([10, 10]);
-    expect(isNativeMenuShieldRaised()).toBe(true);
-    nativeMenuTouchGuardProps.onResponderRelease?.({} as never);
-    press([10, 10]);
-    expect(isNativeMenuShieldRaised()).toBe(true);
-  });
-
-  it('counts a finger that settles within the slop as a tap', () => {
-    press([10, 10], [10 + NATIVE_MENU_TRIGGER_TAP_SLOP, 10]);
-    expect(isNativeMenuShieldRaised()).toBe(true);
-  });
-
-  it('leaves it down for a drag that starts on the ••• and opens nothing', () => {
-    press([10, 10], [10, 10 + NATIVE_MENU_TRIGGER_TAP_SLOP + 1]);
-    expect(isNativeMenuShieldRaised()).toBe(false);
-  });
-
-  it('leaves it down for a touch the scroll view takes', () => {
-    trigger.onTouchStart?.(at(10, 10));
-    trigger.onTouchCancel?.(at(10, 10));
-    trigger.onTouchEnd?.(at(10, 10));
-    expect(isNativeMenuShieldRaised()).toBe(false);
-  });
-
-  it('leaves it down for a drag the scroll view takes over from the •••', () => {
-    trigger.onTouchStart?.(at(10, 10));
-    trigger.onResponderGrant?.(at(10, 10));
-    expect(trigger.onResponderTerminationRequest?.(at(10, 14))).toBe(true);
-    trigger.onResponderTerminate?.(at(10, 14));
-    trigger.onTouchEnd?.(at(10, 10));
-    expect(isNativeMenuShieldRaised()).toBe(false);
-  });
-
-  it('leaves it down for a still tap that only stops a fling', () => {
-    // The moving scroll view claims the touch in the capture phase, so the
-    // ••• is never granted it, and UIKit opens no menu (review of #703).
-    trigger.onTouchStart?.(at(10, 10));
-    trigger.onTouchEnd?.(at(10, 10));
-    expect(isNativeMenuShieldRaised()).toBe(false);
-  });
-
-  it('counts a tap a scroll view claims while the keyboard is up, which still opens the menu', () => {
-    keyboard.visible = true;
-    trigger.onTouchStart?.(at(10, 10));
-    trigger.onTouchEnd?.(at(10, 10));
-    expect(isNativeMenuShieldRaised()).toBe(true);
-  });
-
-  it('leaves it down when the press slides onto a row and the row reaches JS first', () => {
-    trigger.onTouchStart?.(at(10, 10));
-    trigger.onResponderGrant?.(at(10, 10));
-    lowerNativeMenuShield(); // the row's choose()
-    trigger.onTouchEnd?.(at(14, 16));
-    expect(isNativeMenuShieldRaised()).toBe(false);
-  });
-
-  it('does not carry one touch\'s grant into the next', () => {
-    press([10, 10]);
-    lowerNativeMenuShield();
-    trigger.onTouchStart?.(at(10, 10));
-    trigger.onTouchEnd?.(at(10, 10));
-    expect(isNativeMenuShieldRaised()).toBe(false);
-  });
-
-  it('does not raise it again for the tap on the ••• that closes the open menu', () => {
-    raiseNativeMenuShield();
-    trigger.onTouchStart?.(at(10, 10));
-    nativeMenuTouchGuardProps.onResponderRelease?.({} as never);
-    trigger.onTouchEnd?.(at(10, 10));
-    expect(isNativeMenuShieldRaised()).toBe(false);
+describe('the ••• of an iOS menu', () => {
+  it('owns the tap that opens its menu, and gives a moving scroll view the touch', () => {
+    expect(nativeMenuTriggerTouchProps.onStartShouldSetResponder?.({} as never)).toBe(true);
+    expect(nativeMenuTriggerTouchProps.onResponderTerminationRequest?.({} as never)).toBe(true);
   });
 });
 
 describe('the iOS menu', () => {
   const ios = read('components/native-menu.ios.tsx');
 
-  it('raises the shield from the tap on its ••• and lowers it when a row is chosen', () => {
+  it('wraps its ••• in the view that owns the tap, so the card under it does not open too', () => {
     expect(ios).toMatch(/<View style=\{style\} \{\.\.\.nativeMenuTriggerTouchProps\}>\s*<Host\b/);
-    // SwiftUI fires a menu's onAppear when it builds the rows, not on each opening.
-    expect(ios).not.toContain('modifiers.onAppear(');
-    expect(ios).toMatch(/const choose = \(\) => \{\s*lowerNativeMenuShield\(\);\s*action\.onSelect\(\);/);
   });
 
-  it('is guarded at the root, so the closing tap reaches nothing below', () => {
-    expect(read('app/_layout.tsx')).toMatch(/<View style=\{\{ flex: 1, backgroundColor: theme\.colors\.app \}\} \{\.\.\.nativeMenuTouchGuardProps\}>/);
+  // With SDK 58 UIKit keeps the tap that closes a menu, and nothing tells the
+  // app that a menu has closed: the shield that claimed "the next touch" after
+  // an opening swallowed the next tap instead, so the reel's Back beside
+  // Details did nothing the first time (iPhone 17 Pro iOS 26.4, iPad Air,
+  // iPhone Duo iOS 27.2; logged 2026-12-11). `lib/native-menu-trigger.ts` has
+  // the record; log the closing tap at the root before guarding it again.
+  it('leaves the tap that closes it to UIKit: nothing claims the next touch', () => {
+    const layout = read('app/_layout.tsx');
+    expect(layout).not.toMatch(/nativeMenu\w*Guard|onStartShouldSetResponderCapture/);
+    expect(ios).not.toMatch(/[Ss]hield/);
+    expect(Object.keys(nativeMenuTriggerTouchProps).sort()).toEqual([
+      'onResponderTerminationRequest',
+      'onStartShouldSetResponder',
+    ]);
   });
 
   it('draws rows from props, never from child texts that fill in after it opens', () => {
