@@ -313,7 +313,7 @@ describe('HIG S15 — the way out and the way through', () => {
     // soon as you reached the bio — the field furthest from the button that
     // commits it. Pinned above the scroller now, like the post composer's.
     const headerAt = screen.indexOf('{header}');
-    const scrollAt = screen.indexOf('<ScrollView');
+    const scrollAt = screen.indexOf('<KeyboardInsetScrollView');
     expect(headerAt).toBeGreaterThan(-1);
     expect(headerAt).toBeLessThan(scrollAt);
   });

@@ -196,10 +196,16 @@ vi.mock('@/components/returned-video-preview', () => ({
   ReturnedVideoPreview: (props: MockProps) => React.createElement('returned-video-preview', props),
 }));
 
-vi.mock('@/components/keyboard-aware', () => ({
-  KeyboardAvoidingArea: ({ children, ...props }: MockProps) =>
-    React.createElement('keyboard-avoiding-area', props, children),
-}));
+vi.mock('@/components/keyboard-aware', async () => {
+  const ReactNative = await import('react-native');
+  return {
+    KeyboardAvoidingArea: ({ children, ...props }: MockProps) =>
+      React.createElement('keyboard-avoiding-area', props, children),
+    // The real one draws React Native's ScrollView with the prop it sets.
+    KeyboardInsetScrollView: (props: MockProps) =>
+      React.createElement(ReactNative.ScrollView as unknown as React.ElementType, { ...props, automaticallyAdjustKeyboardInsets: true }),
+  };
+});
 
 vi.mock('@/components/ui', () => ({
   ChoiceChip: (props: MockProps) => React.createElement('choice-chip', props),

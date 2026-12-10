@@ -20,7 +20,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyn
 import { ActivityIndicator, AppState, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
+import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
 import { MediaPreview, StableMediaImage } from '@/components/media-preview';
 import { Overlay } from '@/components/overlay-host';
 import { CreationPublishCardAction, CreationPublishCardBody } from '@/components/creation-publish-card';
@@ -3672,10 +3672,9 @@ function IdentityCreationScreen({
     return withReferenceLinkRenewal(
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         <KeyboardAvoidingArea iosScrollViewAdjustsInsets style={layout.panes ? { marginRight: layout.panes.resultWidth } : undefined}>
-        <ScrollView
+        <KeyboardInsetScrollView
           ref={scrollRef}
           contentInsetAdjustmentBehavior="never"
-          automaticallyAdjustKeyboardInsets
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           style={{ flex: 1 }}
@@ -3802,7 +3801,7 @@ function IdentityCreationScreen({
               onBlur={() => setIsPromptFocused(false)}
             />
           )}
-        </ScrollView>
+        </KeyboardInsetScrollView>
         </KeyboardAvoidingArea>
 
         <CreatorPersistentBar
@@ -3962,10 +3961,9 @@ function IdentityCreationScreen({
     return withReferenceLinkRenewal(
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         <KeyboardAvoidingArea iosScrollViewAdjustsInsets style={layout.panes ? { marginRight: layout.panes.resultWidth } : undefined}>
-        <ScrollView
+        <KeyboardInsetScrollView
           ref={scrollRef}
           contentInsetAdjustmentBehavior="never"
-          automaticallyAdjustKeyboardInsets
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           style={{ flex: 1 }}
@@ -4087,7 +4085,7 @@ function IdentityCreationScreen({
             onBlur={() => setIsPromptFocused(false)}
             onMentionStateChange={setIsReferenceMentionActive}
           />
-        </ScrollView>
+        </KeyboardInsetScrollView>
         </KeyboardAvoidingArea>
 
         <CreatorPersistentBar
@@ -6470,7 +6468,7 @@ function ReferenceDetailsOverlay({
               <IconButton icon={CloseGlyph} label={`Close ${content.noun} details`} onPress={onClose} />
             </View>
             {/* `handled`: a press on a row answers with the keyboard up, and a touch on anything else in the body puts the keyboard away. */}
-            <ScrollView {...drag.scrollProps} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
+            <KeyboardInsetScrollView {...drag.scrollProps} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
               {content.gallery ? (
                 /* A subject is all of its pictures; the sheet draws each, as the model is given each. */
                 <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 9 }} testID="subject-details-gallery">
@@ -6536,7 +6534,7 @@ function ReferenceDetailsOverlay({
                 <Trash2 size={17} color={theme.colors.danger} />
                 <Text style={{ color: theme.colors.danger, fontSize: 13, fontWeight: '800' }}>{`Remove ${content.noun}`}</Text>
               </Pressable>
-            </ScrollView>
+            </KeyboardInsetScrollView>
           </SheetPanel>
         </KeyboardAvoidingArea>
       </View>
@@ -6764,7 +6762,7 @@ function SearchableModelPickerSheet({
               <TextInput accessibilityLabel="Search model names" value={query} onChangeText={setQuery} placeholder="Search models" placeholderTextColor={theme.colors.faint} autoCapitalize="none" autoCorrect={false} spellCheck={false} returnKeyType="search" clearButtonMode="while-editing" style={{ flex: 1, color: theme.colors.text, fontSize: 14, paddingVertical: 12 }} />
             </View>
             {/* `handled`: a press on a model answers with the keyboard up, and a touch on anything else in the list puts the keyboard away. */}
-            <ScrollView {...drag.scrollProps} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingBottom: 28 }}>
+            <KeyboardInsetScrollView {...drag.scrollProps} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingBottom: 28 }}>
               {filteredItems.map((item) => {
                 const selected = item.id === value;
                 const pending = item.id === pendingId;
@@ -6797,7 +6795,7 @@ function SearchableModelPickerSheet({
               {loading ? <Text accessibilityRole="text" style={{ color: theme.colors.muted, paddingVertical: 12 }}>Loading models…</Text> : null}
               {error ? <Pressable accessibilityRole="button" onPress={onRetry} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: theme.colors.text }}>{error} Tap to retry.</Text></Pressable> : null}
               {!loading && !error && filteredItems.length === 0 ? <Text style={{ color: theme.colors.muted, textAlign: 'center', paddingVertical: 28 }}>No models found.</Text> : null}
-            </ScrollView>
+            </KeyboardInsetScrollView>
           </SheetPanel>
         </KeyboardAvoidingArea>
       </View>
@@ -7302,9 +7300,9 @@ function GenerationWorkspace({
         // The keyboard is the page's prompt's, so the pane gives way to it too, its actions kept in
         // reach, and a press here acts at once rather than only putting the keyboard away.
         <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
-          <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, padding: 18, paddingBottom: pane.bottomInset + 18, gap: 18 }}>
+          <KeyboardInsetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, padding: 18, paddingBottom: pane.bottomInset + 18, gap: 18 }}>
             {hasRun ? runView : <ResultPaneEmpty tool={tool} />}
-          </ScrollView>
+          </KeyboardInsetScrollView>
         </KeyboardAvoidingArea>
       )}
     </View>
@@ -7386,11 +7384,11 @@ function ResultPaneWithPublishCard({
   if (card.phase === 'signed-out' || card.phase === 'unavailable') {
     return (
       <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
-        <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pane.bottomInset + 18 }}>
+        <KeyboardInsetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pane.bottomInset + 18 }}>
           {renderMedia(createResultMediaHeight(pane.height, withPager))}
           {pager}
           {renderActions({ offersPost: true, held: false })}
-        </ScrollView>
+        </KeyboardInsetScrollView>
       </KeyboardAvoidingArea>
     );
   }
@@ -7418,7 +7416,7 @@ function ResultPaneWithPublishCard({
     const columns = createPublishColumns(pane.width - pane.rightInset);
     return (
       <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
-        <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pane.bottomInset + 18 }}>
+        <KeyboardInsetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pane.bottomInset + 18 }}>
           <View testID="create-result-beside-card" style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 18 }}>
             <View style={{ flex: 1, gap: 18 }}>
               {renderMedia(createResultMediaHeightBesideCard(pane.height, columns.mediaWidth, aspect, withPager))}
@@ -7429,7 +7427,7 @@ function ResultPaneWithPublishCard({
               {renderActions({ offersPost: false, held: isPublishing })}
             </View>
           </View>
-        </ScrollView>
+        </KeyboardInsetScrollView>
       </KeyboardAvoidingArea>
     );
   }
@@ -7437,12 +7435,12 @@ function ResultPaneWithPublishCard({
   const pinned = card.phase === 'ready';
   return (
     <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
-      <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pinned ? 18 : pane.bottomInset + 18 }}>
+      <KeyboardInsetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pinned ? 18 : pane.bottomInset + 18 }}>
         {renderMedia(createResultMediaHeightOverCard(pane.height, withPager))}
         {pager}
         {body(false)}
         {renderActions({ offersPost: false, held: isPublishing })}
-      </ScrollView>
+      </KeyboardInsetScrollView>
       {pinned ? (
         <View
           testID="creation-publish-card-footer"

@@ -121,6 +121,9 @@ function sweep(name: string, source: string) {
   };
   /** On in every state: the reading for a prop the check relies on. */
   const on = (element: ts.JsxElement | ts.JsxSelfClosingElement, wanted: string) => literal(element, wanted) === true;
+  /** A scroll view that leaves the keyboard to iOS: `KeyboardInsetScrollView` always does, and sets the prop itself. */
+  const adjustsInsets = (element: ts.JsxElement | ts.JsxSelfClosingElement) =>
+    tagOf(element) === 'KeyboardInsetScrollView' || on(element, 'automaticallyAdjustKeyboardInsets');
   /**
    * A scroll view that may scroll vertically: anything not written `horizontal`. A pager's row
    * (`components/pager-row-scroll-view.tsx`) is horizontal by itself and takes no such prop.
@@ -285,7 +288,7 @@ function sweep(name: string, source: string) {
           // Outside any vertical scroll view the field stays where it is on iOS, so the one making room must come after it.
           if (flagged(node, 'iosScrollViewAdjustsInsets') && !(current.scrolls
             ? current.adjustsInsets
-            : drawsAny(node, (inner) => vertical(inner) && on(inner, 'automaticallyAdjustKeyboardInsets'), start.getEnd()))) {
+            : drawsAny(node, (inner) => vertical(inner) && adjustsInsets(inner), start.getEnd()))) {
             return fail(`the KeyboardAvoidingArea at line ${lineOf(node)} leaves iOS to a scroll view's automaticallyAdjustKeyboardInsets, and ${current.scrolls ? 'the field\'s scroll view does not carry it' : 'no scroll view after the field in it carries it'}`);
           }
           // Met: what is left to check is what holds the area.
@@ -294,7 +297,7 @@ function sweep(name: string, source: string) {
           if (tag === 'KeyboardLift' || (tag === 'Screen' && screenScrolls(node, true) && on(node, 'keyboardAware'))) return { failures: [], resumes: [] };
           if (ELSEWHERE.has(tag)) return fail(`drawn in the ${tag} at line ${lineOf(node)} with nothing inside it giving way`);
           if (vertical(node)) {
-            current = { ...current, scrolls: true, adjustsInsets: current.adjustsInsets || on(node, 'automaticallyAdjustKeyboardInsets') };
+            current = { ...current, scrolls: true, adjustsInsets: current.adjustsInsets || adjustsInsets(node) };
           }
         }
         const component = functions.get(tag);
@@ -364,6 +367,38 @@ const tree = screenFiles.map((filePath) => ({
 }));
 
 /** The fields of a source with at least one way up that meets nothing, as `line <Tag>`. */
+/**
+ * Each element in one file that asks for iOS's keyboard insets by the prop itself, as
+ * `file:line <Tag>`, unless its tag is a wrapper of this app's that hands the prop on to
+ * `KeyboardInsetScrollView` (`MediaViewportScrollView`, which `Screen` draws as `ScrollView`).
+ * React Native's own scroll views, and any other package's, would leave the inset short in
+ * an iPad window below the screen's top, and the field iOS brings up under the keys (fault C).
+ */
+function rawKeyboardInsets(name: string, source: string, readModule: (specifier: string) => string | null) {
+  const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const importedFrom = new Map<string, string>();
+  for (const statement of file.statements) {
+    const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
+    if (bindings && ts.isNamedImports(bindings)) {
+      for (const element of bindings.elements) importedFrom.set(element.name.text, (statement as ts.ImportDeclaration).moduleSpecifier.getText(file).slice(1, -1));
+    }
+  }
+  const found: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxAttribute(node) && node.name.getText(file) === 'automaticallyAdjustKeyboardInsets') {
+      const tag = (node.parent.parent as ts.JsxOpeningLikeElement).tagName.getText(file);
+      const specifier = importedFrom.get(tag);
+      const wrapper = specifier?.startsWith('@/components/') ? readModule(specifier) : null;
+      if (!wrapper?.includes('<KeyboardInsetScrollView') && !wrapper?.includes('? KeyboardInsetScrollView :')) {
+        found.push(`${name}:${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1} <${tag}>`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
 function uncovered(source: string) {
   return sweep('case.tsx', source)
     .filter(({ failures }) => failures.length > 0)
@@ -472,6 +507,9 @@ describe('keyboard avoidance coverage', () => {
       'function Page() { return <KeyboardAvoidingArea><ScrollView><TextInput /></ScrollView></KeyboardAvoidingArea>; }',
       'function Page() { return <KeyboardAvoidingArea iosScrollViewAdjustsInsets><ScrollView automaticallyAdjustKeyboardInsets><TextInput /></ScrollView></KeyboardAvoidingArea>; }',
       'function Page() { return <KeyboardAvoidingArea iosScrollViewAdjustsInsets><ScrollView automaticallyAdjustKeyboardInsets><ScrollView horizontal><TextInput /></ScrollView></ScrollView></KeyboardAvoidingArea>; }',
+      // The scroll view that carries the prop itself (`KeyboardInsetScrollView`), around a field and after one.
+      'function Page() { return <KeyboardAvoidingArea iosScrollViewAdjustsInsets><KeyboardInsetScrollView><TextInput /></KeyboardInsetScrollView></KeyboardAvoidingArea>; }',
+      'function Sheet() { return <KeyboardAvoidingArea iosScrollViewAdjustsInsets><TextInput /><KeyboardInsetScrollView /></KeyboardAvoidingArea>; }',
       'function Page() { return <KeyboardAvoidingArea iosScrollViewAdjustsInsets><ScrollView automaticallyAdjustKeyboardInsets><PagerRowScrollView><TextInput /></PagerRowScrollView></ScrollView></KeyboardAvoidingArea>; }',
       // Outside any scroll view a field stays where its layout puts it on iOS (the model picker's search
       // field, above its list): that is not read here.
@@ -526,10 +564,42 @@ describe('keyboard avoidance coverage', () => {
     const mismatched = screenFiles
       .map((filePath) => ({ filePath, source: readFileSync(filePath, 'utf8') }))
       .filter(({ source }) => source.includes('iosScrollViewAdjustsInsets')
-        && !source.includes('automaticallyAdjustKeyboardInsets'))
+        && !source.includes('automaticallyAdjustKeyboardInsets')
+        && !source.includes('<KeyboardInsetScrollView'))
       .map(({ filePath }) => relativePath(filePath));
 
     expect(mismatched).toEqual([]);
+  });
+
+  it('takes iOS’s keyboard insets through the scroll view that corrects them', () => {
+    // React Native's `automaticallyAdjustKeyboardInsets` mixes the window's coordinates with the
+    // screen's: in an iPad window 90 pt below the screen's top it left the sign-in wall's Cancel and
+    // terms line under the keys (C7, 2026-12-05). `KeyboardInsetScrollView` sets the prop and puts
+    // back what it leaves short, so no scroll view of React Native's carries the prop by itself.
+    const readModule = (specifier: string) => {
+      try {
+        return readFileSync(path.join(mobileRoot, `${specifier.replace(/^@\//, '')}.tsx`), 'utf8');
+      } catch {
+        return null;
+      }
+    };
+    const raw = screenFiles
+      .filter((filePath) => relativePath(filePath) !== 'components/keyboard-aware.tsx')
+      .flatMap((filePath) => rawKeyboardInsets(relativePath(filePath), readFileSync(filePath, 'utf8'), readModule));
+    expect(raw).toEqual([]);
+
+    // The sweep sees what it should: React Native's scroll view with the prop is caught, the wrapper
+    // and a local one that hands the prop to it pass.
+    const local = (specifier: string) => (specifier === '@/components/viewport' ? 'const V = on ? KeyboardInsetScrollView : ScrollView;' : null);
+    expect(rawKeyboardInsets('a.tsx', "import { ScrollView } from 'react-native';\nconst a = <ScrollView automaticallyAdjustKeyboardInsets />;", local)).toEqual(['a.tsx:2 <ScrollView>']);
+    expect(rawKeyboardInsets('b.tsx', "import { FlashList } from '@shopify/flash-list';\nconst b = <FlashList automaticallyAdjustKeyboardInsets />;", local)).toEqual(['b.tsx:2 <FlashList>']);
+    expect(rawKeyboardInsets('c.tsx', "import { KeyboardInsetScrollView } from '@/components/keyboard-aware';\nconst c = <KeyboardInsetScrollView />;", local)).toEqual([]);
+    expect(rawKeyboardInsets('d.tsx', "import { ViewportScrollView as ScrollView } from '@/components/viewport';\nconst d = <ScrollView automaticallyAdjustKeyboardInsets />;", local)).toEqual([]);
+
+    // And the real tree is read: every form's scroll view is the wrapper, `Screen`'s through its own.
+    const wrapped = screenFiles.reduce((count, filePath) => count + (readFileSync(filePath, 'utf8').match(/<KeyboardInsetScrollView\b/g)?.length ?? 0), 0);
+    expect(wrapped).toBeGreaterThanOrEqual(16);
+    expect(readFileSync(path.join(mobileRoot, 'components/ui.tsx'), 'utf8')).toMatch(/MediaViewportScrollView as ScrollView[\s\S]*automaticallyAdjustKeyboardInsets/);
   });
 
   it('holds a hosted sheet’s area still while the sheet slides', () => {

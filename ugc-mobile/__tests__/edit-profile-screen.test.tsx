@@ -78,9 +78,15 @@ vi.mock('lucide-react-native', () => {
   return { Camera: icon('Camera'), Check: icon('Check'), ImageIcon: icon('ImageIcon') };
 });
 
-vi.mock('@/components/keyboard-aware', () => ({
-  KeyboardAvoidingArea: ({ children, ...props }: MockProps) => React.createElement('keyboard-area', props, children),
-}));
+vi.mock('@/components/keyboard-aware', async () => {
+  const ReactNative = await import('react-native');
+  return {
+    KeyboardAvoidingArea: ({ children, ...props }: MockProps) => React.createElement('keyboard-area', props, children),
+    // The real one draws React Native's ScrollView with the prop it sets.
+    KeyboardInsetScrollView: (props: MockProps) =>
+      React.createElement(ReactNative.ScrollView as unknown as React.ElementType, { ...props, automaticallyAdjustKeyboardInsets: true }),
+  };
+});
 
 vi.mock('@/components/ui', () => ({
   AppText: ({ children, ...props }: MockProps) => React.createElement('app-text', props, children),

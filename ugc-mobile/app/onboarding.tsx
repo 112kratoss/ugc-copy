@@ -6,7 +6,6 @@ import { Stack, router } from 'expo-router';
 import {
   AccessibilityInfo,
   ActivityIndicator,
-  ScrollView,
   Text,
   type TextInput,
   View,
@@ -57,7 +56,7 @@ import { useContentFrame } from '@/lib/use-content-frame';
 import { primeWelcomeCredits } from '@/lib/use-onboarding-destination';
 import { markWelcomeReturn } from '@/lib/welcome-popup';
 import { AppText, AppTextInput, Card, Kicker, PrimaryButton, SecondaryButton } from '@/components/ui';
-import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
+import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
 import {
   OnboardingBookletGoal,
   type BookletGoal,
@@ -531,8 +530,7 @@ function OnboardingFlow() {
         style={{ position: 'absolute', inset: 0 }}
       />
       <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
-      <ScrollView
-        automaticallyAdjustKeyboardInsets
+      <KeyboardInsetScrollView
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
@@ -710,7 +708,7 @@ function OnboardingFlow() {
             </View>
           ) : null}
         </View>
-      </ScrollView>
+      </KeyboardInsetScrollView>
       </KeyboardAvoidingArea>
     </SideInsetArea>
   );

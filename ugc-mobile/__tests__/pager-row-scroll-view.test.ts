@@ -35,6 +35,8 @@ const ROW = 'components/pager-row-scroll-view.tsx';
 const PASS_THROUGH = new Set([
   // The page's own scroll view, which `components/ui.tsx` draws as `ScrollView`.
   'components/media-viewport-scroll-view.tsx',
+  // `KeyboardInsetScrollView`, every form's scroll view, which takes its direction from its caller too.
+  'components/keyboard-aware.tsx',
 ]);
 
 /** Files the sweep reaches whose horizontal scrollers Android never draws on a pager page, each while its reason holds. */

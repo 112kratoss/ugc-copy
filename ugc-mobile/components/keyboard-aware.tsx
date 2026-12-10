@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as ReactNative from 'react-native';
+import type { ScrollViewProps } from 'react-native';
 import Animated, {
   KeyboardState,
   useAnimatedKeyboard,
@@ -11,6 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { getKeyboardLift, isTrackerMotion, listenToReportedKeyboard, resolveKeyboardHeight } from '@/lib/keyboard';
+import { correctWindowedKeyboardInset, insetsWithKeyboard } from '@/lib/windowed-keyboard-inset';
 
 /**
  * Keyboard avoidance that tracks the keyboard frame every frame.
@@ -212,8 +214,9 @@ export function KeyboardAvoidingArea({
    */
   followsKeyboard?: boolean;
   /**
-   * Set when the wrapped ScrollView carries `automaticallyAdjustKeyboardInsets`,
-   * which is how iOS scrolls a focused field back into view.
+   * Set when the wrapped scroll view is a `KeyboardInsetScrollView`, which
+   * carries `automaticallyAdjustKeyboardInsets`: how iOS scrolls a focused
+   * field back into view.
    *
    * The two mechanisms cancel rather than combine: that prop measures the
    * keyboard's overlap with the scroll view's *frame*, so a frame already
@@ -257,6 +260,92 @@ export function KeyboardAvoidingArea({
     <Animated.View testID={testID} style={[{ flex: 1 }, style, areaStyle]}>
       {children}
     </Animated.View>
+  );
+}
+
+/**
+ * A host view as Fabric's element answers for it: React Native 0.88 makes every
+ * one a DOM-like node, which the class typings this app reads do not declare.
+ */
+type HostElement = {
+  measureInWindow?: (callback: (x: number, y: number, width: number, height: number) => void) => void;
+  /** How far a scroll view is scrolled, from the shadow tree's copy of its offset. */
+  scrollTop?: number;
+  contains?: (other: unknown) => boolean;
+};
+
+/**
+ * A host view's lower edge in the window's coordinates. Fabric measures in the
+ * call, so the answer is there when it returns; a renderer that answered later
+ * leaves it undefined, and nothing is corrected.
+ */
+function windowBottomOf(view: HostElement | null | undefined) {
+  let bottom: number | undefined;
+  view?.measureInWindow?.((_x, y, _width, height) => {
+    bottom = y + height;
+  });
+  return bottom;
+}
+
+/**
+ * The scroll view every form scrolls in, where `KeyboardAvoidingArea`'s
+ * `iosScrollViewAdjustsInsets` leaves the keyboard to iOS: it carries
+ * `automaticallyAdjustKeyboardInsets`, and puts back what that prop leaves
+ * short in an iPad window below the screen's top (`lib/windowed-keyboard-inset.ts`):
+ * the rest of the keyboard's room as its bottom inset, and the rest of the scroll
+ * to the focused field. On an iPhone, an iPad app that fills the screen and on
+ * Android it is that ScrollView and nothing more.
+ *
+ * Use it in place of a ScrollView written with the prop, so every form gets the
+ * correction (`__tests__/keyboard-avoidance-coverage.test.ts` holds it).
+ */
+export function KeyboardInsetScrollView({
+  ref,
+  contentInset,
+  scrollIndicatorInsets,
+  ...props
+}: ScrollViewProps & { ref?: React.Ref<ReactNative.ScrollView> }) {
+  const scrollRef = useRef<ReactNative.ScrollView | null>(null);
+  const [keyboardInset, setKeyboardInset] = useState(0);
+
+  useEffect(() => {
+    if (platformApi?.OS !== 'ios' || !keyboardApi?.addListener) return;
+    const host = () => scrollRef.current?.getNativeScrollRef?.() as HostElement | null | undefined;
+    return correctWindowedKeyboardInset({
+      keyboard: keyboardApi,
+      windowHeight: () => dimensionsApi?.get?.('window')?.height,
+      screenHeight: () => dimensionsApi?.get?.('screen')?.height,
+      scrollView: {
+        frameBottom: () => windowBottomOf(host()),
+        focusedFieldBottom: () => {
+          const field = optionalNativeExport(() => ReactNative.TextInput.State.currentlyFocusedInput()) as HostElement | null | undefined;
+          return field && host()?.contains?.(field) ? windowBottomOf(field) : undefined;
+        },
+        scrollOffset: () => host()?.scrollTop,
+        scrollTo: (y) => scrollRef.current?.scrollTo({ y, animated: true }),
+        setKeyboardInset,
+      },
+    });
+  }, []);
+
+  const attach = (node: ReactNative.ScrollView | null) => {
+    scrollRef.current = node;
+    if (typeof ref === 'function') ref(node);
+    else if (ref) ref.current = node;
+  };
+
+  // Read here rather than at the top: tests mock react-native down to what they render.
+  const ScrollView = ReactNative.ScrollView;
+  return (
+    <ScrollView
+      {...props}
+      // The caller's answer, or React Native's default written out (keyboard-taps-coverage.test.ts).
+      keyboardShouldPersistTaps={props.keyboardShouldPersistTaps ?? 'never'}
+      ref={attach}
+      automaticallyAdjustKeyboardInsets
+      contentInset={insetsWithKeyboard(contentInset, keyboardInset)}
+      scrollIndicatorInsets={insetsWithKeyboard(scrollIndicatorInsets, keyboardInset)}
+    />
   );
 }
 

@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { Keyboard, ScrollView, useWindowDimensions, View } from 'react-native';
+import { Keyboard, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
+import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
 import { Overlay } from '@/components/overlay-host';
 import { PublicIdentityCard } from '@/components/public-identity-card';
 import {
@@ -230,9 +230,8 @@ function PublicIdentitySheet({
             ]}
           >
             <SheetGrabber drag={drag} />
-            <ScrollView
+            <KeyboardInsetScrollView
               {...drag.scrollProps}
-              automaticallyAdjustKeyboardInsets
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{
@@ -271,7 +270,7 @@ function PublicIdentitySheet({
                 />
                 <SecondaryButton label="Cancel" disabled={isSaving} onPress={cancel} />
               </View>
-            </ScrollView>
+            </KeyboardInsetScrollView>
           </SheetPanel>
         </KeyboardAvoidingArea>
       </View>
