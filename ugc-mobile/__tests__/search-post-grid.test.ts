@@ -71,4 +71,13 @@ describe('searchPostMaxMediaHeight', () => {
       expect(cap / across).toBeCloseTo(Math.max(320 / across, 320 / 189.7), 1);
     }
   });
+  it("holds a wider window's picture to half its frame's height, as Explore's grid does", () => {
+    // Three across a 951pt window, the Duo's open screen, 669 tall.
+    const across = columnWidth(951, 3);
+    expect(searchPostMaxMediaHeight(across, 951, 669)).toBe(335);
+    expect(searchPostMaxMediaHeight(across, 951)).toBe(showcaseMediaShapeCap(across));
+    // A frame tall enough leaves the shape's cap as it was; a phone stays at 320.
+    expect(searchPostMaxMediaHeight(across, 951, 1280)).toBe(showcaseMediaShapeCap(across));
+    expect(searchPostMaxMediaHeight(columnWidth(390, 2), 390, 400)).toBe(320);
+  });
 });

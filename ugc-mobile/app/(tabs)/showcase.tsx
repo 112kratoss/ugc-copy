@@ -1595,13 +1595,13 @@ const MasonryPin = memo(function MasonryPin({
   onScrollToggle?: (scrolling: boolean) => void;
 }) {
   const theme = useAppTheme();
-  const { width } = useContentFrame();
+  const { width, height: frameHeight } = useContentFrame();
   const columnWidth = showcaseCardWidth(width, FEED_HORIZONTAL_PADDING, layout.columnGap, layout.columns);
   const mediaHeight = getShowcaseMediaHeight(
     card,
     columnWidth,
     resolvedAspectRatio,
-    showcaseMaxMediaHeight(columnWidth, layout.columns),
+    showcaseMaxMediaHeight(columnWidth, layout.columns, frameHeight),
   );
   const accent = accentColor(card.accent, theme.colors);
   const isVideoCard = isShowcaseVideoPreviewCandidate(card.item);
