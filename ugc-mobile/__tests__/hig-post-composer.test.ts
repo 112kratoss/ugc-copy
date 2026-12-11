@@ -264,9 +264,9 @@ describe('S11 — a removal can be taken back', () => {
     const barMount = composer.indexOf('<ComposerUndoBar');
     expect(barMount).toBeGreaterThan(-1);
     // Outside the form's ScrollView, and ahead of the footer.
-    const formCloses = composer.lastIndexOf('</ScrollView>', barMount);
+    const formCloses = composer.lastIndexOf('</KeyboardInsetScrollView>', barMount);
     expect(formCloses).toBeGreaterThan(-1);
-    expect(composer.slice(formCloses, barMount)).not.toContain('<ScrollView');
+    expect(composer.slice(formCloses, barMount)).not.toMatch(/<(?:KeyboardInset)?ScrollView\b/);
     expect(composer.indexOf('<PostComposerFooter', barMount)).toBeGreaterThan(barMount);
   });
 
@@ -279,7 +279,7 @@ describe('S11 — a removal can be taken back', () => {
     const bar = composer.indexOf('<ComposerUndoBar');
     const footer = composer.indexOf('<PostComposerFooter');
     expect(area).toBeGreaterThan(-1);
-    expect(composer.slice(area, bar)).toContain('automaticallyAdjustKeyboardInsets');
+    expect(composer.slice(area, bar)).toContain('<KeyboardInsetScrollView');
     expect(composer.indexOf('</KeyboardAvoidingArea>', footer)).toBeGreaterThan(footer);
     expect(composer.slice(area, footer)).not.toContain('</KeyboardAvoidingArea>');
 

@@ -18,7 +18,7 @@ import {
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
+import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
 import { Reveal } from '@/components/reveal';
 import { useSearchEntrance } from '@/components/search-entrance';
 import { SearchCreatorHandleLine } from '@/components/search-creator-handle-line';
@@ -1554,9 +1554,8 @@ export function ExploreSearchOverlay({
       </View>
 
       <Animated.View style={[{ flex: 1 }, entrance.styles.contentStyle]}>
-      <ScrollView
+      <KeyboardInsetScrollView
         ref={resultsScrollRef}
-        automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         // A clip a closed reel left playing in its pin rests once the results move.
@@ -1778,7 +1777,7 @@ export function ExploreSearchOverlay({
             <Text style={{ color: theme.colors.muted, fontSize: 13 }}>{SEARCH_SEARCHING_LABEL}</Text>
           </View>
         )}
-      </ScrollView>
+      </KeyboardInsetScrollView>
       </Animated.View>
       {entrance.touchable ? null : (
         // Takes the taps while the field grows or goes back, so the second tap

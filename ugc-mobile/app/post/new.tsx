@@ -12,7 +12,7 @@ import { AppText, IconButton, PrimaryButton, ReadinessRow, SecondaryButton, Stat
 import { SideInsetArea } from '@/components/side-inset-area';
 import { ComposerMediaLightbox, getComposerMediaFileName, getComposerMediaLabel } from '@/components/composer-media-lightbox';
 import { CompactFieldLabel, ComposerFieldShell, ComposerInput, FieldErrorText } from '@/components/composer-fields';
-import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
+import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
 import { PublicIdentityCard } from '@/components/public-identity-card';
 import { Overlay } from '@/components/overlay-host';
 import { CreationInputThumbnails } from '@/components/creation-input-thumbnails';
@@ -1709,9 +1709,8 @@ function ResourceComposerContent({
         </ScrollView>
       ) : card ? (
         <>
-          <ScrollView
+          <KeyboardInsetScrollView
             {...drag.scrollProps}
-            automaticallyAdjustKeyboardInsets
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
             showsVerticalScrollIndicator={false}
@@ -1893,7 +1892,7 @@ function ResourceComposerContent({
             {mediaItems.length > 1 ? (
               <ResourceScopePicker card={card} mediaItems={mediaItems} onChange={onChange} />
             ) : null}
-          </ScrollView>
+          </KeyboardInsetScrollView>
           <View style={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: bottomInset + 12, gap: 8, borderTopWidth: 1, borderTopColor: theme.colors.borderSubtle }}>
             {/* What the item still needs, said plainly until its field is touched (recipe audit A-F14). */}
             {saveHint && !isUploading ? (
@@ -3965,12 +3964,11 @@ function NewPostComposer() {
           lifted above them. `reservedBottomInset`: the footer already pads that much for the screen's
           edge, which the keyboard covers. */}
       <KeyboardAvoidingArea iosScrollViewAdjustsInsets reservedBottomInset={bottomInset} testID="composer-keyboard-area">
-      <ScrollView
+      <KeyboardInsetScrollView
         ref={scrollRef}
         // React Native declares this ref without React 19's nullable `current`.
         innerViewRef={scrollContentRef as RefObject<View>}
         contentInsetAdjustmentBehavior="never"
-        automaticallyAdjustKeyboardInsets
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -4113,7 +4111,7 @@ function NewPostComposer() {
           />
           </>
         )}
-      </ScrollView>
+      </KeyboardInsetScrollView>
 
       <ComposerUndoBar entry={shownUndoEntry} columnInset={column.inset} onUndo={applyUndo} onDismiss={dismissUndo} />
 

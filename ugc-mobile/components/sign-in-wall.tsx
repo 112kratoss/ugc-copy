@@ -18,7 +18,7 @@ import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Keyboard, Platf
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { EmailSignInForm, WorkspaceInput } from '@/components/email-sign-in-form';
-import { KeyboardAvoidingArea, useKeyboardShown } from '@/components/keyboard-aware';
+import { KeyboardAvoidingArea, KeyboardInsetScrollView, useKeyboardShown } from '@/components/keyboard-aware';
 import { MediaWall } from '@/components/media-wall';
 import { BUTTON_MAX_WIDTH, SignInProviderButtons, SignInTerms } from '@/components/sign-in-parts';
 import { AppText, BrandLockup, IconButton } from '@/components/ui';
@@ -374,11 +374,10 @@ function SignInWallBody({
             buttons are never pushed off the screen, and once the invite-code field is open, to
             keep it above the keyboard. */}
         <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
-        <ScrollView
+        <KeyboardInsetScrollView
           ref={choicesScroll}
           style={{ flex: 1 }}
           contentInsetAdjustmentBehavior="never"
-          automaticallyAdjustKeyboardInsets
           alwaysBounceVertical={false}
           showsVerticalScrollIndicator={false}
           // A keyboard left up by the page beneath, or the invite code's, gives way to the tap.
@@ -483,7 +482,7 @@ function SignInWallBody({
           <View style={{ marginTop: 4 }}>
             <SignInTerms />
           </View>
-        </ScrollView>
+        </KeyboardInsetScrollView>
         </KeyboardAvoidingArea>
       </Animated.View>
 

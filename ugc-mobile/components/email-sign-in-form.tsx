@@ -2,10 +2,10 @@
 // wall when "Sign in with email" is chosen.
 import { Eye, EyeOff, X } from 'lucide-react-native';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
+import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
 import { BUTTON_HEIGHT, BUTTON_LABEL_SIZE, BUTTON_MAX_WIDTH, SignInProviderButtons, SignInTerms } from '@/components/sign-in-parts';
 import type { RunSignIn, SignInMethod } from '@/components/sign-in-wall';
 import { AppText, BrandLockup, IconButton } from '@/components/ui';
@@ -100,9 +100,8 @@ export function EmailSignInForm({ initialNotice = null, inFlight, runSignIn, onB
 
   return (
       <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
-      <ScrollView
+      <KeyboardInsetScrollView
         contentInsetAdjustmentBehavior="never"
-        automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         alwaysBounceVertical={false}
@@ -262,7 +261,7 @@ export function EmailSignInForm({ initialNotice = null, inFlight, runSignIn, onB
           <View style={{ flex: 1, minHeight: 24 }} />
           <SignInTerms />
         </View>
-      </ScrollView>
+      </KeyboardInsetScrollView>
       </KeyboardAvoidingArea>
   );
 }

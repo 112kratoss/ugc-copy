@@ -1,6 +1,8 @@
 import { createContext, useMemo, useRef } from 'react';
 import { Dimensions, ScrollView, type ScrollViewProps } from 'react-native';
 
+import { KeyboardInsetScrollView } from '@/components/keyboard-aware';
+
 export type MediaViewportRect = { x: number; y: number; width: number; height: number };
 export type MediaViewport = {
   subscribe: (listener: () => void) => () => void;
@@ -8,8 +10,13 @@ export type MediaViewport = {
 };
 export const MediaViewportContext = createContext<MediaViewport | null>(null);
 
-/** Scroll events drive preview checks; no per-player polling or scroll state renders. */
-export function MediaViewportScrollView(props: ScrollViewProps) {
+/**
+ * Scroll events drive preview checks; no per-player polling or scroll state renders.
+ * Asked for iOS's keyboard insets (`Screen` always is), it scrolls in the scroll view
+ * that corrects them in an iPad window (`KeyboardInsetScrollView`).
+ */
+export function MediaViewportScrollView({ automaticallyAdjustKeyboardInsets, ...props }: ScrollViewProps) {
+  const ViewportScrollView = automaticallyAdjustKeyboardInsets ? KeyboardInsetScrollView : ScrollView;
   const ref = useRef<ScrollView>(null);
   const listeners = useRef(new Set<() => void>());
   const viewport = useMemo<MediaViewport>(() => ({
@@ -25,7 +32,7 @@ export function MediaViewportScrollView(props: ScrollViewProps) {
   const notify = () => { for (const listener of listeners.current) listener(); };
   return (
     <MediaViewportContext.Provider value={viewport}>
-      <ScrollView
+      <ViewportScrollView
         {...props}
         // The caller's answer (`Screen` keeps taps), or React Native's default written out
         // (keyboard-taps-coverage.test.ts).

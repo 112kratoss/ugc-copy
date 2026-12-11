@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { KeyboardAvoidingArea } from '@/components/keyboard-aware';
+import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
 import { AppText, AppTextInput, PrimaryButton, SecondaryButton, StatusBlock } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { showConfirmDialog } from '@/lib/dialog';
@@ -724,12 +724,13 @@ function EditProfileShell({
     <SideInsetArea style={{ flex: 1, backgroundColor: theme.colors.background }}>
       {header}
       <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
-      <ScrollView
+      <KeyboardInsetScrollView
+        // The route is a native sheet (`presentation: 'modal'` in app/_layout.tsx).
+        inNativeSheet
         ref={scrollRef}
         // React Native declares this ref without React 19's nullable `current`.
         innerViewRef={contentRef as React.RefObject<View> | undefined}
         contentInsetAdjustmentBehavior="never"
-        automaticallyAdjustKeyboardInsets
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -742,7 +743,7 @@ function EditProfileShell({
         }}
       >
         {children}
-      </ScrollView>
+      </KeyboardInsetScrollView>
       </KeyboardAvoidingArea>
     </SideInsetArea>
   );
