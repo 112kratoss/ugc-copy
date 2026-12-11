@@ -1,11 +1,17 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ReportedKeyboardApi, ReportedKeyboardEvent } from '../lib/keyboard';
+import type { ReportedKeyboardEvent } from '../lib/keyboard';
 import {
   correctWindowedKeyboardInset,
-  focusedFieldShortfall,
+  endOffset,
+  FOCUSED_FIELD_MARGIN,
+  focusedFieldTarget,
+  HIDE_SETTLE_MS,
   insetsWithKeyboard,
   keyboardOverlapOfFrame,
+  SCROLL_SETTLE_MS,
+  type WindowedKeyboardApi,
+  type WindowedKeyboardScrollView,
   windowDropBelowScreen,
 } from '../lib/windowed-keyboard-inset';
 
@@ -38,7 +44,7 @@ describe('windowDropBelowScreen', () => {
   });
 });
 
-describe('keyboardOverlapOfFrame and focusedFieldShortfall', () => {
+describe('keyboardOverlapOfFrame, focusedFieldTarget and endOffset', () => {
   it('gives a scroll view the overlap with its own frame', () => {
     // A scroll view to the window's bottom: iOS gave 525 − 398 = 127 where 217 was needed.
     expect(keyboardOverlapOfFrame(WINDOWED.height, WINDOWED.keyboardTop)).toBe(217);
@@ -46,21 +52,35 @@ describe('keyboardOverlapOfFrame and focusedFieldShortfall', () => {
     expect(keyboardOverlapOfFrame(300, WINDOWED.keyboardTop)).toBe(0);
   });
 
-  it('finishes iOS’s scroll to the focused field, by the drop at most', () => {
-    // iOS left a one-line field ending at the keyboard's top as it read it, 90 pt down.
-    expect(focusedFieldShortfall({ fieldBottom: 398, keyboardTop: 308, drop: 90 })).toBe(90);
-    // A field iOS did not move, partly under the keys.
-    expect(focusedFieldShortfall({ fieldBottom: 340, keyboardTop: 308, drop: 90 })).toBe(32);
-    // A multi-line field taller than the room: the caret needed the drop, not the field's whole length.
-    expect(focusedFieldShortfall({ fieldBottom: 900, keyboardTop: 308, drop: 90 })).toBe(90);
-    // Already above the keys, or no drop at all.
-    expect(focusedFieldShortfall({ fieldBottom: 280, keyboardTop: 308, drop: 90 })).toBe(0);
-    expect(focusedFieldShortfall({ fieldBottom: 450, keyboardTop: 398, drop: 0 })).toBe(0);
+  it('scrolls a field to the keys’ top less React Native’s margin, from any copy of the offset', () => {
+    const scrollView = { top: 0, bottom: WINDOWED.height };
+    // iOS left a one-line field 15 pt above the keyboard's top as it read it, 90 pt down.
+    const field = { top: 339, bottom: 383 };
+    expect(focusedFieldTarget({ field, scrollView, keyboardTop: WINDOWED.keyboardTop, offset: 200 })).toBe(200 + 90);
+    // The same field read from a copy taken before iOS scrolled 60 pt: the same target in the content.
+    expect(focusedFieldTarget({ field: { top: 399, bottom: 443 }, scrollView, keyboardTop: WINDOWED.keyboardTop, offset: 140 })).toBe(290);
+    // Already clear of the keys, by the margin.
+    expect(focusedFieldTarget({ field: { top: 200, bottom: 244 }, scrollView, keyboardTop: WINDOWED.keyboardTop, offset: 0 })).toBeUndefined();
+    expect(focusedFieldTarget({ field: { top: 249, bottom: 293 }, scrollView, keyboardTop: WINDOWED.keyboardTop, offset: 0 })).toBeUndefined();
+  });
+
+  it('leaves a field taller than the room above the keys to iOS’s caret', () => {
+    const scrollView = { top: 0, bottom: WINDOWED.height };
+    expect(focusedFieldTarget({ field: { top: 100, bottom: 100 + 308 - FOCUSED_FIELD_MARGIN + 1 }, scrollView, keyboardTop: 308, offset: 0 })).toBeUndefined();
+    expect(focusedFieldTarget({ field: { top: 100, bottom: 100 + 308 - FOCUSED_FIELD_MARGIN }, scrollView, keyboardTop: 308, offset: 0 })).toBe(100);
+    // No room at all: the keys reach above the scroll view's top.
+    expect(focusedFieldTarget({ field: { top: 10, bottom: 20 }, scrollView: { top: 400, bottom: 525 }, keyboardTop: 308, offset: 0 })).toBeUndefined();
+  });
+
+  it('knows where the content ends with and without the keyboard’s room', () => {
+    expect(endOffset({ content: 1400, viewport: 931 }, 155)).toBe(624);
+    expect(endOffset({ content: 1400, viewport: 931 }, 0)).toBe(469);
+    expect(endOffset({ content: 600, viewport: 931 }, 0)).toBe(0);
   });
 });
 
 describe('insetsWithKeyboard', () => {
-  it('adds the keyboard’s room as the native half does, and nothing without it', () => {
+  it('adds the keyboard’s room to the caller’s inset, and hands back the caller’s without it', () => {
     expect(insetsWithKeyboard(undefined, 0)).toBeUndefined();
     const own = { top: 4, bottom: 12 };
     expect(insetsWithKeyboard(own, 0)).toBe(own);
@@ -70,9 +90,112 @@ describe('insetsWithKeyboard', () => {
   });
 });
 
+// The windowed iPad of the PR's check (2026-12-11): a 492 × 931 window 67 pt below the top of a 1180 pt
+// screen, and a 337 pt keyboard, so its top at 843 on the screen and 776 in the window.
+const IPAD = { screen: 1180, keyboard: 337, drop: 67, window: 931 };
+
+type Field = { top: number; height: number; multiline?: boolean };
+
+/**
+ * One scroll view filling the window, as React Native 0.88's iOS half treats it
+ * (`RCTScrollViewComponentView.mm`): iOS's handler at each keyboard frame change takes the larger of its
+ * own reading, made in mixed coordinates, and the mounted `contentInset` prop, and scrolls the focused
+ * field's focus rect to the keyboard's top on the screen; a mounted change of the prop replaces the inset
+ * and scrolls nothing; a `scrollTo` is clamped against the inset of the moment. JavaScript reads a copy
+ * of the offset that catches up only when `sync` says so, and a step held for the inset runs after the
+ * mount, as `KeyboardInsetScrollView`'s layout effect does. The earlier tests' scroll view could not
+ * show the review's findings 1 to 5; this one does, against the code before them.
+ */
+class FabricScrollView {
+  inset = 0;
+  offset = 0;
+  copiedOffset = 0;
+  mountedProp = 0;
+  waitingProp: number | undefined;
+  heldForMount: (() => void) | undefined;
+  field: Field | undefined;
+  keyboardUp = false;
+  drop = IPAD.drop;
+  window = IPAD.window;
+
+  constructor(readonly content: number, field?: Field) {
+    this.field = field;
+  }
+
+  get keyboardTop() {
+    return IPAD.screen - IPAD.keyboard - this.drop;
+  }
+
+  get trueOverlap() {
+    return keyboardOverlapOfFrame(this.window, this.keyboardTop);
+  }
+
+  private clamp(offset: number) {
+    return Math.min(Math.max(offset, 0), Math.max(this.content - this.window + this.inset, 0.01));
+  }
+
+  fieldInWindow(offset = this.offset) {
+    if (!this.field) return undefined;
+    return { top: this.field.top - offset, bottom: this.field.top + this.field.height - offset };
+  }
+
+  /** UIKeyboardWillChangeFrameNotification: iOS's handler, before JavaScript hears of it. */
+  native(keyboardUp: boolean) {
+    this.keyboardUp = keyboardUp;
+    const keyboardTopOnScreen = keyboardUp ? IPAD.screen - IPAD.keyboard : Infinity;
+    this.inset = Math.max(Math.max(this.window - keyboardTopOnScreen, 0), this.mountedProp);
+    const field = this.fieldInWindow();
+    if (field && keyboardUp && this.field) {
+      // A one-line field's whole frame and 15 pt; a multi-line field's caret, here its first line.
+      const focusEnd = this.field.multiline ? field.top + 20 : field.bottom + FOCUSED_FIELD_MARGIN;
+      if (focusEnd > keyboardTopOnScreen) this.offset += focusEnd - keyboardTopOnScreen;
+    }
+    this.offset = this.clamp(this.offset);
+  }
+
+  /** React's commit reaching the view: the prop replaces the inset outright. */
+  mount() {
+    if (this.waitingProp !== undefined && this.waitingProp !== this.mountedProp) {
+      this.mountedProp = this.waitingProp;
+      this.inset = this.waitingProp;
+    }
+    this.waitingProp = undefined;
+    const step = this.heldForMount;
+    this.heldForMount = undefined;
+    step?.();
+  }
+
+  sync() {
+    this.copiedOffset = this.offset;
+  }
+
+  /** Content scrolled past where it ends with the inset it has: a blank band that stays until a touch. */
+  get strandedBy() {
+    return Math.max(0, this.offset - endOffset({ content: this.content, viewport: this.window }, this.inset));
+  }
+
+  readonly scrollView: WindowedKeyboardScrollView = {
+    frame: () => ({ top: 0, bottom: this.window }),
+    focusedField: () => this.fieldInWindow(this.copiedOffset),
+    scrollOffset: () => this.copiedOffset,
+    extent: () => ({ content: this.content, viewport: this.window }),
+    scrollTo: vi.fn((offset: number) => {
+      this.offset = this.clamp(offset);
+      this.sync();
+    }),
+    setKeyboardInset: vi.fn((inset: number) => {
+      this.waitingProp = insetsWithKeyboard(undefined, inset)?.bottom ?? 0;
+    }),
+    afterInset: (step: () => void) => {
+      if (this.waitingProp === undefined || this.waitingProp === this.mountedProp) step();
+      else this.heldForMount = step;
+    },
+  };
+}
+
 function fakeKeyboard() {
   const listeners = new Map<string, Set<(event: ReportedKeyboardEvent) => void>>();
-  const keyboard: ReportedKeyboardApi = {
+  const keyboard: WindowedKeyboardApi = {
     addListener: (name, listener) => {
       const named = listeners.get(name) ?? new Set();
       named.add(listener);
@@ -80,108 +203,282 @@ function fakeKeyboard() {
       return { remove: () => named.delete(listener) };
     },
   };
-  const emit = (name: string, screenY?: number, height = KEYBOARD) => {
+  const emit = (name: string, screenY?: number, height = IPAD.keyboard) => {
     for (const listener of listeners.get(name) ?? []) listener({ endCoordinates: { height, screenY } });
   };
   return { keyboard, emit, count: () => [...listeners.values()].reduce((sum, named) => sum + named.size, 0) };
 }
 
-function scrollViewAt({ frameBottom = WINDOWED.height, fieldBottom, offset = 120 }: {
-  frameBottom?: number;
-  fieldBottom?: number;
-  offset?: number;
-} = {}) {
-  return {
-    frameBottom: vi.fn(() => frameBottom),
-    focusedFieldBottom: vi.fn(() => fieldBottom),
-    scrollOffset: vi.fn(() => offset),
-    scrollTo: vi.fn(),
-    setKeyboardInset: vi.fn(),
+function windowedIPad(view: FabricScrollView) {
+  const { keyboard, emit, count } = fakeKeyboard();
+  const stop = correctWindowedKeyboardInset({
+    keyboard,
+    windowHeight: () => view.window,
+    screenHeight: () => IPAD.screen,
+    scrollView: view.scrollView,
+  });
+  /** The keys come up, or change while up: iOS's handler, React Native's will event, a commit, the did event. */
+  const show = ({ backToBack = false }: { backToBack?: boolean } = {}) => {
+    view.native(true);
+    emit('keyboardWillShow', view.keyboardTop);
+    view.mount();
+    if (!backToBack) {
+      view.sync();
+      vi.advanceTimersByTime(250);
+    }
+    emit('keyboardDidChangeFrame', view.keyboardTop);
+    emit('keyboardDidShow', view.keyboardTop);
+    view.mount();
+    view.sync();
   };
+  const hide = () => {
+    view.native(false);
+    emit('keyboardWillHide', view.window);
+    view.mount();
+    view.sync();
+  };
+  /** Time passing, each commit reaching the view as it would. */
+  const wait = (ms: number) => {
+    vi.advanceTimersByTime(ms);
+    view.mount();
+    view.sync();
+  };
+  return { emit, show, hide, wait, stop, count };
 }
 
-describe('correctWindowedKeyboardInset', () => {
-  const windowed = { windowHeight: () => WINDOWED.height, screenHeight: () => SCREEN };
-
-  it('gives the window’s scroll views their whole overlap and finishes the field’s scroll', () => {
-    const { keyboard, emit } = fakeKeyboard();
-    const scrollView = scrollViewAt({ fieldBottom: 398 });
-    correctWindowedKeyboardInset({ keyboard, ...windowed, scrollView });
-
-    emit('keyboardWillShow', WINDOWED.keyboardTop);
-    expect(scrollView.setKeyboardInset).toHaveBeenLastCalledWith(217);
-    expect(scrollView.scrollTo).not.toHaveBeenCalled();
-
-    emit('keyboardDidShow', WINDOWED.keyboardTop);
-    expect(scrollView.scrollTo).toHaveBeenCalledWith(210);
-    // The same inset heard again is not given again.
-    expect(scrollView.setKeyboardInset).toHaveBeenCalledTimes(1);
-
-    emit('keyboardWillHide', 820);
-    expect(scrollView.setKeyboardInset).toHaveBeenLastCalledWith(0);
+describe('correctWindowedKeyboardInset, against Fabric’s scroll view', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  it('leaves a field already above the keys, and one in another scroll view, where it is', () => {
-    const { keyboard, emit } = fakeKeyboard();
-    const above = scrollViewAt({ fieldBottom: 280 });
-    const elsewhere = scrollViewAt({ fieldBottom: undefined });
-    correctWindowedKeyboardInset({ keyboard, ...windowed, scrollView: above });
-    correctWindowedKeyboardInset({ keyboard, ...windowed, scrollView: elsewhere });
+  it('gives the window’s scroll view the keys’ whole overlap and brings the field above them', () => {
+    // The sign-in wall's shape: the invite code field near the window's bottom.
+    const view = new FabricScrollView(1200, { top: 800, height: 44 });
+    const ipad = windowedIPad(view);
+    ipad.show();
+    // iOS alone: 931 − 843 = 88; the keys reach 155 into the frame.
+    expect(view.inset).toBe(view.trueOverlap);
+    expect(view.inset).toBe(155);
+    expect(view.fieldInWindow()!.bottom + FOCUSED_FIELD_MARGIN).toBeLessThanOrEqual(view.keyboardTop);
+    expect(view.scrollView.setKeyboardInset).toHaveBeenCalledTimes(1);
+  });
 
-    emit('keyboardWillShow', WINDOWED.keyboardTop);
-    emit('keyboardDidShow', WINDOWED.keyboardTop);
-    expect(above.scrollTo).not.toHaveBeenCalled();
-    expect(elsewhere.scrollTo).not.toHaveBeenCalled();
-    // Both still get their room.
-    expect(above.setKeyboardInset).toHaveBeenLastCalledWith(217);
-    expect(elsewhere.setKeyboardInset).toHaveBeenLastCalledWith(217);
+  it('keeps the whole overlap when the window comes to the screen’s top with the keys up (finding 1)', () => {
+    const view = new FabricScrollView(1200, { top: 300, height: 44 });
+    const ipad = windowedIPad(view);
+    ipad.show();
+    // Maximized with the keys up, then Return moves the focus: iOS reads 1180 − 843 = 337 and is right now.
+    view.drop = 0;
+    view.window = IPAD.screen;
+    ipad.show({ backToBack: true });
+    expect(view.inset).toBe(337);
+    expect(view.trueOverlap).toBe(337);
+    expect(view.scrollView.setKeyboardInset).not.toHaveBeenLastCalledWith(0);
+  });
+
+  it('keeps the inset it gave when the scroll view cannot be measured with the keys up', () => {
+    const view = new FabricScrollView(1200, { top: 300, height: 44 });
+    const ipad = windowedIPad(view);
+    ipad.show();
+    view.scrollView.frame = () => undefined;
+    ipad.show({ backToBack: true });
+    expect(view.inset).toBe(155);
+  });
+
+  it('scrolls the content back with the keys and only then gives the inset back (finding 5)', () => {
+    const view = new FabricScrollView(1200, { top: 800, height: 44 });
+    const ipad = windowedIPad(view);
+    ipad.show();
+    // Scrolled to the very end, as the wall's invite code leaves it.
+    view.scrollView.scrollTo(10_000, true);
+    expect(view.offset).toBe(endOffset({ content: 1200, viewport: 931 }, 155));
+    ipad.hide();
+    // iOS's handler kept the prop's 155 as the larger: nothing moved yet, and nothing is stranded.
+    expect(view.inset).toBe(155);
+    ipad.wait(HIDE_SETTLE_MS);
+    expect(view.offset).toBe(endOffset({ content: 1200, viewport: 931 }, 0));
+    expect(view.inset).toBe(155);
+    ipad.wait(SCROLL_SETTLE_MS);
+    expect(view.inset).toBe(0);
+    expect(view.strandedBy).toBe(0);
+  });
+
+  it('gives the inset back at once where the content is not scrolled past its end', () => {
+    const view = new FabricScrollView(1200, { top: 300, height: 44 });
+    const ipad = windowedIPad(view);
+    ipad.show();
+    ipad.hide();
+    ipad.wait(HIDE_SETTLE_MS);
+    expect(view.inset).toBe(0);
+    expect(view.scrollView.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('holds still through a rotation’s hide and show, which come back to back', () => {
+    const view = new FabricScrollView(1200, { top: 800, height: 44 });
+    const ipad = windowedIPad(view);
+    ipad.show();
+    view.scrollView.scrollTo(10_000, true);
+    const offset = view.offset;
+    vi.mocked(view.scrollView.scrollTo).mockClear();
+    view.native(false);
+    ipad.emit('keyboardWillHide', view.window);
+    ipad.show({ backToBack: true });
+    ipad.wait(HIDE_SETTLE_MS + SCROLL_SETTLE_MS);
+    expect(view.offset).toBe(offset);
+    expect(view.inset).toBe(155);
+    expect(view.scrollView.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('brings a field above the keys when the focus moves with them up, from a copy of the offset iOS has outrun (finding 3)', () => {
+    const view = new FabricScrollView(2000, { top: 300, height: 44 });
+    const ipad = windowedIPad(view);
+    ipad.show();
+    // Return to a field lower down: iOS's handler scrolls it short by the drop, and both events reach
+    // JavaScript before the shadow tree has that scroll.
+    view.field = { top: 1100, height: 44 };
+    ipad.show({ backToBack: true });
+    expect(view.fieldInWindow()!.bottom + FOCUSED_FIELD_MARGIN).toBeCloseTo(view.keyboardTop, 5);
+  });
+
+  it('never moves a field taller than the room above the keys, and moves a fitting one once (finding 4)', () => {
+    const tall = new FabricScrollView(2400, { top: 500, height: 900, multiline: true });
+    const tallIPad = windowedIPad(tall);
+    tallIPad.show();
+    tallIPad.show({ backToBack: true });
+    expect(tall.scrollView.scrollTo).not.toHaveBeenCalled();
+
+    const short = new FabricScrollView(2400, { top: 700, height: 120, multiline: true });
+    const shortIPad = windowedIPad(short);
+    shortIPad.show();
+    expect(short.scrollView.scrollTo).toHaveBeenCalledTimes(1);
+    shortIPad.show({ backToBack: true });
+    shortIPad.show({ backToBack: true });
+    expect(short.scrollView.scrollTo).toHaveBeenCalledTimes(1);
+    expect(short.fieldInWindow()!.bottom + FOCUSED_FIELD_MARGIN).toBeLessThanOrEqual(short.keyboardTop);
+  });
+
+  it('lowers the inset for keys that shrink while up without stranding the content', () => {
+    const view = new FabricScrollView(1200, { top: 300, height: 44 });
+    const ipad = windowedIPad(view);
+    ipad.show();
+    view.scrollView.scrollTo(10_000, true);
+    // The QuickType bar turned off: 50 pt shorter keys, reported by a frame change.
+    const shorter = view.keyboardTop + 50;
+    ipad.emit('keyboardDidChangeFrame', shorter, IPAD.keyboard - 50);
+    ipad.wait(0);
+    expect(view.inset).toBe(155);
+    expect(view.offset).toBe(endOffset({ content: 1200, viewport: 931 }, 105));
+    ipad.wait(SCROLL_SETTLE_MS);
+    expect(view.inset).toBe(105);
+    expect(view.strandedBy).toBe(0);
+  });
+
+  it('holds the field’s scroll until an inset given at the did event is on the view (finding 8)', () => {
+    // A form mounted during the keys' slide: iOS's handler never ran for it, and it hears only the did
+    // event. A scroll sent with that event would stop at 1200 − 931 = 269, the field still under the keys.
+    const view = new FabricScrollView(1200, { top: 1100, height: 44 });
+    const { keyboard, emit } = fakeKeyboard();
+    correctWindowedKeyboardInset({ keyboard, windowHeight: () => view.window, screenHeight: () => IPAD.screen, scrollView: view.scrollView });
+    emit('keyboardDidShow', view.keyboardTop);
+    expect(view.scrollView.scrollTo).not.toHaveBeenCalled();
+    view.mount();
+    expect(view.inset).toBe(155);
+    expect(view.fieldInWindow()!.bottom + FOCUSED_FIELD_MARGIN).toBeCloseTo(view.keyboardTop, 5);
+  });
+
+  it('holds that scroll two frames where nothing says when the inset is on the view', () => {
+    const view = new FabricScrollView(1200, { top: 1100, height: 44 });
+    const { afterInset: _held, ...scrollView } = view.scrollView;
+    const { keyboard, emit } = fakeKeyboard();
+    correctWindowedKeyboardInset({ keyboard, windowHeight: () => view.window, screenHeight: () => IPAD.screen, scrollView });
+    emit('keyboardDidShow', view.keyboardTop);
+    view.mount();
+    expect(scrollView.scrollTo).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(32);
+    expect(view.fieldInWindow()!.bottom + FOCUSED_FIELD_MARGIN).toBeCloseTo(view.keyboardTop, 5);
+  });
+
+  it('takes React Native’s last reading of keys already up when it starts (finding 6)', () => {
+    // The sign-in wall opened over raised keys: neither iOS's handler nor this heard them come up.
+    const view = new FabricScrollView(1200, { top: 300, height: 44 });
+    const { keyboard } = fakeKeyboard();
+    correctWindowedKeyboardInset({
+      keyboard: { ...keyboard, isVisible: () => true, metrics: () => ({ height: IPAD.keyboard, screenY: view.keyboardTop }) },
+      windowHeight: () => view.window,
+      screenHeight: () => IPAD.screen,
+      scrollView: view.scrollView,
+    });
+    view.mount();
+    expect(view.inset).toBe(155);
+  });
+
+  it('measures a scroll view not laid out at the will event on the next frames', () => {
+    const view = new FabricScrollView(1200, { top: 300, height: 44 });
+    const frame = view.scrollView.frame;
+    let laidOut = false;
+    view.scrollView.frame = () => (laidOut ? frame() : undefined);
+    const { keyboard, emit } = fakeKeyboard();
+    correctWindowedKeyboardInset({ keyboard, windowHeight: () => view.window, screenHeight: () => IPAD.screen, scrollView: view.scrollView });
+    view.native(true);
+    emit('keyboardWillShow', view.keyboardTop);
+    expect(view.scrollView.setKeyboardInset).not.toHaveBeenCalled();
+    laidOut = true;
+    vi.advanceTimersByTime(16);
+    expect(view.scrollView.setKeyboardInset).toHaveBeenCalledWith(155);
   });
 
   it('changes nothing on an iPhone or an iPad app that fills the screen', () => {
-    for (const [windowHeight, screenHeight, keyboardTop, keyboardHeight] of [[844, 844, 508, 336], [SCREEN, SCREEN, 398, KEYBOARD], [777, SCREEN, 398, KEYBOARD]]) {
-      const { keyboard, emit } = fakeKeyboard();
-      const scrollView = scrollViewAt({ frameBottom: windowHeight, fieldBottom: windowHeight });
+    for (const [windowHeight, screenHeight, keyboardTop, keyboardHeight] of [[844, 844, 508, 336], [IPAD.screen, IPAD.screen, 843, IPAD.keyboard], [931, IPAD.screen, 843, IPAD.keyboard]]) {
+      const fake = fakeKeyboard();
+      const { emit } = fake;
+      // Up already when it starts, as well as coming up and going after.
+      const keyboard = { ...fake.keyboard, isVisible: () => true, metrics: () => ({ height: keyboardHeight, screenY: keyboardTop }) };
+      const scrollView: WindowedKeyboardScrollView = {
+        frame: vi.fn(() => ({ top: 0, bottom: windowHeight })),
+        focusedField: vi.fn(() => ({ top: windowHeight - 44, bottom: windowHeight })),
+        scrollOffset: vi.fn(() => 0),
+        extent: vi.fn(() => ({ content: 2000, viewport: windowHeight })),
+        scrollTo: vi.fn(),
+        setKeyboardInset: vi.fn(),
+      };
       correctWindowedKeyboardInset({ keyboard, windowHeight: () => windowHeight, screenHeight: () => screenHeight, scrollView });
       emit('keyboardWillShow', keyboardTop, keyboardHeight);
+      emit('keyboardDidChangeFrame', keyboardTop, keyboardHeight);
       emit('keyboardDidShow', keyboardTop, keyboardHeight);
       emit('keyboardWillHide', screenHeight, keyboardHeight);
+      vi.advanceTimersByTime(HIDE_SETTLE_MS + SCROLL_SETTLE_MS);
       expect(scrollView.setKeyboardInset).not.toHaveBeenCalled();
       expect(scrollView.scrollTo).not.toHaveBeenCalled();
-      expect(scrollView.frameBottom).not.toHaveBeenCalled();
+      expect(scrollView.frame).not.toHaveBeenCalled();
     }
   });
 
-  it('takes the room away when the window moves to the screen’s top with the keys up', () => {
-    const { keyboard, emit } = fakeKeyboard();
-    const scrollView = scrollViewAt();
-    let windowHeight = WINDOWED.height;
-    correctWindowedKeyboardInset({ keyboard, windowHeight: () => windowHeight, screenHeight: () => SCREEN, scrollView });
-    emit('keyboardWillShow', WINDOWED.keyboardTop);
-    expect(scrollView.setKeyboardInset).toHaveBeenLastCalledWith(217);
-    windowHeight = SCREEN;
-    emit('keyboardWillShow', 398);
-    expect(scrollView.setKeyboardInset).toHaveBeenLastCalledWith(0);
+  it('reads nothing from a floating keyboard', () => {
+    const view = new FabricScrollView(1200, { top: 800, height: 44 });
+    const ipad = windowedIPad(view);
+    ipad.emit('keyboardWillShow', 0, 0);
+    ipad.emit('keyboardDidShow', 0, 0);
+    expect(view.scrollView.setKeyboardInset).not.toHaveBeenCalled();
+    expect(view.scrollView.scrollTo).not.toHaveBeenCalled();
   });
 
-  it('gives a scroll view mounted between the will and did events its room at the second', () => {
-    const { keyboard, emit } = fakeKeyboard();
-    const scrollView = scrollViewAt({ fieldBottom: 300 });
-    correctWindowedKeyboardInset({ keyboard, ...windowed, scrollView });
-    emit('keyboardDidShow', WINDOWED.keyboardTop);
-    expect(scrollView.setKeyboardInset).toHaveBeenCalledWith(217);
-    expect(scrollView.scrollTo).not.toHaveBeenCalled();
-  });
-
-  it('skips what it cannot measure, and stops hearing the keyboard when asked', () => {
-    const { keyboard, emit, count } = fakeKeyboard();
-    const scrollView = { ...scrollViewAt({ fieldBottom: 398 }), frameBottom: vi.fn(() => undefined), scrollOffset: vi.fn(() => undefined) };
-    const stop = correctWindowedKeyboardInset({ keyboard, ...windowed, scrollView });
-    emit('keyboardWillShow', WINDOWED.keyboardTop);
-    emit('keyboardDidShow', WINDOWED.keyboardTop);
-    expect(scrollView.setKeyboardInset).not.toHaveBeenCalled();
-    expect(scrollView.scrollTo).not.toHaveBeenCalled();
-    expect(count()).toBe(3);
-    stop();
-    expect(count()).toBe(0);
+  it('stops hearing the keyboard, drops what it was waiting to do and gives its inset back, when asked', () => {
+    const view = new FabricScrollView(1200, { top: 800, height: 44 });
+    const ipad = windowedIPad(view);
+    ipad.show();
+    view.scrollView.scrollTo(10_000, true);
+    ipad.hide();
+    expect(ipad.count()).toBe(4);
+    ipad.stop();
+    expect(ipad.count()).toBe(0);
+    vi.mocked(view.scrollView.scrollTo).mockClear();
+    vi.advanceTimersByTime(HIDE_SETTLE_MS + SCROLL_SETTLE_MS);
+    expect(view.scrollView.scrollTo).not.toHaveBeenCalled();
+    // And gives back the inset it held, so a correction started again (Fast Refresh) begins where the
+    // view does (finding 13).
+    expect(view.scrollView.setKeyboardInset).toHaveBeenLastCalledWith(0);
   });
 });

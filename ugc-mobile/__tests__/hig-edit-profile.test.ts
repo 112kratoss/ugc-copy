@@ -22,6 +22,7 @@ function file(relativePath: string) {
 }
 
 const screen = file('components/edit-profile-screen.tsx');
+const layout = file('app/_layout.tsx');
 
 /** The block the "Change cover" control draws, from its label to its close tag. */
 function coverControlSource() {
@@ -312,10 +313,19 @@ describe('HIG S15 — the way out and the way through', () => {
     // The header was the scroll view's first child, so it left the screen as
     // soon as you reached the bio — the field furthest from the button that
     // commits it. Pinned above the scroller now, like the post composer's.
-    const headerAt = screen.indexOf('{header}');
+    // The shell's own `{header}` child, not the `header={header}` that hands it to the shell.
+    const headerAt = screen.search(/^\s*\{header\}$/m);
     const scrollAt = screen.indexOf('<KeyboardInsetScrollView');
     expect(headerAt).toBeGreaterThan(-1);
     expect(headerAt).toBeLessThan(scrollAt);
+  });
+
+  it('keeps iOS’s own keyboard inset in its native sheet', () => {
+    // The route is presented `modal`, a sheet over part of the window, which Fabric measures from
+    // the sheet's top: the windowed-iPad correction would be off by where the sheet stands (PR 1065's
+    // review, finding 2).
+    expect(layout).toMatch(/name="edit-profile" options=\{\{[^}]*presentation: 'modal'/);
+    expect(screen).toMatch(/<KeyboardInsetScrollView\s+(?:\/\/[^\n]*\n\s*)*inNativeSheet\b/);
   });
 
   it('answers to the name of the control that opens it', () => {

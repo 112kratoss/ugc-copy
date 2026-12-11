@@ -12,11 +12,24 @@
  * on the iPad Air simulator a window 90 pt down left the sign-in wall's Cancel and terms line under
  * the keys. The native fix needs React Native built from source, which only a store build carries.
  *
+ * How the two halves meet, read in that file: iOS's handler runs at UIKit's notification, before
+ * React Native tells JavaScript, and gives the larger of its own reading and the `contentInset` prop;
+ * a change of the prop then replaces the scroll view's inset outright, with no animation and no
+ * scroll (`updateProps`). So once the correction gives an inset it holds the inset until the keys
+ * have gone: it gives the keys' true overlap at every event, also where the window has come to the
+ * screen's top meanwhile, and it never hands back less while they are up without first scrolling
+ * the content back to where the smaller inset leaves its end (PR 1065's review, findings 1 and 5).
+ *
+ * Measured in Fabric's shadow tree, which places a native sheet (`RNSModalScreen`) and a React Native
+ * `Modal` at their own origin: inside a sheet presented over part of the window the frame reads from
+ * the sheet's top, and the scroll view takes iOS's inset alone (`KeyboardInsetScrollView`'s
+ * `inNativeSheet`, Edit profile).
+ *
  * Free of react-native imports: `components/keyboard-aware.tsx` hands in the keyboard and the scroll
  * view (`KeyboardInsetScrollView`), and the rules are tested here in Node.
  */
 
-import type { ReportedKeyboardApi } from './keyboard';
+import type { ReportedKeyboardEvent } from './keyboard';
 
 /** A keyboard as React Native's event reports it: its whole height, and its top in the window's coordinates. */
 export type KeyboardFrame = { height: number; screenY?: number };
@@ -50,34 +63,56 @@ export function keyboardOverlapOfFrame(frameBottom: number, keyboardTop: number)
   return Math.max(0, frameBottom - keyboardTop);
 }
 
+/** A view's upper and lower edges, in the window's coordinates. */
+export type VerticalEdges = { top: number; bottom: number };
+
 /**
- * How much further to scroll a focused field iOS has brought short of the keyboard.
- *
- * iOS scrolls the caret's line (for a one-line field, the whole field) down to the keyboard's top
- * as it reads it, which is the window's drop below the real one: the field needs up to the drop
- * more, never more, and nothing once it ends above the keys. JavaScript has the field's frame and
- * not the caret's, so a field taller than the room it is given moves the drop at most, as the
- * caret would need.
+ * React Native's room under a one-line field it scrolls up to the keys (`kSingleLineKeyboardBottomOffset`
+ * in `RCTTextInputComponentView.mm`), kept under every field this correction scrolls.
  */
-export function focusedFieldShortfall({ fieldBottom, keyboardTop, drop }: {
-  /** The focused field's lower edge, in the window's coordinates, after iOS's own scroll. */
-  fieldBottom: number;
+export const FOCUSED_FIELD_MARGIN = 15;
+
+/**
+ * Where to scroll so the focused field iOS left under the keys stands above them, as a scroll offset;
+ * undefined where it needs no scroll.
+ *
+ * Worked in the content's coordinates. Fabric measures the field and reads the offset from one copy of
+ * the shadow tree, which can trail iOS's own scroll by a frame when the focus moves with the keys up
+ * (finding 3): in the content the field's place is the same whichever copy, and iOS's own scroll stops
+ * short of this target by the window's drop at most, never past it, so a stale copy still scrolls to
+ * the right place and never back.
+ *
+ * Only a field that fits in the room above the keys: iOS scrolls a multi-line field by its caret, which
+ * JavaScript does not see, and moving a taller field's whole frame into view jumped the content by far
+ * more than the drop and again at every later event (finding 4). Such a field keeps iOS's scroll.
+ */
+export function focusedFieldTarget({ field, scrollView, keyboardTop, offset }: {
+  field: VerticalEdges;
+  scrollView: VerticalEdges;
   /** The keyboard's top in the window's coordinates. */
   keyboardTop: number;
-  /** `windowDropBelowScreen`. */
-  drop: number;
+  /** How far the scroll view is scrolled, from the copy the edges were measured in. */
+  offset: number;
 }) {
-  if (!(drop > 0)) return 0;
-  return Math.min(drop, Math.max(0, fieldBottom - keyboardTop));
+  const room = keyboardTop - scrollView.top;
+  if (!(room > 0) || field.bottom - field.top + FOCUSED_FIELD_MARGIN > room) return undefined;
+  const target = field.bottom - scrollView.top + offset + FOCUSED_FIELD_MARGIN - room;
+  return target > offset + 0.5 ? target : undefined;
+}
+
+/** How far a scroll view of this content and height can scroll with `inset` under its end. */
+export function endOffset({ content, viewport }: { content: number; viewport: number }, inset: number) {
+  return Math.max(0, content - viewport + inset);
 }
 
 /** Edge insets as a scroll view takes them. */
 export type EdgeInsets = { top?: number; left?: number; bottom?: number; right?: number };
 
 /**
- * A scroll view's insets with the keyboard's room at the bottom: the larger of its own and the
- * keyboard's, as React Native's native half combines them. Its own come back unchanged (so `undefined`
- * stays `undefined`) while there is no room to add.
+ * The `contentInset` (or `scrollIndicatorInsets`) to render: the caller's, with the keyboard's room at
+ * the bottom where it is more. The caller's come back unchanged (so `undefined` stays `undefined`)
+ * while there is no room to add, which hands the inset back to iOS's own reading at its next keyboard
+ * change; the change itself sets the scroll view to the caller's at once (see the file's comment).
  */
 export function insetsWithKeyboard(insets: EdgeInsets | undefined, keyboardInset: number): EdgeInsets | undefined {
   if (!(keyboardInset > 0)) return insets;
@@ -89,73 +124,204 @@ export function insetsWithKeyboard(insets: EdgeInsets | undefined, keyboardInset
   };
 }
 
+/** React Native's keyboard events the correction hears (all iOS's). */
+type WindowedKeyboardEventName = 'keyboardWillShow' | 'keyboardDidShow' | 'keyboardDidChangeFrame' | 'keyboardWillHide';
+
+export type WindowedKeyboardApi = {
+  addListener: (
+    eventName: WindowedKeyboardEventName,
+    listener: (event: ReportedKeyboardEvent) => void,
+  ) => { remove: () => void };
+  /** Whether React Native counts the keys up, and their frame from its last `keyboardDidShow`. */
+  isVisible?: () => boolean;
+  metrics?: () => KeyboardFrame | undefined;
+};
+
 /** What the correction reads of one scroll view and does to it, each at the moment it asks. */
 export type WindowedKeyboardScrollView = {
-  /** Its lower edge in the window's coordinates, when it can be measured. */
-  frameBottom: () => number | undefined;
-  /** The focused field's lower edge in the window's coordinates, when the field with the focus is inside this scroll view. */
-  focusedFieldBottom: () => number | undefined;
-  /** How far it is scrolled now. */
+  /** Its edges in the window's coordinates, when it can be measured. */
+  frame: () => VerticalEdges | undefined;
+  /** The focused field's edges in the window's coordinates, when the field with the focus is inside this scroll view. */
+  focusedField: () => VerticalEdges | undefined;
+  /** How far it is scrolled, from the copy of the tree `frame` and `focusedField` measure in. */
   scrollOffset: () => number | undefined;
-  scrollTo: (offset: number) => void;
-  /** The bottom inset it is given over iOS's own; 0 takes the correction away. */
+  /** Its content's height and its own. */
+  extent: () => { content: number; viewport: number } | undefined;
+  scrollTo: (offset: number, animated: boolean) => void;
+  /** The bottom inset it is given over its own; 0 gives the inset back to iOS. */
   setKeyboardInset: (inset: number) => void;
+  /**
+   * Runs `step` once the inset last given is on the scroll view (React's commit, then Fabric's mount),
+   * at once where it already is.
+   */
+  afterInset?: (step: () => void) => void;
+};
+
+/** A will-hide is acted on this long after, so the will-show of a rotation, which follows at once, cancels it. */
+export const HIDE_SETTLE_MS = 34;
+/** UIKit's animated scroll runs about 0.3 s; a smaller inset is given once it has. */
+export const SCROLL_SETTLE_MS = 400;
+/** A scroll view not yet laid out at a will-show is measured again on the next frames, this many times. */
+const MEASURE_ATTEMPTS = 3;
+const FRAME_MS = 16;
+
+export type CorrectionTimers = {
+  setTimeout: (step: () => void, ms: number) => unknown;
+  clearTimeout: (handle: unknown) => void;
 };
 
 /**
  * Hears React Native's keyboard events for one scroll view that carries
- * `automaticallyAdjustKeyboardInsets`, gives it the inset iOS leaves short, and finishes the scroll
- * to its focused field; returns what stops hearing them. iOS only: the prop does nothing on Android.
+ * `automaticallyAdjustKeyboardInsets`, gives it the inset iOS leaves short, and finishes the scroll to
+ * its focused field; returns what stops hearing them. iOS only: the prop does nothing on Android.
  *
- * `keyboardWillShow` sets the inset, early enough to be in place when the keys land. The focused field
- * waits for `keyboardDidShow`, once iOS's own scroll has been made and its offset has reached the
- * shadow tree that `scrollOffset` reads: the shortfall is measured from where iOS left it. It runs in
- * that event's listener with nothing deferred, so a surface that brings more into view at the same
- * event, the sign-in wall's `useKeyboardShown`, subscribes after and moves last. The `will` event is
- * read again at `did`, for a scroll view mounted between the two.
+ * Nothing happens where the window has no drop (an iPhone, an iPad app that fills the screen) until the
+ * correction has given an inset; from then it holds the inset until the keys have gone:
  *
- * Nothing changes where the window has no drop: an iPhone, an iPad app that fills the screen.
+ * - `keyboardWillShow` gives the keys' overlap with the scroll view, early enough to be in place when
+ *   the keys land; a scroll view not laid out yet is measured again on the next frames. A scroll view
+ *   that mounts with the keys already up, which neither iOS nor this heard come up (the sign-in wall
+ *   opened over them), takes React Native's last reading of them the same way (finding 6).
+ * - `keyboardDidShow` gives it again and scrolls the focused field the rest of the way. It does so in
+ *   that event's listener, nothing deferred, so a surface that brings more into view at the same event
+ *   (the sign-in wall's `useKeyboardShown`) subscribes after and moves last. Only an inset not yet on
+ *   the scroll view (one given first at this event, by a scroll view that mounted during the keys'
+ *   slide, or at a will-show heard in the same turn) holds the scroll until it is, as a scroll before
+ *   would stop at the old end (finding 8).
+ * - `keyboardDidChangeFrame` gives the overlap of keys that changed while up.
+ * - `keyboardWillHide` waits `HIDE_SETTLE_MS` for the will-show of a rotation, then scrolls the content
+ *   back to where it ends without the keys, animated as iOS's own would have been, and gives the inset
+ *   back to iOS once that scroll has run. Any smaller inset is given the same way.
  */
-export function correctWindowedKeyboardInset({ keyboard, windowHeight, screenHeight, scrollView }: {
-  keyboard: ReportedKeyboardApi;
+export function correctWindowedKeyboardInset({
+  keyboard,
+  windowHeight,
+  screenHeight,
+  scrollView,
+  timers = { setTimeout: (step, ms) => setTimeout(step, ms), clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) },
+}: {
+  keyboard: WindowedKeyboardApi;
   /** The app window's height now, in points. */
   windowHeight: () => number | undefined;
   /** The screen's height now, in points, in the interface's orientation. */
   screenHeight: () => number | undefined;
   scrollView: WindowedKeyboardScrollView;
+  timers?: CorrectionTimers;
 }) {
+  /** idle: iOS's inset alone. holding: the correction's, while the keys are up. leaving: the keys are going. */
+  let phase: 'idle' | 'holding' | 'leaving' = 'idle';
   let given = 0;
+  let cancelLater: (() => void) | undefined;
+
+  const cancel = () => {
+    cancelLater?.();
+    cancelLater = undefined;
+  };
+  const later = (step: () => void, ms: number) => {
+    cancel();
+    const handle = timers.setTimeout(() => {
+      cancelLater = undefined;
+      step();
+    }, ms);
+    cancelLater = () => timers.clearTimeout(handle);
+  };
+
   const give = (inset: number) => {
     if (inset === given) return;
     given = inset;
     scrollView.setKeyboardInset(inset);
   };
-  const dropOf = (frame: KeyboardFrame) => windowDropBelowScreen(frame, windowHeight(), screenHeight());
-  const fit = (frame: KeyboardFrame) => {
-    const drop = dropOf(frame);
-    const bottom = drop > 0 && frame.screenY !== undefined ? scrollView.frameBottom() : undefined;
-    give(bottom === undefined || frame.screenY === undefined ? 0 : keyboardOverlapOfFrame(bottom, frame.screenY));
-    return drop;
+
+  /** Gives `inset`; a smaller one only once the content no longer scrolls past where it leaves the end. */
+  const settle = (inset: number, then?: () => void) => {
+    const offset = inset < given ? scrollView.scrollOffset() : undefined;
+    const extent = offset === undefined ? undefined : scrollView.extent();
+    const end = extent ? endOffset(extent, inset) : undefined;
+    if (offset !== undefined && end !== undefined && offset > end + 0.5) {
+      scrollView.scrollTo(end, true);
+      later(() => {
+        give(inset);
+        then?.();
+      }, SCROLL_SETTLE_MS);
+      return;
+    }
+    give(inset);
+    then?.();
+  };
+
+  /** Gives the keys' overlap with the scroll view; false where it cannot be measured yet. */
+  const fit = (keyboardTop: number | undefined) => {
+    const frame = scrollView.frame();
+    if (keyboardTop === undefined || !frame) return false;
+    phase = 'holding';
+    settle(keyboardOverlapOfFrame(frame.bottom, keyboardTop));
+    return true;
+  };
+
+  /** Where iOS reads no drop and the correction holds nothing, the event is iOS's alone. */
+  const takes = (event: ReportedKeyboardEvent) => {
+    cancel();
+    if (phase === 'leaving') phase = 'holding';
+    const drop = windowDropBelowScreen(event.endCoordinates, windowHeight(), screenHeight());
+    return { drop, taken: phase !== 'idle' || drop > 0 };
+  };
+
+  const willShow = (event: ReportedKeyboardEvent) => {
+    if (!takes(event).taken) return;
+    let attempts = 0;
+    const attempt = () => {
+      if (fit(event.endCoordinates.screenY) || attempts >= MEASURE_ATTEMPTS) return;
+      attempts += 1;
+      later(attempt, FRAME_MS);
+    };
+    attempt();
   };
 
   const subscriptions = [
-    keyboard.addListener('keyboardWillShow', (event) => {
-      fit(event.endCoordinates);
-    }),
+    keyboard.addListener('keyboardWillShow', willShow),
     keyboard.addListener('keyboardDidShow', (event) => {
-      const drop = fit(event.endCoordinates);
+      const { drop, taken } = takes(event);
       const keyboardTop = event.endCoordinates.screenY;
-      if (!(drop > 0) || keyboardTop === undefined) return;
-      const fieldBottom = scrollView.focusedFieldBottom();
-      const offset = scrollView.scrollOffset();
-      if (fieldBottom === undefined || offset === undefined) return;
-      const shortfall = focusedFieldShortfall({ fieldBottom, keyboardTop, drop });
-      if (shortfall > 0) scrollView.scrollTo(offset + shortfall);
+      const before = given;
+      if (!taken || !fit(keyboardTop)) return;
+      // A smaller inset is waiting on its scroll back; the field is above the keys at that end.
+      if (cancelLater || !(drop > 0) || keyboardTop === undefined) return;
+      const scroll = () => {
+        if (phase !== 'holding') return;
+        const frame = scrollView.frame();
+        const field = scrollView.focusedField();
+        const offset = scrollView.scrollOffset();
+        if (!frame || !field || offset === undefined) return;
+        const target = focusedFieldTarget({ field, scrollView: frame, keyboardTop, offset });
+        if (target !== undefined) scrollView.scrollTo(target, true);
+      };
+      if (scrollView.afterInset) scrollView.afterInset(scroll);
+      else if (given > before) later(scroll, 2 * FRAME_MS);
+      else scroll();
     }),
-    keyboard.addListener('keyboardWillHide', () => give(0)),
+    keyboard.addListener('keyboardDidChangeFrame', (event) => {
+      if (phase !== 'holding' || cancelLater || !(event.endCoordinates.height > 0)) return;
+      fit(event.endCoordinates.screenY);
+    }),
+    keyboard.addListener('keyboardWillHide', () => {
+      if (phase !== 'holding') return;
+      phase = 'leaving';
+      later(() => settle(0, () => {
+        phase = 'idle';
+      }), HIDE_SETTLE_MS);
+    }),
   ];
 
+  if (keyboard.isVisible?.()) {
+    const frame = keyboard.metrics?.();
+    if (frame) willShow({ endCoordinates: frame });
+  }
+
   return () => {
+    cancel();
     for (const subscription of subscriptions) subscription.remove();
+    // A correction started again (Fast Refresh, a hidden `<Activity>`) begins from iOS's inset, as the
+    // view must too (finding 13).
+    if (given !== 0) scrollView.setKeyboardInset(0);
   };
 }

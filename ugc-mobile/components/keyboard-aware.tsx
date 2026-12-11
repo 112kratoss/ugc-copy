@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as ReactNative from 'react-native';
 import type { ScrollViewProps } from 'react-native';
 import Animated, {
@@ -12,7 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { getKeyboardLift, isTrackerMotion, listenToReportedKeyboard, resolveKeyboardHeight } from '@/lib/keyboard';
-import { correctWindowedKeyboardInset, insetsWithKeyboard } from '@/lib/windowed-keyboard-inset';
+import { correctWindowedKeyboardInset, insetsWithKeyboard, type VerticalEdges } from '@/lib/windowed-keyboard-inset';
 
 /**
  * Keyboard avoidance that tracks the keyboard frame every frame.
@@ -271,20 +271,24 @@ type HostElement = {
   measureInWindow?: (callback: (x: number, y: number, width: number, height: number) => void) => void;
   /** How far a scroll view is scrolled, from the shadow tree's copy of its offset. */
   scrollTop?: number;
+  /** A scroll view's content height, and its own. */
+  scrollHeight?: number;
+  clientHeight?: number;
   contains?: (other: unknown) => boolean;
 };
 
 /**
- * A host view's lower edge in the window's coordinates. Fabric measures in the
- * call, so the answer is there when it returns; a renderer that answered later
- * leaves it undefined, and nothing is corrected.
+ * A host view's edges in the window's coordinates. Fabric measures in the call
+ * and answers a view it cannot measure (one no longer in the tree) with zeros,
+ * so a view with no height counts as not measured, as does one a renderer would
+ * answer later: nothing is corrected from either.
  */
-function windowBottomOf(view: HostElement | null | undefined) {
-  let bottom: number | undefined;
+function windowEdgesOf(view: HostElement | null | undefined) {
+  let edges: VerticalEdges | undefined;
   view?.measureInWindow?.((_x, y, _width, height) => {
-    bottom = y + height;
+    if (height > 0) edges = { top: y, bottom: y + height };
   });
-  return bottom;
+  return edges;
 }
 
 /**
@@ -292,9 +296,10 @@ function windowBottomOf(view: HostElement | null | undefined) {
  * `iosScrollViewAdjustsInsets` leaves the keyboard to iOS: it carries
  * `automaticallyAdjustKeyboardInsets`, and puts back what that prop leaves
  * short in an iPad window below the screen's top (`lib/windowed-keyboard-inset.ts`):
- * the rest of the keyboard's room as its bottom inset, and the rest of the scroll
- * to the focused field. On an iPhone, an iPad app that fills the screen and on
- * Android it is that ScrollView and nothing more.
+ * the rest of the keyboard's room as its bottom inset, held until the keys have
+ * gone, and the rest of the scroll to the focused field. On an iPhone, an iPad
+ * app that fills the screen, in a native sheet and on Android it is that
+ * ScrollView and nothing more.
  *
  * Use it in place of a ScrollView written with the prop, so every form gets the
  * correction (`__tests__/keyboard-avoidance-coverage.test.ts` holds it).
@@ -303,30 +308,72 @@ export function KeyboardInsetScrollView({
   ref,
   contentInset,
   scrollIndicatorInsets,
+  inNativeSheet = false,
   ...props
-}: ScrollViewProps & { ref?: React.Ref<ReactNative.ScrollView> }) {
+}: ScrollViewProps & {
+  ref?: React.Ref<ReactNative.ScrollView>;
+  /**
+   * Drawn in a native sheet over part of the window (a route presented `modal`
+   * or `formSheet`): Fabric measures inside it from the sheet's top, not the
+   * window's, so the correction would be off by where the sheet stands. The
+   * scroll view keeps iOS's own inset (PR 1065's review, finding 2).
+   */
+  inNativeSheet?: boolean;
+}) {
   const scrollRef = useRef<ReactNative.ScrollView | null>(null);
   const [keyboardInset, setKeyboardInset] = useState(0);
+  // The inset the correction last gave, the one on the view, and a scroll held until they agree.
+  const givenInset = useRef(0);
+  const mountedInset = useRef(0);
+  const afterInset = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
-    if (platformApi?.OS !== 'ios' || !keyboardApi?.addListener) return;
+    if (inNativeSheet || platformApi?.OS !== 'ios' || !keyboardApi?.addListener) return;
     const host = () => scrollRef.current?.getNativeScrollRef?.() as HostElement | null | undefined;
-    return correctWindowedKeyboardInset({
+    const stop = correctWindowedKeyboardInset({
       keyboard: keyboardApi,
       windowHeight: () => dimensionsApi?.get?.('window')?.height,
       screenHeight: () => dimensionsApi?.get?.('screen')?.height,
       scrollView: {
-        frameBottom: () => windowBottomOf(host()),
-        focusedFieldBottom: () => {
+        frame: () => windowEdgesOf(host()),
+        focusedField: () => {
           const field = optionalNativeExport(() => ReactNative.TextInput.State.currentlyFocusedInput()) as HostElement | null | undefined;
-          return field && host()?.contains?.(field) ? windowBottomOf(field) : undefined;
+          return field && host()?.contains?.(field) ? windowEdgesOf(field) : undefined;
         },
         scrollOffset: () => host()?.scrollTop,
-        scrollTo: (y) => scrollRef.current?.scrollTo({ y, animated: true }),
-        setKeyboardInset,
+        extent: () => {
+          const view = host();
+          return view?.scrollHeight === undefined || view.clientHeight === undefined
+            ? undefined
+            : { content: view.scrollHeight, viewport: view.clientHeight };
+        },
+        scrollTo: (y, animated) => scrollRef.current?.scrollTo({ y, animated }),
+        setKeyboardInset: (inset) => {
+          givenInset.current = inset;
+          setKeyboardInset(inset);
+        },
+        afterInset: (step) => {
+          if (givenInset.current === mountedInset.current) step();
+          else afterInset.current = step;
+        },
       },
     });
-  }, []);
+    return () => {
+      afterInset.current = undefined;
+      stop();
+    };
+  }, [inNativeSheet]);
+
+  // After the commit that carries the inset. Fabric queues that commit's mount
+  // and a command sent from here in one queue, in that order
+  // (`scheduleRenderingUpdate` in React Native's `Scheduler.cpp`), so the
+  // scroll reaches a view that has the inset.
+  useLayoutEffect(() => {
+    mountedInset.current = keyboardInset;
+    const step = afterInset.current;
+    afterInset.current = undefined;
+    step?.();
+  }, [keyboardInset]);
 
   const attach = (node: ReactNative.ScrollView | null) => {
     scrollRef.current = node;

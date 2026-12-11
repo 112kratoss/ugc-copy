@@ -725,6 +725,8 @@ function EditProfileShell({
       {header}
       <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
       <KeyboardInsetScrollView
+        // The route is a native sheet (`presentation: 'modal'` in app/_layout.tsx).
+        inNativeSheet
         ref={scrollRef}
         // React Native declares this ref without React 19's nullable `current`.
         innerViewRef={contentRef as React.RefObject<View> | undefined}

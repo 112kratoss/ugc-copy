@@ -366,32 +366,42 @@ const tree = screenFiles.map((filePath) => ({
   fields: sweep(relativePath(filePath), readFileSync(filePath, 'utf8')),
 }));
 
-/** The fields of a source with at least one way up that meets nothing, as `line <Tag>`. */
+/**
+ * The scroll views that may carry `automaticallyAdjustKeyboardInsets`, by the module that exports
+ * them, each with what its module must say for it to hand the prop to the correction:
+ * `KeyboardInsetScrollView` itself, and `MediaViewportScrollView`, which `Screen` draws as
+ * `ScrollView` and which draws `KeyboardInsetScrollView` while it is given the prop.
+ */
+const KEYBOARD_INSET_SCROLL_VIEWS: Record<string, { from: string; handsOn: RegExp }> = {
+  KeyboardInsetScrollView: { from: '@/components/keyboard-aware', handsOn: /export function KeyboardInsetScrollView\b/ },
+  MediaViewportScrollView: { from: '@/components/media-viewport-scroll-view', handsOn: /automaticallyAdjustKeyboardInsets \? KeyboardInsetScrollView : ScrollView/ },
+};
+
 /**
  * Each element in one file that asks for iOS's keyboard insets by the prop itself, as
- * `file:line <Tag>`, unless its tag is a wrapper of this app's that hands the prop on to
- * `KeyboardInsetScrollView` (`MediaViewportScrollView`, which `Screen` draws as `ScrollView`).
- * React Native's own scroll views, and any other package's, would leave the inset short in
- * an iPad window below the screen's top, and the field iOS brings up under the keys (fault C).
+ * `file:line <Tag>`, unless its tag is imported, under any local name, as one of
+ * `KEYBOARD_INSET_SCROLL_VIEWS` from its own module. React Native's own scroll views, any other
+ * package's, and any other wrapper of this app's would leave the inset short in an iPad window
+ * below the screen's top, and the field iOS brings up under the keys (fault C).
  */
 function rawKeyboardInsets(name: string, source: string, readModule: (specifier: string) => string | null) {
   const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const importedFrom = new Map<string, string>();
+  const imported = new Map<string, { name: string; from: string }>();
   for (const statement of file.statements) {
     const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
     if (bindings && ts.isNamedImports(bindings)) {
-      for (const element of bindings.elements) importedFrom.set(element.name.text, (statement as ts.ImportDeclaration).moduleSpecifier.getText(file).slice(1, -1));
+      const from = (statement as ts.ImportDeclaration).moduleSpecifier.getText(file).slice(1, -1);
+      for (const element of bindings.elements) imported.set(element.name.text, { name: (element.propertyName ?? element.name).text, from });
     }
   }
   const found: string[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isJsxAttribute(node) && node.name.getText(file) === 'automaticallyAdjustKeyboardInsets') {
       const tag = (node.parent.parent as ts.JsxOpeningLikeElement).tagName.getText(file);
-      const specifier = importedFrom.get(tag);
-      const wrapper = specifier?.startsWith('@/components/') ? readModule(specifier) : null;
-      if (!wrapper?.includes('<KeyboardInsetScrollView') && !wrapper?.includes('? KeyboardInsetScrollView :')) {
-        found.push(`${name}:${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1} <${tag}>`);
-      }
+      const binding = imported.get(tag);
+      const known = binding ? KEYBOARD_INSET_SCROLL_VIEWS[binding.name] : undefined;
+      const handsOn = known && binding?.from === known.from && known.handsOn.test(readModule(known.from) ?? '');
+      if (!handsOn) found.push(`${name}:${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1} <${tag}>`);
     }
     ts.forEachChild(node, visit);
   };
@@ -399,6 +409,7 @@ function rawKeyboardInsets(name: string, source: string, readModule: (specifier:
   return found;
 }
 
+/** The fields of a source with at least one way up that meets nothing, as `line <Tag>`. */
 function uncovered(source: string) {
   return sweep('case.tsx', source)
     .filter(({ failures }) => failures.length > 0)
@@ -588,13 +599,21 @@ describe('keyboard avoidance coverage', () => {
       .flatMap((filePath) => rawKeyboardInsets(relativePath(filePath), readFileSync(filePath, 'utf8'), readModule));
     expect(raw).toEqual([]);
 
-    // The sweep sees what it should: React Native's scroll view with the prop is caught, the wrapper
-    // and a local one that hands the prop to it pass.
-    const local = (specifier: string) => (specifier === '@/components/viewport' ? 'const V = on ? KeyboardInsetScrollView : ScrollView;' : null);
+    // The sweep sees what it should: React Native's scroll view with the prop is caught, and so is a
+    // wrapper of this app's that is not one of the two, even from a module that draws the
+    // correction elsewhere (PR 1065's review, finding 11); the two pass under any local name, and
+    // `MediaViewportScrollView` only while its module still hands the prop on.
+    const local = (specifier: string) => ({
+      '@/components/keyboard-aware': 'export function KeyboardInsetScrollView() {}',
+      '@/components/media-viewport-scroll-view': 'const V = automaticallyAdjustKeyboardInsets ? KeyboardInsetScrollView : ScrollView;',
+      '@/components/media-creation-screen': 'export const ResultList = (p) => <FlatList {...p} />;\nconst x = <KeyboardInsetScrollView />;',
+    })[specifier] ?? null;
     expect(rawKeyboardInsets('a.tsx', "import { ScrollView } from 'react-native';\nconst a = <ScrollView automaticallyAdjustKeyboardInsets />;", local)).toEqual(['a.tsx:2 <ScrollView>']);
     expect(rawKeyboardInsets('b.tsx', "import { FlashList } from '@shopify/flash-list';\nconst b = <FlashList automaticallyAdjustKeyboardInsets />;", local)).toEqual(['b.tsx:2 <FlashList>']);
-    expect(rawKeyboardInsets('c.tsx', "import { KeyboardInsetScrollView } from '@/components/keyboard-aware';\nconst c = <KeyboardInsetScrollView />;", local)).toEqual([]);
-    expect(rawKeyboardInsets('d.tsx', "import { ViewportScrollView as ScrollView } from '@/components/viewport';\nconst d = <ScrollView automaticallyAdjustKeyboardInsets />;", local)).toEqual([]);
+    expect(rawKeyboardInsets('c.tsx', "import { KeyboardInsetScrollView } from '@/components/keyboard-aware';\nconst c = <KeyboardInsetScrollView automaticallyAdjustKeyboardInsets />;", local)).toEqual([]);
+    expect(rawKeyboardInsets('d.tsx', "import { MediaViewportScrollView as ScrollView } from '@/components/media-viewport-scroll-view';\nconst d = <ScrollView automaticallyAdjustKeyboardInsets />;", local)).toEqual([]);
+    expect(rawKeyboardInsets('e.tsx', "import { ResultList } from '@/components/media-creation-screen';\nconst e = <ResultList automaticallyAdjustKeyboardInsets />;", local)).toEqual(['e.tsx:2 <ResultList>']);
+    expect(rawKeyboardInsets('f.tsx', "import { MediaViewportScrollView } from '@/components/media-viewport-scroll-view';\nconst f = <MediaViewportScrollView automaticallyAdjustKeyboardInsets />;", () => null)).toEqual(['f.tsx:2 <MediaViewportScrollView>']);
 
     // And the real tree is read: every form's scroll view is the wrapper, `Screen`'s through its own.
     const wrapped = screenFiles.reduce((count, filePath) => count + (readFileSync(filePath, 'utf8').match(/<KeyboardInsetScrollView\b/g)?.length ?? 0), 0);
