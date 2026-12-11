@@ -155,6 +155,8 @@ export type WindowedKeyboardScrollView = {
    * at once where it already is.
    */
   afterInset?: (step: () => void) => void;
+  /** The keyboard inset last put on the scroll view (mounted), which a scroll sent now is bounded by. */
+  insetOnView?: () => number;
 };
 
 /** A will-hide is acted on this long after, so the will-show of a rotation, which follows at once, cancels it. */
@@ -183,11 +185,12 @@ export type CorrectionTimers = {
  *   that mounts with the keys already up, which neither iOS nor this heard come up (the sign-in wall
  *   opened over them), takes React Native's last reading of them the same way (finding 6).
  * - `keyboardDidShow` gives it again and scrolls the focused field the rest of the way. It does so in
- *   that event's listener, nothing deferred, so a surface that brings more into view at the same event
- *   (the sign-in wall's `useKeyboardShown`) subscribes after and moves last. Only an inset not yet on
- *   the scroll view (one given first at this event, by a scroll view that mounted during the keys'
- *   slide, or at a will-show heard in the same turn) holds the scroll until it is, as a scroll before
- *   would stop at the old end (finding 8).
+ *   that event's listener, so a surface that brings more into view at the same event (the sign-in
+ *   wall's `useKeyboardShown`) subscribes after and moves last. An inset not yet on the scroll view (one
+ *   given first at this event, by a scroll view that mounted during the keys' slide, or at a will-show
+ *   heard in the same turn) stops that scroll where the inset on the view ends (finding 8): once the new
+ *   one is on, a field that needs more is taken the rest of the way, and only past the furthest any
+ *   scroll before could reach, so never back over a surface's own (the re-review's nit 2).
  * - `keyboardDidChangeFrame` gives the overlap of keys that changed while up.
  * - `keyboardWillHide` waits `HIDE_SETTLE_MS` for the will-show of a rotation, then scrolls the content
  *   back to where it ends without the keys, animated as iOS's own would have been, and gives the inset
@@ -280,30 +283,45 @@ export function correctWindowedKeyboardInset({
   const subscriptions = [
     keyboard.addListener('keyboardWillShow', willShow),
     keyboard.addListener('keyboardDidShow', (event) => {
+      // Holding already: the correction heard these keys come up, so iOS's own handler ran for this
+      // scroll view with them too. One that mounted during their slide heard neither (finding 8).
+      const heardKeys = phase !== 'idle';
       const { drop, taken } = takes(event);
       const keyboardTop = event.endCoordinates.screenY;
       const before = given;
       if (!taken || !fit(keyboardTop)) return;
       // A smaller inset is waiting on its scroll back; the field is above the keys at that end.
       if (cancelLater || !(drop > 0) || keyboardTop === undefined) return;
-      const scroll = () => {
-        if (phase !== 'holding') return;
-        const frame = scrollView.frame();
-        const field = scrollView.focusedField();
-        const offset = scrollView.scrollOffset();
-        if (!frame || !field || offset === undefined) return;
-        const target = focusedFieldTarget({ field, scrollView: frame, keyboardTop, offset });
-        if (target !== undefined) scrollView.scrollTo(target, true);
+      const frame = scrollView.frame();
+      const field = scrollView.focusedField();
+      const offset = scrollView.scrollOffset();
+      if (!frame || !field || offset === undefined) return;
+      const target = focusedFieldTarget({ field, scrollView: frame, keyboardTop, offset });
+      if (target === undefined) return;
+      // Sent now, ahead of any later listener's scroll; the view stops it where its inset ends.
+      scrollView.scrollTo(target, true);
+      const mounted = scrollView.insetOnView?.();
+      if (mounted === undefined ? !(given > before) : !(mounted < given)) return;
+      // The furthest this scroll, or any other sent at this event, can reach: the end with the inset
+      // on the view, which is the prop's or iOS's own reading at the will event, whichever is more.
+      const iosReading = heardKeys ? keyboardOverlapOfFrame(frame.bottom, keyboardTop + drop) : 0;
+      const extent = scrollView.extent();
+      const reach = extent ? endOffset(extent, Math.max(mounted ?? before, iosReading)) : undefined;
+      if (reach === undefined || !(target > reach + 0.5)) return;
+      const rest = () => {
+        if (phase === 'holding') scrollView.scrollTo(target, true);
       };
-      if (scrollView.afterInset) scrollView.afterInset(scroll);
-      else if (given > before) later(scroll, 2 * FRAME_MS);
-      else scroll();
+      if (scrollView.afterInset) scrollView.afterInset(rest);
+      else later(rest, 2 * FRAME_MS);
     }),
     keyboard.addListener('keyboardDidChangeFrame', (event) => {
       if (phase !== 'holding' || cancelLater || !(event.endCoordinates.height > 0)) return;
       fit(event.endCoordinates.screenY);
     }),
     keyboard.addListener('keyboardWillHide', () => {
+      // A will-show still measuring its scroll view: the keys are going before it gave anything
+      // (the re-review's nit 1).
+      if (phase === 'idle') cancel();
       if (phase !== 'holding') return;
       phase = 'leaving';
       later(() => settle(0, () => {

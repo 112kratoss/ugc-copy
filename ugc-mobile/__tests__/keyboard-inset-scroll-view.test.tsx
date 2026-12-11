@@ -120,14 +120,18 @@ describe('KeyboardInsetScrollView', () => {
     expect(scrollView().props.scrollIndicatorInsets).toBeUndefined();
   });
 
-  it('scrolls a form mounted during the keys’ slide once the inset it is given is on it', () => {
+  it('scrolls a form mounted during the keys’ slide at once, and the rest of the way once its inset is on it', () => {
     const { scrollView } = draw(<KeyboardInsetScrollView />);
     native.host = fabricElement({ y: 0, height: 931 });
-    native.focused = fabricElement({ y: 800, height: 44 });
-    // Only the did event reaches it: the inset and the scroll both come at that event, inset first.
+    native.focused = fabricElement({ y: 1100, height: 44 });
+    // Only the did event reaches it, which gives the inset. The scroll sent with the event stops at
+    // the end the view allows without it (1200 − 931 = 269), short of 1100 + 44 + 15 − 776 = 383.
     emit('keyboardDidShow', 776);
     expect(scrollView().props.contentInset).toEqual({ top: 0, left: 0, right: 0, bottom: 155 });
-    expect(native.scrolls).toEqual([{ y: 83, animated: true, inset: 155 }]);
+    expect(native.scrolls).toEqual([
+      { y: 383, animated: true, inset: undefined },
+      { y: 383, animated: true, inset: 155 },
+    ]);
   });
 
   it('leaves a field in another scroll view alone, and takes nothing from a view Fabric cannot measure', () => {

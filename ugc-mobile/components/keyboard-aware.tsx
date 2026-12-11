@@ -356,6 +356,7 @@ export function KeyboardInsetScrollView({
           if (givenInset.current === mountedInset.current) step();
           else afterInset.current = step;
         },
+        insetOnView: () => mountedInset.current,
       },
     });
     return () => {

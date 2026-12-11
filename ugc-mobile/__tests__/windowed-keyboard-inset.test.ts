@@ -190,7 +190,16 @@ class FabricScrollView {
       if (this.waitingProp === undefined || this.waitingProp === this.mountedProp) step();
       else this.heldForMount = step;
     },
+    insetOnView: () => this.mountedProp,
   };
+
+  /**
+   * A surface's own `scrollToEnd`, as the sign-in wall's invite field sends at the did event: animated,
+   * so JavaScript's copy of the offset hears of it only from the scroll events of the next frames.
+   */
+  scrollToEnd() {
+    this.offset = this.clamp(Infinity);
+  }
 }
 
 function fakeKeyboard() {
@@ -376,29 +385,73 @@ describe('correctWindowedKeyboardInset, against Fabric’s scroll view', () => {
     expect(view.strandedBy).toBe(0);
   });
 
-  it('holds the field’s scroll until an inset given at the did event is on the view (finding 8)', () => {
-    // A form mounted during the keys' slide: iOS's handler never ran for it, and it hears only the did
-    // event. A scroll sent with that event would stop at 1200 − 931 = 269, the field still under the keys.
+  /** A form that mounted during the keys' slide: iOS's handler never ran for it, and it hears only the did event. */
+  function mountedDuringSlide(view: FabricScrollView, scrollView: WindowedKeyboardScrollView = view.scrollView) {
+    const fake = fakeKeyboard();
+    correctWindowedKeyboardInset({ keyboard: fake.keyboard, windowHeight: () => view.window, screenHeight: () => IPAD.screen, scrollView });
+    return fake;
+  }
+
+  it('takes the field the rest of the way once an inset given at the did event is on the view (finding 8)', () => {
     const view = new FabricScrollView(1200, { top: 1100, height: 44 });
-    const { keyboard, emit } = fakeKeyboard();
-    correctWindowedKeyboardInset({ keyboard, windowHeight: () => view.window, screenHeight: () => IPAD.screen, scrollView: view.scrollView });
+    const { emit } = mountedDuringSlide(view);
     emit('keyboardDidShow', view.keyboardTop);
-    expect(view.scrollView.scrollTo).not.toHaveBeenCalled();
+    // The scroll sent with the event stops at the end the view's inset allows: 1200 − 931 = 269.
+    expect(view.offset).toBe(269);
     view.mount();
     expect(view.inset).toBe(155);
     expect(view.fieldInWindow()!.bottom + FOCUSED_FIELD_MARGIN).toBeCloseTo(view.keyboardTop, 5);
   });
 
-  it('holds that scroll two frames where nothing says when the inset is on the view', () => {
+  it('takes it the rest of the way two frames on where nothing says when the inset is on the view', () => {
     const view = new FabricScrollView(1200, { top: 1100, height: 44 });
-    const { afterInset: _held, ...scrollView } = view.scrollView;
-    const { keyboard, emit } = fakeKeyboard();
-    correctWindowedKeyboardInset({ keyboard, windowHeight: () => view.window, screenHeight: () => IPAD.screen, scrollView });
+    const { afterInset: _held, insetOnView: _mounted, ...scrollView } = view.scrollView;
+    const { emit } = mountedDuringSlide(view, scrollView);
     emit('keyboardDidShow', view.keyboardTop);
     view.mount();
-    expect(scrollView.scrollTo).not.toHaveBeenCalled();
+    expect(view.offset).toBe(269);
     vi.advanceTimersByTime(32);
     expect(view.fieldInWindow()!.bottom + FOCUSED_FIELD_MARGIN).toBeCloseTo(view.keyboardTop, 5);
+  });
+
+  it('reads the reach of that first scroll from the prop alone where iOS’s handler never ran', () => {
+    // Its target, 1044 + 15 − 776 = 283, is past the bare end (269) but short of where iOS's reading of
+    // 88 would have let a scroll go (357): only the prop was on the view, so the field is taken on.
+    const view = new FabricScrollView(1200, { top: 1000, height: 44 });
+    const { emit } = mountedDuringSlide(view);
+    emit('keyboardDidShow', view.keyboardTop);
+    view.mount();
+    expect(view.offset).toBeCloseTo(283, 5);
+    expect(view.fieldInWindow()!.bottom + FOCUSED_FIELD_MARGIN).toBeCloseTo(view.keyboardTop, 5);
+  });
+
+  it('never pulls back a surface’s own scroll at the same event once the inset lands (the re-review’s nit 2)', () => {
+    // The sign-in wall's invite field subscribes after the correction and scrolls to the end. A field
+    // whose target (944 + 15 − 776 = 183) is short of that end was scrolled back to it after the mount,
+    // taking the terms line under the keys again.
+    const view = new FabricScrollView(1200, { top: 900, height: 44 });
+    const { keyboard, emit } = mountedDuringSlide(view);
+    keyboard.addListener('keyboardDidShow', () => view.scrollToEnd());
+    emit('keyboardDidShow', view.keyboardTop);
+    view.mount();
+    expect(view.offset).toBe(269);
+  });
+
+  it('counts iOS’s own reading in that reach where its handler ran with keys heard in the same turn', () => {
+    // Keys that come up without a slide: the will and did events in one turn, the inset given at the
+    // first not yet on the view. iOS's handler gave 931 − 843 = 88, so the wall's scroll reached 357; the
+    // field's target (283) is short of it and nothing scrolls back.
+    const view = new FabricScrollView(1200, { top: 1000, height: 44 });
+    const { keyboard, emit } = fakeKeyboard();
+    correctWindowedKeyboardInset({ keyboard, windowHeight: () => view.window, screenHeight: () => IPAD.screen, scrollView: view.scrollView });
+    keyboard.addListener('keyboardDidShow', () => view.scrollToEnd());
+    view.native(true);
+    emit('keyboardWillShow', view.keyboardTop);
+    emit('keyboardDidShow', view.keyboardTop);
+    expect(view.offset).toBe(357);
+    view.mount();
+    expect(view.inset).toBe(155);
+    expect(view.offset).toBe(357);
   });
 
   it('takes React Native’s last reading of keys already up when it starts (finding 6)', () => {
@@ -428,6 +481,23 @@ describe('correctWindowedKeyboardInset, against Fabric’s scroll view', () => {
     laidOut = true;
     vi.advanceTimersByTime(16);
     expect(view.scrollView.setKeyboardInset).toHaveBeenCalledWith(155);
+  });
+
+  it('stops measuring for keys that go before the scroll view is laid out (the re-review’s nit 1)', () => {
+    // Measured after the hide, it gave the keys' overlap to a page with no keys: a blank band.
+    const view = new FabricScrollView(1200, { top: 300, height: 44 });
+    const frame = view.scrollView.frame;
+    let laidOut = false;
+    view.scrollView.frame = () => (laidOut ? frame() : undefined);
+    const { keyboard, emit } = fakeKeyboard();
+    correctWindowedKeyboardInset({ keyboard, windowHeight: () => view.window, screenHeight: () => IPAD.screen, scrollView: view.scrollView });
+    view.native(true);
+    emit('keyboardWillShow', view.keyboardTop);
+    view.native(false);
+    emit('keyboardWillHide', view.window);
+    laidOut = true;
+    vi.advanceTimersByTime(500);
+    expect(view.scrollView.setKeyboardInset).not.toHaveBeenCalled();
   });
 
   it('changes nothing on an iPhone or an iPad app that fills the screen', () => {
