@@ -92,6 +92,17 @@ const VERIFIED_PROVIDER_IDS: Partial<Record<ImageModelId, { text: string; refere
     text: 'minimax-h3/text-to-image',
     reference: 'minimax-h3/image-edit',
   },
+  // Verified 2026-12-12 against docs.kie.ai/market/google/nano-banana-3.md and
+  // .../kling-4-0/image.md, with zero-cost probes (docs/model-api-references/nano-banana-3.md,
+  // kling-4-0-image.md): one id each for text and references.
+  'nano-banana-3': {
+    text: 'nano-banana-3',
+    reference: 'nano-banana-3',
+  },
+  'kling-4.0-image': {
+    text: 'kling-4-0/image',
+    reference: 'kling-4-0/image',
+  },
   // UNVERIFIED. No published spec was found for z-image under any probed path
   // on docs.kie.ai, so this records current behaviour rather than a confirmed
   // provider id. It is listed so the completeness check below still forces a

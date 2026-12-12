@@ -651,6 +651,82 @@ const IMAGE_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       defaultSafeguards: [PRESERVE_INTENT_SAFEGUARD],
     },
   },
+  // docs/model-api-references/nano-banana-3.md: Nano Banana 2.1's body with up to 14 references
+  // (10 objects, 4 characters), read by order; no negative prompt and no grounding.
+  'nano-banana-3': {
+    modelId: 'nano-banana-3',
+    label: 'Nano Banana 3',
+    medium: 'image',
+    plannerMode: 'structured-image',
+    compilerProfile: 'narrative',
+    budget: { targetWords: [50, 160] },
+    strategyRules: [
+      'Treat Nano Banana 3 like a clarity-first image model: keep the plan concrete and centered on one primary image idea.',
+      'Open with the operation (create, edit, combine, restyle) and cover subject, action, location, composition, and style as narrative prose — never keyword or tag lists.',
+      'Specify the camera like a photographer: angle, framing, lens or focal length, and depth of field; name the lighting and color grade concretely.',
+      'Express every exclusion as positive framing ("empty street", not "no cars") — there is no negative-prompt field.',
+      'With reference images, give each a role by its app-given name (up to fourteen: objects to reproduce faithfully, characters to keep consistent) and list only the traits that must stay fixed.',
+    ],
+    workflowRules: [
+      'If stillImageModel is nano-banana-3, write a narrative scene description with subject, action, location, composition, and style in that order.',
+      'If stillImageModel is nano-banana-3 and text is required, state the exact words in quotes with a font description and placement.',
+    ],
+    plannerNotes: [
+      'Capture subject, setting, framing, lighting, and the most important material or finish cues.',
+      'Aim for 50–160 words once compiled; positive framing only.',
+    ],
+    textRenderingRules: [
+      'If the user requests readable text, keep the exact words in quotes, describe the font style, and give a placement; never paraphrase the copy.',
+    ],
+    agent: {
+      id: 'nano-banana-3-narrator',
+      label: 'Nano Banana 3 narrator',
+      strategyRules: [
+        'Compose one flowing narrative paragraph; the model plans composition from instructions.',
+        'For edits, state the single change and then keep everything else exactly the same (style, lighting, composition).',
+        'Never reference Google Search or live data — this body has no grounding.',
+      ],
+      defaultSafeguards: [PRESERVE_INTENT_SAFEGUARD],
+    },
+  },
+  // docs/model-api-references/kling-4-0-image.md: one still at 2K or 4K; each @ in the prompt must
+  // name an attached picture (the start rewrites the app's @names to Kie's @image_N), and text to
+  // render goes in quotation marks.
+  'kling-4.0-image': {
+    modelId: 'kling-4.0-image',
+    label: 'Kling Image 4.0',
+    medium: 'image',
+    plannerMode: 'structured-image',
+    compilerProfile: 'narrative',
+    budget: { targetWords: [40, 150] },
+    strategyRules: [
+      'Treat Kling Image 4.0 as a photographic still engine: subject, setting, composition, lighting, then style, in plain descriptive sentences.',
+      'Keep every @name the user wrote exactly as written and never add one: each @ must name an attached picture, or the run is refused.',
+      'With reference pictures, say what each named picture contributes (subject, product, style) and which traits must stay fixed.',
+      'Put any words to render inside quotation marks, with their placement.',
+      'Fold avoidances into positive phrasing; there is no negative-prompt field.',
+    ],
+    workflowRules: [
+      'If stillImageModel is kling-4.0-image, write subject, setting, composition, lighting and style as plain sentences and keep @names verbatim.',
+    ],
+    plannerNotes: [
+      'Up to ten reference pictures; a name in the prompt must match an attached picture.',
+      'Aim for 40–150 words once compiled.',
+    ],
+    textRenderingRules: [
+      'If the user requests readable text, keep the exact words inside quotation marks and give a placement; never paraphrase the copy.',
+    ],
+    agent: {
+      id: 'kling-image-4-photographer',
+      label: 'Kling Image 4.0 photographer',
+      strategyRules: [
+        'Concrete nouns and lighting beat adjectives; one clear subject per still.',
+      ],
+      defaultSafeguards: [
+        { code: 'named_references_verbatim', message: 'Keep Kling Image 4.0 @names exactly as the user wrote them, and add none.' },
+      ],
+    },
+  },
 };
 
 // ─── Video playbooks ─────────────────────────────────────────────────────────
@@ -1298,6 +1374,81 @@ const VIDEO_PLAYBOOKS: Record<string, EnhancerPlaybook> = {
       ],
       defaultSafeguards: [
         { code: 'named_references_verbatim', message: 'Keep Vidu @names exactly as the user wrote them.' },
+      ],
+    },
+  },
+  // docs/model-api-references/happywan.md: Wan 3.0's body and Image1 / Video1 / Audio1 grammar,
+  // with clips of 2 to 45 seconds; audio follows the sound toggle.
+  'happywan': {
+    modelId: 'happywan',
+    label: 'HappyWan',
+    medium: 'video',
+    plannerMode: 'structured-video',
+    compilerProfile: 'single-clip',
+    budget: { targetWords: [60, 240] },
+    audioBehavior: 'optional',
+    strategyRules: [
+      'Treat HappyWan by the Wan rules: entity, scene, motion, camera, then at most four aesthetic settings (time of day, light source, shot size, camera angle, composition).',
+      'Describe motion as an unfolding process with speed and direction; if the user gave no motion, add a subtle one plus background motion.',
+      'One camera instruction per beat; if the user specified a camera move, do not also add a camera-angle keyword.',
+      'Never add new subjects and never write literary mood prose; there is no negative-prompt field, so fold avoidances into positive phrasing.',
+      'Audio is a switch: when it is on, script the voice line with emotion, tone, and speed, plus effects and music style; when it is off, write nothing about sound.',
+      'In reference runs address the attachments positionally as Image1, Video1 and Audio1 in the order they are attached, one role each; frames and references never mix.',
+      'Scale the beats to the duration (two to forty-five seconds): one beat per five seconds, and a single unbroken scene unless the user asks for cuts.',
+      'Rewrite impossible asks (legible in-video text, named real people, word-accurate lip-sync) into achievable equivalents.',
+    ],
+    workflowRules: [
+      'If primaryModel is happywan, write entity, scene, motion, camera, and up to four aesthetic settings, then script the audio only when sound is on.',
+    ],
+    plannerNotes: [
+      'For image-to-video output dynamics only, under 100 words, deleting every clause that restates the input frame.',
+      'A frame pair is a start and an end: describe the path between them, not either picture.',
+    ],
+    agent: {
+      id: 'happywan-film-director',
+      label: 'HappyWan film director',
+      strategyRules: [
+        'Deliver final-form precision, never padding: the model takes the prompt as written.',
+        'Positional references (Image1, Video1, Audio1) are the only handle the model reads.',
+      ],
+      defaultSafeguards: [
+        { code: 'positional_references', message: 'Address HappyWan references as Image1, Video1 and Audio1.' },
+      ],
+    },
+  },
+  // docs/model-api-references/ltx-2-5.md: text or a start frame, 1–5,000 characters, native audio
+  // always on ("Text inside quotes is spoken as dialogue"), "Shot 1 / Shot 2" for multiple shots.
+  'ltx-2.5-fast': {
+    modelId: 'ltx-2.5-fast',
+    label: 'LTX 2.5',
+    medium: 'video',
+    plannerMode: 'structured-video',
+    compilerProfile: 'single-clip',
+    budget: { targetWords: [60, 220], maxChars: 4800 },
+    audioBehavior: 'always',
+    strategyRules: [
+      'Treat LTX 2.5 as a cinematic scene engine: shot framing, setting, subject, sequential visible action, camera, lighting, then sound, as flowing prose.',
+      'Audio is always generated: close with the soundscape (ambience, effects) and put any spoken line inside quotation marks with who says it and how; or ask for silence explicitly.',
+      'Keep the framing stable enough to hold faces and hands in frame for the whole clip; one camera move per beat.',
+      'Chain actions chronologically, one beat per four seconds; for deliberate cuts write "Shot 1:", "Shot 2:" and so on.',
+      'With a start frame describe only what moves and the sound, never the picture itself.',
+      'Fold avoidances into positive phrasing; there is no negative-prompt field.',
+    ],
+    workflowRules: [
+      'If primaryModel is ltx-2.5-fast or ltx-2.5-pro, write framing, action, camera, lighting and the always-on sound, with dialogue in quotes.',
+    ],
+    plannerNotes: [
+      'Six to twenty seconds on Fast, six to ten on Pro: scale the beats to the duration.',
+      'Under 5,000 characters; text inside quotes is spoken.',
+    ],
+    agent: {
+      id: 'ltx-25-director',
+      label: 'LTX 2.5 director',
+      strategyRules: [
+        'Write what the camera sees and hears, in order; dialogue goes in quotes.',
+      ],
+      defaultSafeguards: [
+        { code: 'quoted_dialogue', message: 'Keep LTX 2.5 spoken lines inside quotation marks.' },
       ],
     },
   },

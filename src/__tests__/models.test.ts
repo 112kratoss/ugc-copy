@@ -381,6 +381,39 @@ describe('Model Pricing', () => {
             expect(getVideoDurationRange('kling-4.0-flash')).toEqual({ min: 3, max: 20, default: 5 });
             expect(getVideoDurationRange('gemini-omni-1.2-flash')).toEqual({ min: 3, max: 15, default: 6 });
         });
+        it('prices Nano Banana 3 by tier, and Kling Image 4.0 with 0.5 for every picture, rounded up', () => {
+            // docs/model-api-references/nano-banana-3.md and kling-4-0-image.md, read 2026-12-12.
+            expect(getImageCost('nano-banana-3', '1K')).toBe(4);
+            expect(getImageCost('nano-banana-3', '2K')).toBe(6);
+            expect(getImageCost('nano-banana-3', '4K', { referenceCount: 14 })).toBe(9);
+            expect(getImageCost('kling-4.0-image', '2K')).toBe(12);
+            expect(getImageCost('kling-4.0-image', '4K')).toBe(17);
+            expect(getImageCost('kling-4.0-image', '2K', { referenceCount: 1 })).toBe(12);
+            expect(getImageCost('kling-4.0-image', '2K', { referenceCount: 2 })).toBe(13);
+            expect(getImageCost('kling-4.0-image', '4K', { referenceCount: 10 })).toBe(22);
+            expect(getImageResolutionOptions('kling-4.0-image', '1:1')).toEqual(['2K', '4K']);
+        });
+        it('prices HappyWan, its Prime tier and LTX 2.5 per second of output, with their own lengths', () => {
+            // docs/model-api-references/happywan.md and ltx-2-5.md, read 2026-12-12.
+            expect(getVideoCost('happywan', { resolution: '480P', durationSeconds: 5 })).toBe(50);
+            expect(getVideoCost('happywan', { resolution: '1080P', durationSeconds: 45 })).toBe(1800);
+            expect(getVideoCost('happywan-prime', { resolution: '480P', durationSeconds: 5 })).toBe(68);
+            expect(getVideoCost('happywan-prime', { resolution: '720P', durationSeconds: 45 })).toBe(1260);
+            expect(getVideoCost('happywan-prime', { resolution: '1080P', durationSeconds: 2 })).toBe(112);
+            expect(getVideoDurationRange('happywan')).toEqual({ min: 2, max: 45, default: 5 });
+            expect(isValidVideoDuration('happywan-prime', 45)).toBe(true);
+            expect(isValidVideoDuration('happywan-prime', 46)).toBe(false);
+
+            expect(getVideoCost('ltx-2.5-fast', { resolution: '720p', durationSeconds: 6 })).toBe(65);
+            expect(getVideoCost('ltx-2.5-fast', { resolution: '1080p', durationSeconds: 20 })).toBe(312);
+            expect(getVideoCost('ltx-2.5-pro', { resolution: '720p', durationSeconds: 6 })).toBe(87);
+            expect(getVideoCost('ltx-2.5-pro', { resolution: '1080p', durationSeconds: 10 })).toBe(204);
+            // Fast runs 6–20 s in steps of two, Pro 6, 8 or 10 (no 1440p, whose cap is 10 s).
+            expect(isValidVideoDuration('ltx-2.5-fast', 20)).toBe(true);
+            expect(isValidVideoDuration('ltx-2.5-fast', 7)).toBe(false);
+            expect(isValidVideoDuration('ltx-2.5-pro', 10)).toBe(true);
+            expect(isValidVideoDuration('ltx-2.5-pro', 12)).toBe(false);
+        });
     });
 
     describe('video duration metadata', () => {

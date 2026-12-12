@@ -437,6 +437,16 @@ const VIDEO_INPUT_LIMITS: Record<VideoModelId, VideoInputLimits> = {
   // google/gemini-omni-flash-1-2 (2026-11-14): 6 image_urls, exclusive with the frame pair;
   // last_frame_url needs the first. Its video edit is not offered.
   'gemini-omni-1.2-flash': { images: 6, videos: 0, audios: 0, startFrame: true, endFrame: true },
+  // happywan/video (2026-12-12): Wan 3.0's fields with 50 reference_image_urls, 10 clips and 10
+  // tracks (each 2–45 s, 45 s in total per kind), exclusive with the frame pair. Wan 3.0's 10 /
+  // 5 / 5 are offered. Prime takes no clip: its clip seconds bill at a rate the catalog cannot
+  // express (docs/model-api-references/happywan.md).
+  'happywan': { images: 10, videos: 5, audios: 5, startFrame: true, endFrame: true },
+  'happywan-prime': { images: 10, videos: 0, audios: 5, startFrame: true, endFrame: true },
+  // ltx/2-5-{fast,pro}-{text,image}-to-video (2026-12-12): text, or image-to-video's one
+  // `image_url` as the start frame (docs/model-api-references/ltx-2-5.md).
+  'ltx-2.5-fast': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: false },
+  'ltx-2.5-pro': { images: 0, videos: 0, audios: 0, startFrame: true, endFrame: false },
 };
 
 /**
@@ -450,9 +460,10 @@ const VIDEO_MODELS_NEEDING_AN_IMAGE: ReadonlySet<VideoModelId> = new Set(['hailu
  * Video models offered on the web only: the installed apps' AI-data question
  * (ugc-mobile/lib/ai-data-consent.ts) does not yet name their maker, so the published release
  * keeps them off mobile until an app update that names it is in people's hands on both
- * platforms, as PixVerse V6 was kept in October 2026. Vidu Q4 is ShengShu's.
+ * platforms, as PixVerse V6 was kept in October 2026. Vidu Q4 is ShengShu's, and LTX 2.5
+ * Lightricks' (2026-12-12).
  */
-const WEB_ONLY_VIDEO_MODEL_IDS: ReadonlySet<VideoModelId> = new Set(['vidu-q4']);
+const WEB_ONLY_VIDEO_MODEL_IDS: ReadonlySet<VideoModelId> = new Set(['vidu-q4', 'ltx-2.5-fast', 'ltx-2.5-pro']);
 
 /**
  * Exported so the start service reads the same clip/audio caps the descriptor
@@ -479,6 +490,9 @@ function referenceAssetCapSeconds(modelId: VideoModelId): number | undefined {
   if (modelId === 'minimax-h3') return 15;
   // wan/3-0-video: each reference clip and audio file 1–15 s, each kind 15 s in total.
   if (modelId === 'wan-3.0' || modelId === 'wan-3.0-prime') return 15;
+  // happywan/video: each reference clip and track 2–45 s, each kind 45 s in total. Prime takes
+  // tracks only (referenceAudioCapSeconds).
+  if (modelId === 'happywan') return 45;
   if (modelId === 'gemini-omni-video' || modelId === 'gemini-omni-1.1-flash') return 30;
   return undefined;
 }
@@ -490,6 +504,8 @@ function referenceAssetCapSeconds(modelId: VideoModelId): number | undefined {
  */
 function referenceAudioCapSeconds(modelId: VideoModelId): number | undefined {
   if (modelId === 'wan-2.7') return 10;
+  // happywan/video-prime: tracks of 2–45 s, 45 s in total, and no clip.
+  if (modelId === 'happywan-prime') return 45;
   return referenceAssetCapSeconds(modelId);
 }
 
@@ -805,6 +821,7 @@ function videoDescriptors(): GenerationModelDescriptor[] {
         'grok-imagine-video', 'kling-3.0-turbo', 'seedance-2-mini', 'wan-2.7', 'hailuo-2.3',
         'gemini-omni-1.1-flash', 'wan-3.0', 'wan-3.0-prime', 'grok-imagine-video-1.5', 'pixverse-v6',
         'pixverse-v6-max', 'kling-4.0', 'vidu-q4', 'kling-4.0-flash', 'gemini-omni-1.2-flash',
+        'happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro',
       ].includes(model.id) ? 'New' : null,
       recommended: model.id === DEFAULT_MODEL_IDS.video,
       sortOrder: index * 10,

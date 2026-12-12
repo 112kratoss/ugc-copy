@@ -315,6 +315,9 @@ const FRAME_SHAPED_VIDEO_MODELS = new Set([
   'kling-4.0', 'pixverse-v6-max', 'vidu-q4',
   // kling-4.0/flash-keyframe-to-video too (docs/model-api-references/kling-4-0-flash.md).
   'kling-4.0-flash',
+  // happywan/video sends frames as Wan 3.0 does, with no ratio, and LTX 2.5's image-to-video
+  // "keeps the image's aspect ratio" (docs/model-api-references/happywan.md, ltx-2-5.md).
+  'happywan', 'happywan-prime', 'ltx-2.5-fast', 'ltx-2.5-pro',
 ]);
 
 /**

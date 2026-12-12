@@ -59,6 +59,9 @@ const REFERENCE_VIDEO_SECONDS_CAPS: Record<string, number> = {
   // wan/3-0-video: "up to 5 clips ... with a total duration ≤ 15 seconds".
   'wan-3.0': 15,
   'wan-3.0-prime': 15,
+  // happywan/video: "The total duration of the reference videos must not exceed 45 seconds".
+  // Prime takes no clip.
+  'happywan': 45,
   // gemini-omni-video and google/gemini-omni-flash-1-1 (re-read 2026-10-20): the one
   // `video_list` clip "must not exceed 30s".
   'gemini-omni-video': 30,
@@ -85,6 +88,10 @@ const REFERENCE_AUDIO_SECONDS_CAPS: Record<string, number> = {
   // wan/3-0-video: "up to 5 clips ... with a total duration ≤ 15 seconds" for audio too.
   'wan-3.0': 15,
   'wan-3.0-prime': 15,
+  // happywan/video and -prime: "The total duration of the reference audio must not exceed 45
+  // seconds".
+  'happywan': 45,
+  'happywan-prime': 45,
   'wan-2.7': 10,
 };
 
@@ -111,6 +118,10 @@ const END_FRAME_NEEDS_START_FRAME: readonly string[] = [
   // wan/3-0-video: `last_frame_url` is "Use together with first_frame_url".
   'wan-3.0',
   'wan-3.0-prime',
+  // happywan/video takes a last frame alone, but the catalog's frame pair never sends one, and
+  // the `wan-3` branch shares Wan 3.0's contract.
+  'happywan',
+  'happywan-prime',
   // pixverse-v6/transition requires both frame fields; a lone end frame has no endpoint.
   'pixverse-v6',
   // grok-imagine-video-1-5-preview: Kie's own form clears the end frame when the first goes.
@@ -193,6 +204,9 @@ const VIDEO_REFERENCE_IMAGE_CAPS: Record<string, number> = {
   'kling-4.0-flash': 10,
   // google/gemini-omni-flash-1-2: image_urls "max **6**".
   'gemini-omni-1.2-flash': 6,
+  // happywan/video: `reference_image_urls` takes 50; the app offers Wan 3.0's 10.
+  'happywan': 10,
+  'happywan-prime': 10,
 };
 
 export const GENERATION_MODEL_VALIDATION_RULE_TYPES = [
@@ -359,6 +373,11 @@ const IMAGE_PROVIDER_MODELS: Record<ImageModelId, Record<string, string>> = {
     text: 'minimax-h3/text-to-image',
     reference: 'minimax-h3/image-edit',
   },
+  // Verified 2026-12-12 against docs.kie.ai/market/google/nano-banana-3.md and a zero-cost probe.
+  'nano-banana-3': { default: 'nano-banana-3' },
+  // Verified 2026-12-12 against docs.kie.ai/market/kling-4-0/image.md: one id for text and
+  // references.
+  'kling-4.0-image': { default: 'kling-4-0/image' },
 };
 
 /**
@@ -517,6 +536,9 @@ const KIE_TASK_IMAGE_ADAPTER_CONFIGS: Partial<Record<ImageModelId, Record<string
     slots: { imageReferences: { field: 'image_urls', cardinality: 'many', source: 'url' } },
     variantSelector: { type: 'slot-presence', slot: 'imageReferences', present: 'reference', absent: 'text' },
   },
+  // docs/model-api-references/nano-banana-3.md: Nano Banana 2.1's fields under its own id;
+  // `background`, `video_url` and `mask_url` are not sent.
+  'nano-banana-3': NANO_BANANA_ADAPTER_CONFIG,
 };
 
 const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
@@ -620,6 +642,21 @@ const VIDEO_PROVIDER_MODELS: Record<VideoModelId, Record<string, string>> = {
   },
   // docs/model-api-references/gemini-omni-1-2-flash.md (2026-11-14): one id for every shape.
   'gemini-omni-1.2-flash': { default: 'google/gemini-omni-flash-1-2' },
+  // docs/model-api-references/happywan.md (2026-12-12): one id each for text, frames and
+  // references, as Wan 3.0.
+  'happywan': { default: 'happywan/video' },
+  'happywan-prime': { default: 'happywan/video-prime' },
+  // docs/model-api-references/ltx-2-5.md (2026-12-12): text, or a start frame on image-to-video.
+  'ltx-2.5-fast': {
+    default: 'ltx/2-5-fast-text-to-video',
+    text: 'ltx/2-5-fast-text-to-video',
+    image: 'ltx/2-5-fast-image-to-video',
+  },
+  'ltx-2.5-pro': {
+    default: 'ltx/2-5-pro-text-to-video',
+    text: 'ltx/2-5-pro-text-to-video',
+    image: 'ltx/2-5-pro-image-to-video',
+  },
 };
 
 function cloneJson<T>(value: T): T {
@@ -760,7 +797,7 @@ function seedanceReferencePricing(
  * test now pins the September release to this expression.
  */
 function inputSecondsPricing(
-  model: (typeof VIDEO_MODELS)['minimax-h3' | 'wan-3.0' | 'wan-3.0-prime'],
+  model: (typeof VIDEO_MODELS)['minimax-h3' | 'wan-3.0' | 'wan-3.0-prime' | 'happywan'],
 ): PricingExpression {
   return {
     strategy: 'reference-adjustment',
@@ -828,6 +865,9 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
     // videos", one rate per resolution, so both tables carry the same figures.
     case 'wan-3.0':
     case 'wan-3.0-prime':
+    // happywan/video: "input video seconds are billed at the same rate as output seconds"
+    // (docs/model-api-references/happywan.md).
+    case 'happywan':
       return inputSecondsPricing(model);
     case 'kling-3.0-turbo':
     case 'wan-2.7':
@@ -842,6 +882,11 @@ function videoPricingExpression(model: (typeof VIDEO_MODELS)[VideoModelId]): Pri
     // one rate per second of output by resolution; neither is sent a clip.
     case 'kling-4.0-flash':
     case 'gemini-omni-1.2-flash':
+    // happywan-prime is sent no clip, so it bills its output seconds; ltx-2.5-fast and
+    // ltx-2.5-pro one rate per second of output by resolution, text and start frame alike.
+    case 'happywan-prime':
+    case 'ltx-2.5-fast':
+    case 'ltx-2.5-pro':
       return perSecond(lookup(
         [selector('setting', 'resolution', { defaultValue: model.resolutions[0] })],
         model.pricing,

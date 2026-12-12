@@ -64,6 +64,9 @@ describe('the shortest clip a slot takes', () => {
     expect(published.filter(({ model, slot }) => !measured(model, slot))).toEqual([]);
     // Kie's documented minimums, as provider-input-limits.ts records them with their sources.
     expect(published.map(({ model, slot, minimum }) => `${model.id} ${slot.key} ${minimum}`).sort()).toEqual([
+      'happywan audioReferences 2',
+      'happywan videoReferences 2',
+      'happywan-prime audioReferences 2',
       'kling-2.6 referenceVideo 3',
       'kling-3.0 referenceVideo 3',
       'kling-3.0-video videoElements 3',

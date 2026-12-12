@@ -101,6 +101,11 @@ describe('prompt enhancer playbook contract', () => {
       // docs.kie.ai/market/google/gemini-omni-flash-1-2.md, read 2026-11-14: 1.1's body with an
       // integer duration and six image_urls.
       'gemini-omni-1.2-flash': 'gemini-omni-video',
+      // docs.kie.ai/market/happywan/video-prime.md, read 2026-12-12: HappyWan's body unchanged.
+      'happywan-prime': 'happywan',
+      // docs.kie.ai/market/ltx/2-5-pro-*.md, read 2026-12-12: Fast's bodies with 720p/1080p and
+      // 6–10 s, the same prompt grammar and always-on audio.
+      'ltx-2.5-pro': 'ltx-2.5-fast',
     });
   });
 

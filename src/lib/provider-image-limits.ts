@@ -56,9 +56,18 @@ const WAN_3_LIMITS = [
 ];
 
 const SEEDANCE_2_LIMITS = [limit('reference_image_urls', 'reference', 30)];
+const HAPPYWAN_LIMITS = [
+  limit('first_frame_url', 'frame', 30),
+  limit('last_frame_url', 'frame', 30),
+  limit('reference_image_urls', 'reference', 30),
+];
 
 const PROVIDER_IMAGE_LIMITS: Readonly<Record<string, readonly ProviderImageFieldLimit[]>> = {
   // ── 10 MB a picture ──
+  // LTX 2.5 Fast and Pro: image_url "JPG / PNG / WEBP, up to 10 MB" (ltx/2-5-fast-image-to-video:
+  // 100-105, ltx/2-5-pro-image-to-video:99-104, read 2026-12-12).
+  'ltx/2-5-fast-image-to-video': [limit('image_url', 'frame', 10)],
+  'ltx/2-5-pro-image-to-video': [limit('image_url', 'frame', 10)],
   // FLUX.2 Pro: input_urls "Max size: 10.0MB" (flux2/pro-image-to-image:108-112).
   'flux-2/pro-image-to-image': [limit('input_urls', 'reference', 10)],
   // Grok Imagine: image_urls "Max size: 10.0MB per image" (grok-imagine/image-to-image:164-172).
@@ -128,6 +137,9 @@ const PROVIDER_IMAGE_LIMITS: Readonly<Record<string, readonly ProviderImageField
   // wan/3-0-video-prime:111-140).
   'wan/3-0-video': WAN_3_LIMITS,
   'wan/3-0-video-prime': WAN_3_LIMITS,
+  // Kling Image 4.0: image_urls "jpg, jpeg, png; max 20MB each" (kling-4-0/image:114-121, read
+  // 2026-12-12).
+  'kling-4-0/image': [limit('image_urls', 'reference', 20)],
 
   // ── 30 MB a picture ──
   // Nano Banana 2, 2 Lite and Pro: "Max size: 30.0MB" (google/nanobanana2:123-128,
@@ -170,8 +182,15 @@ const PROVIDER_IMAGE_LIMITS: Readonly<Record<string, readonly ProviderImageField
   'minimax-h3/reference-to-video': [limit('reference_image_urls', 'reference', 30)],
   // Qwen Image 2.1: image_urls "up to 30MB and 25MP each" (qwen2-1/image-to-image:84-89).
   'qwen2-1/image-to-image': [limit('image_urls', 'reference', 30)],
+  // HappyWan and Prime: first_frame_url, last_frame_url and each reference_image_urls picture
+  // "up to 30 MB" (happywan/video:153-187, happywan/video-prime:154-188, read 2026-12-12).
+  'happywan/video': HAPPYWAN_LIMITS,
+  'happywan/video-prime': HAPPYWAN_LIMITS,
 
   // ── 50 MB a picture ──
+  // Nano Banana 3: image_input "max 50 MB per file" (google/nano-banana-3:206-214, read
+  // 2026-12-12).
+  'nano-banana-3': [limit('image_input', 'reference', 50)],
   // Kling O3: image_urls "each file must not exceed 50 MB", frames
   // (kling/v3-omni-image-to-video:128-135, :444-452) and references
   // (kling/v3-omni-reference-to-video:129-143, :530-541).

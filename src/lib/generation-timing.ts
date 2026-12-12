@@ -74,6 +74,10 @@ const IMAGE_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
   'seedream-5.5': 90_000,
   'gpt-image-2.6': 120_000,
   'minimax-h3-image': 105_000,
+  // 2026-12-12: Nano Banana 2.1's figure for 3, and GPT Image 2.5's for Kling Image 4.0 (2K and up),
+  // until real runs give each its own.
+  'nano-banana-3': 120_000,
+  'kling-4.0-image': 120_000,
   // Registration audit 2026-08-16: these models had no estimate, which silently
   // disabled their progress bars (estimateGenerationDurationMs returns null).
   'seedream-5-lite': 105_000,
@@ -124,6 +128,12 @@ const VIDEO_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {
   // 720p up to 20 s; Gemini Omni 1.2 Flash takes 1.1's figure.
   'kling-4.0-flash': 150_000,
   'gemini-omni-1.2-flash': 150_000,
+  // 2026-12-12: Wan 3.0's figures for HappyWan and its Prime tier (the same body, longer clips),
+  // and Kling 4.0 Flash's for LTX 2.5, until real runs give each its own.
+  'happywan': 180_000,
+  'happywan-prime': 120_000,
+  'ltx-2.5-fast': 150_000,
+  'ltx-2.5-pro': 150_000,
 };
 
 const MOTION_MODEL_BASE_ESTIMATE_MS: Record<string, number> = {

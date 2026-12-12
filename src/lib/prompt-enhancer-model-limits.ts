@@ -63,6 +63,11 @@ export const MODEL_ALIASES: Record<string, string> = {
   // docs/model-api-references/gemini-omni-1-2-flash.md: 1.1's prompt, image_urls, frame pair,
   // aspect_ratio and resolution body with an integer duration, as 1.1 aliases Gemini Omni Video.
   'gemini-omni-1.2-flash': 'gemini-omni-video',
+  // docs/model-api-references/happywan.md: the Prime tier takes HappyWan's identical body.
+  'happywan-prime': 'happywan',
+  // docs/model-api-references/ltx-2-5.md: Pro's text and image-to-video bodies are Fast's with
+  // fewer resolutions and lengths, the same prompt grammar and always-on audio.
+  'ltx-2.5-pro': 'ltx-2.5-fast',
 };
 
 export function normalizeEnhancerModelId(selectedModel: string): string {
@@ -90,6 +95,7 @@ export const ENHANCER_PROMPT_LIMITS: Record<string, EnhancerPromptLimit> = {
   'hailuo-2.3': { label: 'Hailuo 2.3', maxChars: 1900 },
   'happyhorse-1.1': { label: 'HappyHorse 1.1', maxChars: 1900 },
   'kling-4.0': { label: 'Kling 4.0', maxChars: 7500 },
+  'ltx-2.5-fast': { label: 'LTX 2.5', maxChars: 4800 },
   'kling-2.6': { label: 'Kling 2.6 Motion Control', maxChars: 2400 },
   'kling-3.0': { label: 'Kling 3.0 Motion Control', maxChars: 2400 },
   'text-to-speech-turbo-2-5': { label: 'ElevenLabs TTS Turbo 2.5', maxChars: 4900 },

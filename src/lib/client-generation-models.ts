@@ -366,6 +366,34 @@ export const IMAGE_MODELS = {
     resolutions: ['1K', '2K', '4K'] as const,
     outputFormats: ['jpg', 'png'] as const,
   },
+  'nano-banana-3': {
+    id: 'nano-banana-3' as const,
+    displayName: 'Nano Banana 3',
+    description: 'Newest Nano Banana: generation and edits from up to fourteen pictures, up to 4K',
+    badge: 'New',
+    badgeColor: 'from-blue-500 to-cyan-500',
+    accentColor: 'blue',
+    maxImages: 14,
+    supportsGoogleSearch: false,
+    supportsOutputFormat: true,
+    aspectRatios: ['auto', '1:1', '1:4', '1:8', '2:3', '3:2', '3:4', '4:1', '4:3', '4:5', '5:4', '8:1', '9:16', '16:9', '21:9'] as const,
+    resolutions: ['1K', '2K', '4K'] as const,
+    outputFormats: ['jpg', 'png'] as const,
+  },
+  'kling-4.0-image': {
+    id: 'kling-4.0-image' as const,
+    displayName: 'Kling Image 4.0',
+    description: 'Kling stills at 2K or 4K from text or up to ten reference pictures',
+    badge: 'New',
+    badgeColor: 'from-emerald-500 to-teal-500',
+    accentColor: 'blue',
+    maxImages: 10,
+    supportsGoogleSearch: false,
+    supportsOutputFormat: false,
+    aspectRatios: ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'] as const,
+    resolutions: ['2K', '4K'] as const,
+    outputFormats: ['jpg'] as const,
+  },
 } as const;
 
 export type ImageModelId = keyof typeof IMAGE_MODELS;
@@ -741,6 +769,56 @@ export const VIDEO_MODELS = {
     resolutions: ['360p', '720p', '1080p', '4k'] as const,
     modeOptions: [] as const,
   },
+  'happywan': {
+    id: 'happywan' as const,
+    displayName: 'HappyWan',
+    description: 'Alibaba video up to 45 seconds from text, frames or reference pictures, clips and audio, with sound',
+    supportsMultiShot: false,
+    supportsSound: true,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const,
+    durations: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45] as const,
+    singleShotDurationRange: { min: 2, max: 45, default: 5 } as const,
+    resolutions: ['480P', '720P', '1080P'] as const,
+    modeOptions: [] as const,
+  },
+  'happywan-prime': {
+    id: 'happywan-prime' as const,
+    displayName: 'HappyWan Prime',
+    description: 'Higher-quality HappyWan up to 45 seconds from text, frames, reference pictures or audio, with sound',
+    supportsMultiShot: false,
+    supportsSound: true,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const,
+    durations: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45] as const,
+    singleShotDurationRange: { min: 2, max: 45, default: 5 } as const,
+    resolutions: ['480P', '720P', '1080P'] as const,
+    modeOptions: [] as const,
+  },
+  'ltx-2.5-fast': {
+    id: 'ltx-2.5-fast' as const,
+    displayName: 'LTX 2.5 Fast',
+    description: 'Lightricks LTX video with native audio and dialogue, from text or a start frame, up to 20 seconds',
+    supportsMultiShot: false,
+    supportsSound: false,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '9:16', '1:1', '3:2', '2:3'] as const,
+    durations: [6, 8, 10, 12, 14, 16, 18, 20] as const,
+    resolutions: ['720p', '1080p'] as const,
+    modeOptions: [] as const,
+  },
+  'ltx-2.5-pro': {
+    id: 'ltx-2.5-pro' as const,
+    displayName: 'LTX 2.5 Pro',
+    description: 'Finer-detail LTX video with native audio and dialogue, from text or a start frame, up to 10 seconds',
+    supportsMultiShot: false,
+    supportsSound: false,
+    supportsFixedLens: false,
+    aspectRatios: ['16:9', '9:16', '1:1', '3:2', '2:3'] as const,
+    durations: [6, 8, 10] as const,
+    resolutions: ['720p', '1080p'] as const,
+    modeOptions: [] as const,
+  },
 } as const;
 
 export type VideoModelId = keyof typeof VIDEO_MODELS;
@@ -791,6 +869,8 @@ export function getVideoElementSupport(
   if (modelId === 'gemini-omni-1.2-flash') return { enabled: true, maxElements: 6, maxNamed: 6, reason: null };
   // Wan 3.0's reference_image_urls takes 10 where Wan 2.7's reference mode stops at 5; Kling 4.0's image_urls takes 10, as its Flash tier's does.
   if (modelId === 'wan-3.0' || modelId === 'wan-3.0-prime' || modelId === 'kling-4.0' || modelId === 'kling-4.0-flash') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
+  // HappyWan's reference_image_urls takes 50; the app offers Wan 3.0's 10.
+  if (modelId === 'happywan' || modelId === 'happywan-prime') return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
   // Vidu Q4's reference_image_urls takes 1 to 15.
   if (modelId === 'vidu-q4') return { enabled: true, maxElements: 15, maxNamed: 15, reason: null };
   if (modelId === 'kling-3.0-video') return { enabled: false, maxElements: 0, maxNamed: 0, reason: 'Reusable image references are not available for Kling yet.' };
@@ -827,6 +907,11 @@ export function getVideoReferenceSupport(modelId: VideoModelId): { videos: numbe
     case 'wan-3.0':
     case 'wan-3.0-prime':
       return { videos: 5, audios: 5 };
+    // happywan/video: Wan 3.0's 5 and 5 offered (45 s each kind in total); Prime takes no clip.
+    case 'happywan':
+      return { videos: 5, audios: 5 };
+    case 'happywan-prime':
+      return { videos: 0, audios: 5 };
     // Kling's slot carries named video elements rather than plain reference clips, but
     // the canvas routes both through the reference-video handle.
     case 'kling-3.0-video':

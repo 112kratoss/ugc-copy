@@ -67,6 +67,10 @@ const REFERENCE_MEDIA_MIN_SECONDS: Readonly<Record<string, Partial<Record<Refere
   // 1–15 s (docs/model-api-references/wan-3-0.md:26-28).
   'wan-3.0': { video: 1, audio: 1 },
   'wan-3.0-prime': { video: 1, audio: 1 },
+  // happywan/video and -prime: each reference clip "2–45 seconds" (happywan/video:196-202), each
+  // track the same (:212-216; docs/model-api-references/happywan.md).
+  'happywan': { video: 2, audio: 2 },
+  'happywan-prime': { video: 2, audio: 2 },
   // kling-3.0/video: a video element's "duration must be at least 3 seconds" (:179-180, :229).
   'kling-3.0-video': { element: 3 },
   // kling-2.6/motion-control and kling-3.0/motion-control: "Between 3-30 seconds per video"
@@ -204,6 +208,9 @@ const REFERENCE_TRACK_FORMATS: Readonly<Record<string, readonly string[]>> = {
   'wan-2.7': ['wav', 'mp3'],
   'wan-3.0': ['wav', 'mp3'],
   'wan-3.0-prime': ['wav', 'mp3'],
+  // happywan/video: reference_audio_urls "MP3 / WAV" (:212).
+  'happywan': ['wav', 'mp3'],
+  'happywan-prime': ['wav', 'mp3'],
 };
 
 /** The extensions of the tracks the model's provider takes, or undefined where it sends none. */

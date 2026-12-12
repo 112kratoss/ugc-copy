@@ -1,0 +1,79 @@
+# HappyWan Video and Video Prime — verified provider evidence (2026-12-12)
+
+Captured on 2026-12-12 from `https://docs.kie.ai/market/happywan/video.md` and
+`.../happywan/video-prime.md` (OpenAPI bodies, diffed: identical inputs; only the descriptions,
+the billing tip and example ids differ) and the market page `https://kie.ai/happywan`
+(`pricingDesc`). Raw copies: `UGC copy/archive/kie-models-2026-12-12/evidence/`
+(`full_happywan_video.md`, `full_happywan_video-prime.md`, `pricing-happywan-2026-12-12.txt`).
+Listed by Kie on 2026-12-07; the page names the maker "Alibaba" ("Alibaba Multimodal Video").
+
+## Provider ids
+
+| App id | `model` enum |
+| --- | --- |
+| `happywan` | `happywan/video` |
+| `happywan-prime` | `happywan/video-prime` |
+
+One id each for text, frames and references. Endpoint `POST /api/v1/jobs/createTask`, the shared
+status and callback path. The schema lists no required field ("Provide a `prompt` or at least one
+image, video or audio input"), so the empty-input id probe would start a paid run and was not sent.
+
+## Inputs (both ids) — Wan 3.0's field names
+
+Every field the app sends to Wan 3.0 (`docs/model-api-references/wan-3-0.md`) exists here under
+the same name and value spelling, with wider ranges:
+
+- `prompt` — `maxLength: 20000`; references named Image1 / Video1 / Audio1 in array order
+  (video :138-152).
+- `first_frame_url`, `last_frame_url` — "You can send only the first frame, only the last frame,
+  or both"; "Cannot be used together with `reference_image_urls`, `reference_video_urls` or
+  `reference_audio_urls`" (:153-175). Pictures up to 30 MB, each side 240–8000 px.
+- `reference_image_urls` — `maxItems: 50` (:176-188).
+- `reference_video_urls` — `maxItems: 10`, "MP4 / MOV; each 2–45 seconds, up to 100 MB", "total
+  duration of the reference videos must not exceed 45 seconds, and the total input video duration
+  plus the output duration must not exceed 90 seconds"; "The duration of the input videos is also
+  billed" (:189-204).
+- `reference_audio_urls` — `maxItems: 10`, "MP3 / WAV; each 2–45 seconds, up to 15 MB", total
+  ≤ 45 s (:205-219).
+- `reference_task_type` — `auto` (default), `reference`, `edit`, `extend` (:220-245). Not sent:
+  `edit` and `extend` need `duration: -1` or `adaptive` and have no creator surface.
+- `resolution` — `480P`, `720P`, `1080P` (uppercase P), default `1080P` (:246-265).
+- `aspect_ratio` — `adaptive` (default), `21:9`, `16:9`, `4:3`, `1:1`, `3:4`, `9:16` (:266-302).
+- `duration` — integer, `-1` (default, "the model picks") or 2–45 (:303-316). `-1` cannot be
+  priced before the run, so the app always sends a whole number from its control.
+- `audio` — boolean, default true (:317-322).
+- `output_format` (`mp4`), `return_last_frame`, `nsfw_checker` — not sent (Kie's defaults).
+
+## Price (`pricingDesc`, 2026-12-12), credits per second
+
+```
+HappyWan Video is billed per second of generated video: 10 credits ($0.05)/s at 480P, 20 credits ($0.10)/s at 720P, 40 credits ($0.20)/s at 1080P. With input videos, input video seconds are billed at the same rate as output seconds.
+
+HappyWan Video Prime is billed per second: generated video 13.6 credits ($0.068)/s at 480P, 28 credits ($0.14)/s at 720P, 56 credits ($0.28)/s at 1080P; input reference video 8.16 credits ($0.0408)/s at 480P, 16.8 credits ($0.084)/s at 720P, 33.6 credits ($0.168)/s at 1080P.
+```
+
+| Resolution | HappyWan (output and input clips) | Prime output | Prime input clips |
+| --- | --- | --- | --- |
+| 480P | 10 | 13.6 | 8.16 |
+| 720P | 20 | 28 | 16.8 |
+| 1080P | 40 | 56 | 33.6 |
+
+No discount wording on either block. Each block names its own model, so attribution does not
+depend on page order.
+
+## Shipped (2026-12-12)
+
+- App ids `happywan` and `happywan-prime`, maker Alibaba (already named), provider `wan-3`: Wan
+  3.0's request branch, whose fields this spec shares name for name.
+- Resolutions 480P, 720P, 1080P; duration 2–45 s; ratios 16:9, 9:16, 1:1, 4:3, 3:4, 21:9; the
+  Sound toggle.
+- Inputs: a start frame with an optional end frame, or up to 10 reference pictures and 5 audio
+  tracks (2–45 s each, 45 s in total). HappyWan also takes up to 5 reference clips (2–45 s each,
+  45 s in total; 45 s of clips plus a 45 s output stays within the spec's 90).
+- HappyWan Prime is offered without reference clips: its clip seconds bill at a rate of their
+  own, which the catalog's reference-adjustment pricing (one rate for output and clip seconds)
+  cannot express. Pictures and audio cost nothing extra on either id.
+- Price: HappyWan `reference-adjustment` per second (clips at the output rate, as billed); Prime
+  per second of output.
+- Enhancer: a `happywan` playbook, Wan 3.0's Image1 / Video1 / Audio1 grammar with the 2–45 s
+  range (Wan 3.0's own says 30); `happywan-prime` is its alias.
