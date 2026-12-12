@@ -20,7 +20,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyn
 import { ActivityIndicator, AppState, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
+import { KeyboardAvoidingArea, KeyboardInsetScrollView, useKeyboardHidden, useKeyboardShown } from '@/components/keyboard-aware';
 import { MediaPreview, StableMediaImage } from '@/components/media-preview';
 import { Overlay } from '@/components/overlay-host';
 import { CreationPublishCardAction, CreationPublishCardBody } from '@/components/creation-publish-card';
@@ -7394,12 +7394,36 @@ function ResultPaneWithPublishCard({
       return changed ? { ...now, ...next } : now;
     });
   };
+  const creation = 'creation' in card ? card.creation : null;
+  const aspect = createResultAspect(creation?.media ?? null, settingsSummary);
+  const placement = createPublishPlacement(window, aspect, sides);
+  // The card under the result with its form, where the picture is sized from the pane as laid out.
+  const sizesResult = card.phase === 'ready' && !(placement === 'beside' && aspect !== null);
   // While the title is typed, the lines that come and go with it leave the picture's size alone
-  // (`createResultOverCardMeasuresWhileTyping`).
+  // (`createResultOverCardMeasuresWhileTyping`): held from the field's focus to its blur. Android
+  // keeps the focus when Back puts the keyboard away, so the hold also ends with the keyboard, and
+  // is taken again when the keyboard comes back over the field it left focused.
   const [heldWhileTyping, setHeldWhileTyping] = useState<CreateResultOverCardHeld | null>(null);
-  const titleFocusChanged = (focused: boolean) => {
-    setHeldWhileTyping(focused ? { footer: measures.footer, titleBlockBottom: measures.titleBlockBottom } : null);
+  const titleFocused = useRef(false);
+  const holdWhileTyping = () => {
+    setHeldWhileTyping((now) => now ?? { footer: measures.footer, titleBlockBottom: measures.titleBlockBottom });
   };
+  const titleFocusChanged = (focused: boolean) => {
+    titleFocused.current = focused;
+    if (focused) holdWhileTyping();
+    else setHeldWhileTyping(null);
+  };
+  useKeyboardShown(() => {
+    if (titleFocused.current) holdWhileTyping();
+  }, sizesResult);
+  useKeyboardHidden(() => setHeldWhileTyping(null), sizesResult);
+  // A field that leaves with the card's place (the card moved beside the result, or its post was
+  // made) sends no blur: what it held goes with it.
+  useEffect(() => {
+    if (sizesResult) return;
+    titleFocused.current = false;
+    setHeldWhileTyping(null);
+  }, [sizesResult]);
 
   const scrollPadding = { flexGrow: 1, padding: 18, gap: 18 } as const;
   if (card.phase === 'signed-out' || card.phase === 'unavailable') {
@@ -7426,9 +7450,6 @@ function ResultPaneWithPublishCard({
       } as never);
     });
   };
-  const creation = card.phase === 'loading' ? null : card.creation;
-  const aspect = createResultAspect(creation?.media ?? null, settingsSummary);
-  const placement = createPublishPlacement(window, aspect, sides);
   const body = (showsAction: boolean, sizesResult = false) => (
     <CreationPublishCardBody
       card={card}

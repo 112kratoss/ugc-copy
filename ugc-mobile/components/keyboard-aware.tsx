@@ -155,8 +155,8 @@ function useKeyboardHeight() {
  * Runs `onShown` each time the keyboard has finished coming up, while `enabled`:
  * for a surface that must bring more into view than the caret's line, which is
  * all iOS scrolls a scroll view to (the sign-in page's invite-code field, whose
- * Apply and lower edge stayed under the keys). The one place outside the areas
- * above that listens to the keyboard, kept here with them.
+ * Apply and lower edge stayed under the keys). With `useKeyboardHidden`, the
+ * places outside the areas above that listen to the keyboard, kept here with them.
  */
 export function useKeyboardShown(onShown: () => void, enabled = true) {
   const latest = useRef(onShown);
@@ -167,6 +167,24 @@ export function useKeyboardShown(onShown: () => void, enabled = true) {
     if (!enabled || !keyboardApi?.addListener) return;
     const shown = keyboardApi.addListener('keyboardDidShow', () => latest.current());
     return () => shown.remove();
+  }, [enabled]);
+}
+
+/**
+ * Runs `onHidden` each time the keyboard has gone, while `enabled`: for what is
+ * kept only while something is typed. On Android a field keeps the focus when
+ * Back or the keyboard's own key puts the keyboard away, so its blur alone does
+ * not say the typing is over (the result pane's held picture size, 2026-12-12).
+ */
+export function useKeyboardHidden(onHidden: () => void, enabled = true) {
+  const latest = useRef(onHidden);
+  useEffect(() => {
+    latest.current = onHidden;
+  });
+  useEffect(() => {
+    if (!enabled || !keyboardApi?.addListener) return;
+    const hidden = keyboardApi.addListener('keyboardDidHide', () => latest.current());
+    return () => hidden.remove();
   }, [enabled]);
 }
 

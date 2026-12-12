@@ -6639,6 +6639,42 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
           expect(shown(tree).height).toBe(createResultMediaHeightOverMeasuredCard(paneHeight, { area: 600, footer: 160, titleBlockBottom: 164 }));
         });
 
+        it('lets the hold go with the keyboard, and takes it again when the keyboard comes back over the focused field', async () => {
+          // Android keeps the field focused when Back puts the keyboard away: no blur comes.
+          setWindow(960, 700);
+          const tree = await finishRun(creation({ media: tall }));
+          layOut(tree);
+          const before = shown(tree).height;
+
+          renderer.act(() => { titleField(pane(tree)[0]).props.onFocus(); });
+          renderer.act(() => keyboardState.emit('keyboardDidShow', 300));
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-title')[0], { y: 60, height: 104 });
+          expect(shown(tree).height).toBe(before);
+
+          renderer.act(() => keyboardState.emit('keyboardDidHide', 0));
+          const free = createResultMediaHeightOverMeasuredCard(paneHeight, { area: 600, footer: 134, titleBlockBottom: 164 });
+          expect(free).not.toBe(before);
+          expect(shown(tree).height).toBe(free);
+
+          // The keyboard back over the same field, still focused: held again from here.
+          renderer.act(() => keyboardState.emit('keyboardDidShow', 300));
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-footer')[0], { height: 160 });
+          expect(shown(tree).height).toBe(free);
+          renderer.act(() => { titleField(pane(tree)[0]).props.onBlur(); });
+          expect(shown(tree).height).toBe(createResultMediaHeightOverMeasuredCard(paneHeight, { area: 600, footer: 160, titleBlockBottom: 164 }));
+        });
+
+        it('holds nothing while the keyboard is up for another field', async () => {
+          setWindow(960, 700);
+          const tree = await finishRun(creation({ media: tall }));
+          layOut(tree);
+
+          renderer.act(() => keyboardState.emit('keyboardDidShow', 300));
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-title')[0], { y: 60, height: 104 });
+          expect(shown(tree).height).toBe(createResultMediaHeightOverMeasuredCard(paneHeight, { area: 600, footer: 134, titleBlockBottom: 164 }));
+          renderer.act(() => keyboardState.emit('keyboardDidHide', 0));
+        });
+
         it('keeps the pane-wide frame where the shape is only what the run asked for', async () => {
           // No size on the creation: the settings line's 4:5 places the card, but a frame fitted to it
           // could be the wrong shape for what came back.
