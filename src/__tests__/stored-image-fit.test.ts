@@ -92,6 +92,43 @@ describe('fitting a picture to what a creation may store', () => {
     await expect(decodeImage(fitted!.body).metadata()).resolves.toMatchObject({ format: 'jpeg', hasAlpha: false });
   });
 
+  it('turns a picture by its EXIF orientation, as its preview is turned', async () => {
+    const turned = join(directory, 'turned.jpg');
+    await decodeImage(opaque).jpeg({ quality: 100 }).withMetadata({ orientation: 6 }).toFile(turned);
+
+    const fitted = await fitImageForStorage(turned, { maxBytes: (await stat(turned)).size - 1 });
+
+    await expect(decodeImage(fitted!.body).metadata()).resolves.toMatchObject({ width: 480, height: 640 });
+  });
+
+  it('keeps every frame of an animation, as an animated WebP', async () => {
+    const frames = 3;
+    const pixels = Buffer.alloc(120 * 90 * frames * 4);
+    for (let index = 0; index < pixels.length; index += 4) {
+      pixels[index] = (index / 4) % 256;
+      pixels[index + 1] = Math.floor(index / (120 * 90 * 4)) * 80;
+      pixels[index + 3] = 255;
+    }
+    const animation = join(directory, 'animation.gif');
+    await decodeImage(pixels, { raw: { width: 120, height: 90 * frames, channels: 4, pageHeight: 90 } })
+      .gif({ delay: [100, 100, 100], loop: 0 })
+      .toFile(animation);
+
+    const maxBytes = (await stat(animation)).size - 1;
+    const fitted = await fitImageForStorage(animation, { maxBytes });
+
+    expect(fitted).toMatchObject({ contentType: 'image/webp', extension: 'webp' });
+    expect(fitted!.body.byteLength).toBeLessThanOrEqual(maxBytes);
+    await expect(decodeImage(fitted!.body, { animated: true }).metadata()).resolves.toMatchObject({ pages: frames });
+  });
+
+  it('refuses a see-through picture longer than a WebP can be, as a size problem', async () => {
+    const wide = join(directory, 'wide.png');
+    await writeUncompressedPng(wide, 16_400, 8, 4);
+
+    await expect(fitImageForStorage(wide, { maxBytes: 1024 })).rejects.toThrow('exceeds the allowed size');
+  });
+
   it('refuses, in the words the import alert reads as a size problem, when nothing fits', async () => {
     await expect(fitImageForStorage(opaque, { maxBytes: 512 })).rejects.toThrow('exceeds the allowed size');
   });

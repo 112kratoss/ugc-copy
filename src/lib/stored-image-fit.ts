@@ -25,6 +25,9 @@ export const STORED_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
  */
 const QUALITY_LADDER = [92, 85, 78] as const;
 
+/** The longest side a WebP can have. */
+const WEBP_MAX_DIMENSION = 16_383;
+
 export type FittedImage = {
   body: Buffer;
   contentType: 'image/jpeg' | 'image/webp';
@@ -54,10 +57,19 @@ export async function fitImageForStorage(
   const { size } = await stat(filePath);
   if (size <= maxBytes) return null;
 
-  const transparent = await hasTransparency(filePath);
+  const tooLarge = () => new Error(`Picture of ${size} bytes still exceeds the allowed size after re-encoding.`);
+  const { pages = 1, width = 0, height = 0 } = await decodeImage(filePath).metadata();
+  // An animation keeps every frame, so it goes to WebP as one; a JPEG would keep the first.
+  const animated = pages > 1;
+  const webp = animated || await hasTransparency(filePath);
+  // WebP's own limit; past it the picture cannot be kept see-through, nor moving.
+  if (webp && Math.max(width, height) > WEBP_MAX_DIMENSION) throw tooLarge();
+
   for (const quality of QUALITY_LADDER) {
-    const image = decodeImage(filePath, { sequentialRead: true });
-    if (transparent) {
+    // `.rotate()` sets an EXIF orientation into the pixels, as the preview does,
+    // since the re-encode keeps no metadata to say it.
+    const image = decodeImage(filePath, { sequentialRead: true, animated }).rotate();
+    if (webp) {
       const body = await image.webp({ quality, alphaQuality: 100 }).toBuffer();
       if (body.byteLength <= maxBytes) return { body, contentType: 'image/webp', extension: 'webp' };
     } else {
@@ -70,5 +82,5 @@ export async function fitImageForStorage(
     }
   }
 
-  throw new Error(`Picture of ${size} bytes still exceeds the allowed size after re-encoding.`);
+  throw tooLarge();
 }

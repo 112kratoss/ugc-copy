@@ -107,6 +107,29 @@ describe('remote media security', () => {
         .rejects.toBeInstanceOf(RemoteMediaTooLargeError);
     });
 
+    // A host that sends no Content-Length is refused while the body streams.
+    it('is refused mid-download, with the same error, when no length was announced', async () => {
+      const media = await openAllowlistedRemoteMedia({
+        url: 'https://media.example.test/render.png',
+        kind: 'image',
+        maxBytes: 64,
+        allowedHosts: ['media.example.test'],
+        lookup: async () => [{ address: '8.8.8.8', family: 4 }],
+        fetcher: vi.fn(async () => {
+          const chunks = [new Uint8Array(40), new Uint8Array(40)];
+          chunks[0]!.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+          return new Response(new ReadableStream({
+            start(controller) {
+              for (const chunk of chunks) controller.enqueue(chunk);
+              controller.close();
+            },
+          }), { status: 200, headers: { 'content-type': 'image/png' } });
+        }),
+      });
+      expect(media.contentLength).toBeNull();
+      await expect(new Response(media.body).arrayBuffer()).rejects.toBeInstanceOf(RemoteMediaTooLargeError);
+    });
+
     it('widens only a picture: other kinds keep their own cap', () => {
       expect(MAX_PROVIDER_IMAGE_OUTPUT_BYTES).toBe(100 * 1024 * 1024);
       expect(remoteMediaByteLimit('image', undefined, { providerImageOutput: true })).toBe(MAX_PROVIDER_IMAGE_OUTPUT_BYTES);

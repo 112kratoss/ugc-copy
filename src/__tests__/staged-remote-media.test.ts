@@ -9,6 +9,7 @@ vi.mock('@/lib/remote-media-security', async (original) => ({
   ...await original<typeof import('@/lib/remote-media-security')>(),
   openAllowlistedRemoteMedia: fixture.open,
 }));
+import { RemoteMediaTooLargeError } from '@/lib/remote-media-security';
 import { STAGING_ROOT_NAME } from '@/lib/staging-workspace';
 import { stageAllowlistedRemoteMedia } from '@/lib/staged-remote-media';
 
@@ -48,6 +49,35 @@ describe('staged remote media size', () => {
     const media = await stageAllowlistedRemoteMedia({ url: 'https://fixture.invalid/media', kind: 'image', maxBytes: 21 });
     expect(fixture.open).toHaveBeenCalledWith(expect.objectContaining({ maxBytes: 21 }));
     expect(await readFile(media.filePath, 'utf8')).toBe('isolated staged bytes');
+    await media.cleanup();
+  });
+
+  // The import retries a picture under the provider ceiling only on this class
+  // (generation-services `stageGenerationOutput`), so it must survive the pipe.
+  it('passes a size refusal met mid-download through as the size refusal it is', async () => {
+    fixture.open.mockImplementationOnce(async () => ({
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(Buffer.from('first bytes'));
+          controller.error(new RemoteMediaTooLargeError());
+        },
+      }),
+      contentType: 'image/png',
+      contentLength: null,
+      sourceName: 'render.png',
+    }));
+
+    await expect(stage()).rejects.toBeInstanceOf(RemoteMediaTooLargeError);
+    expect(await readdir(path.join(directory, STAGING_ROOT_NAME))).toEqual([]);
+  });
+
+  it('reserves the provider ceiling for a provider\'s picture, and asks the download for it', async () => {
+    const media = await stageAllowlistedRemoteMedia({
+      url: 'https://fixture.invalid/media',
+      kind: 'image',
+      providerImageOutput: true,
+    });
+    expect(fixture.open).toHaveBeenCalledWith(expect.objectContaining({ providerImageOutput: true }));
     await media.cleanup();
   });
 });
