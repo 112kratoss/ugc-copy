@@ -359,7 +359,7 @@ import productionMotion from '../../contracts/production-motion-descriptors-v1.j
 import { parseModelCatalogDetail } from '../lib/generation-model-catalog';
 import { forgetQuotedCosts } from '../lib/quote-memo';
 import { KeyboardAvoidingArea } from '../components/keyboard-aware';
-import { createResultMediaHeight, createResultMediaHeightOverCard } from '../lib/create-pane-layout';
+import { createResultFrameOverCard, createResultMediaHeight, createResultMediaHeightOverCard, createResultMediaHeightOverMeasuredCard } from '../lib/create-pane-layout';
 import { startCreationCardDraft } from '../lib/creation-publish-card';
 import { PostVisibilitySheet } from '../components/post-visibility-sheet';
 import { screenFocus } from './mocks/screen-focus';
@@ -6561,12 +6561,46 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         const result = pane(tree)[0];
 
         expect(byTestId(result, 'create-result-beside-card')).toHaveLength(0);
-        expect(result.find((node) => String(node.type) === 'media-preview').props.height)
-          .toBe(createResultMediaHeightOverCard(800 - 32 - 24));
+        // 1280: a 760 pane, 724 inside its padding. The wide result takes that width and no band above or below it.
+        const frame = createResultFrameOverCard(724, createResultMediaHeightOverCard(800 - 32 - 24), 1600 / 900);
+        expect(frame).toEqual({ width: 724, height: 407 });
+        expect(result.find((node) => String(node.type) === 'media-preview').props.height).toBe(frame.height);
+        expect(byTestId(result, 'create-result-over-card-frame')[0].props.style).toMatchObject({ width: 724, alignSelf: 'center' });
         const card = byTestId(result, 'creation-publish-card')[0];
         expect(byTestId(card, 'creation-publish-card-publish')).toHaveLength(0);
         const foot = byTestId(result, 'creation-publish-card-footer')[0];
         expect(byTestId(foot, 'creation-publish-card-publish')).toHaveLength(1);
+      });
+
+      it('draws a tall result over the card at its own width, sized from the pane as laid out', async () => {
+        // 960×700, a foldable's size: a 557 pane (521 inside its padding), too narrow for the card beside a tall result.
+        setWindow(960, 700);
+        const tree = await finishRun(creation({ media: { width: 1024, height: 1536 } as GenerationListItem['media'] }));
+        const result = () => pane(tree)[0];
+        const preview = () => result().find((node) => String(node.type) === 'media-preview');
+        const frame = () => byTestId(result(), 'create-result-over-card-frame')[0];
+        expect(byTestId(result(), 'create-result-beside-card')).toHaveLength(0);
+
+        // Before the pane is laid out: the sum read at text size 1.0, the portrait no wider than itself.
+        const paneHeight = 700 - 32 - 24;
+        const first = createResultFrameOverCard(521, createResultMediaHeightOverCard(paneHeight), 2 / 3);
+        expect(first.width).toBeLessThan(521);
+        expect(preview().props.height).toBe(first.height);
+        expect(frame().props.style).toMatchObject({ width: first.width, alignSelf: 'center' });
+
+        // Laid out at a larger text size, Publish with the line over it: the picture gives the title its room.
+        const layout = (node: renderer.ReactTestInstance, box: { y?: number; height: number }) => {
+          renderer.act(() => { node.props.onLayout({ nativeEvent: { layout: { x: 0, y: box.y ?? 0, width: 500, height: box.height } } }); });
+        };
+        layout(byTestId(result(), 'create-result-over-card-area')[0], { height: 600 });
+        layout(byTestId(result(), 'creation-publish-card-footer')[0], { height: 134 });
+        expect(preview().props.height).toBe(first.height);
+        layout(byTestId(result(), 'creation-publish-card-title')[0], { y: 60, height: 136 });
+        const measured = createResultMediaHeightOverMeasuredCard(paneHeight, { area: 600, footer: 134, titleBlockBottom: 196 });
+        const fitted = createResultFrameOverCard(521, measured, 2 / 3);
+        expect(measured).toBeLessThan(createResultMediaHeightOverCard(paneHeight));
+        expect(preview().props.height).toBe(fitted.height);
+        expect(frame().props.style).toMatchObject({ width: fitted.width });
       });
 
       it('opens the composer from More options on the draft typed here', async () => {

@@ -195,8 +195,11 @@ import {
   createPublishPlacement,
   createResultAspect,
   createResultMediaHeight,
+  createResultFrameOverCard,
   createResultMediaHeightBesideCard,
   createResultMediaHeightOverCard,
+  createResultMediaHeightOverMeasuredCard,
+  type CreateResultOverCardMeasures,
 } from '@/lib/create-pane-layout';
 import { creatorBarAction, creatorBarMessage, generationRunView, type CreatorBarAction, type GenerationRunView } from '@/lib/generation-run-view';
 import { announceQueued } from '@/lib/accessibility-announcement';
@@ -7379,6 +7382,12 @@ function ResultPaneWithPublishCard({
     onPublishingChange?.(isPublishing);
     return () => onPublishingChange?.(false);
   }, [isPublishing, onPublishingChange]);
+  // The pane with the card under its result, as laid out: the picture is sized from it, so the
+  // title stays above the pinned Publish at any text size (`createResultMediaHeightOverMeasuredCard`).
+  const [measures, setMeasures] = useState<CreateResultOverCardMeasures>({ area: null, footer: null, titleBlockBottom: null });
+  const measured = (key: keyof CreateResultOverCardMeasures, value: number) => {
+    setMeasures((now) => (now[key] === value ? now : { ...now, [key]: value }));
+  };
 
   const scrollPadding = { flexGrow: 1, padding: 18, gap: 18 } as const;
   if (card.phase === 'signed-out' || card.phase === 'unavailable') {
@@ -7408,8 +7417,14 @@ function ResultPaneWithPublishCard({
   const creation = card.phase === 'loading' ? null : card.creation;
   const aspect = createResultAspect(creation?.media ?? null, settingsSummary);
   const placement = createPublishPlacement(window, aspect, sides);
-  const body = (showsAction: boolean) => (
-    <CreationPublishCardBody card={card} showsAction={showsAction} bottomInset={pane.bottomInset} onOpenComposer={openComposer} />
+  const body = (showsAction: boolean, onTitleBlockLayout?: (bottom: number) => void) => (
+    <CreationPublishCardBody
+      card={card}
+      showsAction={showsAction}
+      bottomInset={pane.bottomInset}
+      onOpenComposer={openComposer}
+      onTitleBlockLayout={onTitleBlockLayout}
+    />
   );
 
   if (placement === 'beside' && aspect !== null) {
@@ -7433,23 +7448,35 @@ function ResultPaneWithPublishCard({
   }
 
   const pinned = card.phase === 'ready';
+  // Sized from the pane as laid out once it is (the pinned Publish and the title's lines grow with
+  // the text size), and fitted to the result's own shape: no black band beside a tall one.
+  const mediaHeight = pinned
+    ? createResultMediaHeightOverMeasuredCard(pane.height, measures, withPager)
+    : createResultMediaHeightOverCard(pane.height, withPager);
+  const frame = createResultFrameOverCard(pane.width - pane.rightInset - scrollPadding.padding * 2, mediaHeight, aspect);
   return (
-    <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
-      <KeyboardInsetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pinned ? 18 : pane.bottomInset + 18 }}>
-        {renderMedia(createResultMediaHeightOverCard(pane.height, withPager))}
-        {pager}
-        {body(false)}
-        {renderActions({ offersPost: false, held: isPublishing })}
-      </KeyboardInsetScrollView>
-      {pinned ? (
-        <View
-          testID="creation-publish-card-footer"
-          style={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: pane.bottomInset + 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border, backgroundColor: theme.colors.background }}
-        >
-          <CreationPublishCardAction card={card} onOpenComposer={openComposer} />
-        </View>
-      ) : null}
-    </KeyboardAvoidingArea>
+    // The pane under its heading. The keyboard pads the area inside it and never changes its height.
+    <View testID="create-result-over-card-area" style={{ flex: 1 }} onLayout={(event) => measured('area', Math.floor(event.nativeEvent.layout.height))}>
+      <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
+        <KeyboardInsetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pinned ? 18 : pane.bottomInset + 18 }}>
+          <View testID="create-result-over-card-frame" style={{ width: frame.width, maxWidth: '100%', alignSelf: 'center' }}>
+            {renderMedia(frame.height)}
+          </View>
+          {pager}
+          {body(false, pinned ? (bottom) => measured('titleBlockBottom', bottom) : undefined)}
+          {renderActions({ offersPost: false, held: isPublishing })}
+        </KeyboardInsetScrollView>
+        {pinned ? (
+          <View
+            testID="creation-publish-card-footer"
+            onLayout={(event) => measured('footer', Math.ceil(event.nativeEvent.layout.height))}
+            style={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: pane.bottomInset + 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border, backgroundColor: theme.colors.background }}
+          >
+            <CreationPublishCardAction card={card} onOpenComposer={openComposer} />
+          </View>
+        ) : null}
+      </KeyboardAvoidingArea>
+    </View>
   );
 }
 

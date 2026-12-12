@@ -10,6 +10,8 @@ import {
   CREATE_RESULT_MIN_MEDIA_HEIGHT,
   CREATE_RESULT_OVER_CARD_CHROME,
   CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT,
+  CREATE_RESULT_OVER_CARD_SCROLL_ROOM,
+  CREATE_RESULT_OVER_CARD_TITLE_CLEARANCE,
   CREATE_RESULT_PAGER_ROOM,
   CREATE_RESULT_PANE_CHROME,
   createLayout,
@@ -19,7 +21,9 @@ import {
   createResultAspect,
   createResultMediaHeight,
   createResultMediaHeightBesideCard,
+  createResultFrameOverCard,
   createResultMediaHeightOverCard,
+  createResultMediaHeightOverMeasuredCard,
   resultAspectFromSettingsLine,
 } from '../lib/create-pane-layout';
 import { NO_SIDE_INSETS } from '../lib/app-shell-layout';
@@ -179,6 +183,51 @@ describe('where a finished run offers its post', () => {
     // Always shorter than the result with no card under it.
     for (const height of [480, 669, 800, 1024]) {
       expect(createResultMediaHeightOverCard(height)).toBeLessThanOrEqual(createResultMediaHeight(height));
+    }
+  });
+
+  it('sizes the result over the card from the pane as laid out, so the title stays above the pinned Publish at any text size', () => {
+    // Until the pane, its foot and the title are laid out, the sum read at text size 1.0 stands in.
+    for (const measures of [
+      { area: null, footer: 120, titleBlockBottom: 150 },
+      { area: 600, footer: null, titleBlockBottom: 150 },
+      { area: 600, footer: 120, titleBlockBottom: null },
+    ]) {
+      expect(createResultMediaHeightOverMeasuredCard(644, measures)).toBe(createResultMediaHeightOverCard(644));
+      expect(createResultMediaHeightOverMeasuredCard(644, measures, true)).toBe(createResultMediaHeightOverCard(644, true));
+    }
+    // A 960×700 window at text size 1.3, Publish with the line over it (W6's look, 2026-12-11): the
+    // sum left 324 for the picture, and the title field went under Publish.
+    const large = { area: 600, footer: 134, titleBlockBottom: 196 };
+    const height = createResultMediaHeightOverMeasuredCard(644, large);
+    expect(height).toBe(600 - 134 - CREATE_RESULT_OVER_CARD_SCROLL_ROOM - 196 - CREATE_RESULT_OVER_CARD_TITLE_CLEARANCE);
+    expect(height).toBeLessThan(createResultMediaHeightOverCard(644));
+    // The title's last line, and the card's gap under it, end where Publish's room begins.
+    expect(CREATE_RESULT_OVER_CARD_SCROLL_ROOM + height + large.titleBlockBottom + CREATE_RESULT_OVER_CARD_TITLE_CLEARANCE)
+      .toBe(large.area - large.footer);
+    // Several outputs keep the pager's row in that room too.
+    const taller = { ...large, area: 700 };
+    expect(createResultMediaHeightOverMeasuredCard(744, taller, true))
+      .toBe(createResultMediaHeightOverMeasuredCard(744, taller) - CREATE_RESULT_PAGER_ROOM);
+    // A taller window gives the picture the rest; a short one never draws it under its floor, and the pane scrolls.
+    expect(createResultMediaHeightOverMeasuredCard(900, { area: 860, footer: 100, titleBlockBottom: 150 })).toBe(860 - 100 - 36 - 150 - 12);
+    expect(createResultMediaHeightOverMeasuredCard(400, { area: 380, footer: 134, titleBlockBottom: 196 })).toBe(CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT);
+  });
+
+  it('fits the result over the card to its own shape, with no band beside it or around it', () => {
+    // 960×700: a 557 pane, 521 inside its padding. A 2:3 portrait 340 tall is 227 wide (#1030's look:
+    // it was drawn 227 wide in the middle of a 521 frame, on black).
+    expect(createResultFrameOverCard(521, 340, 2 / 3)).toEqual({ width: 227, height: 340 });
+    expect(createResultFrameOverCard(521, 340, 9 / 16)).toEqual({ width: 191, height: 340 });
+    // A square is as wide as it is tall.
+    expect(createResultFrameOverCard(521, 340, 1)).toEqual({ width: 340, height: 340 });
+    // A wide one takes the pane's width and is no taller than that makes it.
+    expect(createResultFrameOverCard(724, 424, 16 / 9)).toEqual({ width: 724, height: 407 });
+    // One of the frame's own shape fills it, as before.
+    expect(createResultFrameOverCard(500, 250, 2)).toEqual({ width: 500, height: 250 });
+    // A shape not known keeps the pane-wide frame and its bands.
+    for (const shape of [null, Number.NaN, 0, -1, Number.POSITIVE_INFINITY]) {
+      expect(createResultFrameOverCard(521, 340, shape)).toEqual({ width: 521, height: 340 });
     }
   });
 
