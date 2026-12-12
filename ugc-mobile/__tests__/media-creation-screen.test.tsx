@@ -359,7 +359,7 @@ import productionMotion from '../../contracts/production-motion-descriptors-v1.j
 import { parseModelCatalogDetail } from '../lib/generation-model-catalog';
 import { forgetQuotedCosts } from '../lib/quote-memo';
 import { KeyboardAvoidingArea } from '../components/keyboard-aware';
-import { createResultMediaHeight, createResultMediaHeightOverCard } from '../lib/create-pane-layout';
+import { createResultFrameOverCard, createResultMediaHeight, createResultMediaHeightOverCard, createResultMediaHeightOverMeasuredCard } from '../lib/create-pane-layout';
 import { startCreationCardDraft } from '../lib/creation-publish-card';
 import { PostVisibilitySheet } from '../components/post-visibility-sheet';
 import { screenFocus } from './mocks/screen-focus';
@@ -6561,12 +6561,151 @@ describe('MediaCreationScreen Phase 3 create workspace', () => {
         const result = pane(tree)[0];
 
         expect(byTestId(result, 'create-result-beside-card')).toHaveLength(0);
-        expect(result.find((node) => String(node.type) === 'media-preview').props.height)
-          .toBe(createResultMediaHeightOverCard(800 - 32 - 24));
+        // 1280: a 760 pane, 723.5 inside its hairline border and its padding. The wide result takes
+        // that width and no band above or below it.
+        const frame = createResultFrameOverCard(760 - 0.5 - 36, createResultMediaHeightOverCard(800 - 32 - 24), 1600 / 900);
+        expect(frame).toEqual({ width: 723.5, height: 407 });
+        expect(result.find((node) => String(node.type) === 'media-preview').props.height).toBe(frame.height);
+        expect(byTestId(result, 'create-result-over-card-frame')[0].props.style).toMatchObject({ width: 723.5, alignSelf: 'center' });
         const card = byTestId(result, 'creation-publish-card')[0];
         expect(byTestId(card, 'creation-publish-card-publish')).toHaveLength(0);
         const foot = byTestId(result, 'creation-publish-card-footer')[0];
         expect(byTestId(foot, 'creation-publish-card-publish')).toHaveLength(1);
+      });
+
+      describe('over the card in a 960×700 window', () => {
+        // A foldable's size: a 557 pane (556.5 inside its hairline border, 520.5 inside its padding),
+        // too narrow for the card beside a tall result.
+        const paneHeight = 700 - 32 - 24;
+        const contentWidth = 557 - 0.5 - 36;
+        const tall = { width: 1024, height: 1536 } as GenerationListItem['media'];
+        const layout = (node: renderer.ReactTestInstance, box: { y?: number; width?: number; height: number }) => {
+          renderer.act(() => { node.props.onLayout({ nativeEvent: { layout: { x: 0, y: box.y ?? 0, width: box.width ?? contentWidth, height: box.height } } }); });
+        };
+        const shown = (tree: renderer.ReactTestRenderer) => {
+          const result = pane(tree)[0];
+          return {
+            result,
+            height: result.find((node) => String(node.type) === 'media-preview').props.height as number,
+            frame: byTestId(result, 'create-result-over-card-frame')[0].props.style as { width: number },
+          };
+        };
+        // Laid out at a larger text size, Publish with the line over it.
+        const layOut = (tree: renderer.ReactTestRenderer) => {
+          layout(byTestId(pane(tree)[0], 'create-result-over-card-area')[0], { width: 556.5, height: 600 });
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-footer')[0], { height: 134 });
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-title')[0], { y: 60, height: 136 });
+        };
+
+        it('draws a tall result at its own width, sized from the pane as laid out', async () => {
+          setWindow(960, 700);
+          const tree = await finishRun(creation({ media: tall }));
+          expect(byTestId(pane(tree)[0], 'create-result-beside-card')).toHaveLength(0);
+
+          // Before the pane is laid out: the sum read at text size 1.0, the portrait no wider than itself.
+          const first = createResultFrameOverCard(contentWidth, createResultMediaHeightOverCard(paneHeight), 2 / 3);
+          expect(first.width).toBeLessThan(contentWidth);
+          expect(shown(tree).height).toBe(first.height);
+          expect(shown(tree).frame).toMatchObject({ width: first.width, alignSelf: 'center' });
+
+          // The title's room is given only once the title block is measured too.
+          layout(byTestId(pane(tree)[0], 'create-result-over-card-area')[0], { width: 556.5, height: 600 });
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-footer')[0], { height: 134 });
+          expect(shown(tree).height).toBe(first.height);
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-title')[0], { y: 60, height: 136 });
+          const measured = createResultMediaHeightOverMeasuredCard(paneHeight, { area: 600, footer: 134, titleBlockBottom: 196 });
+          const fitted = createResultFrameOverCard(contentWidth, measured, 2 / 3);
+          expect(measured).toBeLessThan(createResultMediaHeightOverCard(paneHeight));
+          expect(shown(tree).height).toBe(fitted.height);
+          expect(shown(tree).frame).toMatchObject({ width: fitted.width });
+        });
+
+        it('keeps the picture’s size while the title is typed, and takes the new room once it is not', async () => {
+          setWindow(960, 700);
+          const tree = await finishRun(creation({ media: tall }));
+          layOut(tree);
+          const before = shown(tree).height;
+          expect(before).toBe(createResultMediaHeightOverMeasuredCard(paneHeight, { area: 600, footer: 134, titleBlockBottom: 196 }));
+
+          renderer.act(() => { titleField(pane(tree)[0]).props.onFocus(); });
+          // The first letter typed puts the suggestion's hint away; a line over Publish comes and goes.
+          renderer.act(() => { titleField(pane(tree)[0]).props.onChangeText('A title of my own'); });
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-title')[0], { y: 60, height: 104 });
+          expect(shown(tree).height).toBe(before);
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-footer')[0], { height: 160 });
+          expect(shown(tree).height).toBe(before);
+
+          renderer.act(() => { titleField(pane(tree)[0]).props.onBlur(); });
+          expect(shown(tree).height).toBe(createResultMediaHeightOverMeasuredCard(paneHeight, { area: 600, footer: 160, titleBlockBottom: 164 }));
+        });
+
+        it('lets the hold go with the keyboard, and takes it again when the keyboard comes back over the focused field', async () => {
+          // Android keeps the field focused when Back puts the keyboard away: no blur comes.
+          setWindow(960, 700);
+          const tree = await finishRun(creation({ media: tall }));
+          layOut(tree);
+          const before = shown(tree).height;
+
+          renderer.act(() => { titleField(pane(tree)[0]).props.onFocus(); });
+          renderer.act(() => keyboardState.emit('keyboardDidShow', 300));
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-title')[0], { y: 60, height: 104 });
+          expect(shown(tree).height).toBe(before);
+
+          renderer.act(() => keyboardState.emit('keyboardDidHide', 0));
+          const free = createResultMediaHeightOverMeasuredCard(paneHeight, { area: 600, footer: 134, titleBlockBottom: 164 });
+          expect(free).not.toBe(before);
+          expect(shown(tree).height).toBe(free);
+
+          // The keyboard back over the same field, still focused: held again from here.
+          renderer.act(() => keyboardState.emit('keyboardDidShow', 300));
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-footer')[0], { height: 160 });
+          expect(shown(tree).height).toBe(free);
+          renderer.act(() => { titleField(pane(tree)[0]).props.onBlur(); });
+          expect(shown(tree).height).toBe(createResultMediaHeightOverMeasuredCard(paneHeight, { area: 600, footer: 160, titleBlockBottom: 164 }));
+        });
+
+        it('holds nothing while the keyboard is up for another field', async () => {
+          setWindow(960, 700);
+          const tree = await finishRun(creation({ media: tall }));
+          layOut(tree);
+
+          renderer.act(() => keyboardState.emit('keyboardDidShow', 300));
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-title')[0], { y: 60, height: 104 });
+          expect(shown(tree).height).toBe(createResultMediaHeightOverMeasuredCard(paneHeight, { area: 600, footer: 134, titleBlockBottom: 164 }));
+          renderer.act(() => keyboardState.emit('keyboardDidHide', 0));
+        });
+
+        it('keeps the pane-wide frame where the shape is only what the run asked for', async () => {
+          // No size on the creation: the settings line's 4:5 places the card, but a frame fitted to it
+          // could be the wrong shape for what came back.
+          setWindow(960, 700);
+          const tree = await finishRun(creation());
+          layOut(tree);
+          const measured = createResultMediaHeightOverMeasuredCard(paneHeight, { area: 600, footer: 134, titleBlockBottom: 196 });
+          expect(shown(tree).height).toBe(measured);
+          expect(shown(tree).frame).toMatchObject({ width: contentWidth });
+        });
+
+        it('keeps the pane-wide frame for a run of several, and gives its pager the room it measures', async () => {
+          const several = ['https://cdn.example.com/pane.png', 'https://cdn.example.com/two.png'];
+          setWindow(960, 700);
+          const tree = await finishRun(creation({ media: tall, output_urls: several } as Partial<GenerationListItem>), several);
+          // At text size 1.0, with no line over Publish, so the picture stands above its floor.
+          layout(byTestId(pane(tree)[0], 'create-result-over-card-area')[0], { width: 556.5, height: 600 });
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-footer')[0], { height: 100 });
+          layout(byTestId(pane(tree)[0], 'creation-publish-card-title')[0], { y: 60, height: 90 });
+          const sized = { area: 600, footer: 100, titleBlockBottom: 150 };
+          const withRoomForPager = createResultMediaHeightOverMeasuredCard(paneHeight, sized, true);
+          expect(withRoomForPager).toBeGreaterThan(createResultMediaHeightOverMeasuredCard(paneHeight, { ...sized, pager: 64 }, true));
+          expect(shown(tree).height).toBe(withRoomForPager);
+          expect(shown(tree).frame).toMatchObject({ width: contentWidth });
+
+          // Previous and Next taller than the allowance read at 1.0: the picture gives the room up.
+          const row = byTestId(pane(tree)[0], 'create-result-over-card-pager')[0];
+          expect(byTestId(row, 'result-output-pager')).toHaveLength(1);
+          layout(row, { height: 64 });
+          expect(shown(tree).height).toBe(createResultMediaHeightOverMeasuredCard(paneHeight, { ...sized, pager: 64 }, true));
+        });
       });
 
       it('opens the composer from More options on the draft typed here', async () => {

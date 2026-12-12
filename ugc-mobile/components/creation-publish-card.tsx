@@ -122,6 +122,8 @@ export function CreationPublishCardBody({
   showsAction,
   bottomInset,
   onOpenComposer,
+  onTitleBlockLayout,
+  onTitleFocusChange,
 }: {
   card: CardWithPost;
   /** The button is in the card (beside the result); under a result it is pinned at the pane's foot instead. */
@@ -129,6 +131,17 @@ export function CreationPublishCardBody({
   /** The safe area under the visibility sheet. */
   bottomInset: number;
   onOpenComposer: (step: 'details' | 'resources') => void;
+  /**
+   * Told, as the form is laid out, where its title ends from the card's top edge: the field, its
+   * hint and "Posting as". Under a result the pane sizes the picture from it, so the title stays
+   * above the pinned Publish at any text size (`createResultMediaHeightOverMeasuredCard`).
+   */
+  onTitleBlockLayout?: (bottom: number) => void;
+  /**
+   * Told when the title field takes the focus and loses it: under a result, the pane keeps the
+   * picture's size while the title is typed (`createResultOverCardMeasuresWhileTyping`).
+   */
+  onTitleFocusChange?: (focused: boolean) => void;
 }) {
   const theme = useAppTheme();
   const { api } = useAuth();
@@ -184,13 +197,24 @@ export function CreationPublishCardBody({
     <CardShell testID="creation-publish-card">
       <AppText variant="cardTitle" heading>Post it to the feed</AppText>
 
-      <View style={{ gap: 8 }}>
+      <View
+        testID="creation-publish-card-title"
+        onLayout={onTitleBlockLayout
+          ? (event) => {
+            const { y, height } = event.nativeEvent.layout;
+            onTitleBlockLayout(Math.ceil(y + height));
+          }
+          : undefined}
+        style={{ gap: 8 }}
+      >
         <CompactFieldLabel label="Title" required valueLength={draft.title.length} maxLength={TITLE_MAX_LENGTH} />
         <ComposerInput
           accessibilityLabel="Title, required"
           accessibilityHint={`Enter a short title for this post. Maximum ${TITLE_MAX_LENGTH} characters.`}
           value={draft.title}
           onChangeText={card.setTitle}
+          onFocus={onTitleFocusChange ? () => onTitleFocusChange(true) : undefined}
+          onBlur={onTitleFocusChange ? () => onTitleFocusChange(false) : undefined}
           placeholder="What is this creation about?"
           editable={!isPublishing}
         />

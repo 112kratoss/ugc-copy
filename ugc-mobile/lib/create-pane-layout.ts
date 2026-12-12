@@ -185,6 +185,103 @@ export function createResultMediaHeightOverCard(paneHeight: number, withPager = 
   return Math.round(Math.max(CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT, paneHeight - chrome));
 }
 
+/** The scroll's padding above the result and the gap above the card, with the card under it (18 each). */
+export const CREATE_RESULT_OVER_CARD_SCROLL_ROOM = 36;
+/** The gap between the rows of the pane's scroll with the card under the result: the result, the pager, the card. */
+export const CREATE_RESULT_OVER_CARD_GAP = 18;
+/** Kept under the title's last line, the card's own gap, so the title does not end on Publish's edge. */
+export const CREATE_RESULT_OVER_CARD_TITLE_CLEARANCE = 12;
+
+/** What the pane with the card under its result measured of itself; null until laid out. */
+export interface CreateResultOverCardMeasures {
+  /** The pane under its heading: the scroll view and the pinned Publish together. The keyboard does not change it. */
+  area: number | null;
+  /**
+   * The same area's width, inside the pane's border and the safe area beside it: the result's
+   * frame is fitted to it less the scroll's padding, so a wide result is never squeezed by the
+   * frame's `maxWidth` while its height keeps a width it was not given.
+   */
+  areaWidth?: number | null;
+  /** The pinned Publish: its line, its button and its padding, the safe area under it included. */
+  footer: number | null;
+  /** From the card's top edge to the end of its title's lines (the field, its hint, "Posting as"). */
+  titleBlockBottom: number | null;
+  /** The pager's row, where the run made several; until measured, `CREATE_RESULT_PAGER_ROOM` stands in. */
+  pager?: number | null;
+}
+
+/** The pinned footer and the card's title block, as they were when the title took the focus. */
+export type CreateResultOverCardHeld = Pick<CreateResultOverCardMeasures, 'footer' | 'titleBlockBottom'>;
+
+/**
+ * How tall the result is drawn with the card under it, from the pane as laid out: the room above
+ * the pinned Publish (`area` less `footer`), less the scroll's padding and gap, the pager's row
+ * and the gap over it where the run made several, and the card down to its title's last line with
+ * the card's gap under it. So the result, the title and Publish are seen together at any text size.
+ *
+ * The heights `createResultMediaHeightOverCard` adds up were read at text size 1.0, with no line
+ * over Publish. In a 960×700 window at 1.3, the pinned Publish covered the bottom of the title
+ * field (W6's check, 2026-12-11; owner, 2026-12-12: "Fix both"). That sum stands in until the
+ * area, the footer and the title block are measured.
+ */
+export function createResultMediaHeightOverMeasuredCard(
+  paneHeight: number,
+  measures: CreateResultOverCardMeasures,
+  withPager = false,
+): number {
+  const { area, footer, titleBlockBottom, pager } = measures;
+  if (area === null || footer === null || titleBlockBottom === null) return createResultMediaHeightOverCard(paneHeight, withPager);
+  const pagerRoom = !withPager ? 0 : typeof pager === 'number' ? pager + CREATE_RESULT_OVER_CARD_GAP : CREATE_RESULT_PAGER_ROOM;
+  const room = area - footer
+    - CREATE_RESULT_OVER_CARD_SCROLL_ROOM
+    - pagerRoom
+    - titleBlockBottom
+    - CREATE_RESULT_OVER_CARD_TITLE_CLEARANCE;
+  return Math.round(Math.max(CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT, room));
+}
+
+/**
+ * The measures the result over the card is sized from: as laid out, except while the title is
+ * being typed (`held` is not null), when the pinned footer and the title block keep the heights
+ * they had as the field took the focus. Lines there come and go with the typing: the suggestion's
+ * hint shows only while the title is the suggested one, and the title's problem over Publish only
+ * while it has one. Each would resize the picture over the caret and move the field under the
+ * finger (the review of this change, 2026-12-12). The area is never held: the window can change
+ * while the field has the focus. Once it loses the focus, the pane takes its measures as they are.
+ */
+export function createResultOverCardMeasuresWhileTyping(
+  latest: CreateResultOverCardMeasures,
+  held: CreateResultOverCardHeld | null,
+): CreateResultOverCardMeasures {
+  if (!held) return latest;
+  return {
+    ...latest,
+    footer: held.footer ?? latest.footer,
+    titleBlockBottom: held.titleBlockBottom ?? latest.titleBlockBottom,
+  };
+}
+
+/**
+ * The result's frame with the card under it, fitted to the result's own shape: a tall or square
+ * one as tall as `mediaHeight` and only as wide as that makes it, a wide one as wide as the pane's
+ * content and only as tall as that makes it. No black band is left beside it, or above and below
+ * it. In a 960×700 window a portrait was drawn small in a frame the pane's whole width, between
+ * two wide bands (W6's check, 2026-12-11; owner, 2026-12-12: "Fix both"). A result whose own
+ * shape is not known keeps the pane-wide frame and its bands: pass only a shape the creation
+ * states (`createResultOwnAspect`), never one guessed from what the run asked for.
+ */
+export function createResultFrameOverCard(
+  contentWidth: number,
+  mediaHeight: number,
+  resultAspect: number | null,
+): { width: number; height: number } {
+  const known = typeof resultAspect === 'number' && Number.isFinite(resultAspect) && resultAspect > 0;
+  if (!known) return { width: contentWidth, height: mediaHeight };
+  const ownWidth = mediaHeight * resultAspect;
+  if (ownWidth <= contentWidth) return { width: Math.min(contentWidth, Math.round(ownWidth)), height: mediaHeight };
+  return { width: contentWidth, height: Math.round(contentWidth / resultAspect) };
+}
+
 /** What the pane keeps around a result with the card beside it: its heading's row (48) and its padding above and below (36). */
 export const CREATE_RESULT_BESIDE_CARD_CHROME = 84;
 
@@ -215,13 +312,20 @@ export function resultAspectFromSettingsLine(line: string): number | null {
   return null;
 }
 
+/** A finished result's own shape, width over height, where the creation states its size; null where it does not. */
+export function createResultOwnAspect(
+  size: { width: number | null; height: number | null } | null | undefined,
+): number | null {
+  if (size && typeof size.width === 'number' && typeof size.height === 'number' && size.width > 0 && size.height > 0) {
+    return size.width / size.height;
+  }
+  return null;
+}
+
 /** A finished result's shape: its own size where the creation says it, else the shape its run asked for. */
 export function createResultAspect(
   size: { width: number | null; height: number | null } | null | undefined,
   settingsLine: string,
 ): number | null {
-  if (size && typeof size.width === 'number' && typeof size.height === 'number' && size.width > 0 && size.height > 0) {
-    return size.width / size.height;
-  }
-  return resultAspectFromSettingsLine(settingsLine);
+  return createResultOwnAspect(size) ?? resultAspectFromSettingsLine(settingsLine);
 }

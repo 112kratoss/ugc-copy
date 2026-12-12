@@ -20,7 +20,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyn
 import { ActivityIndicator, AppState, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { KeyboardAvoidingArea, KeyboardInsetScrollView } from '@/components/keyboard-aware';
+import { KeyboardAvoidingArea, KeyboardInsetScrollView, useKeyboardHidden, useKeyboardShown } from '@/components/keyboard-aware';
 import { MediaPreview, StableMediaImage } from '@/components/media-preview';
 import { Overlay } from '@/components/overlay-host';
 import { CreationPublishCardAction, CreationPublishCardBody } from '@/components/creation-publish-card';
@@ -195,8 +195,14 @@ import {
   createPublishPlacement,
   createResultAspect,
   createResultMediaHeight,
+  createResultFrameOverCard,
   createResultMediaHeightBesideCard,
   createResultMediaHeightOverCard,
+  createResultMediaHeightOverMeasuredCard,
+  createResultOverCardMeasuresWhileTyping,
+  createResultOwnAspect,
+  type CreateResultOverCardHeld,
+  type CreateResultOverCardMeasures,
 } from '@/lib/create-pane-layout';
 import { creatorBarAction, creatorBarMessage, generationRunView, type CreatorBarAction, type GenerationRunView } from '@/lib/generation-run-view';
 import { announceQueued } from '@/lib/accessibility-announcement';
@@ -7379,6 +7385,45 @@ function ResultPaneWithPublishCard({
     onPublishingChange?.(isPublishing);
     return () => onPublishingChange?.(false);
   }, [isPublishing, onPublishingChange]);
+  // The pane with the card under its result, as laid out: the picture is sized from it, so the
+  // title stays above the pinned Publish at any text size (`createResultMediaHeightOverMeasuredCard`).
+  const [measures, setMeasures] = useState<CreateResultOverCardMeasures>({ area: null, areaWidth: null, footer: null, titleBlockBottom: null, pager: null });
+  const measured = (next: Partial<CreateResultOverCardMeasures>) => {
+    setMeasures((now) => {
+      const changed = (Object.keys(next) as (keyof CreateResultOverCardMeasures)[]).some((key) => now[key] !== next[key]);
+      return changed ? { ...now, ...next } : now;
+    });
+  };
+  const creation = 'creation' in card ? card.creation : null;
+  const aspect = createResultAspect(creation?.media ?? null, settingsSummary);
+  const placement = createPublishPlacement(window, aspect, sides);
+  // The card under the result with its form, where the picture is sized from the pane as laid out.
+  const sizesResult = card.phase === 'ready' && !(placement === 'beside' && aspect !== null);
+  // While the title is typed, the lines that come and go with it leave the picture's size alone
+  // (`createResultOverCardMeasuresWhileTyping`): held from the field's focus to its blur. Android
+  // keeps the focus when Back puts the keyboard away, so the hold also ends with the keyboard, and
+  // is taken again when the keyboard comes back over the field it left focused.
+  const [heldWhileTyping, setHeldWhileTyping] = useState<CreateResultOverCardHeld | null>(null);
+  const titleFocused = useRef(false);
+  const holdWhileTyping = () => {
+    setHeldWhileTyping((now) => now ?? { footer: measures.footer, titleBlockBottom: measures.titleBlockBottom });
+  };
+  const titleFocusChanged = (focused: boolean) => {
+    titleFocused.current = focused;
+    if (focused) holdWhileTyping();
+    else setHeldWhileTyping(null);
+  };
+  useKeyboardShown(() => {
+    if (titleFocused.current) holdWhileTyping();
+  }, sizesResult);
+  useKeyboardHidden(() => setHeldWhileTyping(null), sizesResult);
+  // A field that leaves with the card's place (the card moved beside the result, or its post was
+  // made) sends no blur: what it held goes with it.
+  useEffect(() => {
+    if (sizesResult) return;
+    titleFocused.current = false;
+    setHeldWhileTyping(null);
+  }, [sizesResult]);
 
   const scrollPadding = { flexGrow: 1, padding: 18, gap: 18 } as const;
   if (card.phase === 'signed-out' || card.phase === 'unavailable') {
@@ -7405,11 +7450,15 @@ function ResultPaneWithPublishCard({
       } as never);
     });
   };
-  const creation = card.phase === 'loading' ? null : card.creation;
-  const aspect = createResultAspect(creation?.media ?? null, settingsSummary);
-  const placement = createPublishPlacement(window, aspect, sides);
-  const body = (showsAction: boolean) => (
-    <CreationPublishCardBody card={card} showsAction={showsAction} bottomInset={pane.bottomInset} onOpenComposer={openComposer} />
+  const body = (showsAction: boolean, sizesResult = false) => (
+    <CreationPublishCardBody
+      card={card}
+      showsAction={showsAction}
+      bottomInset={pane.bottomInset}
+      onOpenComposer={openComposer}
+      onTitleBlockLayout={sizesResult ? (bottom) => measured({ titleBlockBottom: bottom }) : undefined}
+      onTitleFocusChange={sizesResult ? titleFocusChanged : undefined}
+    />
   );
 
   if (placement === 'beside' && aspect !== null) {
@@ -7433,23 +7482,50 @@ function ResultPaneWithPublishCard({
   }
 
   const pinned = card.phase === 'ready';
+  // Sized from the pane as laid out once it is (the pinned Publish and the title's lines grow with
+  // the text size), and fitted to the result's own shape: no black band beside a tall one.
+  const mediaHeight = pinned
+    ? createResultMediaHeightOverMeasuredCard(pane.height, createResultOverCardMeasuresWhileTyping(measures, heldWhileTyping), withPager)
+    : createResultMediaHeightOverCard(pane.height, withPager);
+  // Fitted only to the size the creation states, and only for a run of one: the settings line says
+  // what the run asked for, not what came back, and the pager shows outputs of sizes not known.
+  // Until laid out, the pane's width less its border and the safe area beside it.
+  const contentWidth = (measures.areaWidth ?? pane.width - pane.rightInset - StyleSheet.hairlineWidth) - scrollPadding.padding * 2;
+  const frame = createResultFrameOverCard(contentWidth, mediaHeight, withPager ? null : createResultOwnAspect(creation?.media ?? null));
   return (
-    <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
-      <KeyboardInsetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pinned ? 18 : pane.bottomInset + 18 }}>
-        {renderMedia(createResultMediaHeightOverCard(pane.height, withPager))}
-        {pager}
-        {body(false)}
-        {renderActions({ offersPost: false, held: isPublishing })}
-      </KeyboardInsetScrollView>
-      {pinned ? (
-        <View
-          testID="creation-publish-card-footer"
-          style={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: pane.bottomInset + 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border, backgroundColor: theme.colors.background }}
-        >
-          <CreationPublishCardAction card={card} onOpenComposer={openComposer} />
-        </View>
-      ) : null}
-    </KeyboardAvoidingArea>
+    // The pane under its heading. The keyboard pads the area inside it and never changes its height.
+    <View
+      testID="create-result-over-card-area"
+      style={{ flex: 1 }}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        measured(Number.isFinite(width) ? { area: Math.floor(height), areaWidth: width } : { area: Math.floor(height) });
+      }}
+    >
+      <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
+        <KeyboardInsetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pinned ? 18 : pane.bottomInset + 18 }}>
+          <View testID="create-result-over-card-frame" style={{ width: frame.width, maxWidth: '100%', alignSelf: 'center' }}>
+            {renderMedia(frame.height)}
+          </View>
+          {withPager ? (
+            <View testID="create-result-over-card-pager" onLayout={(event) => measured({ pager: Math.ceil(event.nativeEvent.layout.height) })}>
+              {pager}
+            </View>
+          ) : pager}
+          {body(false, pinned)}
+          {renderActions({ offersPost: false, held: isPublishing })}
+        </KeyboardInsetScrollView>
+        {pinned ? (
+          <View
+            testID="creation-publish-card-footer"
+            onLayout={(event) => measured({ footer: Math.ceil(event.nativeEvent.layout.height) })}
+            style={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: pane.bottomInset + 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border, backgroundColor: theme.colors.background }}
+          >
+            <CreationPublishCardAction card={card} onOpenComposer={openComposer} />
+          </View>
+        ) : null}
+      </KeyboardAvoidingArea>
+    </View>
   );
 }
 
