@@ -139,8 +139,14 @@ import {
   recordProviderSubmissionOutcome,
 } from '@/lib/provider-admission';
 import { enqueueProviderSubmission } from '@/lib/generation-submission-queue-store';
-import { isAllowlistedRemoteMediaUrl, type RemoteMediaKind } from '@/lib/remote-media-security';
-import { stageAllowlistedRemoteMedia } from '@/lib/staged-remote-media';
+import {
+  isAllowlistedRemoteMediaUrl,
+  RemoteMediaTooLargeError,
+  type RemoteMediaKind,
+} from '@/lib/remote-media-security';
+import { stageAllowlistedRemoteMedia, type StagedRemoteMedia } from '@/lib/staged-remote-media';
+import { fitImageForStorage } from '@/lib/stored-image-fit';
+import { toStorageUploadBody } from '@/lib/storage-upload-body';
 import { loadGenerationModelOperationalConfig } from '@/lib/generation-model-catalog-store';
 import {
   geminiOmni12FramePairRefusal,
@@ -2021,6 +2027,59 @@ function getFallbackPreviewUrl(
   return category === 'image' || contentType?.startsWith('image/') ? outputUrl : null;
 }
 
+/**
+ * A provider's output, staged on disk. A picture the ordinary cap refuses is
+ * fetched again under the provider ceiling (`MAX_PROVIDER_IMAGE_OUTPUT_BYTES`),
+ * to be stored re-encoded (`storedGenerationOutput`); the first try keeps the
+ * small reservation every ordinary picture needs. A clip or a track keeps its
+ * one cap, and any other refusal is final.
+ */
+async function stageGenerationOutput(
+  url: string,
+  bucket: ReturnType<typeof getStorageBucket>,
+): Promise<StagedRemoteMedia> {
+  const kind = getRemoteMediaKindForBucket(bucket);
+  try {
+    return await stageAllowlistedRemoteMedia({ url, kind });
+  } catch (error) {
+    if (kind !== 'image' || !(error instanceof RemoteMediaTooLargeError)) throw error;
+    return stageAllowlistedRemoteMedia({ url, kind, providerImageOutput: true });
+  }
+}
+
+/**
+ * What the import uploads for a staged output: the file as it came, streamed
+ * from disk, or, for a picture larger than a creation may store, the picture
+ * re-encoded to fit (`fitImageForStorage`), as a Blob. Its preview is still
+ * drawn from the staged original.
+ */
+async function storedGenerationOutput(
+  stagedMedia: StagedRemoteMedia,
+  bucket: ReturnType<typeof getStorageBucket>,
+  category: string | null,
+  predictionId: string | null,
+) {
+  const fitted = bucket === 'generated_images' ? await fitImageForStorage(stagedMedia.filePath) : null;
+  if (!fitted) {
+    return {
+      body: createReadStream(stagedMedia.filePath),
+      contentType: stagedMedia.contentType || undefined,
+      extension: inferOutputExtension(stagedMedia.sourceName, stagedMedia.contentType, category),
+    };
+  }
+  logBackendWarning('generation_output_image_reencoded', {
+    predictionId,
+    sourceContentType: stagedMedia.contentType,
+    storedContentType: fitted.contentType,
+    storedBytes: fitted.body.byteLength,
+  });
+  return {
+    body: toStorageUploadBody(fitted.body, fitted.contentType),
+    contentType: fitted.contentType,
+    extension: fitted.extension,
+  };
+}
+
 export async function persistGeneratedOutput(
   supabase: SupabaseClient,
   settlementSupabase: SupabaseClient,
@@ -2032,26 +2091,24 @@ export async function persistGeneratedOutput(
   const settledAt = completedAt ?? new Date().toISOString();
 
   try {
-    const stagedMedia = await stageAllowlistedRemoteMedia({
-      url: tempUrl,
-      kind: getRemoteMediaKindForBucket(bucket),
-    });
+    const stagedMedia = await stageGenerationOutput(tempUrl, bucket);
     try {
-      const extension = inferOutputExtension(
-        stagedMedia.sourceName,
-        stagedMedia.contentType,
+      const stored = await storedGenerationOutput(
+        stagedMedia,
+        bucket,
         generation.category,
+        generation.prediction_id,
       );
-      const fileName = `${generation.user_id}/generated_${generation.prediction_id}.${extension}`;
+      const fileName = `${generation.user_id}/generated_${generation.prediction_id}.${stored.extension}`;
 
       const { error: uploadError } = await supabase.storage
         .from(bucket)
-        .upload(fileName, createReadStream(stagedMedia.filePath), {
+        .upload(fileName, stored.body, {
           // The public copy's header, as its preview and display carry: a
           // publish then copies the original inside Storage, which keeps it
           // (generation-post-media), instead of reading it back to upload it.
           cacheControl: SHOWCASE_PUBLIC_MEDIA_CACHE_CONTROL,
-          contentType: stagedMedia.contentType || undefined,
+          contentType: stored.contentType,
           upsert: true,
         });
 
@@ -2159,25 +2216,23 @@ export async function persistGeneratedOutputList(
 
   for (const [index, tempUrl] of tempUrls.entries()) {
     try {
-      const stagedMedia = await stageAllowlistedRemoteMedia({
-        url: tempUrl,
-        kind: getRemoteMediaKindForBucket(bucket),
-      });
+      const stagedMedia = await stageGenerationOutput(tempUrl, bucket);
       try {
-        const extension = inferOutputExtension(
-          stagedMedia.sourceName,
-          stagedMedia.contentType,
+        const stored = await storedGenerationOutput(
+          stagedMedia,
+          bucket,
           generation.category,
+          generation.prediction_id,
         );
         const suffix = tempUrls.length > 1 ? `_${index}` : '';
-        const fileName = `${generation.user_id}/generated_${generation.prediction_id}${suffix}.${extension}`;
+        const fileName = `${generation.user_id}/generated_${generation.prediction_id}${suffix}.${stored.extension}`;
 
         const { error: uploadError } = await supabase.storage
           .from(bucket)
-          .upload(fileName, createReadStream(stagedMedia.filePath), {
+          .upload(fileName, stored.body, {
             // As a run of one output writes it: see there.
             cacheControl: SHOWCASE_PUBLIC_MEDIA_CACHE_CONTROL,
-            contentType: stagedMedia.contentType || undefined,
+            contentType: stored.contentType,
             upsert: true,
           });
 

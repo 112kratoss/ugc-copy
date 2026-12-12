@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   downloadAllowlistedRemoteMedia,
   isPrivateOrSpecialIp,
+  MAX_PROVIDER_IMAGE_OUTPUT_BYTES,
   MAX_REMOTE_MEDIA_BYTES,
   openAllowlistedRemoteMedia,
   remoteMediaByteLimit,
   RemoteMediaSecurityError,
+  RemoteMediaTooLargeError,
 } from '@/lib/remote-media-security';
 import {
   isCanonicalStorageObjectPath,
@@ -68,6 +70,74 @@ describe('remote media security', () => {
         },
       })),
     })).rejects.toThrow('exceeds the allowed size');
+  });
+
+  // A Kling Image 4.0 render at 4K came back as a 40.8 MB PNG (2026-12-12) and
+  // was refused at the 25 MB a picture anyone uploads may be.
+  describe('a provider\'s picture', () => {
+    const openPicture = (bytes: number, options: { providerImageOutput?: boolean; kind?: 'image' | 'video' } = {}) =>
+      openAllowlistedRemoteMedia({
+        url: 'https://media.example.test/render.png',
+        kind: options.kind ?? 'image',
+        ...(options.providerImageOutput ? { providerImageOutput: true } : {}),
+        allowedHosts: ['media.example.test'],
+        lookup: async () => [{ address: '8.8.8.8', family: 4 }],
+        fetcher: vi.fn(async () => {
+          const head = new Uint8Array(64);
+          head.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+          return new Response(head, {
+            status: 200,
+            headers: { 'content-type': 'image/png', 'content-length': String(bytes) },
+          });
+        }),
+      });
+
+    it('over the upload cap is refused with an error that says it is a size refusal', async () => {
+      const refusal = openPicture(41 * 1024 * 1024);
+      await expect(refusal).rejects.toBeInstanceOf(RemoteMediaTooLargeError);
+      await expect(openPicture(41 * 1024 * 1024)).rejects.toBeInstanceOf(RemoteMediaSecurityError);
+    });
+
+    it('is admitted under the provider ceiling when the caller says it is a provider output', async () => {
+      const media = await openPicture(41 * 1024 * 1024, { providerImageOutput: true });
+      expect(media.contentLength).toBe(41 * 1024 * 1024);
+      await media.body.cancel();
+
+      await expect(openPicture(MAX_PROVIDER_IMAGE_OUTPUT_BYTES + 1, { providerImageOutput: true }))
+        .rejects.toBeInstanceOf(RemoteMediaTooLargeError);
+    });
+
+    // A host that sends no Content-Length is refused while the body streams.
+    it('is refused mid-download, with the same error, when no length was announced', async () => {
+      const media = await openAllowlistedRemoteMedia({
+        url: 'https://media.example.test/render.png',
+        kind: 'image',
+        maxBytes: 64,
+        allowedHosts: ['media.example.test'],
+        lookup: async () => [{ address: '8.8.8.8', family: 4 }],
+        fetcher: vi.fn(async () => {
+          const chunks = [new Uint8Array(40), new Uint8Array(40)];
+          chunks[0]!.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+          return new Response(new ReadableStream({
+            start(controller) {
+              for (const chunk of chunks) controller.enqueue(chunk);
+              controller.close();
+            },
+          }), { status: 200, headers: { 'content-type': 'image/png' } });
+        }),
+      });
+      expect(media.contentLength).toBeNull();
+      await expect(new Response(media.body).arrayBuffer()).rejects.toBeInstanceOf(RemoteMediaTooLargeError);
+    });
+
+    it('widens only a picture: other kinds keep their own cap', () => {
+      expect(MAX_PROVIDER_IMAGE_OUTPUT_BYTES).toBe(100 * 1024 * 1024);
+      expect(remoteMediaByteLimit('image', undefined, { providerImageOutput: true })).toBe(MAX_PROVIDER_IMAGE_OUTPUT_BYTES);
+      expect(remoteMediaByteLimit('image', 4096, { providerImageOutput: true })).toBe(4096);
+      expect(remoteMediaByteLimit('image')).toBe(MAX_REMOTE_MEDIA_BYTES.image);
+      expect(remoteMediaByteLimit('audio', undefined, { providerImageOutput: true })).toBe(MAX_REMOTE_MEDIA_BYTES.audio);
+      expect(remoteMediaByteLimit('video', undefined, { providerImageOutput: true })).toBe(MAX_REMOTE_MEDIA_BYTES.video);
+    });
   });
 
   it('holds a file a caller knows the size of to that size, and never to more than its kind allows', async () => {

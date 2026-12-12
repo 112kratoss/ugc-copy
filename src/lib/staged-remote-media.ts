@@ -30,11 +30,18 @@ export async function stageAllowlistedRemoteMedia(params: {
    * only that much, not the kind's largest (`remoteMediaByteLimit`).
    */
   maxBytes?: number;
+  /**
+   * A generation's picture from its provider, held to the provider ceiling
+   * (`MAX_PROVIDER_IMAGE_OUTPUT_BYTES`), and the workspace reserves that much.
+   */
+  providerImageOutput?: boolean;
 }): Promise<StagedRemoteMedia> {
   const media = await openAllowlistedRemoteMedia(params);
   let workspace: Awaited<ReturnType<typeof createStagingWorkspace>>;
   try {
-    workspace = await createStagingWorkspace(remoteMediaByteLimit(params.kind, params.maxBytes));
+    workspace = await createStagingWorkspace(remoteMediaByteLimit(params.kind, params.maxBytes, {
+      providerImageOutput: params.providerImageOutput,
+    }));
   } catch (error) {
     // The response is already open, but no pipeline owns its body yet. Release
     // that source if disk allocation fails, retaining the allocation error.

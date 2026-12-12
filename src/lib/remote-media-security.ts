@@ -17,6 +17,16 @@ export const MAX_REMOTE_MEDIA_BYTES: Record<RemoteMediaKind, number> = {
   audio: 50 * 1024 * 1024,
 };
 
+/**
+ * The largest picture a provider may hand back for a creation. A 4K render can
+ * pass the 25 MB a picture is otherwise held to (Kling Image 4.0 returned a
+ * 40.8 MB PNG on 2026-12-12), and 100 MB holds any PNG of 25 megapixels. Such a
+ * picture is never stored at that size: the import re-encodes it to fit the
+ * `generated_images` bucket (`stored-image-fit.ts`). Only the import asks for
+ * this ceiling, and only after the ordinary cap refused the file.
+ */
+export const MAX_PROVIDER_IMAGE_OUTPUT_BYTES = 100 * 1024 * 1024;
+
 const MAX_REDIRECTS = 3;
 
 export class RemoteMediaSecurityError extends Error {
@@ -27,6 +37,13 @@ export class RemoteMediaSecurityError extends Error {
     super(message);
     this.name = 'RemoteMediaSecurityError';
     this.status = options.status ?? null;
+  }
+}
+
+/** A refusal of a file larger than its limit, in the words every reader of this error matches on. */
+export class RemoteMediaTooLargeError extends RemoteMediaSecurityError {
+  constructor() {
+    super('Remote media exceeds the allowed size.');
   }
 }
 
@@ -320,7 +337,7 @@ async function openBoundedBody(
 ): Promise<{ body: ReadableStream<Uint8Array>; contentLength: number | null }> {
   const contentLength = parseContentLength(response);
   if (contentLength !== null && Number.isFinite(contentLength) && contentLength > maxBytes) {
-    throw new RemoteMediaSecurityError('Remote media exceeds the allowed size.');
+    throw new RemoteMediaTooLargeError();
   }
   if (!response.body) {
     throw new RemoteMediaSecurityError('Remote media response has no body.');
@@ -337,7 +354,7 @@ async function openBoundedBody(
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
         await reader.cancel('Remote media exceeds the allowed size.');
-        throw new RemoteMediaSecurityError('Remote media exceeds the allowed size.');
+        throw new RemoteMediaTooLargeError();
       }
       prefixChunks.push(value);
     }
@@ -381,7 +398,7 @@ async function openBoundedBody(
         if (totalBytes > maxBytes) {
           await reader.cancel('Remote media exceeds the allowed size.').catch(() => undefined);
           releaseReader();
-          controller.error(new RemoteMediaSecurityError('Remote media exceeds the allowed size.'));
+          controller.error(new RemoteMediaTooLargeError());
           return;
         }
 
@@ -412,17 +429,29 @@ export function isAllowlistedRemoteMediaUrl(
   }
 }
 
-/** The kind's own limit, or a tighter one a caller gives; never a looser one. */
-export function remoteMediaByteLimit(kind: RemoteMediaKind, maxBytes?: number): number {
-  return typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes > 0
-    ? Math.min(Math.floor(maxBytes), MAX_REMOTE_MEDIA_BYTES[kind])
+/**
+ * The kind's own limit, or a tighter one a caller gives; never a looser one. A
+ * provider's picture is held to `MAX_PROVIDER_IMAGE_OUTPUT_BYTES` instead when
+ * the caller says that is what it is fetching; no other kind is widened.
+ */
+export function remoteMediaByteLimit(
+  kind: RemoteMediaKind,
+  maxBytes?: number,
+  { providerImageOutput = false }: { providerImageOutput?: boolean } = {},
+): number {
+  const ceiling = providerImageOutput && kind === 'image'
+    ? MAX_PROVIDER_IMAGE_OUTPUT_BYTES
     : MAX_REMOTE_MEDIA_BYTES[kind];
+  return typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes > 0
+    ? Math.min(Math.floor(maxBytes), ceiling)
+    : ceiling;
 }
 
 export async function openAllowlistedRemoteMedia({
   url: rawUrl,
   kind,
   maxBytes,
+  providerImageOutput = false,
   fetcher = fetch,
   lookup = defaultLookup,
   allowedHosts = configuredRemoteMediaHosts(),
@@ -431,6 +460,8 @@ export async function openAllowlistedRemoteMedia({
   kind: RemoteMediaKind;
   /** A tighter bound than the kind's own, for a file whose size the caller already knows. */
   maxBytes?: number;
+  /** A generation's picture from its provider, which may be larger than an upload (see the constant). */
+  providerImageOutput?: boolean;
 } & RemoteMediaDownloadDependencies): Promise<AllowlistedRemoteMediaStream> {
   let url = parseAndValidateRemoteUrl(rawUrl, allowedHosts);
 
@@ -459,7 +490,7 @@ export async function openAllowlistedRemoteMedia({
     const contentType = validateContentType(response, kind);
     const { body, contentLength } = await openBoundedBody(
       response,
-      remoteMediaByteLimit(kind, maxBytes),
+      remoteMediaByteLimit(kind, maxBytes, { providerImageOutput }),
       contentType,
     );
     return {
