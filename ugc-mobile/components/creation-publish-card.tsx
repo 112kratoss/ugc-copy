@@ -123,6 +123,7 @@ export function CreationPublishCardBody({
   bottomInset,
   onOpenComposer,
   onTitleBlockLayout,
+  onTitleFocusChange,
 }: {
   card: CardWithPost;
   /** The button is in the card (beside the result); under a result it is pinned at the pane's foot instead. */
@@ -136,6 +137,11 @@ export function CreationPublishCardBody({
    * above the pinned Publish at any text size (`createResultMediaHeightOverMeasuredCard`).
    */
   onTitleBlockLayout?: (bottom: number) => void;
+  /**
+   * Told when the title field takes the focus and loses it: under a result, the pane keeps the
+   * picture's size while the title is typed (`createResultOverCardMeasuresWhileTyping`).
+   */
+  onTitleFocusChange?: (focused: boolean) => void;
 }) {
   const theme = useAppTheme();
   const { api } = useAuth();
@@ -207,6 +213,8 @@ export function CreationPublishCardBody({
           accessibilityHint={`Enter a short title for this post. Maximum ${TITLE_MAX_LENGTH} characters.`}
           value={draft.title}
           onChangeText={card.setTitle}
+          onFocus={onTitleFocusChange ? () => onTitleFocusChange(true) : undefined}
+          onBlur={onTitleFocusChange ? () => onTitleFocusChange(false) : undefined}
           placeholder="What is this creation about?"
           editable={!isPublishing}
         />

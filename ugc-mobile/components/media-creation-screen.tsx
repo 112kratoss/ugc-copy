@@ -199,6 +199,9 @@ import {
   createResultMediaHeightBesideCard,
   createResultMediaHeightOverCard,
   createResultMediaHeightOverMeasuredCard,
+  createResultOverCardMeasuresWhileTyping,
+  createResultOwnAspect,
+  type CreateResultOverCardHeld,
   type CreateResultOverCardMeasures,
 } from '@/lib/create-pane-layout';
 import { creatorBarAction, creatorBarMessage, generationRunView, type CreatorBarAction, type GenerationRunView } from '@/lib/generation-run-view';
@@ -7384,9 +7387,18 @@ function ResultPaneWithPublishCard({
   }, [isPublishing, onPublishingChange]);
   // The pane with the card under its result, as laid out: the picture is sized from it, so the
   // title stays above the pinned Publish at any text size (`createResultMediaHeightOverMeasuredCard`).
-  const [measures, setMeasures] = useState<CreateResultOverCardMeasures>({ area: null, footer: null, titleBlockBottom: null });
-  const measured = (key: keyof CreateResultOverCardMeasures, value: number) => {
-    setMeasures((now) => (now[key] === value ? now : { ...now, [key]: value }));
+  const [measures, setMeasures] = useState<CreateResultOverCardMeasures>({ area: null, areaWidth: null, footer: null, titleBlockBottom: null, pager: null });
+  const measured = (next: Partial<CreateResultOverCardMeasures>) => {
+    setMeasures((now) => {
+      const changed = (Object.keys(next) as (keyof CreateResultOverCardMeasures)[]).some((key) => now[key] !== next[key]);
+      return changed ? { ...now, ...next } : now;
+    });
+  };
+  // While the title is typed, the lines that come and go with it leave the picture's size alone
+  // (`createResultOverCardMeasuresWhileTyping`).
+  const [heldWhileTyping, setHeldWhileTyping] = useState<CreateResultOverCardHeld | null>(null);
+  const titleFocusChanged = (focused: boolean) => {
+    setHeldWhileTyping(focused ? { footer: measures.footer, titleBlockBottom: measures.titleBlockBottom } : null);
   };
 
   const scrollPadding = { flexGrow: 1, padding: 18, gap: 18 } as const;
@@ -7417,13 +7429,14 @@ function ResultPaneWithPublishCard({
   const creation = card.phase === 'loading' ? null : card.creation;
   const aspect = createResultAspect(creation?.media ?? null, settingsSummary);
   const placement = createPublishPlacement(window, aspect, sides);
-  const body = (showsAction: boolean, onTitleBlockLayout?: (bottom: number) => void) => (
+  const body = (showsAction: boolean, sizesResult = false) => (
     <CreationPublishCardBody
       card={card}
       showsAction={showsAction}
       bottomInset={pane.bottomInset}
       onOpenComposer={openComposer}
-      onTitleBlockLayout={onTitleBlockLayout}
+      onTitleBlockLayout={sizesResult ? (bottom) => measured({ titleBlockBottom: bottom }) : undefined}
+      onTitleFocusChange={sizesResult ? titleFocusChanged : undefined}
     />
   );
 
@@ -7451,25 +7464,40 @@ function ResultPaneWithPublishCard({
   // Sized from the pane as laid out once it is (the pinned Publish and the title's lines grow with
   // the text size), and fitted to the result's own shape: no black band beside a tall one.
   const mediaHeight = pinned
-    ? createResultMediaHeightOverMeasuredCard(pane.height, measures, withPager)
+    ? createResultMediaHeightOverMeasuredCard(pane.height, createResultOverCardMeasuresWhileTyping(measures, heldWhileTyping), withPager)
     : createResultMediaHeightOverCard(pane.height, withPager);
-  const frame = createResultFrameOverCard(pane.width - pane.rightInset - scrollPadding.padding * 2, mediaHeight, aspect);
+  // Fitted only to the size the creation states, and only for a run of one: the settings line says
+  // what the run asked for, not what came back, and the pager shows outputs of sizes not known.
+  // Until laid out, the pane's width less its border and the safe area beside it.
+  const contentWidth = (measures.areaWidth ?? pane.width - pane.rightInset - StyleSheet.hairlineWidth) - scrollPadding.padding * 2;
+  const frame = createResultFrameOverCard(contentWidth, mediaHeight, withPager ? null : createResultOwnAspect(creation?.media ?? null));
   return (
     // The pane under its heading. The keyboard pads the area inside it and never changes its height.
-    <View testID="create-result-over-card-area" style={{ flex: 1 }} onLayout={(event) => measured('area', Math.floor(event.nativeEvent.layout.height))}>
+    <View
+      testID="create-result-over-card-area"
+      style={{ flex: 1 }}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        measured(Number.isFinite(width) ? { area: Math.floor(height), areaWidth: width } : { area: Math.floor(height) });
+      }}
+    >
       <KeyboardAvoidingArea iosScrollViewAdjustsInsets>
         <KeyboardInsetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ ...scrollPadding, paddingBottom: pinned ? 18 : pane.bottomInset + 18 }}>
           <View testID="create-result-over-card-frame" style={{ width: frame.width, maxWidth: '100%', alignSelf: 'center' }}>
             {renderMedia(frame.height)}
           </View>
-          {pager}
-          {body(false, pinned ? (bottom) => measured('titleBlockBottom', bottom) : undefined)}
+          {withPager ? (
+            <View testID="create-result-over-card-pager" onLayout={(event) => measured({ pager: Math.ceil(event.nativeEvent.layout.height) })}>
+              {pager}
+            </View>
+          ) : pager}
+          {body(false, pinned)}
           {renderActions({ offersPost: false, held: isPublishing })}
         </KeyboardInsetScrollView>
         {pinned ? (
           <View
             testID="creation-publish-card-footer"
-            onLayout={(event) => measured('footer', Math.ceil(event.nativeEvent.layout.height))}
+            onLayout={(event) => measured({ footer: Math.ceil(event.nativeEvent.layout.height) })}
             style={{ paddingHorizontal: 18, paddingTop: 10, paddingBottom: pane.bottomInset + 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border, backgroundColor: theme.colors.background }}
           >
             <CreationPublishCardAction card={card} onOpenComposer={openComposer} />

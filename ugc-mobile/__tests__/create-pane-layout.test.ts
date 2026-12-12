@@ -9,6 +9,7 @@ import {
   CREATE_RESULT_BESIDE_CARD_CHROME,
   CREATE_RESULT_MIN_MEDIA_HEIGHT,
   CREATE_RESULT_OVER_CARD_CHROME,
+  CREATE_RESULT_OVER_CARD_GAP,
   CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT,
   CREATE_RESULT_OVER_CARD_SCROLL_ROOM,
   CREATE_RESULT_OVER_CARD_TITLE_CLEARANCE,
@@ -24,6 +25,8 @@ import {
   createResultFrameOverCard,
   createResultMediaHeightOverCard,
   createResultMediaHeightOverMeasuredCard,
+  createResultOverCardMeasuresWhileTyping,
+  createResultOwnAspect,
   resultAspectFromSettingsLine,
 } from '../lib/create-pane-layout';
 import { NO_SIDE_INSETS } from '../lib/app-shell-layout';
@@ -205,13 +208,34 @@ describe('where a finished run offers its post', () => {
     // The title's last line, and the card's gap under it, end where Publish's room begins.
     expect(CREATE_RESULT_OVER_CARD_SCROLL_ROOM + height + large.titleBlockBottom + CREATE_RESULT_OVER_CARD_TITLE_CLEARANCE)
       .toBe(large.area - large.footer);
-    // Several outputs keep the pager's row in that room too.
+    // Several outputs keep the pager's row in that room too: the allowance read at 1.0 until the
+    // row is measured, then the row as laid out and the gap above it.
     const taller = { ...large, area: 700 };
     expect(createResultMediaHeightOverMeasuredCard(744, taller, true))
       .toBe(createResultMediaHeightOverMeasuredCard(744, taller) - CREATE_RESULT_PAGER_ROOM);
+    expect(createResultMediaHeightOverMeasuredCard(744, { ...taller, pager: null }, true))
+      .toBe(createResultMediaHeightOverMeasuredCard(744, taller) - CREATE_RESULT_PAGER_ROOM);
+    expect(createResultMediaHeightOverMeasuredCard(744, { ...taller, pager: 64 }, true))
+      .toBe(createResultMediaHeightOverMeasuredCard(744, taller) - 64 - CREATE_RESULT_OVER_CARD_GAP);
+    // A pager measured for a run of one (a page it no longer shows) takes no room.
+    expect(createResultMediaHeightOverMeasuredCard(744, { ...taller, pager: 64 })).toBe(createResultMediaHeightOverMeasuredCard(744, taller));
     // A taller window gives the picture the rest; a short one never draws it under its floor, and the pane scrolls.
     expect(createResultMediaHeightOverMeasuredCard(900, { area: 860, footer: 100, titleBlockBottom: 150 })).toBe(860 - 100 - 36 - 150 - 12);
     expect(createResultMediaHeightOverMeasuredCard(400, { area: 380, footer: 134, titleBlockBottom: 196 })).toBe(CREATE_RESULT_OVER_CARD_MIN_MEDIA_HEIGHT);
+  });
+
+  it('holds the footer and the title block as they were while the title is typed, never the area', () => {
+    const latest = { area: 600, footer: 160, titleBlockBottom: 164, pager: null };
+    // Not typing: as laid out.
+    expect(createResultOverCardMeasuresWhileTyping(latest, null)).toBe(latest);
+    // Typing: the hint put away (164 from 196) and a line over Publish (160 from 134) leave the size alone.
+    const held = createResultOverCardMeasuresWhileTyping(latest, { footer: 134, titleBlockBottom: 196 });
+    expect(held).toEqual({ area: 600, footer: 134, titleBlockBottom: 196, pager: null });
+    expect(createResultMediaHeightOverMeasuredCard(644, held)).toBe(createResultMediaHeightOverMeasuredCard(644, { area: 600, footer: 134, titleBlockBottom: 196 }));
+    // The window resized while typing: the area is taken as it is.
+    expect(createResultOverCardMeasuresWhileTyping({ ...latest, area: 520 }, { footer: 134, titleBlockBottom: 196 }).area).toBe(520);
+    // The focus taken before the pane was laid out holds nothing yet.
+    expect(createResultOverCardMeasuresWhileTyping(latest, { footer: null, titleBlockBottom: null })).toEqual(latest);
   });
 
   it('fits the result over the card to its own shape, with no band beside it or around it', () => {
@@ -229,6 +253,20 @@ describe('where a finished run offers its post', () => {
     for (const shape of [null, Number.NaN, 0, -1, Number.POSITIVE_INFINITY]) {
       expect(createResultFrameOverCard(521, 340, shape)).toEqual({ width: 521, height: 340 });
     }
+    // Inside a hairline border the width is a half point short of whole: the frame is never rounded
+    // past it, where `maxWidth` would squeeze it and leave its height a band too tall.
+    expect(createResultFrameOverCard(520.5, 347, 1.5)).toEqual({ width: 520.5, height: 347 });
+    expect(createResultFrameOverCard(520.5, 600, 16 / 9)).toEqual({ width: 520.5, height: 293 });
+  });
+
+  it('knows a result’s own shape only from the size its creation states', () => {
+    expect(createResultOwnAspect({ width: 1024, height: 1536 })).toBeCloseTo(2 / 3);
+    for (const size of [null, undefined, { width: null, height: 1536 }, { width: 1024, height: 0 }, { width: -4, height: 3 }]) {
+      expect(createResultOwnAspect(size)).toBeNull();
+    }
+    // The settings line's shape places the card, but is never the result's own.
+    expect(createResultAspect(null, 'Nano Banana · 9:16 · 2K')).toBeCloseTo(9 / 16);
+    expect(createResultOwnAspect(null)).toBeNull();
   });
 
   it('reads a run’s shape from its settings line, and from the creation’s own size before that', () => {
