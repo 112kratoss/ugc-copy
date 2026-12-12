@@ -34,6 +34,7 @@ export type AiModelMaker =
   | 'Black Forest Labs'
   | 'PixVerse'
   | 'ShengShu'
+  | 'Lightricks'
   | 'ElevenLabs';
 
 type CatalogModelId = MotionModelId | ImageModelId | VideoModelId | VoiceoverModelId | SoundEffectModelId;
@@ -71,6 +72,8 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   'seedream-5.5': 'ByteDance',
   'gpt-image-2.6': 'OpenAI',
   'minimax-h3-image': 'MiniMax',
+  'nano-banana-3': 'Google',
+  'kling-4.0-image': 'Kuaishou',
   // Video
   'kling-3.0-video': 'Kuaishou',
   'kling-3.0-turbo': 'Kuaishou',
@@ -100,6 +103,13 @@ export const AI_MODEL_MAKER_BY_MODEL_ID = {
   // ShengShu Technology makes Vidu. Web only until an app update names it in the AI-data
   // question (WEB_ONLY_VIDEO_MODEL_IDS in generation-model-catalog.ts).
   'vidu-q4': 'ShengShu',
+  // HappyWan is Alibaba's (docs/model-api-references/happywan.md).
+  'happywan': 'Alibaba',
+  'happywan-prime': 'Alibaba',
+  // Lightricks makes LTX. Web only, as Vidu Q4 is, until an app update names it in the AI-data
+  // question (docs/model-api-references/ltx-2-5.md).
+  'ltx-2.5-fast': 'Lightricks',
+  'ltx-2.5-pro': 'Lightricks',
   // Voice and sound effects, in web workflows only
   'text-to-speech-turbo-2-5': 'ElevenLabs',
   'text-to-speech-multilingual-v2': 'ElevenLabs',
@@ -116,12 +126,13 @@ export const AI_MODEL_MAKERS: ReadonlyArray<{ maker: AiModelMaker; models: strin
   { maker: 'OpenAI', models: 'GPT Image' },
   { maker: 'ByteDance', models: 'Seedance and Seedream' },
   { maker: 'Kuaishou', models: 'Kling' },
-  { maker: 'Alibaba', models: 'Wan, Qwen Image, Z-Image and HappyHorse' },
+  { maker: 'Alibaba', models: 'Wan, HappyWan, Qwen Image, Z-Image and HappyHorse' },
   { maker: 'MiniMax', models: 'Hailuo and MiniMax H3' },
   { maker: 'xAI', models: 'Grok Imagine' },
   { maker: 'Ideogram', models: 'Ideogram' },
   { maker: 'Black Forest Labs', models: 'FLUX' },
   { maker: 'PixVerse', models: 'PixVerse' },
   { maker: 'ShengShu', models: 'Vidu, on the web' },
+  { maker: 'Lightricks', models: 'LTX, on the web' },
   { maker: 'ElevenLabs', models: 'voice and sound effects in web workflows' },
 ];

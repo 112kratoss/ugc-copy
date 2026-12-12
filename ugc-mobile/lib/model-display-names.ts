@@ -64,4 +64,10 @@ export const MODEL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   'minimax-h3-image': 'MiniMax H3 Image',
   'kling-4.0-flash': 'Kling 4.0 Flash',
   'gemini-omni-1.2-flash': 'Gemini Omni 1.2 Flash',
+  'nano-banana-3': 'Nano Banana 3',
+  'kling-4.0-image': 'Kling Image 4.0',
+  'happywan': 'HappyWan',
+  'happywan-prime': 'HappyWan Prime',
+  'ltx-2.5-fast': 'LTX 2.5 Fast',
+  'ltx-2.5-pro': 'LTX 2.5 Pro',
 };

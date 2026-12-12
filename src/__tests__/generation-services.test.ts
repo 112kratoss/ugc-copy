@@ -1346,6 +1346,121 @@ describe('generation services', () => {
     });
   });
 
+  describe('the Kie video models added 2026-12-12', () => {
+    // Bodies pinned to docs/model-api-references/{happywan,ltx-2-5}.md.
+    async function providerBodyFor(params: Record<string, unknown>) {
+      const { startVideoGeneration } = await import('@/lib/generation-services');
+      let providerBody: Record<string, unknown> | null = null;
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        providerBody = JSON.parse(String(init?.body));
+        return {
+          ok: true,
+          json: async () => ({ code: 200, data: { taskId: 'task-new-video-4' } }),
+        } as Response;
+      });
+      const { supabase } = createSupabaseMock();
+      await startVideoGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'A chef plates a dish under warm kitchen light.',
+        ...(params as object),
+      } as Parameters<typeof startVideoGeneration>[0]);
+      return providerBody as Record<string, unknown> | null;
+    }
+    const PROMPT = 'A chef plates a dish under warm kitchen light.';
+
+    it('sends HappyWan and Prime Wan 3.0\'s fields under their own ids, a whole-number duration up to 45 s', async () => {
+      expect(await providerBodyFor({ model: 'happywan', duration: 45, resolution: '1080P', aspectRatio: '21:9', sound: true })).toEqual({
+        model: 'happywan/video',
+        input: { prompt: PROMPT, resolution: '1080P', duration: 45, audio: true, aspect_ratio: '21:9' },
+        callBackUrl: expect.any(String),
+      });
+
+      expect(await providerBodyFor({
+        model: 'happywan-prime',
+        duration: 8,
+        resolution: '720P',
+        aspectRatio: '16:9',
+        sound: false,
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+        endImageUrl: 'https://cdn.example.com/end.jpg',
+      })).toEqual({
+        model: 'happywan/video-prime',
+        input: {
+          prompt: PROMPT,
+          resolution: '720P',
+          duration: 8,
+          audio: false,
+          first_frame_url: 'https://cdn.example.com/start.jpg',
+          last_frame_url: 'https://cdn.example.com/end.jpg',
+        },
+        callBackUrl: expect.any(String),
+      });
+    });
+
+    it('keeps no 15 s ceiling on a HappyWan reference run, as Wan 3.0 has', async () => {
+      const body = await providerBodyFor({
+        model: 'happywan',
+        duration: 30,
+        resolution: '480P',
+        aspectRatio: '9:16',
+        referenceMode: 'elements',
+        prompt: '@chef plates the dish.',
+        elements: [{ id: 'element-1', displayName: 'The chef', handle: '@chef', storagePath: null, sourceGenerationId: null }],
+        elementImageUrls: ['https://cdn.example.com/chef.jpg'],
+      });
+      expect(body).toMatchObject({
+        model: 'happywan/video',
+        input: { duration: 30, aspect_ratio: '9:16', reference_image_urls: ['https://cdn.example.com/chef.jpg'] },
+      });
+    });
+
+    it('sends LTX 2.5 text with a ratio, and a start frame to image-to-video with none', async () => {
+      expect(await providerBodyFor({ model: 'ltx-2.5-fast', duration: 20, resolution: '1080p', aspectRatio: '9:16' })).toEqual({
+        model: 'ltx/2-5-fast-text-to-video',
+        input: { prompt: PROMPT, resolution: '1080p', duration: 20, aspect_ratio: '9:16' },
+        callBackUrl: expect.any(String),
+      });
+
+      expect(await providerBodyFor({
+        model: 'ltx-2.5-pro',
+        duration: 10,
+        resolution: '720p',
+        aspectRatio: '16:9',
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+      })).toEqual({
+        model: 'ltx/2-5-pro-image-to-video',
+        input: { prompt: PROMPT, resolution: '720p', duration: 10, image_url: 'https://cdn.example.com/start.jpg' },
+        callBackUrl: expect.any(String),
+      });
+
+      expect(await providerBodyFor({ model: 'ltx-2.5-pro', duration: 6, resolution: '1080p', aspectRatio: '1:1' })).toMatchObject({
+        model: 'ltx/2-5-pro-text-to-video',
+      });
+      expect(await providerBodyFor({
+        model: 'ltx-2.5-fast',
+        duration: 6,
+        resolution: '720p',
+        aspectRatio: '16:9',
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+      })).toMatchObject({
+        model: 'ltx/2-5-fast-image-to-video',
+      });
+    });
+
+    it('refuses an LTX 2.5 end frame before anything is held', async () => {
+      await expect(providerBodyFor({
+        model: 'ltx-2.5-fast',
+        duration: 6,
+        resolution: '720p',
+        aspectRatio: '16:9',
+        startImageUrl: 'https://cdn.example.com/start.jpg',
+        endImageUrl: 'https://cdn.example.com/end.jpg',
+      })).rejects.toThrow('LTX 2.5 Fast supports a start frame only.');
+    });
+  });
+
   describe('the two Kie video models added 2026-11-14', () => {
     // Bodies pinned to docs/model-api-references/{kling-4-0-flash,gemini-omni-1-2-flash}.md.
     async function providerBodyFor(params: Record<string, unknown>) {
@@ -1949,6 +2064,8 @@ describe('generation services', () => {
     ['seedream-5.5', '2K'],
     ['gpt-image-2.6', '1K'],
     ['minimax-h3-image', '4K'],
+    // docs/model-api-references/nano-banana-3.md, 2026-12-12.
+    ['nano-banana-3', '4K'],
   ] as const)('%s: the hand-written body is the adapter body, with and without references', async (modelId, resolution) => {
     const { startImageGeneration } = await import('@/lib/generation-services');
     const { buildCodeGenerationModelOperations } = await import('@/lib/generation-model-runtime');
@@ -1989,6 +2106,76 @@ describe('generation services', () => {
       expect({ model: sent.model, input: sent.input }, `${modelId} with ${imageUrls.length} references`)
         .toEqual({ model: adapted.model, input: adapted.input });
     }
+  });
+
+  describe('Kling Image 4.0 (docs/model-api-references/kling-4-0-image.md, 2026-12-12)', () => {
+    async function klingImageBody(params: Record<string, unknown>) {
+      const { startImageGeneration } = await import('@/lib/generation-services');
+      let providerBody: Record<string, unknown> | null = null;
+      vi.mocked(fetch).mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        providerBody = JSON.parse(String(init?.body));
+        return { ok: true, json: async () => ({ code: 200, data: { taskId: 'task-kling-image-1' } }) } as Response;
+      });
+      const { supabase } = createSupabaseMock();
+      await startImageGeneration({
+        supabase,
+        creditSupabase: supabase,
+        userId: 'user-1',
+        prompt: 'A ceramic mug on a marble counter.',
+        model: 'kling-4.0-image',
+        aspectRatio: '1:1',
+        resolution: '2K',
+        outputFormat: 'jpg',
+        persistInputMedia: false,
+        ...(params as object),
+      } as Parameters<typeof startImageGeneration>[0]);
+      return providerBody as unknown as Record<string, unknown>;
+    }
+
+    it('sends text with a lowercase resolution, one picture in the default mode, and no other field', async () => {
+      expect(await klingImageBody({ aspectRatio: '21:9', resolution: '4K' })).toEqual({
+        model: 'kling-4-0/image',
+        input: { prompt: 'A ceramic mug on a marble counter.', aspect_ratio: '21:9', resolution: '4k', mode: 'default', count: 1 },
+        callBackUrl: expect.any(String),
+      });
+    });
+
+    it('sends named pictures as image_urls with each @name as its @image_N, and no legend', async () => {
+      const body = await klingImageBody({
+        prompt: '@mug sits beside @plant in morning light.',
+        references: [
+          { url: 'https://cdn.example.com/mug.jpg', displayName: 'Mug', handle: '@mug', storagePath: null, sourceGenerationId: null },
+          { url: 'https://cdn.example.com/plant.jpg', displayName: 'Plant', handle: '@plant', storagePath: null, sourceGenerationId: null },
+        ],
+      });
+      expect(body).toEqual({
+        model: 'kling-4-0/image',
+        input: {
+          prompt: '@image_1 sits beside @image_2 in morning light.',
+          aspect_ratio: '1:1',
+          resolution: '2k',
+          mode: 'default',
+          count: 1,
+          image_urls: ['https://cdn.example.com/mug.jpg', 'https://cdn.example.com/plant.jpg'],
+        },
+        callBackUrl: expect.any(String),
+      });
+    });
+
+    it('opens on its first resolution, 2K, when a start names none (it has no 1K)', async () => {
+      // Review of #1067: the start's 1K default was refused for Kling Image 4.0.
+      expect(await klingImageBody({ resolution: undefined })).toMatchObject({
+        model: 'kling-4-0/image',
+        input: { resolution: '2k' },
+      });
+    });
+
+    it('refuses an @ that would name no attached picture before anything is held', async () => {
+      await expect(klingImageBody({ prompt: 'A poster that says hello@example.com.' })).rejects.toThrow(
+        'Kling Image 4.0 reads every @ as a mention of an attached reference picture, and this run has none. Take the @ out of @example.com.',
+      );
+      expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('createTask'), expect.anything());
+    });
   });
 
   it('sends image generations with named elements first and stores compiled prompt metadata', async () => {
@@ -6263,6 +6450,19 @@ describe('generation services', () => {
         model: 'gemini-omni-1.2-flash',
         settings: { duration: 6, resolution: '720p' },
         request: { model: 'google/gemini-omni-flash-1-2', input: { image_urls: [REFERENCE] } },
+      },
+      // Added 2026-12-12 (docs/model-api-references/happywan.md): Wan 3.0's legend and fields.
+      {
+        label: 'HappyWan',
+        model: 'happywan',
+        settings: { duration: 5, resolution: '480P' },
+        request: { model: 'happywan/video', input: { reference_image_urls: [REFERENCE], aspect_ratio: '16:9' } },
+      },
+      {
+        label: 'HappyWan Prime',
+        model: 'happywan-prime',
+        settings: { duration: 5, resolution: '480P' },
+        request: { model: 'happywan/video-prime', input: { reference_image_urls: [REFERENCE], aspect_ratio: '16:9' } },
       },
     ];
 

@@ -1909,6 +1909,14 @@ export function getKieImageModelId(model: ImageModelId, referenceCount: number):
     return referenceCount > 0 ? 'minimax-h3/image-edit' : 'minimax-h3/text-to-image';
   }
 
+  // Verified 2026-12-12 against docs.kie.ai/market/google/nano-banana-3.md and a zero-cost probe:
+  // the provider id is the app id.
+  if (model === 'nano-banana-3') return 'nano-banana-3';
+
+  // Verified 2026-12-12 against docs.kie.ai/market/kling-4-0/image.md: one id for text and
+  // references (docs/model-api-references/kling-4-0-image.md).
+  if (model === 'kling-4.0-image') return 'kling-4-0/image';
+
   // Everything else sends the app id unchanged, which is correct only because
   // those ids are byte-identical to the provider's (nano-banana-2,
   // nano-banana-2-lite, nano-banana-pro, z-image). Adding a model whose
@@ -2352,7 +2360,7 @@ export async function startImageGeneration(params: {
     imageUrls = [],
     elements = [],
     aspectRatio: requestedAspectRatio,
-    resolution = '1K',
+    resolution: requestedResolution,
     qualityMode = 'standard',
     outputFormat = 'jpg',
     googleSearch = false,
@@ -2376,6 +2384,11 @@ export async function startImageGeneration(params: {
     throw new GenerationServiceError(`Unsupported image model: ${model}`, 400);
   }
   const aspectRatio = requestedAspectRatio ?? modelConfig.aspectRatios[0];
+  // 1K where the model offers it, as before; otherwise its first size at this ratio (Kling Image
+  // 4.0 starts at 2K), so a start that names none is not refused for a size it never asked for.
+  const resolutionOptions = getImageResolutionOptions(model, aspectRatio);
+  const resolution = requestedResolution
+    ?? ((resolutionOptions as readonly string[]).includes('1K') ? '1K' : resolutionOptions[0] ?? '1K');
 
   assertGenerationRequest(
     (modelConfig.aspectRatios as readonly string[]).includes(aspectRatio),
@@ -2457,9 +2470,31 @@ export async function startImageGeneration(params: {
     );
   }
 
-  const compiledPrompt = normalizedElements.length > 0
-    ? compileImagePromptWithElements(trimmedPrompt, normalizedElements)
-    : trimmedPrompt;
+  // Kling Image 4.0 reads its pictures by place, `@image_1` …, and refuses a request whose prompt
+  // has an @ naming nothing it declares, as Kling 4.0 video does
+  // (docs/model-api-references/kling-4-0-image.md). So it is sent the typed prompt with each
+  // picture's @handle as the name of its place, not the legend the other models are sent, and a
+  // mention that would name nothing is refused here, before anything is held.
+  const klingImagePrompt = model === 'kling-4.0-image'
+    ? kling4ProviderPrompt(
+      trimmedPrompt,
+      normalizedReferences.length > 0
+        ? normalizedReferences.map((reference) => reference.handle ?? null)
+        : resolvedImageUrls.map((_url, index) => normalizedElements[index]?.handle ?? null),
+    )
+    : null;
+  if (klingImagePrompt && klingImagePrompt.undeclaredMentions.length > 0) {
+    throw new GenerationServiceError(
+      kling4UndeclaredMentionRefusal(klingImagePrompt.undeclaredMentions, resolvedImageUrls.length, modelConfig.displayName),
+      400,
+      PROVIDER_INPUT_REFUSED,
+    );
+  }
+  const compiledPrompt = klingImagePrompt
+    ? klingImagePrompt.prompt
+    : normalizedElements.length > 0
+      ? compileImagePromptWithElements(trimmedPrompt, normalizedElements)
+      : trimmedPrompt;
   // On the prompt the provider is sent, legend included, before either path below holds.
   assertProviderPromptAccepted(model, {
     prompt: compiledPrompt,
@@ -2738,6 +2773,21 @@ export async function startImageGeneration(params: {
         aspect_ratio: aspectRatio,
         nsfw_checker: true,
       };
+    } else if (model === 'kling-4.0-image') {
+      // docs/model-api-references/kling-4-0-image.md: the resolution lowercased (`2k`, `4k`), one
+      // picture in the default mode; `elements` are not sent. The body refuses fields it does not
+      // name, so nothing else goes.
+      input = {
+        prompt: compiledPrompt,
+        aspect_ratio: aspectRatio,
+        resolution: resolution.toLowerCase(),
+        mode: 'default',
+        count: 1,
+      };
+
+      if (resolvedImageUrls.length > 0) {
+        input.image_urls = resolvedImageUrls;
+      }
     } else {
       input = {
         prompt: compiledPrompt,
@@ -3046,7 +3096,9 @@ export async function startVideoGeneration(params: {
     || model === 'minimax-h3'
     || model === 'gemini-omni-1.1-flash'
     || model === 'wan-3.0'
-    || model === 'wan-3.0-prime';
+    || model === 'wan-3.0-prime'
+    || model === 'happywan'
+    || model === 'happywan-prime';
   const resolvedReferenceImageUrls = normalizedReferences.length > 0
     ? await resolveMediaUrls(
         supabase,
@@ -3328,14 +3380,17 @@ export async function startVideoGeneration(params: {
   // wan/3-0-video: reference_*_urls "Cannot be provided together with the first-frame /
   // last-frame parameters"; up to 5 clips and 5 audio files; and with reference clips
   // "input video duration + output duration ≤ 30", so the output stays at 15 s.
+  // happywan/video shares the fields and the exclusivity, with 45 s of clips and an output to
+  // 45 s inside its 90 (docs/model-api-references/happywan.md), so only the count caps apply.
   const isWan3 = model === 'wan-3.0' || model === 'wan-3.0-prime';
-  if (isWan3 && resolvedReferenceVideoUrls.length > videoInputLimits.videos) {
+  const isWan3Body = isWan3 || model === 'happywan' || model === 'happywan-prime';
+  if (isWan3Body && resolvedReferenceVideoUrls.length > videoInputLimits.videos) {
     throw new GenerationServiceError(
       `${selectedModel.displayName} supports up to ${videoInputLimits.videos} reference videos per run.`,
       400
     );
   }
-  if (isWan3 && resolvedReferenceAudioUrls.length > videoInputLimits.audios) {
+  if (isWan3Body && resolvedReferenceAudioUrls.length > videoInputLimits.audios) {
     throw new GenerationServiceError(
       `${selectedModel.displayName} supports up to ${videoInputLimits.audios} reference audio files per run.`,
       400
@@ -3349,7 +3404,7 @@ export async function startVideoGeneration(params: {
       400
     );
   }
-  if ((isWan3 || model === 'gemini-omni-1.1-flash')
+  if ((isWan3Body || model === 'gemini-omni-1.1-flash')
     && frameImageUrls.length > 0
     && (resolvedReferenceVideoUrls.length > 0 || resolvedReferenceAudioUrls.length > 0)) {
     throw new GenerationServiceError(
@@ -3828,7 +3883,9 @@ export async function startVideoGeneration(params: {
       body = { model: providerModelId, input };
     } else if (selectedModel.provider === 'wan-3') {
       // wan/3-0-video and wan/3-0-video-prime share one body
-      // (docs/model-api-references/wan-3-0.md, 2026-10-08): frames travel as
+      // (docs/model-api-references/wan-3-0.md, 2026-10-08), and happywan/video and -prime take
+      // the same fields by the same names (docs/model-api-references/happywan.md, 2026-12-12;
+      // `duration` is always a whole number here, never their default -1): frames travel as
       // first_frame_url and last_frame_url, references as reference_*_urls, never
       // together; `audio` is the sound toggle; resolution is spelled 480P/720P/1080P
       // and the 15 s ceiling on reference runs is applied above. The ratio is left to
@@ -4093,6 +4150,28 @@ export async function startVideoGeneration(params: {
         referenceImageUrls: providerReferenceImageUrls,
         frameImageUrls,
       });
+    } else if (selectedModel.provider === 'ltx') {
+      // ltx/2-5-{fast,pro}-{text,image}-to-video (docs/model-api-references/ltx-2-5.md,
+      // 2026-12-12): text with `aspect_ratio`, or one start frame as `image_url`, whose shape
+      // sets the output's, so no ratio is sent. Audio is always generated; `fps` (24) and `seed`
+      // are left to Kie. The checks above refuse an end frame and pictures (the descriptor
+      // opens neither).
+      const ltxVariant = frameImageUrls.length > 0 ? 'image' : 'text';
+      const ltxProviderIds = model === 'ltx-2.5-pro'
+        ? { text: 'ltx/2-5-pro-text-to-video', image: 'ltx/2-5-pro-image-to-video' }
+        : { text: 'ltx/2-5-fast-text-to-video', image: 'ltx/2-5-fast-image-to-video' };
+      providerModelId = resolveProviderModelId(runtimeConfig, ltxVariant, ltxProviderIds[ltxVariant]);
+      const input: Record<string, unknown> = {
+        prompt: compiledPrompt,
+        resolution,
+        duration,
+      };
+      if (ltxVariant === 'image') {
+        input.image_url = frameImageUrls[0];
+      } else {
+        input.aspect_ratio = aspectRatio;
+      }
+      body = { model: providerModelId, input };
     } else {
       // This ladder used to end in an implicit Veo fallthrough: any video model
       // without an explicit branch was silently ROUTED to the Veo endpoint and

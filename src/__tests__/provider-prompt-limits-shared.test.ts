@@ -60,6 +60,9 @@ const RULES_ADDED_SINCE = {
   'seedream-5.5': { maxLength: 5000, minLength: 5 },
   'kling-4.0-flash': { maxLength: 8000 },
   'minimax-h3-image': { maxLength: 5000 }, // minimax-h3-image.md
+  // 2026-12-12: ltx-2-5.md (1–5,000 on all four endpoints).
+  'ltx-2.5-fast': { maxLength: 5000 },
+  'ltx-2.5-pro': { maxLength: 5000 },
 };
 
 const MODELS = { ...IMAGE_MODELS, ...VIDEO_MODELS, ...MOTION_MODELS } as Record<string, { displayName: string }>;

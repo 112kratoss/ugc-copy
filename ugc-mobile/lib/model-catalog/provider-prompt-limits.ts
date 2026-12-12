@@ -77,6 +77,8 @@ export const PROVIDER_PROMPT_RULES: Readonly<Record<string, ProviderPromptRule>>
   'wan-2.7': { maxLength: 5000 }, // wan/2-7-text-to-video:82; 2-7-image-to-video:111; 2-7-r2v:90
   'minimax-h3': { maxLength: 7000 }, // minimax-h3/text-to-video:94; image-to-video:93; reference-to-video:104
   'minimax-h3-image': { maxLength: 5000 }, // minimax-h3/text-to-image:178-189; image-edit:192-205 (read 2026-11-14)
+  'ltx-2.5-fast': { maxLength: 5000 }, // ltx/2-5-fast-text-to-video:103-108; 2-5-fast-image-to-video:116-121 (read 2026-12-12)
+  'ltx-2.5-pro': { maxLength: 5000 }, // ltx/2-5-pro-text-to-video:102-107; 2-5-pro-image-to-video:110-115 (read 2026-12-12)
 };
 
 /** The rule a model's provider sets on its prompt, or null where only the shared limit applies. */

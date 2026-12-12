@@ -46,6 +46,8 @@ const KIE_PROMPT_CAPS: Record<string, number> = {
   'grok-imagine-image-2': 8000,
   'kling-4.0': 8000,
   'kling-4.0-flash': 8000,
+  'ltx-2.5-fast': 5000,
+  'ltx-2.5-pro': 5000,
 };
 
 const ALL_MODEL_IDS = [

@@ -594,6 +594,51 @@ export const IMAGE_MODELS = {
         additionalReferenceCredit: 0.5,
         referenceCreditIncludesFirst: true,
     },
+    // docs/model-api-references/nano-banana-3.md (read 2026-12-12): Nano Banana 2.1's fields
+    // under its own id, 14 references, at Kie's standing 4 / 6 / 9. 8K (18) is left out until an
+    // 8K picture has been through the import and the previews.
+    'nano-banana-3': {
+        id: 'nano-banana-3' as const,
+        displayName: 'Nano Banana 3',
+        description: 'Newest Nano Banana: generation and edits from up to fourteen pictures, up to 4K',
+        badge: 'New',
+        badgeColor: 'from-blue-500 to-cyan-500',
+        accentColor: 'blue',
+        maxImages: 14,
+        supportsGoogleSearch: false,
+        supportsOutputFormat: true,
+        aspectRatios: ['auto', '1:1', '1:4', '1:8', '2:3', '3:2', '3:4', '4:1', '4:3', '4:5', '5:4', '8:1', '9:16', '16:9', '21:9'] as const,
+        resolutions: ['1K', '2K', '4K'] as const,
+        outputFormats: ['jpg', 'png'] as const,
+        pricing: {
+            '1K': 4,
+            '2K': 6,
+            '4K': 9,
+        },
+    },
+    // docs/model-api-references/kling-4-0-image.md (read 2026-12-12): 11.3 credits a picture at
+    // 2K and 17 at 4K, and 0.5 for every reference picture, the first included. A run is charged
+    // whole credits. 8K is left out for Nano Banana 3's reason.
+    'kling-4.0-image': {
+        id: 'kling-4.0-image' as const,
+        displayName: 'Kling Image 4.0',
+        description: 'Kling stills at 2K or 4K from text or up to ten reference pictures',
+        badge: 'New',
+        badgeColor: 'from-emerald-500 to-teal-500',
+        accentColor: 'blue',
+        maxImages: 10,
+        supportsGoogleSearch: false,
+        supportsOutputFormat: false,
+        aspectRatios: ['auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'] as const,
+        resolutions: ['2K', '4K'] as const,
+        outputFormats: ['jpg'] as const,
+        pricing: {
+            '2K': 11.3,
+            '4K': 17,
+        },
+        additionalReferenceCredit: 0.5,
+        referenceCreditIncludesFirst: true,
+    },
 } as const;
 
 export type ImageModelId = keyof typeof IMAGE_MODELS;
@@ -1416,6 +1461,111 @@ export const VIDEO_MODELS = {
             '4k': 22,
         },
     },
+    // docs/model-api-references/happywan.md (read 2026-12-12): Wan 3.0's field names with wider
+    // ranges (2–45 s, 21:9, 45 s of clips), so the `wan-3` request branch. Kie bills output
+    // seconds plus reference-clip seconds at one rate per resolution; no discount wording.
+    'happywan': {
+        id: 'happywan' as const,
+        displayName: 'HappyWan',
+        description: 'Alibaba video up to 45 seconds from text, frames or reference pictures, clips and audio, with sound',
+        provider: 'wan-3' as const,
+        apiModelId: 'happywan/video',
+        enhancerModelId: 'happywan',
+        supportsMultiShot: false,
+        supportsSound: true,
+        supportsFixedLens: false,
+        aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const,
+        durations: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45] as const,
+        singleShotDurationRange: {
+            min: 2,
+            max: 45,
+            default: 5,
+        } as const,
+        // The provider spells these with an uppercase P; the value is sent verbatim.
+        resolutions: ['480P', '720P', '1080P'] as const,
+        modeOptions: [] as const,
+        /** Credits per second of output and of reference clips. */
+        pricing: {
+            '480P': 10,
+            '720P': 20,
+            '1080P': 40,
+        },
+    },
+    // docs/model-api-references/happywan.md: the Prime tier's body is HappyWan's. Its clip seconds
+    // bill at a rate of their own (8.16 / 16.8 / 33.6), which the catalog's reference pricing
+    // cannot express, so Prime is offered without reference clips and bills output seconds only.
+    'happywan-prime': {
+        id: 'happywan-prime' as const,
+        displayName: 'HappyWan Prime',
+        description: 'Higher-quality HappyWan up to 45 seconds from text, frames, reference pictures or audio, with sound',
+        provider: 'wan-3' as const,
+        apiModelId: 'happywan/video-prime',
+        enhancerModelId: 'happywan',
+        supportsMultiShot: false,
+        supportsSound: true,
+        supportsFixedLens: false,
+        aspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'] as const,
+        durations: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45] as const,
+        singleShotDurationRange: {
+            min: 2,
+            max: 45,
+            default: 5,
+        } as const,
+        resolutions: ['480P', '720P', '1080P'] as const,
+        modeOptions: [] as const,
+        /** Credits per second of output. */
+        pricing: {
+            '480P': 13.6,
+            '720P': 28,
+            '1080P': 56,
+        },
+    },
+    // docs/model-api-references/ltx-2-5.md (read 2026-12-12): Lightricks' LTX 2.5 Fast, text on
+    // ltx/2-5-fast-text-to-video and a start frame on ltx/2-5-fast-image-to-video. Native audio
+    // is always generated. 1440p is left out: it caps the length at 10 s, a limit per resolution
+    // the duration chips cannot show. "40% below official pricing" is Kie's standing rate.
+    'ltx-2.5-fast': {
+        id: 'ltx-2.5-fast' as const,
+        displayName: 'LTX 2.5 Fast',
+        description: 'Lightricks LTX video with native audio and dialogue, from text or a start frame, up to 20 seconds',
+        provider: 'ltx' as const,
+        apiModelId: 'ltx/2-5-fast-text-to-video',
+        enhancerModelId: 'ltx-2.5-fast',
+        supportsMultiShot: false,
+        supportsSound: false,
+        supportsFixedLens: false,
+        aspectRatios: ['16:9', '9:16', '1:1', '3:2', '2:3'] as const,
+        durations: [6, 8, 10, 12, 14, 16, 18, 20] as const,
+        resolutions: ['720p', '1080p'] as const,
+        modeOptions: [] as const,
+        /** Credits per second of output, text and start frame alike. */
+        pricing: {
+            '720p': 10.8,
+            '1080p': 15.6,
+        },
+    },
+    // docs/model-api-references/ltx-2-5.md: LTX 2.5 Pro, the same two shapes at 720p or 1080p and
+    // 6, 8 or 10 seconds.
+    'ltx-2.5-pro': {
+        id: 'ltx-2.5-pro' as const,
+        displayName: 'LTX 2.5 Pro',
+        description: 'Finer-detail LTX video with native audio and dialogue, from text or a start frame, up to 10 seconds',
+        provider: 'ltx' as const,
+        apiModelId: 'ltx/2-5-pro-text-to-video',
+        enhancerModelId: 'ltx-2.5-fast',
+        supportsMultiShot: false,
+        supportsSound: false,
+        supportsFixedLens: false,
+        aspectRatios: ['16:9', '9:16', '1:1', '3:2', '2:3'] as const,
+        durations: [6, 8, 10] as const,
+        resolutions: ['720p', '1080p'] as const,
+        modeOptions: [] as const,
+        /** Credits per second of output, text and start frame alike. */
+        pricing: {
+            '720p': 14.4,
+            '1080p': 20.4,
+        },
+    },
 } as const;
 
 export type VideoModelId = keyof typeof VIDEO_MODELS;
@@ -1533,6 +1683,12 @@ export function getVideoElementSupport(
     // kling-4.0/reference-to-video's `image_urls` takes 10, each one @image_N in the prompt, as
     // its Flash tier's does.
     if (modelId === 'wan-3.0' || modelId === 'wan-3.0-prime' || modelId === 'kling-4.0' || modelId === 'kling-4.0-flash') {
+        return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
+    }
+
+    // HappyWan's `reference_image_urls` takes 50 (docs/model-api-references/happywan.md); the app
+    // offers Wan 3.0's 10.
+    if (modelId === 'happywan' || modelId === 'happywan-prime') {
         return { enabled: true, maxElements: 10, maxNamed: 10, reason: null };
     }
 
@@ -1694,11 +1850,13 @@ export function getImageCost(
         || modelId === 'qwen3'
         || modelId === 'qwen3-pro'
         || modelId === 'minimax-h3-image'
+        || modelId === 'kling-4.0-image'
     ) {
         const model = IMAGE_MODELS[modelId];
-        const baseCost = (model.pricing as Partial<Record<ImageResolution, number>>)[resolution] ?? model.pricing['1K'];
-        // Seedream 5 Pro bundles the first reference into the base price; Qwen, Seedream 5.5 and
-        // MiniMax H3 Image bill every one.
+        const pricingTable = model.pricing as Partial<Record<ImageResolution, number>>;
+        const baseCost = pricingTable[resolution] ?? pricingTable[model.resolutions[0] as ImageResolution] ?? 0;
+        // Seedream 5 Pro bundles the first reference into the base price; Qwen, Seedream 5.5,
+        // MiniMax H3 Image and Kling Image 4.0 bill every one.
         const freeReferences = 'referenceCreditIncludesFirst' in model && model.referenceCreditIncludesFirst ? 0 : 1;
         const chargeableReferences = Math.max(0, (options.referenceCount ?? 0) - freeReferences);
         return Math.ceil(baseCost + (chargeableReferences * model.additionalReferenceCredit));
@@ -1848,10 +2006,10 @@ export function getVideoCost(
         return pricing[resolution][duration];
     }
 
-    if (modelId === 'wan-3.0' || modelId === 'wan-3.0-prime') {
+    if (modelId === 'wan-3.0' || modelId === 'wan-3.0-prime' || modelId === 'happywan' || modelId === 'happywan-prime') {
         // Kie bills output seconds plus reference-clip seconds; the catalog quote adds the
         // clips through its reference-adjustment pricing, and this start-path figure
-        // covers a run that arrives without a quote.
+        // covers a run that arrives without a quote. HappyWan Prime takes no clip.
         const pricingTable = VIDEO_MODELS[modelId].pricing;
         const resolution = options.resolution && options.resolution in pricingTable
             ? options.resolution as keyof typeof pricingTable
@@ -1882,7 +2040,16 @@ export function getVideoCost(
     // Kling 4.0 and its Flash tier take no clip here, so every run bills the no-video rate on
     // the output seconds; Vidu Q4 bills one rate per resolution, audio or not, and Gemini Omni
     // 1.2 Flash one rate per second of output.
-    if (modelId === 'kling-4.0' || modelId === 'kling-4.0-flash' || modelId === 'vidu-q4' || modelId === 'gemini-omni-1.2-flash') {
+    // LTX 2.5 Fast and Pro bill one rate per second of output by resolution, text and start
+    // frame alike (docs/model-api-references/ltx-2-5.md).
+    if (
+        modelId === 'kling-4.0'
+        || modelId === 'kling-4.0-flash'
+        || modelId === 'vidu-q4'
+        || modelId === 'gemini-omni-1.2-flash'
+        || modelId === 'ltx-2.5-fast'
+        || modelId === 'ltx-2.5-pro'
+    ) {
         const pricingTable: Readonly<Record<string, number>> = VIDEO_MODELS[modelId].pricing;
         const resolution = options.resolution && options.resolution in pricingTable
             ? options.resolution
