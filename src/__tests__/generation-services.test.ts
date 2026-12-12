@@ -2162,6 +2162,14 @@ describe('generation services', () => {
       });
     });
 
+    it('opens on its first resolution, 2K, when a start names none (it has no 1K)', async () => {
+      // Review of #1067: the start's 1K default was refused for Kling Image 4.0.
+      expect(await klingImageBody({ resolution: undefined })).toMatchObject({
+        model: 'kling-4-0/image',
+        input: { resolution: '2k' },
+      });
+    });
+
     it('refuses an @ that would name no attached picture before anything is held', async () => {
       await expect(klingImageBody({ prompt: 'A poster that says hello@example.com.' })).rejects.toThrow(
         'Kling Image 4.0 reads every @ as a mention of an attached reference picture, and this run has none. Take the @ out of @example.com.',

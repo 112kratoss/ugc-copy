@@ -2360,7 +2360,7 @@ export async function startImageGeneration(params: {
     imageUrls = [],
     elements = [],
     aspectRatio: requestedAspectRatio,
-    resolution = '1K',
+    resolution: requestedResolution,
     qualityMode = 'standard',
     outputFormat = 'jpg',
     googleSearch = false,
@@ -2384,6 +2384,11 @@ export async function startImageGeneration(params: {
     throw new GenerationServiceError(`Unsupported image model: ${model}`, 400);
   }
   const aspectRatio = requestedAspectRatio ?? modelConfig.aspectRatios[0];
+  // 1K where the model offers it, as before; otherwise its first size at this ratio (Kling Image
+  // 4.0 starts at 2K), so a start that names none is not refused for a size it never asked for.
+  const resolutionOptions = getImageResolutionOptions(model, aspectRatio);
+  const resolution = requestedResolution
+    ?? ((resolutionOptions as readonly string[]).includes('1K') ? '1K' : resolutionOptions[0] ?? '1K');
 
   assertGenerationRequest(
     (modelConfig.aspectRatios as readonly string[]).includes(aspectRatio),
